@@ -2,7 +2,7 @@
 
 (a 15 cm rock under the plate; the geometry is correct)
 
-**Status:** open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
+**Status:** open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice", at the end), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
 the plan: on Isaac, Autoware drives into anything between the car's ground clearance (0.138 m)
 and its ground filter's threshold (0.20 m) that lies under the underbody, and the car stops dead
 on it. **Found:** 2026-11-25, scensim 118, 086 C6e3 run b1; confirmed on the repeat, b2 (numbered by 133).
@@ -1651,3 +1651,30 @@ object in the path for 0.1 to 0.3 s stops the car, where at 0.3 s it was ignored
     sooner.
   - None appear on the clean laps, on Tsukuba, or anywhere else.
 - *Not measured.* No run had other traffic, so brief false cars or pedestrians are not covered.
+
+## The user's choice: (e1) and (b2) together (2026-11-29, through 133)
+
+The user chose two of the low-rock remedies together: (e1), a detection from 2 points, not 3,
+and (b2), obstacle_stop's min_on_duration 0.1 s, not 0.3 s.
+- *What landed.* asv 317faac (e1: d7defc1 after its tests 965db0c; b2: 317faac after its
+  tests a67eee5), deps-only in acb, aib and siw, pinned here:
+  - (e1): `lane_height_check`'s `min_points` parameter, 2 in the profile
+    (`lane_height_check_min_points`, default 2); `check_launch_args` refuses a non-integer or a
+    value below 1.
+  - (b2): min_on_duration 0.1 in `obstacle_stop.lane_height_check.param.yaml`. That copy is
+    handed to the planner only with `lane_height_check:=true`, so a stack without the check
+    keeps upstream's 0.3 s.
+- *The estimate, from replay* (the tables above, R180_NH1 at 4.17 m/s): first published 9.67 m
+  from the bumper to the 15 cm rock's near face, the car stopping about 3.4 m short of it, and a
+  speed cap of about 5.4 m/s for a 0.3 m margin. On the four clean laps, nothing was published in
+  the path; off it, c6b's publications grow from 18 and 30 frames to 23 and 44.
+- *(b2)'s effect on predicted objects.* min_on_duration applies to every obstacle that
+  obstacle_stop considers, objects as well as points. At 0.1 s, a predicted object in the path
+  for 0.1 to 0.3 s now stops the car, where before it was ignored. In 56 recorded runs (141606
+  object messages) there were 23 such stretches, all the r181 boulder, a real obstacle seen
+  intermittently, which the car now stops for sooner. None appeared elsewhere. No run had
+  other traffic, so brief false cars or pedestrians are not measured, and they would now stop
+  the car.
+- *To confirm.* 118's first live lap with the check after landing is the R180 15 cm rock run:
+  the first publication and the stop against the near face at x 99.827, set against the
+  estimate.
