@@ -27,6 +27,7 @@
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>sensor_msgs_py</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
   <exec_depend>scensim_interfaces</exec_depend>
   <exec_depend>autoware_adapi_v1_msgs</exec_depend>
   <exec_depend>autoware_internal_debug_msgs</exec_depend>

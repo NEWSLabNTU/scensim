@@ -86,6 +86,17 @@ def lidar_gap(points, cx, length, width, height, margin=CORRIDOR_MARGIN, band=GR
     return best
 
 
+def to_base_link(points, translation, quaternion):
+    """An [N, 3] cloud in a sensor's frame moved into base_link by the sensor's mount (TF's
+    base_link <- sensor: translation (x, y, z), rotation quaternion (x, y, z, w))."""
+    import numpy as np
+    x, y, z, w = quaternion
+    r = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    return np.asarray(points, dtype=float) @ r.T + np.asarray(translation, dtype=float)
+
+
 def ttc_from_gap(gap, v):
     """The time to collision for a gap ahead at speed v, as `ttc` counts it."""
     if math.isinf(gap):
@@ -166,7 +177,8 @@ class Mode:
         self.ttc_s = float(cfg.get("ttc_s", TTC))
         self.decel = float(cfg.get("decel", DECEL))
         self.walker = cfg.get("walker", "walker")
-        self.lidar_topic = cfg.get("lidar_topic", "/sensing/lidar/concatenated/pointcloud")
+        # acb's lidar on CARLA, in the sensor's frame (moved into base_link by TF's mount)
+        self.lidar_topic = cfg.get("lidar_topic", "/sensing/lidar/top/pointcloud_before_sync")
         self.box = box_of(geometry)
         self.law = Law(0.0, self.ttc_s, self.decel)
         self.events = []

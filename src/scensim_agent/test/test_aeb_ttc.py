@@ -230,3 +230,13 @@ def test_the_box_is_autoware_s_from_the_spec_geometry():
     assert length == pytest.approx(0.977 + 2.875 + 0.841)
     assert cx + length / 2 == pytest.approx(2.875 + 0.841)          # the front from base_link
     assert width == pytest.approx(1.580 + 0.254 + 0.254) and height == 1.443
+
+
+def test_a_cloud_moves_into_base_link_by_its_mount():
+    np = pytest.importorskip("numpy")
+    # a lidar 1.2 m ahead and 1.9 m up, yawed 90 deg left: its +x is base_link's +y
+    q = (0.0, 0.0, math.sin(math.pi / 4), math.cos(math.pi / 4))
+    pts = np.array([[1.0, 0.0, 0.0], [0.0, 2.0, -1.9]])
+    out = A.to_base_link(pts, (1.2, 0.0, 1.9), q)
+    assert np.allclose(out, [[1.2, 1.0, 1.9], [-0.8, 0.0, 0.0]], atol=1e-12)
+    assert np.allclose(A.to_base_link(pts, (0, 0, 0), (0, 0, 0, 1)), pts)

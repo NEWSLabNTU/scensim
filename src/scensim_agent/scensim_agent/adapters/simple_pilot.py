@@ -419,9 +419,13 @@ class RosWorld:
         if aeb is not None and aeb.source == "lidar":
             from rclpy.qos import qos_profile_sensor_data
             from sensor_msgs.msg import PointCloud2
+            from tf2_ros import Buffer, TransformListener
+            self._tf = Buffer()
+            self._tf_listener = TransformListener(self._tf, n)
+            self._mounts = {}
             n.create_subscription(PointCloud2, aeb.lidar_topic, self._on_cloud,
                                   qos_profile_sensor_data)
-            log.info(f"{aeb.label}: obstacles from {aeb.lidar_topic} (base_link)")
+            log.info(f"{aeb.label}: obstacles from {aeb.lidar_topic}, moved into base_link")
         elif aeb is not None:
             self._truth_node(aeb, cfg, log)
         threading.Thread(target=self._executor.spin, daemon=True).start()
@@ -452,14 +456,32 @@ class RosWorld:
             self._warned.add(key)
             self.log.warning(msg)
 
+    def _mount(self, frame):
+        """TF's base_link <- frame (static: the lidar's mount), cached; None until known."""
+        if frame in self._mounts:
+            return self._mounts[frame]
+        import rclpy.time
+        try:
+            t = self._tf.lookup_transform("base_link", frame, rclpy.time.Time())
+        except Exception as e:  # noqa: BLE001 -- not published yet
+            self._warn_once(f"tf-{frame}", f"aeb_ttc lidar: no transform base_link <- {frame} "
+                                           f"yet ({type(e).__name__}): the cloud is not used")
+            return None
+        tr, q = t.transform.translation, t.transform.rotation
+        self._mounts[frame] = ((tr.x, tr.y, tr.z), (q.x, q.y, q.z, q.w))
+        return self._mounts[frame]
+
     def _on_cloud(self, msg):
-        if msg.header.frame_id != "base_link":
-            self._warn_once("frame", f"aeb_ttc lidar: the cloud is in {msg.header.frame_id!r}, "
-                                     f"not base_link: ignored (no braking for it)")
-            return
         from sensor_msgs_py import point_cloud2
+        from . import aeb_ttc
         pts = point_cloud2.read_points_numpy(msg, field_names=("x", "y", "z"),
                                              skip_nans=True)
+        frame = msg.header.frame_id
+        if frame != "base_link":
+            mount = self._mount(frame)
+            if mount is None:
+                return
+            pts = aeb_ttc.to_base_link(pts, *mount)
         with self._lock:
             self._cloud = (pts, self.now())
 
