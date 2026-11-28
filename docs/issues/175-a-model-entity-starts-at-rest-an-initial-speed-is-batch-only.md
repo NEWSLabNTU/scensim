@@ -70,3 +70,10 @@ so none is newly refused. The two `cs1_walker_dartout*.xosc` cases have a Story 
 the model walker, which the batch already refuses today (test_compile, test_subset).
 
 It lands in K13 step v's one gated landing, asking 133 first.
+
+## Since issue 204
+
+A world server with INITIAL_SPEED starts a model entity at its Init speed, and the model takes
+it from there. CARLA's does (a COMMANDED body starts at the speed and coasts until its model's
+first command), so the seats refusal applies only where the server starts it at rest: Isaac's,
+until its INITIAL_SPEED lands. The refusal there names both issues.

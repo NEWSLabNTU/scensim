@@ -50,7 +50,7 @@ From the design's section 10.
 | K12 | Truth-fed pilots: a command channel from a K4 attachment to the world server (`entity_command`: an entity's kinematic command, carried with the tick gate's acknowledgement, integrated and applied by the world, read back to SSv2, whose fork adopts it for a simulator-driven pedestrian), under lockstep held to one frame; for K10's behaviour models and learned background agents | component | K4 | swb 243 | landed 2026-11-23 (scensim 0cc054d8; the SSv2 fork's model pedestrian, COMMANDED on the world protocol, the CARLA world server's integrator, the bridge, truth schema 3, attachments' `commands:`, `scensim.behaviour.seats`); pedestrians first, CARLA only; exit passed 2026-11-23 on set 3, by the rule fixed before the runs ("K12's exit runs" below) |
 | K11 | 093 D4's search (purpose B): an adaptive search over cells that writes the record's reserved `search` | component | K1, K7 | swb 241 | in progress: K11a done 2026-11-24 (`scensim-sample search`; "K11a's result" below, check 1's fourth part failed, its cause named); K11b done 2026-11-24 (`python3 -m scensim.truth outcomes`, b49efe26; check 4 passed as worded, and per frame after issue 130 on K10's recheck runs, c2f01277); K11c's search done 2026-11-24 ("K11c's result" below), its seats replay of the fresh stage's 14 failures done 2026-11-28 (243, CARLA; 0 of 14 fail on seats, the pilot's gap and, by issue 205, the walker's fallback seed; not seats' fidelity: "K11c's seats replay" below); redone 2026-11-28 with aeb_ttc and issues 205 and 206's fixes (139, E1b row 2): seats agree with the batch on 13 of 14, "K11c's seats replay with aeb_ttc" below; K11d and K11e done 2026-11-24 (their results below); K11f done 2026-11-27 (the batch's score in the batch, `scensim_batch.score`; "K11f's result" below) |
 | K13 | A vehicle behaviour model ([vehicle-behaviour-model.md](../design/vehicle-behaviour-model.md)): the Intelligent Driver Model as a car-follower on a lane anchor, its coefficients a cited set (`zhang2024_highd_car`), commanded through K12's channel as it is (speed, heading, acceleration limit); K12's vehicle side in the fork and `scensim run`; numpy and torch bit for bit; seats against the batch; a first K11 search on a platoon | component | K10, K12, K11 | swb 241 | landed 2026-11-25 (scensim 73575ba9; issues 160, 163, 164, 165 after it); exit (corrected 2026-11-25 (133): exit check 4 had been misread as step (ii)'s check 4): exit checks 1 and 2 held (2 on its rerun after issue 163); check 3 held except one threshold event, failed with its cause ("K13's exit check 3" below); check 4 (step v, the search) held, 0 failures in 21000 runs, the tool's [0, 0] interval not an answer (issue 183), prediction 4 FAILED and 5 FAILED in part ("K13 step v's plan" below). The step (ii) runs' own check 4 (the trail, amended wording) held. Before: planned 2026-11-25 (user approved the model through 133); plan below, approved by 133 the same day |
-| E1 | Examples | examples | the above | swb 139 (E1a) | in progress: E1a (2026-11-28, plan approved by 133): the sampling patterns on the CPU, from a source checkout. Tutorials 08 (sample scenarios: K1, K8), 09 (CS1's walker search on a generated straight world: K10, K11, K11e's settings, the interim `search_run.py`, to move to `scensim bench` with K2.5) and 10 (coverage: K7, with a study's catalogue); files in `src/scensim_examples/sampling/`; each tutorial's exit test in `just test` (`test_examples_sampling.py` in scensim_sampler and scensim_batch, about 25 s together); issue 200 fixed on the way. E1b (the seats and GPU patterns of the design's E1; plan approved by 133, 2026-11-28): row 1, an rsl_rl actor exported as a pilot's model and checked against its checkpoint (`scensim_batch.policy_export`), landed 2026-11-28 (25a6f050); row 2, the seats replay of K11c's failures with aeb_ttc (simple_pilot's aeb_ttc mode, `scensim run --replay --pre-roll`, Tutorial 11; seats agree with the batch on 13 of 14, "K11c's seats replay with aeb_ttc" below), done 2026-11-28, with issues 204 (open), 205 and 206 (fixed) on the way |
+| E1 | Examples | examples | the above | swb 139 (E1a) | in progress: E1a (2026-11-28, plan approved by 133): the sampling patterns on the CPU, from a source checkout. Tutorials 08 (sample scenarios: K1, K8), 09 (CS1's walker search on a generated straight world: K10, K11, K11e's settings, the interim `search_run.py`, to move to `scensim bench` with K2.5) and 10 (coverage: K7, with a study's catalogue); files in `src/scensim_examples/sampling/`; each tutorial's exit test in `just test` (`test_examples_sampling.py` in scensim_sampler and scensim_batch, about 25 s together); issue 200 fixed on the way. E1b (the seats and GPU patterns of the design's E1; plan approved by 133, 2026-11-28): row 1, an rsl_rl actor exported as a pilot's model and checked against its checkpoint (`scensim_batch.policy_export`), landed 2026-11-28 (25a6f050); row 2, the seats replay of K11c's failures with aeb_ttc (simple_pilot's aeb_ttc mode, `scensim run --replay`, Tutorial 11; seats agree with the batch on 13 of 14, "K11c's seats replay with aeb_ttc" below), done 2026-11-28, with issues 205 and 206 fixed on the way; redone 2026-11-29 without `--pre-roll` after issue 204's fix on CARLA ("K11c's seats replay without pre-roll" below) |
 
 ## K6: Jazzy for the whole set (plan, 2026-11-24, 243; approved by 133, before any build)
 
@@ -2269,6 +2269,25 @@ leading points within the corridor's 0.1 m margin.
 
 Runs, the batch's trace, tables and scripts: `~/nas/autoveh/logs/092-e1/139/aeb-ttc-k11c/`
 (SHA256SUMS).
+
+### K11c's seats replay without pre-roll (2026-11-29, 139; issue 204)
+
+The same 14 with the start at the record's speed (issue 204's fix): CARLA's world server
+holds the ego at the record's pose until the scenario starts, then sets it to `ego_speed`, so
+nothing is moved and `--pre-roll` is not given. The pilots, the build's other fixes and the
+batch are those of the replay above.
+
+| | lidar | truth_debug |
+|---|---|---|
+| ego speed at the record's pose | 14 of 14 within 0.003 m/s | the same |
+| the ego's pose before the start, horizontally | 0.0 m on all 14 | the same |
+| corridor entry, against the batch's (13 that enter) | time within 0.05 s (11 equal), TTC within 0.04 s | the same |
+| the walker's decision, as the batch's | 13 of 14 | 13 of 14, the same 13 |
+| box_gap <= 0 (contact) | 13 of 14, -0.23 to -1.27 m | 13 of 14 |
+
+The entry is now given as when (s from the scenario's start) and the TTC then, since five
+records enter at a TTC of 0 on both sides and the TTC alone hid the timing. Record 1 is the
+knife edge, as above. The truth_debug runs exit 4 (a debug run) and are marked debug.
 
 ### K11c, K11d and K11e: the hashes the runs executed, and their main equivalents (2026-11-24, 241)
 
