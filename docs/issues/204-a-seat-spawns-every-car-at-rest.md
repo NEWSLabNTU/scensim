@@ -37,10 +37,12 @@ pilot's: carla_basic never brakes for walkers. Part is this start.
 A world server that has the capability starts an entity at its Init speed, at the scenario's
 start, and holds it before then.
 
-- **The SSv2 fork** (`managed-ego-unforked`, af86e29a). An entity takes a step
+- **The SSv2 fork** (`managed-ego-unforked`, af86e29a, bacd9865). An entity takes a step
   `AbsoluteTargetSpeed` SpeedAction before t = 0 as its start speed (`takeInitialSpeed`); a
   model vehicle takes it only as that. `API::updateEntityInitialSpeedsInSim` sends each once
-  (`UpdateEntityInitialSpeedRequest`, field 18), before the goals.
+  (`UpdateEntityInitialSpeedRequest`, field 18), before the goals. "Before the start" is
+  "not after it": the scenario time is NaN until the clock starts (bacd9865; a model car's Init
+  speed was refused live until then).
 - **The world protocol** (15d1864e, 63f03d04). `SetInitialSpeed{handle, speed}` and the
   capability `INITIAL_SPEED`. The shell keeps the speed and hands it to the world right
   before the entity's start step (`World::set_initial_speed`), after `initial_speed_taken`
@@ -76,6 +78,11 @@ K11c's 14 failures replayed on CARLA without `--pre-roll` (aeb_ttc, lidar and tr
   Tutorial 11).
 
 A 10 m/s start with the pilot holding before it read 9.998 m/s on its first started frame.
+Issue 175's model car (k13_platoon on Town01, the follower given `$lead_speed` in Init) read
+8.000 m/s on the start frame and passed.
+
+**Lesson:** SSv2's scenario time is NaN before the clock starts, so "before the start" is
+compared as "not > 0", never "<= 0".
 
 ### What stays
 
