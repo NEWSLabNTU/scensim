@@ -1918,7 +1918,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                     a, attachmentsmod.env_for(
                         a, env, run_dir, spec.seed,
                         attachmentsmod.roles(sc.entities if sc is not None else [], pilots),
-                        rec.get("tick_gate"), scenario=spec.scenario,
+                        rec.get("tick_gate"), scenario=scenario_file,
                         parameters=spec.parameters,
                         map_dir=(stackmod.map_dir(project, rec["map"]) if rec.get("map")
                                  else None)),

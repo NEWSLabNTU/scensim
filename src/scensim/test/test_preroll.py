@@ -12,6 +12,7 @@ refused by name:
 - lanes behind the start that are too short or ambiguous."""
 import math
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import pytest
 
@@ -346,3 +347,19 @@ def test_a_truth_debug_aeb_pilot_makes_its_runs_debug_runs(tmp_path):
     r = results.RunResult("r", "passed", debug=["aeb_ttc_truth_debug"])
     assert R.outcome(r) == R.EXIT_DEBUG
     assert results.RunResult.from_json(r.to_json()) == r
+
+
+def test_attachments_get_the_scenario_the_run_plays():
+    """A run that writes its own copy (a pre-roll, a prop layout, zones) plays the copy, so its
+    attachments must model the copy: the seats walker built from the record's file kept its kerb
+    and conflict point 31 m behind the shifted walker, saw gaps 3.9 s too long and rejected every
+    crossing (092 E1b row 2, the first 14-record column)."""
+    import ast
+    from scensim import run as R
+    tree = ast.parse(Path(R.__file__).read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "env_for"]
+    assert calls
+    for c in calls:
+        kw = {k.arg: k.value for k in c.keywords}
+        assert isinstance(kw.get("scenario"), ast.Name) and kw["scenario"].id == "scenario_file"
