@@ -327,3 +327,22 @@ def test_fidelity_rows_name_a_replay_s_pre_roll(tmp_path):
         (d / "result.json").write_text(json.dumps(r))
     (row,) = S.fidelity([tmp_path / "orig", tmp_path / "rep"])["pairs"]
     assert row["pre_roll"] == {"mode": "shift", "distance_m": 31.0}
+
+
+# --- truth_debug marks its runs as issue 195's debug option marks them ------------------------
+
+def test_a_truth_debug_aeb_pilot_makes_its_runs_debug_runs(tmp_path):
+    from scensim import results, run as R
+    (tmp_path / "pilots").mkdir()
+    (tmp_path / "pilots" / "aeb_truth.yaml").write_text(
+        "aeb_ttc: {source: truth_debug, target_speed: $ego_speed}\n")
+    (tmp_path / "pilots" / "aeb_lidar.yaml").write_text(
+        "aeb_ttc: {source: lidar, target_speed: $ego_speed}\n")
+    truth = [{"spec": {"kind": "simple", "args": {"config": "pilots/aeb_truth.yaml"}}}]
+    lidar = [{"spec": {"kind": "simple", "args": {"config": "pilots/aeb_lidar.yaml"}}}]
+    assert R.debug_options(truth, tmp_path) == ["aeb_ttc_truth_debug"]
+    assert R.debug_options(lidar, tmp_path) == []
+    assert "aeb_ttc_truth_debug" in results.DEBUG_OPTIONS
+    r = results.RunResult("r", "passed", debug=["aeb_ttc_truth_debug"])
+    assert R.outcome(r) == R.EXIT_DEBUG
+    assert results.RunResult.from_json(r.to_json()) == r

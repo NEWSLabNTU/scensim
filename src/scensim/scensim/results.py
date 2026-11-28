@@ -23,8 +23,9 @@ PASSED, FAILED, ERROR = "passed", "failed", "error"
 VERDICTS = (PASSED, FAILED, ERROR)
 
 # Issue 195: options that make a run a debug run, never an evaluation (`debug` in the result);
-# `direct_localization` gives the autopilot the truth pose.
-DEBUG_OPTIONS = ("direct_localization",)
+# `direct_localization` gives the autopilot the truth pose; `aeb_ttc_truth_debug` (092 E1b row
+# 2) a simple pilot's aeb_ttc the walker's true box.
+DEBUG_OPTIONS = ("direct_localization", "aeb_ttc_truth_debug")
 DEBUG_NOTE = "not an evaluation"
 
 COLLISION_VEHICLE = "collision.vehicle"

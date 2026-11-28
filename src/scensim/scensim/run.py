@@ -2153,7 +2153,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
-        commands=commands_block, debug=debug_options(pilots) or None)
+        commands=commands_block, debug=debug_options(pilots, project) or None)
     result.write(run_dir / "result.json")
     judged = ([contact] if contact else []) + judgesmod.run_all(
         judgesmod.after_verdict(judge_list), run_dir, project, verdict)
@@ -2222,10 +2222,31 @@ def wait_pilots_ready(ctx: Context):
     return None
 
 
-def debug_options(pilots) -> list:
-    """The debug options (results.DEBUG_OPTIONS) any of a stack's pilots has (issue 195)."""
-    return [o for o in results.DEBUG_OPTIONS
-            if any((p.get("spec") or {}).get(o) is True for p in pilots or ())]
+def _aeb_truth_debug(spec, project) -> bool:
+    """A simple pilot whose config file (args.config) runs aeb_ttc on the truth stream."""
+    if (spec or {}).get("kind") != "simple":
+        return False
+    cfg = ((spec.get("args") or {}).get("config") or "")
+    if not cfg:
+        return False
+    path = Path(cfg)
+    if not path.is_absolute() and project is not None:
+        path = Path(project) / path
+    try:
+        doc = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return ((doc.get("aeb_ttc") or {}).get("source") == "truth_debug")
+
+
+def debug_options(pilots, project=None) -> list:
+    """The debug options (results.DEBUG_OPTIONS) any of a stack's pilots has (issue 195; a
+    truth_debug aeb_ttc pilot, 092 E1b row 2)."""
+    out = [o for o in results.DEBUG_OPTIONS if o != "aeb_ttc_truth_debug"
+           and any((p.get("spec") or {}).get(o) is True for p in pilots or ())]
+    if any(_aeb_truth_debug(p.get("spec"), project) for p in pilots or ()):
+        out.append("aeb_ttc_truth_debug")
+    return out
 
 
 def outcome(result: results.RunResult, expect=None) -> int:
