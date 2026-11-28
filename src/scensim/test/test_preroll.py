@@ -219,3 +219,68 @@ def test_an_ego_goal_relative_to_the_ego_is_refused(tmp_path):
     rel = GOAL.replace('<LanePosition roadId="" laneId="2" s="45" offset="0"/>',
                        '<RelativeLanePosition entityRef="ego" dLane="0" ds="40" offset="0"/>')
     assert "RoutingAction" in refused(tmp_path, extra_ego=rel)
+
+
+# --- mode "shift" (133, 2026-11-28): the scene moves downstream instead, for a start whose
+# --- lanes behind cannot take a run-up (K11c's street 6583 starts 5 m after a T-junction)
+
+def straight(x0, length, step=2.0):
+    n = int(length / step)
+    return [[x0 + step * k, 0.0, 0.0] for k in range(n + 1)]
+
+
+SHIFT_LANES = {1: {"length": 100.0, "previous": [], "centerline": straight(-100, 100)},
+               2: {"length": 224.0, "previous": [1], "centerline": straight(0, 224)}}
+
+
+def shift(tmp_path, lanes=SHIFT_LANES, values=None, **kw):
+    src = scenario(tmp_path, **kw)
+    vals = {"ego_speed": 8.0, "ego_s": 5.0, **(values or {})}
+    return PR.pre_roll(src, vals, lanes, tmp_path / "out.xosc", mode="shift")
+
+
+def lane_positions(path):
+    root = ET.parse(path).getroot()
+    out = {}
+    for pr in root.iter("Private"):
+        for lp in pr.iter("LanePosition"):
+            out.setdefault(pr.get("entityRef"), []).append((lp.get("laneId"), lp.get("s")))
+    return out
+
+
+def test_shift_moves_every_other_position_on_the_ego_s_lane_by_d(tmp_path):
+    info = shift(tmp_path, extra_ego=GOAL)
+    d = A.pre_roll_distance(8.0)
+    pos = lane_positions(tmp_path / "out.xosc")
+    assert pos["ego"][0] == ("2", "$ego_s")                     # the ego's start stays
+    assert pos["ego"][1] == ("2", "45")                         # its goal stays
+    assert pos["walker"] == [("2", repr(round(47 + d, 6)))]
+    assert info["mode"] == "shift" and info["distance_m"] == pytest.approx(d)
+    assert info["shifted"] == [{"entity": "walker", "lane": 2, "from": 47.0,
+                                "to": round(47 + d, 6)}]
+    assert times(tmp_path / "out.xosc") == [pytest.approx(A.pre_roll_time(8.0)),
+                                            pytest.approx(20 + A.pre_roll_time(8.0))]
+
+
+def test_shift_refuses_a_position_past_the_lane_s_end(tmp_path):
+    lanes = {**SHIFT_LANES, 2: {"length": 60.0, "previous": [1], "centerline": straight(0, 60)}}
+    assert "past lane 2's end" in str(pytest.raises(PR.PreRollRefused, shift, tmp_path,
+                                                    lanes=lanes).value)
+
+
+def test_shift_refuses_a_lane_that_bends_over_the_span(tmp_path):
+    bend = [[50 * math.sin(k / 50), 50 * (1 - math.cos(k / 50)), 0.0] for k in range(0, 225, 2)]
+    lanes = {**SHIFT_LANES, 2: {"length": 224.0, "previous": [1], "centerline": bend}}
+    assert "bends" in str(pytest.raises(PR.PreRollRefused, shift, tmp_path, lanes=lanes).value)
+
+
+def test_shift_refuses_an_entity_on_another_lane(tmp_path):
+    other = '<LanePosition roadId="" laneId="1" s="47" offset="-3.25"/>'
+    msg = str(pytest.raises(PR.PreRollRefused, shift, tmp_path, walker_pos=other).value)
+    assert "walker" in msg and "lane 1" in msg
+
+
+def test_shift_refuses_a_world_position(tmp_path):
+    wp = '<WorldPosition x="40" y="-3" z="0" h="1.57"/>'
+    msg = str(pytest.raises(PR.PreRollRefused, shift, tmp_path, walker_pos=wp).value)
+    assert "walker" in msg and "WorldPosition" in msg

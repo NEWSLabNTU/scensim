@@ -23,6 +23,15 @@ Anything a moved start would change is refused (`PreRollRefused`, named):
 - lanes behind the start that are too short, or that branch with no single straight lane
   (SSv2's followingLanelets prefers the straight one; the path taken is recorded).
 
+Mode "shift" (133, 2026-11-28) is for a start whose lanes behind cannot take a run-up (K11c's
+street 6583 begins 5 m after a T-junction whose two lanes are 90 degree turns). It keeps the
+ego's start and its own goal, and moves every other LanePosition on the ego's lane downstream
+by the same distance instead: the same lane geometry relative to the ego, at another place on
+the street (its roadside is the seat's, stated in every row). It refuses as well:
+- an entity placed on another lane, or by a WorldPosition (it would not move);
+- a position shifted past the lane's end;
+- a lane whose heading turns more than 2 degrees over the shifted span.
+
 Conditions on the ego's approach (its distance or time to another entity or a position) keep
 their meaning, since they hold where they held, now with the ego at speed. The record itself
 and its hash are unchanged: the run names what it changed.
@@ -53,7 +62,8 @@ def lanes_of(doc) -> dict:
             (x0, y0, *_), (x1, y1, *_) = pts[0], pts[-1]
             length = ((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5
         out[int(k)] = {"length": float(length), "previous": [int(p) for p in v["previous"]],
-                       "turn_direction": v.get("turn_direction", "else")}
+                       "turn_direction": v.get("turn_direction", "else"),
+                       "centerline": [list(q) for q in pts]}
     return out
 
 
@@ -166,9 +176,87 @@ def _walk_back(lanes, lane, s, d):
     return lane, s - d, path
 
 
-def pre_roll(scenario: Path, values: dict, lanes: dict, out: Path, ego: str = "ego") -> dict:
-    """Write `scenario` with the ego's start moved back and its times shifted to `out`;
-    return what changed (the run's `replay.pre_roll`)."""
+BEND_DEG = 2.0       # shift: the most the lane's heading may turn over the span
+
+
+def _bend(lane, lanes, s_from, s_to):
+    """The largest heading change (deg) of `lane` over [s_from, s_to] from its heading at
+    s_from, sampled every metre on SSv2's spline."""
+    import math   # noqa: PLC0415
+    from scensim_batch.catmull import Spline   # noqa: PLC0415
+    pts = lanes[lane].get("centerline")
+    if not pts or len(pts) < 3:
+        raise PreRollRefused(f"lane {lane} has no centre points: its bend cannot be checked")
+    sp = Spline(pts)
+    y0 = sp.yaw(min(s_from, sp.length))
+    worst, s = 0.0, s_from
+    while s <= s_to + 1e-9:
+        dy = (sp.yaw(min(s, sp.length)) - y0 + math.pi) % (2 * math.pi) - math.pi
+        worst = max(worst, abs(math.degrees(dy)))
+        s += 1.0
+    return worst
+
+
+def _shift_scene(root, ego, ego_private, lane0, s0, d, lanes, values, declared, parents):
+    """Mode "shift": every LanePosition on the ego's lane outside the ego's own Init moves d
+    downstream; anything placed otherwise is refused."""
+    init = root.find("Storyboard/Init/Actions")
+    shifted, problems = [], []
+    for pr in init.findall("Private"):
+        name = pr.get("entityRef")
+        if name == ego:
+            continue
+        pos = pr.find("PrivateAction/TeleportAction/Position")
+        if pos is None or not len(pos):
+            continue
+        kind = pos[0].tag
+        if kind.startswith("Relative") and pos[0].get("entityRef") != ego:
+            continue                                   # moves with the entity it refers to
+        if kind != "LanePosition":
+            problems.append(f"{name}'s start is a {kind}: shifting the scene along {ego}'s lane "
+                            f"cannot move it")
+            continue
+        lane = int(_value(pos[0].get("laneId"), values, declared, f"{name}'s lane"))
+        if lane != lane0:
+            problems.append(f"{name} starts on lane {lane}, not {ego}'s lane {lane0}: shifting "
+                            f"the scene along lane {lane0} would leave it behind")
+    if problems:
+        raise PreRollRefused("; ".join(problems))
+    s_max = s0
+    for lp in root.iter("LanePosition"):
+        if any(a is ego_private for a in _ancestors(lp, parents)):
+            continue
+        lane = int(_value(lp.get("laneId"), values, declared, "a LanePosition's lane"))
+        owner = next((a.get("entityRef") or a.get("name") for a in _ancestors(lp, parents)
+                      if a.tag in ("Private", "Event")), "?")
+        if lane != lane0:
+            raise PreRollRefused(f"{owner}'s LanePosition is on lane {lane}, not {ego}'s lane "
+                                 f"{lane0}: shifting the scene along lane {lane0} would leave "
+                                 f"it behind")
+        s_from = _value(lp.get("s"), values, declared, f"{owner}'s s")
+        s_to = s_from + d
+        if s_to > lanes[lane0]["length"]:
+            raise PreRollRefused(f"{owner} at s {s_from:g} + {d:.1f} m is past lane {lane0}'s "
+                                 f"end ({lanes[lane0]['length']:.1f} m)")
+        lp.set("s", repr(round(s_to, 6)))
+        shifted.append({"entity": owner, "lane": lane, "from": s_from, "to": round(s_to, 6)})
+        s_max = max(s_max, s_to)
+    bend = _bend(lane0, lanes, s0, s_max)
+    if bend > BEND_DEG:
+        raise PreRollRefused(f"lane {lane0} bends {bend:.1f} deg between s {s0:g} and "
+                             f"{s_max:.1f} (more than {BEND_DEG:g}): the shifted scene would not "
+                             f"keep its geometry")
+    return shifted, bend
+
+
+def pre_roll(scenario: Path, values: dict, lanes: dict, out: Path, ego: str = "ego",
+             mode: str = "back") -> dict:
+    """Write `scenario` with the pre-roll applied and its times shifted to `out`; return what
+    changed (the run's `replay.pre_roll`). Mode "back" moves the ego's start back along its
+    lanes; mode "shift" keeps it and moves the rest of the scene downstream along the ego's
+    lane instead, for a start whose lanes behind cannot take a run-up."""
+    if mode not in ("back", "shift"):
+        raise PreRollRefused(f"mode {mode!r}: back or shift")
     tree = ET.parse(scenario)
     root = tree.getroot()
     declared = _declared(root)
@@ -194,9 +282,17 @@ def pre_roll(scenario: Path, values: dict, lanes: dict, out: Path, ego: str = "e
     s0 = _value(lp.get("s"), values, declared, f"{ego}'s s")
     d = aeb_ttc.pre_roll_distance(v)
     t = aeb_ttc.pre_roll_time(v) if d > 0 else 0.0
-    lane1, s1, path = _walk_back(lanes, lane0, s0, d) if d > 0 else (lane0, s0, [lane0])
-    lp.set("laneId", str(lane1))
-    lp.set("s", repr(round(s1, 6)))
+    moved, bend = [], None
+    if mode == "shift":
+        if lane0 not in lanes:
+            raise PreRollRefused(f"lane {lane0} is not in the map")
+        moved, bend = _shift_scene(root, ego, pr, lane0, s0, d, lanes, values, declared,
+                                   parents) if d > 0 else ([], 0.0)
+        lane1, s1, path = lane0, s0, [lane0]
+    else:
+        lane1, s1, path = _walk_back(lanes, lane0, s0, d) if d > 0 else (lane0, s0, [lane0])
+        lp.set("laneId", str(lane1))
+        lp.set("s", repr(round(s1, 6)))
     shifted = 0
     for c in root.iter("SimulationTimeCondition"):
         c.set("value", repr(round(_value(c.get("value"), values, declared,
@@ -204,7 +300,8 @@ def pre_roll(scenario: Path, values: dict, lanes: dict, out: Path, ego: str = "e
         shifted += 1
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     tree.write(out, encoding="utf-8", xml_declaration=True)
-    return {"ego": ego, "ego_speed": v, "distance_m": round(d, 6), "time_s": round(t, 6),
+    return {"mode": mode, "ego": ego, "ego_speed": v, "distance_m": round(d, 6),
+            "time_s": round(t, 6), "shifted": moved, "bend_deg": bend,
             "from": {"lane": lane0, "s": s0}, "to": {"lane": lane1, "s": round(s1, 6)},
             "path": path,
             "shifted_time_conditions": shifted,
