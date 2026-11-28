@@ -187,18 +187,35 @@ class Mode:
     def braking(self):
         return self.law.braking
 
-    def target(self, parameters):
-        """The hold's speed from the episode's parameters (`$name`) or a number."""
+    def target(self, parameters, run_dir=None):
+        """The hold's speed: a number, or `$name` from the episode's parameters, else from the
+        run's <run_dir>/resolved.yaml (scenario.parameters), since the relay's reset carries
+        the pose only; a `lifetime: run` pilot has the run's directory."""
         t = self.target_spec
-        if isinstance(t, str) and t.startswith("$"):
-            name = t[1:]
-            if name not in (parameters or {}):
-                raise KeyError(f"aeb_ttc target_speed {t}: the scenario gave no parameter {name}")
+        if not (isinstance(t, str) and t.startswith("$")):
+            return float(t)
+        name = t[1:]
+        if name in (parameters or {}):
             return float(parameters[name])
-        return float(t)
+        where = "the episode's parameters"
+        if run_dir:
+            import os
+            import yaml
+            path = os.path.join(run_dir, "resolved.yaml")
+            where += f" and {path}"
+            try:
+                with open(path) as f:
+                    params = ((yaml.safe_load(f) or {}).get("scenario") or {}).get(
+                        "parameters") or {}
+            except OSError:
+                params = {}
+            if name in params:
+                return float(params[name])
+        raise KeyError(f"aeb_ttc target_speed {t}: no parameter {name} in {where} (a "
+                       f"`lifetime: run` pilot reads the run's resolved.yaml)")
 
-    def reset(self, parameters):
-        self.law = Law(self.target(parameters), self.ttc_s, self.decel)
+    def reset(self, parameters, run_dir=None):
+        self.law = Law(self.target(parameters, run_dir), self.ttc_s, self.decel)
         self.events = []
 
     def accel(self, now, v, ttc_now, gap=None):

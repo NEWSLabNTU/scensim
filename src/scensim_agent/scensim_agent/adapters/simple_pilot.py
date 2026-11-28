@@ -674,7 +674,7 @@ class SimplePilotAgent(scensim_agent.Agent):
                 self.world.place(ep.pose)
             if self.aeb is not None:
                 try:
-                    self.aeb.reset(ep.parameters)
+                    self.aeb.reset(ep.parameters, self.run_dir or self.config.get("run_dir"))
                 except KeyError as e:
                     raise scensim_agent.Failed(str(e.args[0])) from None
                 self.ctl.limit = self.aeb.law.target   # the hold's speed, never more

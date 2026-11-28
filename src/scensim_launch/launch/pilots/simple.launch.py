@@ -84,6 +84,8 @@ def agent_config(values):
             config = yaml.safe_load(text) or {}
         else:
             config = json.loads(text)
+    if values.get("run_dir"):
+        config["run_dir"] = values["run_dir"]   # a run's pilot: its resolved.yaml (aeb_ttc)
     config.update(map_path=values["map_path"], sim=values["sim"], vehicle=values["vehicle"],
                   use_sim_time=values["use_sim_time"] == "true")
     if values.get("odom_topic"):

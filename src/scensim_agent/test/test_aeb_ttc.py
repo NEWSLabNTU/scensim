@@ -240,3 +240,17 @@ def test_a_cloud_moves_into_base_link_by_its_mount():
     out = A.to_base_link(pts, (1.2, 0.0, 1.9), q)
     assert np.allclose(out, [[1.2, 1.0, 1.9], [-0.8, 0.0, 0.0]], atol=1e-12)
     assert np.allclose(A.to_base_link(pts, (0, 0, 0), (0, 0, 0, 1)), pts)
+
+
+def test_the_target_comes_from_the_run_s_resolved_parameters(tmp_path):
+    """The relay's reset carries the pose only, so a `lifetime: run` pilot reads the run's
+    parameters from <run_dir>/resolved.yaml, as scensim wrote them before SSv2 started."""
+    (tmp_path / "resolved.yaml").write_text(
+        "scenario: {parameters: {ego_speed: 7.987772254437139, street: '6583'}}\n")
+    m = A.Mode({"source": "lidar", "target_speed": "$ego_speed"})
+    m.reset({}, run_dir=str(tmp_path))
+    assert m.law.target == pytest.approx(7.987772254437139)
+    m.reset({"ego_speed": 5.0}, run_dir=str(tmp_path))      # the episode's own, when it has one
+    assert m.law.target == 5.0
+    with pytest.raises(KeyError, match="resolved.yaml"):
+        A.Mode({"target_speed": "$nope"}).reset({}, run_dir=str(tmp_path))
