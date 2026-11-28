@@ -305,3 +305,12 @@ def test_seats_refuse_a_model_entitys_initial_speed_naming_175(tmp_path):
     plain = Path(__file__).resolve().parents[3] / "scenarios" / "projects" / "k13_platoon" \
         / "scenarios" / "platoon_town01.xosc"
     assert at.initial_speed_problems(plain, P.read_scenario(plain).entities) == []
+
+
+def test_a_sampled_run_hands_its_record_to_attachments(tmp_path):
+    """092 E1b row 2: SCENSIM_SAMPLE carries the run's record (sample.json comes at its end)."""
+    run_dir = tmp_path / "run"
+    rec = {"id": "s", "seeds": {"pilots": {"walker": 7}}}
+    env = at.env_for(att(tmp_path), {}, run_dir, 1, {}, sample=rec)
+    assert json.loads(env["SCENSIM_SAMPLE"]) == rec
+    assert "SCENSIM_SAMPLE" not in at.env_for(att(tmp_path), {}, run_dir, 1, {})

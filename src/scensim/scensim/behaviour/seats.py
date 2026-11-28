@@ -104,10 +104,13 @@ class Runner:
 
 
 def record_of(env) -> dict:
-    """The run's sample record (its `sample.json`), else one from its parameters and seed."""
+    """The run's sample record (SCENSIM_SAMPLE, which scensim run sets for a sampled run, else
+    its `sample.json`), else one from its parameters and seed."""
     run_dir = Path(env.get("SCENSIM_RUN_DIR", "."))
     p = run_dir / "sample.json"
-    if p.is_file():
+    if env.get("SCENSIM_SAMPLE"):
+        rec = json.loads(env["SCENSIM_SAMPLE"])
+    elif p.is_file():
         rec = json.loads(p.read_text())
     else:
         seed = env.get("SCENSIM_RUN_SEED") or "0"

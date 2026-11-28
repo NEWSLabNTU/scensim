@@ -1,4 +1,4 @@
-# 205: a run's attachments modelled the record's scenario, not the copy the run plays
+# 205: a run's attachments modelled the record's scenario, not the copy the run plays, nor its record
 
 **Status:** fixed in code and tests (f1f46b71, 092 E1b row 2; 133, 2026-11-28). **Severity:**
 high for any run that writes its own scenario copy and has an attachment that reads the
@@ -41,3 +41,24 @@ passes on the fix.
   decision (gap, accept or reject), not only on the verdict. The 14-record table now carries
   the batch's and the seats' decision and entry TTC for each record.
 - Any attachment that reads scenario geometry should name in its log which file it compiled.
+
+## The second half: the record never reached them either
+
+With the scenario fixed, record 0's walker still rejected on seats. Replayed offline on that
+run's own gap trace, the model accepted (gap 1.22 s, U -3.84, threshold -4.53, the batch's).
+The live runner had built its models before the record existed:
+- `scensim.behaviour.seats.record_of` reads the run's `sample.json`;
+- `scensim run` writes `sample.json` when the run ends (at 14:25:25, the walker runner started at
+  14:24:49);
+- so the runner fell back to `{"seeds": {"scenario": <run seed>}}`. That is another walker seed,
+  so another draw: threshold -2.34. It rejected at the same gap and U.
+
+The offline replay with that fallback reproduces the live events frame for frame (appear,
+reject, go_after). Every sampled replay with a seats model has drawn its own walker this way,
+243's K11c replay among them.
+
+Fix: `env_for(..., sample=spec.sample)` sets `SCENSIM_SAMPLE`, the run's record, and
+`record_of` prefers it over `sample.json`. Tests:
+- `test_behaviour_seats.py`: the record comes from the environment before sample.json exists;
+- `test_attachments.py`: the variable is set for a sampled run and absent otherwise;
+- `test_preroll.py`: an AST guard that run.py passes `sample=spec.sample`.

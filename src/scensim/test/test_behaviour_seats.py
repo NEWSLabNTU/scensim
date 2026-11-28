@@ -182,3 +182,14 @@ def test_a_car_follower_reads_its_leader_not_the_ego():
     assert c1["car"][0] < 10.0 and c2["car"][0] > 10.0
     events = [json.loads(x)["event"] for x in out.getvalue().splitlines()]
     assert events == ["follow", "free"]
+
+
+def test_a_sampled_run_s_record_comes_from_the_environment_before_sample_json_exists(tmp_path):
+    """092 E1b row 2: scensim writes sample.json when the run ends, long after the runner has
+    built its models, so a replay's walker fell back to the run seed and drew its own threshold
+    (the batch's record never reached it). The run hands the record over as SCENSIM_SAMPLE."""
+    rec = {"id": "s", "values": {"walk_speed": 1.2}, "seeds": {"pilots": {"walker": 911316404}}}
+    env = {"SCENSIM_RUN_DIR": str(tmp_path), "SCENSIM_RUN_SEED": "42",
+           "SCENSIM_SAMPLE": json.dumps(rec), "SCENSIM_PARAMETERS": json.dumps({"walk_speed": 1.4})}
+    got = seats.record_of(env)
+    assert got["seeds"] == rec["seeds"] and got["values"]["walk_speed"] == 1.4

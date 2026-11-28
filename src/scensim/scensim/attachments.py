@@ -24,6 +24,8 @@ group. It runs in the project directory with the scenario domain's ROS environme
 - with ``lockstep: true``, ``SCENSIM_TICK_GATE``: the world server's tick gate (``host:port``),
   which it joins as a follower (``HELLO``, ``DONE <frame>`` after each frame, ``BYE``;
   docs/design/time-and-ticking.md). CARLA only: Isaac's world server has no gate yet.
+- ``SCENSIM_SAMPLE`` (JSON), for a sampled run: its record (seeds, values), which the run's
+  ``sample.json`` holds only once the run has ended;
 - ``SCENSIM_SCENARIO`` and ``SCENSIM_PARAMETERS`` (JSON): the scenario file the run plays and
   the parameter values it was given; ``SCENSIM_MAP_DIR``: the map directory it runs on.
 
@@ -202,7 +204,7 @@ def gate_wanted(attachments) -> bool:
 
 
 def env_for(a: dict, base: dict, run_dir: Path, seed, roles: dict, tick_gate=None,
-            scenario=None, parameters=None, map_dir=None) -> dict:
+            scenario=None, parameters=None, map_dir=None, sample=None) -> dict:
     """The environment attachment `a` runs with: `base` (the scenario domain's ROS environment)
     plus scensim's variables."""
     env = dict(base)
@@ -216,6 +218,9 @@ def env_for(a: dict, base: dict, run_dir: Path, seed, roles: dict, tick_gate=Non
         "SCENSIM_PARAMETERS": json.dumps(parameters or {}, sort_keys=True),
         "SCENSIM_MAP_DIR": "" if map_dir is None else str(map_dir),
     })
+    if sample is not None:
+        # a sampled run's record, now: its sample.json is written when the run ends (092 E1b)
+        env["SCENSIM_SAMPLE"] = json.dumps(sample, sort_keys=True)
     if a.get("commands"):
         env["SCENSIM_COMMANDS"] = json.dumps(a["commands"])
         env["SCENSIM_LOCKSTEP"] = "1" if a.get("lockstep") else "0"

@@ -407,3 +407,14 @@ def test_a_pre_roll_needs_the_gap_trace(tmp_path):
     with pytest.raises(R.Refused, match="gap_trace"):
         R.check_pre_roll_trace({"logging": {"gap_trace": False}}, "shift")
     R.check_pre_roll_trace({}, "shift")
+
+
+def test_attachments_get_the_run_s_sample_record():
+    import ast
+    from scensim import run as R
+    tree = ast.parse(Path(R.__file__).read_text())
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and n.func.attr == "env_for"]
+    for c in calls:
+        kw = {k.arg: k.value for k in c.keywords}
+        assert isinstance(kw.get("sample"), ast.Attribute) and kw["sample"].attr == "sample"
