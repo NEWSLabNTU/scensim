@@ -1549,20 +1549,24 @@ plus the next lane.
   as it ran (`lowrock180.py`; the replay matches the node in 271 of 271 frames). The false
   positives come from the four N' clean laps through today's check (route reach), at
   persistence 3 and 2 (`route180.py`).
-- *Distances* are bumper to the rock's near face at x about 100.37, where the check sees it
-  (issue 207: about 0.5 m past its recorded station).
+- *Distances* are the truth's bumper to the rock's near face at x 99.827, its placed hull
+  (issue 207). Re-derived 2026-11-29: the first reading measured to 100.37, where 241's replay
+  put the rock by mapping each cloud with a pose 0.15 s newer than the cloud, so every
+  distance here is 0.54 m less than first written and every stop 0.54 m further on. Which
+  frame first publishes is unchanged: the replay pairs poses as the node does.
 - *The stopping model*, fitted to NH1's truth: the stop decision, braking 0.20 s later at a mean
   2.60 m/s^2. The stop distance after the first publication is v (T + 0.20) + v^2 / 5.2, with T
   the time from publication to decision (0.70 s today: min_on_duration 0.3 s and 0.4 s of
-  pipeline). On NH1 it gives 0.21 m over, against 0.11 m observed.
+  pipeline). On NH1 it gives 0.76 m over, against 0.65 m observed (the bumper stopped at
+  100.48).
 
 | remedy | first published (m to face, 4.17 m/s) | stop against the near face | speed cap for a 0.3 m margin | false positives on the 4 clean laps |
 |---|---|---|---|---|
-| today (persistence 3, min_on 0.3 s) | 6.88 | 0.11 m over (observed), the rock under the overhang | 3.96 m/s | c6b 18 and 30 frames published, none in the path; Haruna 0 |
-| (b1) persistence 2 | 7.09 | about 0 (touching, within 0.1 m) | about 4.0 m/s | c6b 20 and 32 published, none in the path; Haruna 0 |
-| (b2) min_on_duration 0.1 s | 6.88 | 0.62 m short | 4.31 m/s | nothing published in the path on any lap: no false factor at any min_on |
-| (b1) and (b2) | 7.09 | 0.83 m short | 4.39 m/s | as (b1) |
-| (c) a speed cap alone | | | 3.96 m/s today, 4.39 with (b1) and (b2) | none: no detection changes |
+| today (persistence 3, min_on 0.3 s) | 6.34 | 0.65 m over (observed), the rock under the overhang | 3.73 m/s | c6b 18 and 30 frames published, none in the path; Haruna 0 |
+| (b1) persistence 2 | 6.55 | 0.55 m over (model) | 3.82 m/s | c6b 20 and 32 published, none in the path; Haruna 0 |
+| (b2) min_on_duration 0.1 s | 6.34 | 0.08 m short | 4.07 m/s | nothing published in the path on any lap: no false factor at any min_on |
+| (b1) and (b2) | 6.55 | 0.29 m short | 4.16 m/s | as (b1) |
+| (c) a speed cap alone | | | 3.73 m/s today, 4.16 with (b1) and (b2) | none: no detection changes |
 | (a) release behind the rear axle | | the car stays stopped over the rock and never moves again on that run | | none |
 | (d) a longer reach | | nothing gained (below) | | |
 
@@ -1571,36 +1575,38 @@ plus the next lane.
   collision, and the first polygon is the ego's own footprint, so a held rock under the bonnet
   keeps the stop. This is not confirmed by a run. Whether the planner's pointcloud preprocessing
   crops points behind the bumper is not checked; if it does, (a) does nothing.
-- *(d)* The points on the rock, by bumper distance to its centre: the raw returns at least 3 cm
-  above the road (p50), then the check's points at least h above it (p50, and the frames with 3
-  or more).
+- *(d)* The points on the rock, by the truth's bumper distance to its centre (x 100.0;
+  re-derived 2026-11-29, first binned against 100.5): the raw returns at least 3 cm above the
+  road (p50), then the check's points at least h above it (p50, and the frames with 3 or more).
 
   | m to the centre | raw returns | check points | frames with 3 or more check points |
   |---|---|---|---|
-  | 25 to 30 | 1 (13 of 25 frames have any) | 0 | 0 |
+  | 25 to 30 | 1 (16 of 25 frames have any) | 0 | 0 |
   | 15 to 20 | 2 | 0 | 0 |
   | 12 to 15 | 2 | 1 | 0 |
-  | 10 to 12 | 4 | 2 | 0 |
-  | 8 to 10 | 6 | 2 | 3 of 10 |
-  | 6 to 8 | 8 | 4 | 8 of 9 |
-  | 4 to 6 | 14.5 | 6.5 | 10 of 10 |
+  | 10 to 12 | 3.5 | 1.5 | 0 |
+  | 8 to 10 | 5 | 2 | 2 of 9 |
+  | 6 to 8 | 7 | 3 | 7 of 10 |
+  | 4 to 6 | 12 | 5.5 | 10 of 10 |
 
   The lidar puts 1 or 2 returns on the rock out to 20 to 30 m, but the check's 3-point cell holds
-  only from about 7 m: MIN_POINTS is the limit, not FAR. A new option (e) would accumulate
+  only from about 6.5 m: MIN_POINTS is the limit, not FAR. A new option (e) would accumulate
   returns across frames in the map, or take 2 points; its false-positive cost is not measured.
-- *Localization:* the EKF's along-track error at the first publication was -0.020 m. Issue 196's
+- *Localization:* the EKF's along-track error at the first publication was -0.020 m (checked
+  2026-11-29 against the truth at the EKF's own stamp: -0.020 to -0.022 m). Issue 196's
   lidar lag, at most about 0.14 m, is not separable here, so its fix (243's option A) buys at
   most 0.14 m.
-- *241's reading:* (b2) is the cheapest change that stops short at today's speed, about 0.6 m,
-  with no false factor on the four clean laps. (b1) adds about 0.2 m and two more off-path
-  publications per c6b lap. (c) alone caps the car at about 4 m/s where low rocks lie. (a)
+- *241's reading* (re-derived 2026-11-29): (b2) alone now only just stops short at today's
+  speed, about 0.08 m, inside the model's 0.1 m error; with (b1) about 0.3 m, with two more
+  off-path publications per c6b lap. Neither is a margin. (c) alone caps the car at about
+  3.7 m/s where low rocks lie. (a)
   trades the strike for a stuck car.
 
 ### Option (e), fewer points or points over frames: an estimate from replay (241, 2026-11-28)
 
 **An estimate from replay, not runs**, with the model and labels of the table above.
 - *The source.* R180_NH1 replayed through the check as it ran (9938c2d) and through today's
-  (931a7c5, route reach): the same first publications, and today's row reproduces 6.88 m. The
+  (931a7c5, route reach): the same first publications, and today's row reproduces 6.34 m. The
   four N' clean laps run through today's check. Persistence is 3 throughout, with the MaskHold
   (`e180.py`).
 - *The variants.* (e1) takes a detection from 2 points, not 3 (MIN_POINTS). (e2) accumulates
@@ -1612,10 +1618,10 @@ plus the next lane.
 
 | variant | first published (bumper to near face, 4.17 m/s) | stop against the face, today's min_on | with (b2) | speed cap for a 0.3 m margin (today, b2) | clean laps: frames published (C1, C2; H1, H2) | in the path |
 |---|---|---|---|---|---|---|
-| today (MIN 3, N 1) | 6.88 | 0.2 m over (model), 0.11 over (observed) | 0.62 short | 3.96, 4.31 m/s | 18, 30; 0, 0 | 0 |
-| (e1) MIN 2 | 10.22 | 3.1 short | 4.0 short | 5.2, 5.6 | 23, 44; 0, 0 | 0 |
-| (e2) N 3 | 13.13 | about 5 short (the margin) | about 5 short | 6.2, 6.6 | 38, 57; 0, 0 | 0 |
-| (e2) N 5 | 25.52 | about 5 short (the margin) | about 5 short | 9.4, 9.8 | 44, 79; 0, 0 | 0 |
+| today (MIN 3, N 1) | 6.34 | 0.76 m over (model), 0.65 over (observed) | 0.08 short | 3.73, 4.07 m/s | 18, 30; 0, 0 | 0 |
+| (e1) MIN 2 | 9.67 | 2.6 short | 3.4 short | 5.0, 5.4 | 23, 44; 0, 0 | 0 |
+| (e2) N 3 | 12.59 | about 5 short (the margin) | about 5 short | 6.0, 6.4 | 38, 57; 0, 0 | 0 |
+| (e2) N 5 | 24.98 | about 5 short (the margin) | about 5 short | 9.2, 9.7 | 44, 79; 0, 0 | 0 |
 
 - No variant published anything in the ego's path on any clean lap. Off the path the
   publications grow by up to 2.6 times on c6b, and none appear on Haruna; those do not stop
@@ -1626,7 +1632,7 @@ plus the next lane.
   such effect; its risk is lone 2-point noise, and the laps show none in the path.
 - Every (e) cap is above max_velocity (4.17 m/s), so none needs a cap at today's speed. The caps
   assume the detection range holds at speed and NH1's 2.6 m/s^2 of braking.
-- *241's reading:* (e1) is the cheapest large step, about 3 to 4 m short from one constant.
+- *241's reading:* (e1) is the cheapest large step, about 2.6 to 3.4 m short from one constant.
   (e2) with N 3 reaches the 5 m margin but carries the moving-object risk.
 
 ### (b2) and predicted objects (241, 2026-11-28)
