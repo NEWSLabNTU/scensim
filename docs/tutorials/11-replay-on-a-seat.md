@@ -7,8 +7,8 @@ only evidence about the batch when the pilot, the start and the judge are the ba
 ```
 $ python3 tools/replay_table.py --records searches/k11c_fresh_failures.jsonl \
       --batch batch runs/*_replay
-| # | record | seats verdict | v at pose (need) | batch decision | seats decision | ...
-| 0 | 5693d9f7 | failed | 7.9569 (7.5884) | 1.21 s, go | go | ...
+| # | record | seats verdict | v at pose (need) | hold m | batch decision | ...
+| 0 | 5693d9f7 | failed | 7.986 (7.987772254437139) | 0.0 | 1.21 s, go | ...
 ...
 the walker's decision agrees with the batch on 13 of 14
 ```
@@ -17,10 +17,11 @@ the walker's decision agrees with the batch on 13 of 14
 
 - why a seats replay of a batch record needs the batch's pilot (`aeb_ttc`), and what
   `carla_basic` measures instead;
-- why a record whose ego starts at speed needs `--pre-roll`, since every car on a seat spawns
-  at rest (issue 204);
-- how to check the alignment record by record: the walker's decision, its corridor entry and
-  the ego's speed at the record's pose, not only the verdict;
+- how a record whose ego starts at speed starts at it on a seat: CARLA's world server starts
+  it at the record's pose and speed (issue 204), and `--pre-roll` remains for a server that
+  cannot;
+- how to check the alignment record by record: the walker's decision, its corridor entry
+  (when, and the TTC then) and the ego's speed at the record's pose, not only the verdict;
 - what `box_gap` judges, and why a commanded walker needs it (issue 206);
 - what a knife-edge record looks like, and why one disagreement is a finding, not a bug.
 
@@ -101,28 +102,26 @@ and a suite refuses it.
 **Check**: `scensim testbench check .` passes and names nothing for the lidar pilot. With
 `pilots/aeb_truth.yaml` it notes `pilots.ego: aeb_ttc truth_debug is a debug pilot ...`.
 
-## 4. Start at the record's speed: --pre-roll
+## 4. Start at the record's speed
 
-A seat spawns every car at rest (issue 204). The record's ego starts at `ego_speed`, 5 m after
-a T-junction with no straight lane behind it. So shift the scene downstream by the distance
-`aeb_ttc` needs to reach that speed:
+The record's ego starts at `ego_speed`. CARLA's world server starts it there (issue 204): it
+holds the car at the record's pose until the scenario starts, then sets it to the record's
+speed along its heading. Nothing is moved, so the replay needs no flag:
 
 ```bash
 scensim run --replay searches/k11c_fresh_failures.jsonl --index 0 --project . \
-    --start-stack --pre-roll shift
+    --start-stack
 ```
 
-The run's result names what changed in `replay.pre_roll`:
-- the distance and time (31.0 m and 5.9 s for record 0);
-- each shifted entity;
-- the lane's bend over the span;
-- `check`, the ego's speed where it reaches the record's pose.
+**Check**: in the run's gap trace, the first frame with `npc_logic_started` reads the ego at
+7.986 m/s for record 0 (the record's 7.988). The table in step 5 shows it as `v at pose`.
 
-Below 0.95 of the record's speed there, the run is an error. The record and its hash are
-unchanged.
-
-**Check**: `replay.pre_roll.check` reads `{"v_at_pose": 7.9569, ..., "need": 7.5884, "ok":
-true}`.
+A world server without INITIAL_SPEED (Isaac's, for now) refuses that start by name. There,
+`--pre-roll shift` moves the scene downstream by the distance `aeb_ttc` needs to reach the
+speed (31.0 m and 5.9 s for record 0), since the record's start is 5 m after a T-junction
+with no straight lane behind it. The run's result names the change in `replay.pre_roll`, and
+its `check` is the ego's speed where it reaches the record's pose; below 0.95 of the record's
+speed the run is an error. The record and its hash are unchanged either way.
 
 ## 5. Read it record by record
 
@@ -137,9 +136,12 @@ python3 tools/replay_table.py --records searches/k11c_fresh_failures.jsonl \
 Read these columns, not the verdict first:
 - **The walker's decision**: the batch's (gap at the decision, accept or reject) against the
   seats walker's events. They agree on 13 of 14.
-- **Corridor entry TTC**: the ego's time to collision when the walker's box first enters its
-  path. On seats it is within 0.05 s of the batch's on every record that enters.
-- **Speed at the record's pose**: 0.03 to 0.04 m/s under the record's on all 14.
+- **Corridor entry**: when the walker's box first enters the ego's path, in s from the
+  scenario's start, and the ego's time to collision then. On five records the TTC is 0 on both
+  sides (the walker steps in with the ego upon it), so read the time too. On seats both are
+  within 0.05 s of the batch's on every record that enters.
+- **Speed at the record's pose**: within 0.003 m/s of the record's on all 14, and the pose held
+  (0.0 m) before the start.
 - **box_gap**: the ego's box-to-box gap to the walker, the batch's own score. 13 of 14 overlap,
   by 0.23 to 1.27 m. The batch's 14 overlap by 0.23 to 1.26 m.
 
@@ -194,8 +196,8 @@ model was given (issue 205), and the judge (issue 206).
    the run's line ends `[debug: aeb_ttc_truth_debug; not an evaluation]`.
 2. **Medium.** Replay record 0 with `--pre-roll back` instead. Check: refused by name before any
    stack starts: `--pre-roll back: 2 lanes before lane 6583 (41654, 42296), 0 of them
-   straight`. The T-junction's two lanes in are turns, which is why this tutorial shifts the
-   scene.
+   straight`. The T-junction's two lanes in are turns, which is why a server without
+   INITIAL_SPEED replays this record with `--pre-roll shift`.
 3. **Open.** Put the lidar pilot in a suite of the 14 replays. Check: a lidar suite runs. The
    same suite with the `truth_debug` config is refused by name.
 
@@ -207,6 +209,8 @@ model was given (issue 205), and the judge (issue 206).
 | `the stack ... was started from another project state ...; restart the stack` | `scensim stack . --stop`, then run again |
 | `--pre-roll shift: ... past the lane's end` or `... turns more than 2 degrees` | the record's scene cannot shift on this street: `--pre-roll back`, if its lanes behind allow it |
 | `--pre-roll: the ego was at ... m/s at the record's pose, under 0.95 x ...` | the pilot did not reach the record's speed: check its `max_speed_kmh` |
+| `SetInitialSpeed ... (scensim issue 204)` from the bridge | the world server cannot start a car at speed: `--pre-roll shift` |
+| `entity ego: Init speed ... kind autoware: an Autoware ego starts at rest ...` | an Autoware ego cannot start moving: a `kind: simple` pilot replays the record's start |
 
 ## Next
 
