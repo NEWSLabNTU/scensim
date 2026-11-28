@@ -111,6 +111,8 @@ class RunSpec:
     # the parameters bound to the world's anchors (092 K9b): {parameter: {value, anchor,
     # source}}, set before SSv2 starts; None when the scenario binds none
     anchors: dict = None
+    # `--replay --pre-roll` (092 E1b row 2): {"mode", "lanes"[, "info"]}, set by check_pre_roll
+    pre_roll: dict = None
 
     def __post_init__(self):
         # its own parameters: binding the world's anchors writes into them, and the specs of
@@ -557,8 +559,37 @@ def sample_spec(record, scenario: Path, replay_of=None, **kw) -> "RunSpec":
                    sample=record, replay_of=replay_of, **kw)
 
 
-def replay_specs(target: str, index, project: Path) -> list:
-    """``--replay``: the one run of a record (a run directory's, or a record file's)."""
+def check_pre_roll(spec, project: Path, mode: str, lanes=None) -> dict:
+    """``--replay --pre-roll``: check that scensim.preroll can write this replay's scenario
+    (refused by name, before any stack starts) and keep the mode and the map's lanes on the
+    spec for the run, which writes the copy into its run directory."""
+    from scensim import preroll as prmod   # noqa: PLC0415
+    import tempfile   # noqa: PLC0415
+    path = Path(spec.scenario)
+    if lanes is None:
+        name = scenario_map(path)
+        md = Path(project) / "assets" / "maps" / name if name else None
+        if md is None or not md.is_dir():
+            raise Refused(f"{path.name}: --pre-roll {mode}: its map {name or '(none)'} is not "
+                          f"fetched, so its lanes are unknown")
+        try:
+            lanes = prmod.lanes_of_map(md)
+        except Exception as e:   # noqa: BLE001 - the map's loader: refused, named
+            raise Refused(f"{path.name}: --pre-roll {mode}: map {name} does not load: {e}") \
+                from None
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            info = prmod.pre_roll(path, spec.parameters, lanes, Path(d) / "check.xosc",
+                                  mode=mode)
+        except prmod.PreRollRefused as e:
+            raise Refused(f"{path.name}: --pre-roll {mode}: {e}") from None
+    spec.pre_roll = {"mode": mode, "lanes": lanes}
+    return info
+
+
+def replay_specs(target: str, index, project: Path, pre_roll=None) -> list:
+    """``--replay``: the one run of a record (a run directory's, or a record file's); with
+    ``pre_roll`` (back or shift), its scenario checked for scensim.preroll."""
     try:
         record, of_run = sampledmod.load_record(target, index)
         if record.get("world") or record.get("car"):
@@ -570,6 +601,8 @@ def replay_specs(target: str, index, project: Path) -> list:
     bind_anchors(spec, project)     # the record's bound values, checked against the world
     check_commands(spec, project)
     warn_lane_positions(spec, project)
+    if pre_roll:
+        check_pre_roll(spec, project, pre_roll)
     return [spec]
 
 
@@ -1700,7 +1733,26 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         shutil.rmtree(run_dir, ignore_errors=True)
         raise Refused(f"{Path(spec.scenario).name}: {e}") from None
     from scensim import layouts as layoutsmod   # noqa: PLC0415
-    if lays or zone_runs:
+    if spec.pre_roll and (lays or zone_runs):
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise Refused(f"{Path(spec.scenario).name}: --pre-roll with a prop layout or zones is "
+                      f"not supported: both write the run's copy")
+    if spec.pre_roll:
+        # 092 E1b row 2: the replay's scenario with the ego's start (back) or the scene (shift)
+        # moved for the pre-roll, its SimulationTimes shifted; the record is unchanged
+        from scensim import preroll as prmod   # noqa: PLC0415
+        out_copy = Path(run_dir) / layoutsmod.COPY
+        try:
+            spec.pre_roll["info"] = prmod.pre_roll(Path(spec.scenario), spec.parameters,
+                                                   spec.pre_roll["lanes"], out_copy,
+                                                   mode=spec.pre_roll["mode"])
+        except prmod.PreRollRefused as e:
+            shutil.rmtree(run_dir, ignore_errors=True)
+            raise Refused(f"{Path(spec.scenario).name}: --pre-roll: {e}") from None
+        copy = {"path": str(out_copy), "sha256": results.file_sha256(out_copy), "layouts": [],
+                "pre_roll": spec.pre_roll["info"]}
+        scenario_file = out_copy
+    elif lays or zone_runs:
         copy = layoutsmod.write_copy(Path(spec.scenario), lays, run_dir, zone_runs)
         scenario_file = Path(copy["path"])
     else:
@@ -2084,6 +2136,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                                        "version": (prov.get("carla") or {}).get("version"),
                                        "stack_id": rec.get("stack_id"), "seat": rec.get("seat"),
                                        "world": bound["world"]}}
+            if spec.pre_roll:
+                replay_block["pre_roll"] = spec.pre_roll.get("info")
     result = results.RunResult(
         run_id=run_id, verdict=verdict, reason=reason,
         scenario={"file": sc_rel, "sha256": resolved["scenario"]["sha256"],
@@ -2318,6 +2372,11 @@ def main(argv=None, out=None, stack_command=None) -> int:
                     help="run a sample record again, same values and seeds: a sampled run's "
                          "directory, or a record file (.json, .yaml, .jsonl with --index)")
     ap.add_argument("--index", type=int, help="with --replay of a .jsonl: which record (0-based)")
+    ap.add_argument("--pre-roll", choices=("back", "shift"), default=None,
+                    help="with --replay of a record whose ego starts at speed: a seat spawns at "
+                         "rest, so move the ego's start back along its lanes (back) or the rest "
+                         "of the scene downstream (shift) by aeb_ttc's pre-roll distance; the "
+                         "run's result names the change")
     ap.add_argument("target", nargs="?", help="<testbench> (its default suite), <testbench>/<suite>, "
                                    "<testbench>/<path>, or a scenario, suite or directory path")
     ap.add_argument("--repeat", type=int, help="repetitions (a suite's repetitions: otherwise)")
@@ -2377,6 +2436,9 @@ def main(argv=None, out=None, stack_command=None) -> int:
         return EXIT_REFUSED
     elif args.index is not None:
         sys.stderr.write("scensim run: refused: --index is for --replay\n")
+        return EXIT_REFUSED
+    if args.pre_roll and not args.replay:
+        sys.stderr.write("scensim run: refused: --pre-roll is for --replay\n")
         return EXIT_REFUSED
     if args.seeds is not None:
         try:
@@ -2550,7 +2612,7 @@ def _main(args, out, stack_command=None) -> int:
             early = None   # context() refuses it, in its own words
         first_map = None
         if early is not None:
-            early_specs = (replay_specs(args.replay, args.index, early) if args.replay else
+            early_specs = (replay_specs(args.replay, args.index, early, args.pre_roll) if args.replay else
                            expand(Path(args.target), early, args.repeat,
                                   _parse_params(args.param), args.seed)[0])
             check_scenarios(early, early_specs,
@@ -2568,7 +2630,7 @@ def _main(args, out, stack_command=None) -> int:
                       out=out, map_name=first_map)
         ctx.testbench = tbinfo
         if args.replay:
-            specs, suite = replay_specs(args.replay, args.index, ctx.project), None
+            specs, suite = replay_specs(args.replay, args.index, ctx.project, args.pre_roll), None
             target = specs[0].scenario
         else:
             target = Path(args.target)

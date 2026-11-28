@@ -323,6 +323,15 @@ def _unapplied(run_dir):
     return [n for n in (r.get("sample") or {}).get("unbound") or [] if n.startswith("pilot ")]
 
 
+def _pre_roll(run_dir):
+    """A replay's `--pre-roll` change (its result's replay.pre_roll), or None."""
+    try:
+        r = json.loads((Path(run_dir) / "result.json").read_text())
+    except (OSError, ValueError):
+        return None
+    return (r.get("replay") or {}).get("pre_roll")
+
+
 def fidelity(dirs):
     """Pair each original with its replays by record and compare outcomes. Returns
     `{pairs: [...], agree, total, share}`."""
@@ -344,7 +353,9 @@ def fidelity(dirs):
                 unapplied = _unapplied(o) + _unapplied(rd)
                 pairs.append({"record": k, "original": Path(o).name, "replay": Path(rd).name,
                               "original_outcome": a, "replay_outcome": b, "differs": diff,
-                              "seeds_not_applied": unapplied})
+                              "seeds_not_applied": unapplied,
+                              # 092 E1b row 2: the replay's moved start or scene, named per row
+                              "pre_roll": _pre_roll(rd)})
     agree = sum(not p["differs"] for p in pairs)
     return {"pairs": pairs, "agree": agree, "total": len(pairs),
             "with_seeds_not_applied": sum(bool(p["seeds_not_applied"]) for p in pairs),

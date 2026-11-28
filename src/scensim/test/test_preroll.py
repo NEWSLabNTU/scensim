@@ -284,3 +284,46 @@ def test_shift_refuses_a_world_position(tmp_path):
     wp = '<WorldPosition x="40" y="-3" z="0" h="1.57"/>'
     msg = str(pytest.raises(PR.PreRollRefused, shift, tmp_path, walker_pos=wp).value)
     assert "walker" in msg and "WorldPosition" in msg
+
+
+# --- `scensim run --replay --pre-roll` and `scensim runs fidelity` ---------------------------
+
+def test_pre_roll_is_for_a_replay_only(capsys):
+    from scensim import run as R
+    assert R.main(["x.xosc", "--pre-roll", "shift"]) == R.EXIT_REFUSED
+    assert "--pre-roll is for --replay" in capsys.readouterr().err
+
+
+def test_the_run_s_check_refuses_by_name_before_any_stack(tmp_path):
+    from scensim import run as R
+    src = scenario(tmp_path, walker_pos='<WorldPosition x="40" y="-3" z="0" h="1.57"/>')
+    spec = R.RunSpec(src, {"ego_speed": "8.0", "ego_s": "5"})
+    with pytest.raises(R.Refused) as e:
+        R.check_pre_roll(spec, tmp_path, "shift", lanes=SHIFT_LANES)
+    assert "--pre-roll shift" in str(e.value) and "walker" in str(e.value)
+    assert spec.pre_roll is None
+
+
+def test_the_run_s_check_keeps_the_mode_and_lanes_for_the_run(tmp_path):
+    from scensim import run as R
+    spec = R.RunSpec(scenario(tmp_path), {"ego_speed": "8.0", "ego_s": "5"})
+    info = R.check_pre_roll(spec, tmp_path, "shift", lanes=SHIFT_LANES)
+    assert spec.pre_roll["mode"] == "shift" and spec.pre_roll["lanes"] is SHIFT_LANES
+    assert info["distance_m"] == pytest.approx(A.pre_roll_distance(8.0))
+
+
+def test_fidelity_rows_name_a_replay_s_pre_roll(tmp_path):
+    import json
+    from scensim import sampled as S
+    rid = "a" * 64
+    for name, replay in (("orig", None), ("rep", {"of": rid, "of_run": "orig", "target": {},
+                                                 "pre_roll": {"mode": "shift",
+                                                              "distance_m": 31.0}})):
+        d = tmp_path / name
+        d.mkdir()
+        r = {"verdict": "passed", "reason": "", "sample": {"drawn_id": rid}}
+        if replay:
+            r["replay"] = replay
+        (d / "result.json").write_text(json.dumps(r))
+    (row,) = S.fidelity([tmp_path / "orig", tmp_path / "rep"])["pairs"]
+    assert row["pre_roll"] == {"mode": "shift", "distance_m": 31.0}
