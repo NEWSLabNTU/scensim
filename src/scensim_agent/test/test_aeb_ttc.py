@@ -254,3 +254,22 @@ def test_the_target_comes_from_the_run_s_resolved_parameters(tmp_path):
     assert m.law.target == 5.0
     with pytest.raises(KeyError, match="resolved.yaml"):
         A.Mode({"target_speed": "$nope"}).reset({}, run_dir=str(tmp_path))
+
+
+def test_xyz_from_a_cloud_with_mixed_field_types():
+    """acb's semantic lidar cloud mixes float32 xyz with integer fields: read_points_numpy
+    refuses it ("All fields need to have the same datatype"), which once killed the pilot's
+    executor, odometry with it."""
+    np = pytest.importorskip("numpy")
+    pc2 = pytest.importorskip("sensor_msgs_py.point_cloud2")
+    from sensor_msgs.msg import PointField
+    from std_msgs.msg import Header
+    fields = [PointField(name="x", offset=0, datatype=PointField.FLOAT32, count=1),
+              PointField(name="y", offset=4, datatype=PointField.FLOAT32, count=1),
+              PointField(name="z", offset=8, datatype=PointField.FLOAT32, count=1),
+              PointField(name="intensity", offset=12, datatype=PointField.UINT8, count=1),
+              PointField(name="tag", offset=13, datatype=PointField.UINT16, count=1)]
+    msg = pc2.create_cloud(Header(frame_id="top"), fields,
+                           [(1.0, 2.0, 3.0, 7, 14), (4.0, 5.0, float("nan"), 1, 1)])
+    out = A.cloud_xyz(msg)
+    assert out.shape == (1, 3) and np.allclose(out, [[1.0, 2.0, 3.0]])

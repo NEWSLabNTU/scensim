@@ -86,6 +86,17 @@ def lidar_gap(points, cx, length, width, height, margin=CORRIDOR_MARGIN, band=GR
     return best
 
 
+def cloud_xyz(msg):
+    """[N, 3] float x, y, z of a PointCloud2, NaN rows dropped, whatever its other fields
+    (acb's semantic lidar mixes float32 with integer fields, which read_points_numpy refuses)."""
+    import numpy as np
+    from sensor_msgs_py import point_cloud2
+    pts = point_cloud2.read_points(msg, field_names=("x", "y", "z"), skip_nans=True)
+    if len(pts) == 0:
+        return np.zeros((0, 3))
+    return np.stack([np.asarray(pts[k], dtype=float) for k in ("x", "y", "z")], axis=1)
+
+
 def to_base_link(points, translation, quaternion):
     """An [N, 3] cloud in a sensor's frame moved into base_link by the sensor's mount (TF's
     base_link <- sensor: translation (x, y, z), rotation quaternion (x, y, z, w))."""

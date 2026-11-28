@@ -472,10 +472,17 @@ class RosWorld:
         return self._mounts[frame]
 
     def _on_cloud(self, msg):
-        from sensor_msgs_py import point_cloud2
+        # a raise here would end the executor's spin, the odometry's with it: log, drop the cloud
+        try:
+            self._take_cloud(msg)
+        except Exception as e:  # noqa: BLE001
+            self._warn_once(f"cloud-{type(e).__name__}",
+                            f"aeb_ttc lidar: a cloud could not be read ({type(e).__name__}: {e});"
+                            f" such clouds are dropped")
+
+    def _take_cloud(self, msg):
         from . import aeb_ttc
-        pts = point_cloud2.read_points_numpy(msg, field_names=("x", "y", "z"),
-                                             skip_nans=True)
+        pts = aeb_ttc.cloud_xyz(msg)
         frame = msg.header.frame_id
         if frame != "base_link":
             mount = self._mount(frame)
