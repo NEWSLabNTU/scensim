@@ -19,10 +19,13 @@ class Finding:
     # about this host (its tools, fetched assets, simulator install, Autoware), not about the
     # project or testbench itself: `testbench check` reports these apart (081 step 3)
     host: bool = False
+    # worth saying, not a problem: a stack starts on it and it leaves the exit code at 0 (a
+    # truth_debug pilot, 092 E1b row 2)
+    note: bool = False
 
     def __str__(self):
         fix = f" (fix: {self.fix})" if self.fix else ""
-        return f"problem: {self.file}: {self.what}{fix}"
+        return f"{'note' if self.note else 'problem'}: {self.file}: {self.what}{fix}"
 
 
 def on_host(findings) -> list:
@@ -32,9 +35,15 @@ def on_host(findings) -> list:
 
 
 def exit_code(findings) -> int:
+    findings = problems(findings)
     if not findings:
         return OK
     return REFUSED if any(f.refused for f in findings) else PROBLEM
+
+
+def problems(findings) -> list:
+    """``findings`` without the notes."""
+    return [f for f in findings if not f.note]
 
 
 def ros_args(argv):
