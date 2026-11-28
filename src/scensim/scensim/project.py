@@ -514,7 +514,7 @@ def truth_debug_notes(settings: dict, project: Path) -> list:
             out.append(Finding(config.PROJECT_FILE, (
                 f"pilots.{name}: aeb_ttc truth_debug is a debug pilot (the walker's true box, "
                 f"not perception): its runs are marked debug, never an evaluation, and a suite "
-                f"refuses it"), "source: lidar for an evaluation"))
+                f"refuses it"), "source: lidar for an evaluation", note=True))
     return out
 
 
@@ -1390,8 +1390,10 @@ def check_project(path, scenarios: bool = True) -> list:
 
 
 def check_stack(path) -> list:
-    """What a stack refuses to start on: the project's findings, without its scenarios'."""
-    return check_project(path, scenarios=False)
+    """What a stack refuses to start on: the project's findings, without its scenarios' and
+    without the notes."""
+    from .findings import problems
+    return problems(check_project(path, scenarios=False))
 
 
 def scenario_problems(project: Path, files, settings: dict = None) -> list:

@@ -106,3 +106,16 @@ def test_the_refusal_still_fires_when_the_testbench_names_truth_debug(host):
     d = _project(host, "truth_debug")
     with pytest.raises(R.Refused, match="truth_debug"):
         R.check_suite_truth_debug(d / "suites" / "s.yaml", {"scenarios": []}, d)
+
+
+def test_a_truth_debug_pilot_is_a_note_a_stack_starts_on(host):
+    """The note named by testbench check is a note, not a problem: a stack starts on it (the
+    K11c truth_debug column's stacks were refused by it, 2026-11-29), its exit code is 0, and it
+    prints as a note."""
+    from scensim import project, findings
+    d = _project(host, "truth_debug")
+    notes = [f for f in project.check_project(d, scenarios=False) if "truth_debug" in f.what]
+    assert notes and notes[0].note and not notes[0].refused
+    assert str(notes[0]).startswith("note: ")
+    assert findings.exit_code(notes) == findings.OK
+    assert not [f for f in project.check_stack(d) if "truth_debug" in f.what]
