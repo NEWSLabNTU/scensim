@@ -1619,3 +1619,42 @@ the map (read196m2, validated by injection). In both of its Tsukuba runs:
 So the offset is the lidar lag, which NDT follows, and nothing of the profile or of NDT. It
 belongs to issue 196 from here. The level mode (1 in 8 here, 1 in 4 on Haruna H) is unexplained
 and is followed there.
+
+## B2_N1's along-track bias is the align's flat NVTL, not GNSS (243, 2026-11-29; from 241's cuts, no runs)
+
+Issue 207's trace found the EKF 0.39 to 0.43 m behind the truth along the track on B2_N1
+(fixture_c6b_r181, Isaac, 4.17 m/s). 241's cuts split that into two parts:
+- **The speed part,** about 0.03 s on B2_N1 and on R180_B1: issue 196's lidar lag.
+- **A standing part, about 0.25 m.** It is present from the first EKF output (1002.0 to 1002.5:
+  -0.224 along, -0.336 lateral) and still there at a standstill (-0.29 at 1027.5, relaxing to
+  -0.23 by 1035). NDT's own pose has it too, so it sits in NDT. The EKF matches NDT within
+  0.01 m.
+
+**The source is the align, not GNSS** (241's per-sample cut, 2026-11-29):
+- /sensing/gnss/pose_with_covariance from 1000.3 to 1003.0 has 28 samples. Every one is within
+  0.045 m along and 0.042 m lateral of the truth, with cov_xx 0.0004. The sample at 1001.000
+  reads -0.021 along and -0.003 lateral. So the guess the initializer took was within
+  about 0.02 m.
+- The agent sends no pose (initialize_request, since 597f1eb5). pose_initializer takes the GNSS
+  pose, fits the height, aligns it with NDT, and only then publishes /initialpose3d. Both of
+  B2_N1's /initialpose3d are therefore align outputs. They are the two aligns of each pose-free
+  start (above):
+  - **1001.0, the automatic initializer's:** -0.22 m along and -0.35 m lateral of the truth;
+  - **1002.4, the agent's,** which the run drives on: still about -0.24 m along, with the
+    lateral corrected.
+- R180_B1 (fixture_c6b) started +0.01 along and -0.24 lateral. That is the same flat top, along
+  the other axis.
+
+**Reading:** this is the flat NVTL top found on c170 ("The align's xy", above), now on c6b,
+where it is flat along the track. From a guess within 0.02 m, the best-NVTL particle lands up
+to 0.35 m away, and NDT does not pull it back afterwards: c6b's map barely pins the
+along-track position. It relaxes only about 0.06 m in 30 s. So it is neither a GNSS fault
+nor a hand-over bug. The remedy proposed above, taking the particle nearest the guess among
+those within about 0.01 of the best NVTL, would pick a result near the GNSS guess, here within
+about 0.02 m of the truth, if c6b's flat top holds such a particle, as all 8 of c170's runs
+did. That is not checked on B2_N1's markers. If it holds, it removes B2_N1's standing 0.25 m. Keeping the
+guess's xy outright would do the same. That decision is still the user's.
+
+Data: NAS `home/2026-11-29 issue 207 cause (241)/` (ekflag207.out, ndtlag207.out,
+startpose207.out). The per-sample GNSS cut was sent by message. The bag is on 241,
+`/var/tmp/aeon/b180v2/B2_N1-2026-11-28T02-05-04_fixture_c6b_r181_r0`.
