@@ -205,7 +205,10 @@ def check_suite_truth_debug(target: Path, suite: dict, project: Path):
     """092 E1b row 2 (133, the user's no-truth rule): a suite is an evaluation, so a pilot
     whose aeb_ttc reads truth_debug is refused in it, by the testbench's config or by the
     suite's pilot_args; one run (a scenario, a replay) may use it, marked debug."""
-    pilots = config.project_settings(project).get("pilots") or {}
+    try:
+        pilots = config.project_settings(project).get("pilots") or {}
+    except config.ConfigError:
+        return   # no testbench file (a bare scenario directory): no pilots to check
     over = suite.get("pilot_args") or {}
     for key, p in pilots.items():
         if not isinstance(p, dict):
