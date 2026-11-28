@@ -273,3 +273,10 @@ def test_xyz_from_a_cloud_with_mixed_field_types():
                            [(1.0, 2.0, 3.0, 7, 14), (4.0, 5.0, float("nan"), 1, 1)])
     out = A.cloud_xyz(msg)
     assert out.shape == (1, 3) and np.allclose(out, [[1.0, 2.0, 3.0]])
+
+
+def test_a_truth_domain_is_refused_for_any_source_but_truth_debug():
+    with pytest.raises(ValueError, match="truth_debug"):
+        A.Mode({"source": "lidar", "truth_domain": 1})
+    assert A.Mode({"source": "truth_debug", "truth_domain": 1}).truth_domain == 1
+    assert A.Mode({"source": "truth_debug"}).truth_domain is None

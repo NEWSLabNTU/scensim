@@ -495,16 +495,14 @@ class RosWorld:
     def _truth_node(self, aeb, cfg, log):
         """truth_debug: the scenario domain's truth stream, on a second context (the pilot's
         node is in the ego domain). A debug source: the walker's true box, not perception."""
-        import os
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
         from scensim_interfaces.msg import TruthEntities, TruthFrame
-        dom = (cfg.get("aeb_ttc") or {}).get("truth_domain") \
-            or os.environ.get("SCENARIO_ROS_DOMAIN_ID")
+        dom = aeb.truth_domain
         if dom is None:
-            raise ValueError("aeb_ttc truth_debug: the scenario domain is unknown (truth_domain "
-                             "in the config, or SCENARIO_ROS_DOMAIN_ID)")
+            raise ValueError("aeb_ttc truth_debug: no truth_domain (scensim gives a truth_debug "
+                             "simple pilot the scenario domain; by hand, truth_domain:=)")
         ctx = rclpy.Context()
         rclpy.init(context=ctx, domain_id=int(dom))
         tn = rclpy.create_node(f"aeb_ttc_truth_{self.entity}", context=ctx)

@@ -58,6 +58,8 @@ CONTRACT = {
     "release_ack_endpoint": ("tcp://127.0.0.1:5557", "scensim_carla_world's release PULL socket"),
 }
 EXTRA = {
+    "truth_domain": ("", "the scenario domain, for an aeb_ttc truth_debug config only (scensim "
+                         "gives it to such a pilot and no other); refused otherwise"),
     "config": ("", "a YAML/JSON file of simple_pilot's settings; empty: its defaults"),
     "odom_topic": ("", "the car's pose (nav_msgs/Odometry, map frame); empty: "
                        "/carla/ground_truth/odom on CARLA, /ground_truth/odom on Isaac"),
@@ -86,6 +88,12 @@ def agent_config(values):
             config = json.loads(text)
     if values.get("run_dir"):
         config["run_dir"] = values["run_dir"]   # a run's pilot: its resolved.yaml (aeb_ttc)
+    if values.get("truth_domain"):
+        aeb = config.get("aeb_ttc") if isinstance(config.get("aeb_ttc"), dict) else None
+        if not aeb or aeb.get("source") != "truth_debug":
+            raise RuntimeError("pilot simple: truth_domain:= is for an aeb_ttc truth_debug "
+                               "config only (a debug pilot); this config is not one")
+        config["aeb_ttc"] = {**aeb, "truth_domain": int(values["truth_domain"])}
     config.update(map_path=values["map_path"], sim=values["sim"], vehicle=values["vehicle"],
                   use_sim_time=values["use_sim_time"] == "true")
     if values.get("odom_topic"):

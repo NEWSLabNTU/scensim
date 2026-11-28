@@ -184,6 +184,10 @@ class Mode:
             raise ValueError(f"aeb_ttc source {self.source!r}: lidar or truth_debug (v2x is not "
                              f"built)")
         self.label = f"aeb_ttc ({self.source})"
+        self.truth_domain = cfg.get("truth_domain")
+        if self.truth_domain is not None and self.source != "truth_debug":
+            raise ValueError(f"aeb_ttc truth_domain is for source truth_debug only (a debug "
+                             f"pilot), not {self.source}")
         self.target_spec = cfg.get("target_speed", "$ego_speed")
         self.ttc_s = float(cfg.get("ttc_s", TTC))
         self.decel = float(cfg.get("decel", DECEL))

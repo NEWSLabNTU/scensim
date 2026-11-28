@@ -56,6 +56,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import yaml
+
 from scensim import config, ground as groundmod, project as projectmod, results, seat as seatmod
 from scensim import episodes as episodesmod, judges as judgesmod, simulator as simmod
 from scensim import own_world
@@ -459,6 +461,24 @@ def own_car_args(car: dict, kind: str, sim: str) -> dict:
     return a
 
 
+def aeb_truth_debug(spec, project) -> bool:
+    """A simple pilot whose config file (args.config) runs aeb_ttc on the truth stream (092 E1b
+    row 2): a debug pilot, the only one the scenario domain is given to."""
+    if (spec or {}).get("kind") != "simple":
+        return False
+    cfg = (spec.get("args") or {}).get("config") or ""
+    if not cfg:
+        return False
+    path = Path(cfg)
+    if not path.is_absolute() and project is not None:
+        path = Path(project) / path
+    try:
+        doc = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(doc, dict) and (doc.get("aeb_ttc") or {}).get("source") == "truth_debug"
+
+
 def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     """A bound pilot as stack.launch.py's ``pilots:`` takes it (and the runner, for ``lifetime:
     run``): entity, kind, domain, launch arguments, substitutions applied."""
@@ -477,8 +497,15 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     if bad:
         raise StackRefused(f"{where}: {', '.join(bad)} {projectmod.SCENSIM_PROFILE_ARG_STOCK[0]}"
                            f"; {projectmod.SCENSIM_PROFILE_ARG_STOCK[1]}")
+    if "truth_domain" in args:
+        raise StackRefused(f"{where}: args.truth_domain is scensim's to give, to a simple pilot "
+                           f"whose aeb_ttc reads truth_debug only (a debug pilot); remove it")
+    args = dict(args)
+    if aeb_truth_debug(spec, project) and ctx.get("scenario_domain") is not None:
+        # 092 E1b row 2: the truth stream's domain, to the debug pilot and no other
+        args["truth_domain"] = str(ctx["scenario_domain"])
     if args:
-        entry["args"] = dict(args)
+        entry["args"] = args
     entry.setdefault("seed", ctx.get("seed") if ctx.get("seed") is not None else 0)
     if ctx.get("run_dir"):
         entry.setdefault("run_dir", ctx["run_dir"])
@@ -899,7 +926,8 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
                 raise StackRefused(str(e)) from None
     stack_pilots = [b for b in bound if b.lifetime == "stack"]
     workspaces = {k: str(v) for k, v in overlaysmod.host_workspaces(host).items()}
-    ctx = {"seed": 0, "run_dir": "", "run_id": "", "params": {}, "workspaces": workspaces}
+    ctx = {"seed": 0, "run_dir": "", "run_id": "", "params": {}, "workspaces": workspaces,
+           "scenario_domain": s.scenario_domain}
     entries = []
     for b in stack_pilots:
         entries.append(pilot_entry(b, project, ctx))
