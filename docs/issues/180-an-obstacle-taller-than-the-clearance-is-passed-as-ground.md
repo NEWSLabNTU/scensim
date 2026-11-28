@@ -1595,3 +1595,53 @@ plus the next lane.
   with no false factor on the four clean laps. (b1) adds about 0.2 m and two more off-path
   publications per c6b lap. (c) alone caps the car at about 4 m/s where low rocks lie. (a)
   trades the strike for a stuck car.
+
+### Option (e), fewer points or points over frames: an estimate from replay (241, 2026-11-28)
+
+**An estimate from replay, not runs**, with the model and labels of the table above.
+- *The source.* R180_NH1 replayed through the check as it ran (9938c2d) and through today's
+  (931a7c5, route reach): the same first publications, and today's row reproduces 6.88 m. The
+  four N' clean laps run through today's check. Persistence is 3 throughout, with the MaskHold
+  (`e180.py`).
+- *The variants.* (e1) takes a detection from 2 points, not 3 (MIN_POINTS). (e2) accumulates
+  the check's obstacle points (in the lane, in the band, over h) in the map over the last N
+  frames, then cells them.
+- *The stop.* S = v (T + 0.20) + v^2 / 5.2, with T 0.7 s today and 0.5 s with (b2). Once the
+  publication comes early enough, obstacle_stop's stop_margin (5 m) decides instead: the
+  planner stops about 5 m short at a gentler deceleration, so "short" is capped at about 5 m.
+
+| variant | first published (bumper to near face, 4.17 m/s) | stop against the face, today's min_on | with (b2) | speed cap for a 0.3 m margin (today, b2) | clean laps: frames published (C1, C2; H1, H2) | in the path |
+|---|---|---|---|---|---|---|
+| today (MIN 3, N 1) | 6.88 | 0.2 m over (model), 0.11 over (observed) | 0.62 short | 3.96, 4.31 m/s | 18, 30; 0, 0 | 0 |
+| (e1) MIN 2 | 10.22 | 3.1 short | 4.0 short | 5.2, 5.6 | 23, 44; 0, 0 | 0 |
+| (e2) N 3 | 13.13 | about 5 short (the margin) | about 5 short | 6.2, 6.6 | 38, 57; 0, 0 | 0 |
+| (e2) N 5 | 25.52 | about 5 short (the margin) | about 5 short | 9.4, 9.8 | 44, 79; 0, 0 | 0 |
+
+- No variant published anything in the ego's path on any clean lap. Off the path the
+  publications grow by up to 2.6 times on c6b, and none appear on Haruna; those do not stop
+  the car.
+- *(e2) and moving objects, not measured.* Accumulating over N frames smears a moving car's or
+  pedestrian's points into a trail, which can be published behind it and in the path. The
+  clean laps have no moving objects, so their 0 in the path does not cover this. (e1) has no
+  such effect; its risk is lone 2-point noise, and the laps show none in the path.
+- Every (e) cap is above max_velocity (4.17 m/s), so none needs a cap at today's speed. The caps
+  assume the detection range holds at speed and NH1's 2.6 m/s^2 of braking.
+- *241's reading:* (e1) is the cheapest large step, about 3 to 4 m short from one constant.
+  (e2) with N 3 reaches the 5 m margin but carries the moving-object risk.
+
+### (b2) and predicted objects (241, 2026-11-28)
+
+min_on_duration applies to every obstacle that obstacle_stop considers, so at 0.1 s a predicted
+object in the path for 0.1 to 0.3 s stops the car, where at 0.3 s it was ignored.
+- *What was counted.* The 56 recorded runs of 2026-11-25 to 28 with the objects and the
+  trajectory: the clean laps, Tsukuba, and the issue 180 and 181 runs, 141606 object messages
+  (`objstop180.py`). An object counts as in the path when a footprint corner or its centre lies
+  within the car's half width plus 0.3 m of the trajectory, ahead of the car. This is an upper
+  bound: crossing objects and velocity conditions are not modelled.
+- *What was found.* 78 in-path stretches: 15 under 0.1 s, 23 from 0.1 to 0.3 s, and 40 of 0.3 s
+  or more.
+  - All 23 of 0.1 to 0.3 s are the r181 boulder (UNKNOWN, at x 399.5 to 400.0, on ten
+    fixture_c6b_r181 runs). It is a real obstacle seen intermittently, which (b2) would stop for
+    sooner.
+  - None appear on the clean laps, on Tsukuba, or anywhere else.
+- *Not measured.* No run had other traffic, so brief false cars or pedestrians are not covered.
