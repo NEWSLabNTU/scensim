@@ -88,3 +88,21 @@ def test_testbench_check_names_a_truth_debug_pilot(host):
     from test_project import scenario_checks
     found = [f for f in scenario_checks(_project(host, "truth_debug")) if "truth_debug" in f.what]
     assert found and not found[0].refused and "debug" in found[0].what
+
+
+def test_a_suite_in_a_bare_scenario_directory_is_not_checked_and_does_not_fail(tmp_path):
+    """a09646c5: a suite beside its scenarios with no testbench file has no testbench pilots to
+    refuse; reading the project's settings there raised ConfigError and failed every such suite
+    (the gate of fa073391: 4 of test_run.py's suite tests)."""
+    from scensim import run as R
+    (tmp_path / "s.yaml").write_text("scenarios: [drive.xosc]\n")
+    assert not (tmp_path / "testbench.yaml").exists()
+    assert R.check_suite_truth_debug(tmp_path / "s.yaml", {"scenarios": ["drive.xosc"]},
+                                     tmp_path) is None
+
+
+def test_the_refusal_still_fires_when_the_testbench_names_truth_debug(host):
+    from scensim import run as R
+    d = _project(host, "truth_debug")
+    with pytest.raises(R.Refused, match="truth_debug"):
+        R.check_suite_truth_debug(d / "suites" / "s.yaml", {"scenarios": []}, d)
