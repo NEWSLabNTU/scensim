@@ -126,11 +126,35 @@ def commanded(entities) -> list:
     return [e.name for e in entities if e.controller == MODEL_CONTROLLER]
 
 
-def initial_speed_problems(path: Path, entities) -> list:
-    """Issue 175: [message] for each model entity (controller ``model``) that the scenario's
-    Init gives a SpeedAction. A model entity starts at rest on seats and only its model moves
-    it; an initial speed is the batch's only, a known divergence between the two."""
+# scensim issue 204: the simulators whose world server starts an entity at its Init speed
+# (INITIAL_SPEED); on the others an entity starts at rest
+INITIAL_SPEED_SIMULATORS = ("carla",)
+
+
+def init_speeds(path: Path) -> dict:
+    """Entity name to the value its Init SpeedAction's AbsoluteTargetSpeed names, as written (a
+    number or a $parameter); entities without one are left out."""
     import xml.etree.ElementTree as ET   # noqa: PLC0415
+    try:
+        root = ET.parse(path).getroot()
+    except (ET.ParseError, OSError):
+        return {}
+    out = {}
+    for pr in root.findall("Storyboard/Init/Actions/Private"):
+        t = pr.find("PrivateAction/LongitudinalAction/SpeedAction/SpeedActionTarget/"
+                    "AbsoluteTargetSpeed")
+        if t is not None and t.get("value") is not None:
+            out[pr.get("entityRef")] = t.get("value")
+    return out
+
+
+def initial_speed_problems(path: Path, entities, simulator=None) -> list:
+    """Issue 175: [message] for each model entity (controller ``model``) that the scenario's
+    Init gives a SpeedAction, on a simulator whose world server starts it at rest (issue 204:
+    on CARLA's it starts at that speed, and its model takes it from there)."""
+    import xml.etree.ElementTree as ET   # noqa: PLC0415
+    if simulator in INITIAL_SPEED_SIMULATORS:
+        return []
     models = set(commanded(entities))
     if not models:
         return []
@@ -138,13 +162,14 @@ def initial_speed_problems(path: Path, entities) -> list:
         root = ET.parse(path).getroot()
     except (ET.ParseError, OSError):
         return []
+    on = f"on {simulator}" if simulator else "on this simulator"
     out = []
     for pr in root.findall("Storyboard/Init/Actions/Private"):
         ref = pr.get("entityRef")
         if ref in models and pr.find("PrivateAction/LongitudinalAction/SpeedAction") is not None:
-            out.append(f"entity {ref}: an Init SpeedAction on a model entity is the batch's "
-                       "only (issue 175); on seats a model entity starts at rest and only its "
-                       "model moves it")
+            out.append(f"entity {ref}: an Init SpeedAction on a model entity starts it at "
+                       f"that speed on {', '.join(INITIAL_SPEED_SIMULATORS)} only (issue 204); "
+                       f"{on} it starts at rest and only its model moves it (issue 175)")
     return out
 
 
