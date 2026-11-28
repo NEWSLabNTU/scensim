@@ -115,4 +115,17 @@ class Law:
 
 def pre_roll_distance(v):
     """How far before the record's pose a car from rest starts, to be at v there (m)."""
-    return v * v / (2 * ACCEL_MAX) + PRE_ROLL_MARGIN
+    return v * v / (2 * ACCEL_MAX) + PRE_ROLL_MARGIN if v > 0 else 0.0
+
+
+def pre_roll_time(v, dt=1.0 / 30):
+    """How long the law's hold takes from rest over pre_roll_distance(v) (s): a point mass at
+    the law's own acceleration, stepped at simple_pilot's rate. The replay shifts every
+    SimulationTimeCondition by it."""
+    d = pre_roll_distance(v)
+    law, x, s, t = Law(target=v), 0.0, 0.0, 0.0
+    while x < d:
+        s = max(s + law.accel(math.inf, s) * dt, 0.0)
+        x += s * dt
+        t += dt
+    return t
