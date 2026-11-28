@@ -2808,6 +2808,32 @@ impl SimBackend for RemoteBackend {
         Ok(())
     }
 
+    /// scensim issue 204: the entity's start speed to the world server (SetInitialSpeed), which
+    /// starts it at that speed at its start. A server without INITIAL_SPEED would start it at
+    /// rest, so a nonzero speed is refused there, by name; zero is every server's start.
+    fn update_entity_initial_speed(&mut self, name: &str, speed: f64) -> Result<(), BackendError> {
+        let Some(entity) = self.entities.get(name) else {
+            return Err(BackendError::Failed(format!("Entity '{name}' not found")));
+        };
+        let handle = entity.handle;
+        if speed == 0.0 {
+            return Ok(());
+        }
+        if !self.offers(wire::Capability::InitialSpeed) {
+            return Err(BackendError::Failed(format!(
+                "UpdateEntityInitialSpeed {speed} m/s for '{name}': the world server does not \
+                 offer INITIAL_SPEED, so it would start at rest (scensim issue 204)"
+            )));
+        }
+        self.call(
+            &format!("SetInitialSpeed '{name}'"),
+            wire::request::Request::SetInitialSpeed(wire::SetInitialSpeed { handle, speed }),
+            self.request_timeout,
+        )
+        .map_err(|e| BackendError::Failed(format!("UpdateEntityInitialSpeed for '{name}': {e}")))?;
+        Ok(())
+    }
+
     fn update_environment(&mut self, environment: &Environment) -> Result<(), BackendError> {
         // What the server lacks, before anything is sent: a refusal changes nothing.
         let road = environment

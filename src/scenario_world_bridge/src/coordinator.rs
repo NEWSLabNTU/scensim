@@ -202,6 +202,20 @@ impl Coordinator {
         }
     }
 
+    /// `UpdateEntityInitialSpeed`, sent by the SSv2 fork before an entity's start (scensim issue
+    /// 204): the speed it starts at, which the backend refuses when it cannot.
+    pub fn update_entity_initial_speed(
+        &mut self,
+        req: api::UpdateEntityInitialSpeedRequest,
+    ) -> api::UpdateEntityInitialSpeedResponse {
+        api::UpdateEntityInitialSpeedResponse {
+            result: Some(reply(
+                self.backend
+                    .update_entity_initial_speed(&req.name, req.speed),
+            )),
+        }
+    }
+
     /// `UpdateEnvironment`, sent by the SSv2 fork for OpenSCENARIO's `EnvironmentAction`
     /// (roadmap 047): today its road condition.
     pub fn update_environment(
@@ -727,6 +741,22 @@ mod tests {
         };
         assert!(batch.npc_logic_started && !batch.overwrite_ego_status);
         assert_eq!(batch.entities.len(), 2);
+    }
+
+    /// scensim issue 204: a start speed reaches the backend by name.
+    #[test]
+    fn a_start_speed_reaches_the_backend() {
+        let fake = FakeBackend::default();
+        let mut c = coordinator(&fake);
+        let r = c.update_entity_initial_speed(api::UpdateEntityInitialSpeedRequest {
+            name: "ego".into(),
+            speed: 7.5,
+        });
+        assert!(r.result.unwrap().success);
+        assert_eq!(
+            fake.last_call(),
+            Call::UpdateEntityInitialSpeed("ego".into(), 7.5)
+        );
     }
 
     #[test]
