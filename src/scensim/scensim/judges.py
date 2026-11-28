@@ -74,6 +74,55 @@ CONTACT_DEFAULT = {
             "--scenario", "{run_dir}/scenario.xosc", "--min-impulse", f"{CONTACT_FLOOR:g}"],
 }
 NEEDS = ("gap_trace", "context")
+# Issue 206: the box-to-box gap (scensim.truth.closest, the batch's own score) against a
+# pedestrian or a vehicle, built in and run whenever an entity is commanded (a commanded walker
+# reports no contact impulse on CARLA, so physical_verdict never sees it); no off switch
+BOX_GAP = "box_gap"
+BOX_GAP_KINDS = ("pedestrian", "vehicle")
+
+
+def box_gap_wanted(attachments) -> bool:
+    """Whether a run's attachments command an entity (then box_gap judges it)."""
+    return any(a.get("commands") for a in attachments or ())
+
+
+def box_gap(run_dir: Path) -> dict:
+    """box_gap's record for a run, also written to <run_dir>/judges/box_gap.json: failed when
+    the ego's box meets a pedestrian's or a vehicle's (gap <= 0) in any frame of its gap
+    trace, error without one."""
+    rec = _box_gap(run_dir)
+    out = Path(run_dir) / "judges"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{BOX_GAP}.json").write_text(json.dumps(rec, indent=2) + "\n")
+    return rec
+
+
+def _box_gap(run_dir: Path) -> dict:
+    from scensim import truth   # noqa: PLC0415
+    rec = {"name": BOX_GAP, "version": "builtin",
+           "measure": "box to box, the declared boxes at the entities' poses (the batch's score)"}
+    try:
+        traces = truth.load(run_dir)
+    except (OSError, ValueError) as e:
+        traces, why = [], str(e)
+    else:
+        why = "no gap trace in the run"
+    if not traces:
+        return {**rec, "verdict": results.ERROR, "message": f"box_gap: {why} (gap trace)"}
+    c = truth.closest(traces, kinds=BOX_GAP_KINDS)
+    if c is None:
+        return {**rec, "verdict": results.PASSED, "closest": None,
+                "message": "no pedestrian or vehicle beside the ego"}
+    c = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in c.items()}
+    rec["closest"] = c
+    if c["gap"] > 0.0:
+        return {**rec, "verdict": results.PASSED,
+                "message": f"closest {c['gap']} m to {c['entity']} ({c['kind']})"}
+    event = (results.COLLISION_PEDESTRIAN if c["kind"] == "pedestrian"
+             else results.COLLISION_VEHICLE)
+    return {**rec, "verdict": results.FAILED, "event": event,
+            "message": (f"the ego's box meets {c['entity']} ({c['kind']}): gap {c['gap']} m at "
+                        f"t {c['sim_time']} s, frame {c['frame']}")}
 JUDGE_VERDICTS = (results.PASSED, results.FAILED, results.ERROR)
 
 
@@ -93,6 +142,10 @@ def problems(judges) -> list:
             if k not in KEYS:
                 out.append((w, f"unknown key {k} (use only {', '.join(KEYS)})"))
         name = j.get("name")
+        if name == BOX_GAP:
+            out.append((w, f"name: {BOX_GAP} is built in (issue 206) and always runs when an "
+                           f"entity is commanded; it cannot be replaced or turned off"))
+            continue
         if not (isinstance(name, str) and name and "/" not in name and not name.startswith(".")):
             out.append((w, "name: a plain file name is required"))
         elif name in names:

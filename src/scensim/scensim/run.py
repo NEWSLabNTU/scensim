@@ -2083,6 +2083,21 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     verdict, reason = results.verdict_from(
         junit if junit.is_file() else None, infra,
         hint="" if junit.is_file() else results.ssv2_hint(logs / "scenario"))
+    box = None
+    if junit.is_file() and judgesmod.box_gap_wanted(
+            config.project_settings(project).get("attachments")):
+        # issue 206: a commanded entity reports no contact impulse; the boxes judge it
+        box = judgesmod.box_gap(run_dir)
+        run_events.append({"t_wall": time.time(), "event": "box_gap.judged",
+                           "verdict": box["verdict"]})
+        if box["verdict"] == results.FAILED and verdict == results.PASSED:
+            verdict, reason = results.FAILED, box["message"]
+        if box["verdict"] == results.FAILED:
+            events.append({"t_sim": (box.get("closest") or {}).get("sim_time"),
+                           "t_wall": time.time(), "type": box["event"],
+                           "message": box["message"]})
+        elif box["verdict"] == results.ERROR and verdict != results.ERROR:
+            verdict, reason = results.ERROR, box["message"]
     if spec.pre_roll and spec.pre_roll.get("info") and verdict != results.ERROR:
         # 092 E1b row 2 (133): a replay whose ego was not at the record's speed at the record's
         # pose is not the record's; an error, named, whatever SSv2 said
@@ -2176,7 +2191,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         error=results.error_block(verdict, infra, reason), clock=clock_block,
         commands=commands_block, debug=debug_options(pilots, project) or None)
     result.write(run_dir / "result.json")
-    judged = ([contact] if contact else []) + judgesmod.run_all(
+    judged = ([contact] if contact else []) + ([box] if box else []) + judgesmod.run_all(
         judgesmod.after_verdict(judge_list), run_dir, project, verdict)
     if capture == "result":
         runsmod.downgrade(run_dir, "result")

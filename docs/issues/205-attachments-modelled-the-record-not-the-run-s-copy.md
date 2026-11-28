@@ -1,6 +1,7 @@
 # 205: a run's attachments modelled the record's scenario, not the copy the run plays, nor its record
 
-**Status:** fixed in code and tests (f1f46b71, 092 E1b row 2; 133, 2026-11-28). **Severity:**
+**Status:** fixed in code and tests: the scenario in f1f46b71, the record in fdcd81eb (092 E1b
+row 2; 133, 2026-11-28). **Severity:**
 high for any run that writes its own scenario copy and has an attachment that reads the
 scenario's geometry: its results are wrong and look plausible. **Found:** 2026-11-28, 139, by
 the first 14-record seats column of K11c's replay under `--pre-roll shift`. That column was 0
