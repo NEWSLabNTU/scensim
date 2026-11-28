@@ -488,6 +488,36 @@ def check_schema(settings: dict) -> list:
     return out
 
 
+def aeb_truth_debug(spec, project) -> bool:
+    """A simple pilot whose config file (args.config) runs aeb_ttc on the truth stream (092 E1b
+    row 2): a debug pilot, the only one the scenario domain is given to."""
+    if (spec or {}).get("kind") != "simple":
+        return False
+    cfg = (spec.get("args") or {}).get("config") or ""
+    if not cfg:
+        return False
+    path = Path(cfg)
+    if not path.is_absolute() and project is not None:
+        path = Path(project) / path
+    try:
+        doc = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(doc, dict) and (doc.get("aeb_ttc") or {}).get("source") == "truth_debug"
+
+
+def truth_debug_notes(settings: dict, project: Path) -> list:
+    """092 E1b row 2: a note (not refused) per simple pilot whose aeb_ttc reads truth_debug."""
+    out = []
+    for name, p in ((settings or {}).get("pilots") or {}).items():
+        if isinstance(p, dict) and aeb_truth_debug(p, project):
+            out.append(Finding(config.PROJECT_FILE, (
+                f"pilots.{name}: aeb_ttc truth_debug is a debug pilot (the walker's true box, "
+                f"not perception): its runs are marked debug, never an evaluation, and a suite "
+                f"refuses it"), "source: lidar for an evaluation"))
+    return out
+
+
 def _check_pilot(name, p, sim) -> list:
     pf = config.PROJECT_FILE
     where = f"pilots.{name}"
@@ -1251,6 +1281,7 @@ def check_project(path, scenarios: bool = True) -> list:
     except config.ConfigError as e:
         return [Finding(str(path or "."), str(e), refused=True)]
     out = check_schema(settings)
+    out += truth_debug_notes(settings, project)
     try:
         launcher = config.host_settings(project).get("launcher")
     except config.ConfigError:

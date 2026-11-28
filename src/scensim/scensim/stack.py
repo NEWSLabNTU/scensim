@@ -56,8 +56,6 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
-
 from scensim import config, ground as groundmod, project as projectmod, results, seat as seatmod
 from scensim import episodes as episodesmod, judges as judgesmod, simulator as simmod
 from scensim import own_world
@@ -461,22 +459,8 @@ def own_car_args(car: dict, kind: str, sim: str) -> dict:
     return a
 
 
-def aeb_truth_debug(spec, project) -> bool:
-    """A simple pilot whose config file (args.config) runs aeb_ttc on the truth stream (092 E1b
-    row 2): a debug pilot, the only one the scenario domain is given to."""
-    if (spec or {}).get("kind") != "simple":
-        return False
-    cfg = (spec.get("args") or {}).get("config") or ""
-    if not cfg:
-        return False
-    path = Path(cfg)
-    if not path.is_absolute() and project is not None:
-        path = Path(project) / path
-    try:
-        doc = yaml.safe_load(path.read_text()) or {}
-    except (OSError, yaml.YAMLError):
-        return False
-    return isinstance(doc, dict) and (doc.get("aeb_ttc") or {}).get("source") == "truth_debug"
+# 092 E1b row 2: a simple pilot whose aeb_ttc reads the truth stream (scensim.project's)
+aeb_truth_debug = projectmod.aeb_truth_debug
 
 
 def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:

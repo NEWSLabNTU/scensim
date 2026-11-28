@@ -42,3 +42,49 @@ def test_even_a_truth_debug_pilot_cannot_name_it_itself(tmp_path):
     b = bound(tmp_path, "truth_debug", args={"truth_domain": 3})
     with pytest.raises(stack.StackRefused, match="truth_domain"):
         stack.pilot_entry(b, tmp_path, CTX)
+
+
+# --- opt-in, debug only (133's answer 1): refused in a suite, named by testbench check --------
+
+def _project(host, source):
+    from test_project import make
+    tbt = ("simulator: carla\nassets: []\npilots:\n  ego: {kind: simple, vehicle: tesla_model3, "
+           "args: {config: pilots/aeb.yaml}}\n")
+    d = make(host["tmp"], tbt)
+    (d / "pilots").mkdir()
+    (d / "pilots" / "aeb.yaml").write_text(f"aeb_ttc: {{source: {source}, target_speed: 8}}\n")
+    (d / "suites").mkdir()
+    (d / "suites" / "s.yaml").write_text("scenarios: [../scenarios/drive.xosc]\n")
+    return d
+
+
+def test_a_suite_with_a_truth_debug_pilot_is_refused(host):
+    from scensim import run as R
+    d = _project(host, "truth_debug")
+    with pytest.raises(R.Refused, match="truth_debug"):
+        R.expand(d / "suites" / "s.yaml", d)
+
+
+def test_a_suite_cannot_switch_a_pilot_to_truth_debug_by_its_pilot_args(host):
+    from scensim import run as R
+    d = _project(host, "lidar")
+    (d / "pilots" / "t.yaml").write_text("aeb_ttc: {source: truth_debug, target_speed: 8}\n")
+    (d / "suites" / "s.yaml").write_text(
+        "scenarios: [../scenarios/drive.xosc]\npilot_args: {ego: {config: pilots/t.yaml}}\n")
+    with pytest.raises(R.Refused, match="truth_debug"):
+        R.expand(d / "suites" / "s.yaml", d)
+
+
+def test_a_lidar_suite_and_a_single_truth_debug_run_are_not_refused(host):
+    from scensim import run as R
+    R.expand(_project(host, "lidar") / "suites" / "s.yaml", host["tmp"] / "proj")
+    import shutil
+    shutil.rmtree(host["tmp"] / "proj")
+    d = _project(host, "truth_debug")
+    R.expand(d / "scenarios" / "drive.xosc", d)          # one run: allowed, marked debug
+
+
+def test_testbench_check_names_a_truth_debug_pilot(host):
+    from test_project import scenario_checks
+    found = [f for f in scenario_checks(_project(host, "truth_debug")) if "truth_debug" in f.what]
+    assert found and not found[0].refused and "debug" in found[0].what

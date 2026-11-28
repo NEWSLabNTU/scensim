@@ -190,6 +190,8 @@ def expand(target: Path, project: Path, repeat: int = None, params: dict = None,
     (``--seeds``): repetition k's seed is ``seed + k``, over a suite's own ``seed``. Each
     spec's anchor-bound parameters are set from the world's anchors (092 K9b)."""
     specs, suite = _expand(target, project, repeat, params, seed)
+    if suite is not None:
+        check_suite_truth_debug(target, suite, project)
     for s in specs:
         bind_anchors(s, project)
         check_commands(s, project)
@@ -197,6 +199,24 @@ def expand(target: Path, project: Path, repeat: int = None, params: dict = None,
         warn_lane_positions(s, project)
         check_layouts(s, project)
     return specs, suite
+
+
+def check_suite_truth_debug(target: Path, suite: dict, project: Path):
+    """092 E1b row 2 (133, the user's no-truth rule): a suite is an evaluation, so a pilot
+    whose aeb_ttc reads truth_debug is refused in it, by the testbench's config or by the
+    suite's pilot_args; one run (a scenario, a replay) may use it, marked debug."""
+    pilots = config.project_settings(project).get("pilots") or {}
+    over = suite.get("pilot_args") or {}
+    for key, p in pilots.items():
+        if not isinstance(p, dict):
+            continue
+        entity = p.get("entity") or key
+        spec = dict(p, args={**(p.get("args") or {}), **(over.get(entity) or {})})
+        if stackmod.aeb_truth_debug(spec, project):
+            raise Refused(f"{Path(target).name}: pilots.{key} runs aeb_ttc truth_debug, a debug "
+                          f"pilot (the walker's true box): a suite is an evaluation and refuses "
+                          f"it; run its scenarios one at a time, marked debug, or use source: "
+                          f"lidar")
 
 
 def warn_lane_positions(spec, project: Path, out=None):
