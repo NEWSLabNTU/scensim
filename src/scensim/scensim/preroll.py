@@ -307,3 +307,46 @@ def pre_roll(scenario: Path, values: dict, lanes: dict, out: Path, ego: str = "e
             "shifted_time_conditions": shifted,
             "law": {"accel_max": aeb_ttc.ACCEL_MAX, "kp": aeb_ttc.KP,
                     "margin_m": aeb_ttc.PRE_ROLL_MARGIN}}
+
+
+# --- after the run: was the ego at the record's speed at the record's pose? ------------------
+
+SPEED_FRACTION = 0.95   # 133 (2026-11-28): below this at the pose, the replay is not the record's
+
+
+def speed_at_pose(frames, ego: str, distance: float):
+    """(speed m/s, sim_time s) of `ego` at the first gap-trace frame where the path it has
+    travelled reaches `distance` m (the record's pose after the pre-roll); (None, None) if
+    never."""
+    import math
+    last, went = None, 0.0
+    for f in frames:
+        if f.get("type") != "frame":
+            continue
+        e = (f.get("entities") or {}).get(ego)
+        if not e:
+            continue
+        x, y = e["ssv2"][0], e["ssv2"][1]
+        if last is not None:
+            went += math.hypot(x - last[0], y - last[1])
+        last = (x, y)
+        if went >= distance:
+            return math.hypot(*e["velocity"][:2]), f["sim_time"]
+    return None, None
+
+
+def check(info: dict, frames) -> dict:
+    """Add `check` to a pre-roll's block: the ego's speed at the record's pose against
+    SPEED_FRACTION of the record's; returns it."""
+    need = SPEED_FRACTION * float(info["ego_speed"])
+    v, t = speed_at_pose(frames, info["ego"], float(info["distance_m"]))
+    c = {"v_at_pose": None if v is None else round(v, 4), "t_at_pose": t,
+         "need": round(need, 4), "ok": v is not None and v >= need}
+    if v is None:
+        c["why"] = (f"the ego never travelled the pre-roll's {info['distance_m']} m: it never "
+                    f"reached the record's pose")
+    elif not c["ok"]:
+        c["why"] = (f"the ego was at {v:.2f} m/s at the record's pose, under {SPEED_FRACTION} x "
+                    f"the record's {float(info['ego_speed']):.2f}")
+    info["check"] = c
+    return c

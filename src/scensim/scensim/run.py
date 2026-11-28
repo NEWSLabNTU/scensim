@@ -559,6 +559,14 @@ def sample_spec(record, scenario: Path, replay_of=None, **kw) -> "RunSpec":
                    sample=record, replay_of=replay_of, **kw)
 
 
+def check_pre_roll_trace(settings: dict, mode: str):
+    """``--pre-roll`` judges the replay by the ego's speed at the record's pose, from the run's
+    gap trace: refused when the project turns the trace off."""
+    if not (settings.get("logging") or {}).get("gap_trace", True):
+        raise Refused(f"--pre-roll {mode} checks the ego's speed at the record's pose from the "
+                      f"run's gap trace, which logging.gap_trace: false turns off")
+
+
 def check_pre_roll(spec, project: Path, mode: str, lanes=None) -> dict:
     """``--replay --pre-roll``: check that scensim.preroll can write this replay's scenario
     (refused by name, before any stack starts) and keep the mode and the map's lanes on the
@@ -602,6 +610,7 @@ def replay_specs(target: str, index, project: Path, pre_roll=None) -> list:
     check_commands(spec, project)
     warn_lane_positions(spec, project)
     if pre_roll:
+        check_pre_roll_trace(config.project_settings(project), pre_roll)
         check_pre_roll(spec, project, pre_roll)
     return [spec]
 
@@ -2074,6 +2083,17 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     verdict, reason = results.verdict_from(
         junit if junit.is_file() else None, infra,
         hint="" if junit.is_file() else results.ssv2_hint(logs / "scenario"))
+    if spec.pre_roll and spec.pre_roll.get("info") and verdict != results.ERROR:
+        # 092 E1b row 2 (133): a replay whose ego was not at the record's speed at the record's
+        # pose is not the record's; an error, named, whatever SSv2 said
+        from scensim import preroll as prmod   # noqa: PLC0415
+        frames = []
+        for f in sorted((run_dir / "gap_trace").glob("*.jsonl")):
+            with open(f) as fh:
+                frames += [json.loads(line) for line in fh if line.strip()]
+        c = prmod.check(spec.pre_roll["info"], frames)
+        if not c["ok"]:
+            verdict, reason = results.ERROR, f"--pre-roll: {c['why']}"
     for msg in infra:
         events.append({"t_sim": None, "t_wall": time.time(), "type": results.STACK_ERROR,
                        "message": str(msg)})

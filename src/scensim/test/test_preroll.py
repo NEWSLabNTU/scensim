@@ -363,3 +363,47 @@ def test_attachments_get_the_scenario_the_run_plays():
     for c in calls:
         kw = {k.arg: k.value for k in c.keywords}
         assert isinstance(kw.get("scenario"), ast.Name) and kw["scenario"].id == "scenario_file"
+
+
+# --- the ego at the record's speed at the record's pose (133: 0.95 x ego_speed) ---------------
+
+def frames_of(speeds, dt=0.05):
+    """Gap-trace frames of an ego along +x at these speeds, one per step."""
+    x, out = 0.0, []
+    for k, v in enumerate(speeds):
+        out.append({"type": "frame", "frame": k, "sim_time": k * dt,
+                    "entities": {"ego": {"ssv2": [x, 0.0, 0.0, 0.0, 0.0, 0.0],
+                                         "velocity": [v, 0.0, 0.0]}}})
+        x += v * dt
+    return out
+
+
+def test_the_ego_s_speed_where_it_has_travelled_the_pre_roll():
+    from scensim import preroll as PR
+    ramp = [min(0.1 * k, 8.0) for k in range(400)]     # 2 m/s^2 to 8 m/s, then held
+    fr = frames_of(ramp)
+    v, t = PR.speed_at_pose(fr, "ego", 30.0)
+    assert v == pytest.approx(8.0) and 4.0 < t < 6.0
+    assert PR.speed_at_pose(fr, "ego", 1e6) == (None, None)     # never got there
+
+
+@pytest.mark.parametrize("held,ok", [(7.99, True), (7.6, True), (7.5, False)])
+def test_the_check_needs_0_95_of_the_record_s_speed(held, ok):
+    from scensim import preroll as PR
+    info = {"ego": "ego", "ego_speed": 8.0, "distance_m": 30.0}
+    c = PR.check(info, frames_of([held] * 200))
+    assert c["ok"] is ok and c["need"] == pytest.approx(7.6) and c["v_at_pose"] == pytest.approx(held)
+    assert info["check"] is c
+
+
+def test_the_check_fails_when_the_ego_never_reaches_the_pose():
+    from scensim import preroll as PR
+    c = PR.check({"ego": "ego", "ego_speed": 8.0, "distance_m": 300.0}, frames_of([8.0] * 20))
+    assert c["ok"] is False and c["v_at_pose"] is None and "never" in c["why"]
+
+
+def test_a_pre_roll_needs_the_gap_trace(tmp_path):
+    from scensim import run as R
+    with pytest.raises(R.Refused, match="gap_trace"):
+        R.check_pre_roll_trace({"logging": {"gap_trace": False}}, "shift")
+    R.check_pre_roll_trace({}, "shift")
