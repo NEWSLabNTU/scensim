@@ -80,6 +80,7 @@ DEFAULTS = {
     "rate_hz": 30.0,
     "max_speed_kmh": 50.0,
     "default_speed_limit_kmh": 30.0,
+    "aeb_ttc": None,   # 092 E1b row 2: {source, target_speed, ...}; see aeb_ttc.py
     "lateral_accel": 2.0,
     "accel_max": 1.5,
     "decel": 2.0,
@@ -108,6 +109,25 @@ SETTLE_DISTANCE = 3.0  # m: at a reset, the pose counts as the scenario's within
 
 
 # --- the car -------------------------------------------------------------------------------
+
+def spec_geometry(cfg):
+    """The car's spec `geometry` block (sim_vehicle_spec), {} when it cannot be read."""
+    path = cfg.get("spec") or ""
+    if not path and cfg.get("vehicle"):
+        try:
+            from ament_index_python.packages import get_package_share_directory
+            path = f"{get_package_share_directory('sim_vehicle_spec')}/vehicles/{cfg['vehicle']}.yaml"
+        except Exception:  # noqa: BLE001 -- no ROS environment, or not installed
+            path = ""
+    if not path:
+        return {}
+    try:
+        import yaml
+        with open(path) as f:
+            return (yaml.safe_load(f) or {}).get("geometry") or {}
+    except OSError:
+        return {}
+
 
 def vehicle_geometry(cfg, log=None):
     """(wheel_base, max_steer_angle, spec_hash) from the config's overrides, else the car's
@@ -297,6 +317,7 @@ class FakeWorld:
         self.t = 0.0
         self.commands = 0
         self.on_tick = None
+        self.obstacles = []   # (x, y, z) in the map frame: the fake lidar's returns (aeb_ttc)
         self._stop = threading.Event()
         if realtime:
             threading.Thread(target=self._run, daemon=True).start()
@@ -326,6 +347,15 @@ class FakeWorld:
     def state(self):
         return State(self.x, self.y, self.z, self.yaw, self.v, self.t)
 
+    def aeb_ttc(self, aeb, st):
+        """aeb_ttc's (ttc, gap) from the fake obstacles, moved into base_link (both sources)."""
+        from . import aeb_ttc
+        c, s = math.cos(st.yaw), math.sin(st.yaw)
+        pts = [((x - st.x) * c + (y - st.y) * s, -(x - st.x) * s + (y - st.y) * c, z)
+               for x, y, z in self.obstacles]
+        gap = aeb_ttc.lidar_gap(pts, *aeb.box)
+        return aeb_ttc.ttc_from_gap(gap, st.v), gap
+
     def now(self):
         return self.t
 
@@ -341,7 +371,7 @@ class RosWorld:
     """The vehicle interface in the pilot's ROS domain: the pose and speed in, Autoware's
     control commands out, on a sim-time timer."""
 
-    def __init__(self, cfg, entity, log):
+    def __init__(self, cfg, entity, log, aeb=None):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.parameter import Parameter
@@ -382,6 +412,18 @@ class RosWorld:
         n.create_timer(1.0 / rate, self._timer)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(n)
+        self.entity = entity
+        self._cloud = None   # aeb_ttc lidar: ([N, 3] in base_link, stamp)
+        self._truth = {"boxes": {}, "poses": {}, "stamp": None}
+        self._warned = set()
+        if aeb is not None and aeb.source == "lidar":
+            from rclpy.qos import qos_profile_sensor_data
+            from sensor_msgs.msg import PointCloud2
+            n.create_subscription(PointCloud2, aeb.lidar_topic, self._on_cloud,
+                                  qos_profile_sensor_data)
+            log.info(f"{aeb.label}: obstacles from {aeb.lidar_topic} (base_link)")
+        elif aeb is not None:
+            self._truth_node(aeb, cfg, log)
         threading.Thread(target=self._executor.spin, daemon=True).start()
         log.info(f"pose from {self.topic}; commands at {rate:.0f} Hz of "
                  f"{'simulation' if cfg['use_sim_time'] else 'wall'} time")
@@ -403,6 +445,86 @@ class RosWorld:
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
+
+    # -- aeb_ttc's sources (092 E1b row 2) ----------------------------------------------------
+    def _warn_once(self, key, msg):
+        if key not in self._warned:
+            self._warned.add(key)
+            self.log.warning(msg)
+
+    def _on_cloud(self, msg):
+        if msg.header.frame_id != "base_link":
+            self._warn_once("frame", f"aeb_ttc lidar: the cloud is in {msg.header.frame_id!r}, "
+                                     f"not base_link: ignored (no braking for it)")
+            return
+        from sensor_msgs_py import point_cloud2
+        pts = point_cloud2.read_points_numpy(msg, field_names=("x", "y", "z"),
+                                             skip_nans=True)
+        with self._lock:
+            self._cloud = (pts, self.now())
+
+    def _truth_node(self, aeb, cfg, log):
+        """truth_debug: the scenario domain's truth stream, on a second context (the pilot's
+        node is in the ego domain). A debug source: the walker's true box, not perception."""
+        import os
+        import rclpy
+        from rclpy.executors import SingleThreadedExecutor
+        from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+        from scensim_interfaces.msg import TruthEntities, TruthFrame
+        dom = (cfg.get("aeb_ttc") or {}).get("truth_domain") \
+            or os.environ.get("SCENARIO_ROS_DOMAIN_ID")
+        if dom is None:
+            raise ValueError("aeb_ttc truth_debug: the scenario domain is unknown (truth_domain "
+                             "in the config, or SCENARIO_ROS_DOMAIN_ID)")
+        ctx = rclpy.Context()
+        rclpy.init(context=ctx, domain_id=int(dom))
+        tn = rclpy.create_node(f"aeb_ttc_truth_{self.entity}", context=ctx)
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
+                             durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        tn.create_subscription(TruthEntities, "/scensim/truth/entities", self._on_entities,
+                               latched)
+        tn.create_subscription(TruthFrame, "/scensim/truth",
+                               self._on_frame, QoSProfile(depth=5,
+                                                          reliability=ReliabilityPolicy.RELIABLE))
+        ex = SingleThreadedExecutor(context=ctx)
+        ex.add_node(tn)
+        threading.Thread(target=ex.spin, daemon=True).start()
+        self._truth_ctx = (ctx, tn, ex)
+        log.warning(f"{aeb.label}: a DEBUG pilot: the walker's box from the truth stream in "
+                    f"domain {dom}, not from perception")
+
+    def _on_entities(self, msg):
+        boxes = {e.name: (float(e.declared_center[0]), float(e.declared_dimensions[0]),
+                          float(e.declared_dimensions[1])) for e in msg.entities}
+        with self._lock:
+            self._truth["boxes"] = boxes
+
+    def _on_frame(self, msg):
+        poses = {}
+        for i, name in enumerate(msg.names):
+            if i < len(msg.present) and msg.present[i]:
+                p = msg.poses[6 * i:6 * i + 6]
+                poses[name] = (p[0], p[1], p[5])
+        with self._lock:
+            self._truth["poses"], self._truth["stamp"] = poses, self.now()
+
+    def aeb_ttc(self, aeb, st):
+        """aeb_ttc's (ttc, gap) from its source: inf when the source has nothing fresh."""
+        from . import aeb_ttc
+        with self._lock:
+            cloud, truth = self._cloud, dict(self._truth)
+        now = self.now()
+        if aeb.source == "lidar":
+            if cloud is None or now - cloud[1] > 0.5:
+                self._warn_once("stale", "aeb_ttc lidar: no cloud in the last 0.5 s")
+                return math.inf, None
+            gap = aeb_ttc.lidar_gap(cloud[0], *aeb.box)
+            return aeb_ttc.ttc_from_gap(gap, st.v), gap
+        if truth["stamp"] is None or now - truth["stamp"] > 0.5:
+            self._warn_once("stale-truth", "aeb_ttc truth_debug: no truth frame in the last 0.5 s")
+            return math.inf, None
+        return aeb_ttc.truth_ttc(truth["boxes"], truth["poses"], self.entity, aeb.walker,
+                                 st.v), None
 
     def state(self):
         with self._lock:
@@ -458,6 +580,11 @@ class SimplePilotAgent(scensim_agent.Agent):
         super().__init__(config)
         self.cfg = {**DEFAULTS, **{k: v for k, v in self.config.items() if k in DEFAULTS}}
         self.wheel_base, self.max_steer, self.spec_hash = vehicle_geometry(self.cfg, self.log)
+        self.aeb = None
+        if self.cfg.get("aeb_ttc"):
+            from . import aeb_ttc
+            self.aeb = aeb_ttc.Mode(self.cfg["aeb_ttc"], spec_geometry(self.cfg))
+            self.name = f"simple_pilot {self.aeb.label}"
         self.ctl = Controller(self.cfg, self.wheel_base, self.max_steer)
         self.router = None
         if self.cfg["route"] in ("lanelet", "auto") and self.cfg["map_path"]:
@@ -469,7 +596,7 @@ class SimplePilotAgent(scensim_agent.Agent):
             self.world = FakeWorld(self.cfg, self.wheel_base, self.log,
                                    realtime=bool(self.cfg["fake_realtime"]))
         else:
-            self.world = RosWorld(self.cfg, self.entity, self.log)
+            self.world = RosWorld(self.cfg, self.entity, self.log, aeb=self.aeb)
         self.mode = "hold"  # hold | drive
         self._ctl = threading.RLock()
         self._last = None  # the world's clock at the last tick
@@ -494,6 +621,17 @@ class SimplePilotAgent(scensim_agent.Agent):
                 self._stale_logged = False
                 cmd = (self.ctl.step(st.x, st.y, st.yaw, st.v, dt) if self.mode == "drive"
                        else self.ctl.hold(st.v))
+                if self.aeb is not None and self.mode == "drive" and not cmd.arrived:
+                    # the longitudinal law is aeb_ttc's; route and steering stay the pilot's
+                    ttc_now, gap = self.world.aeb_ttc(self.aeb, st)
+                    cmd.accel = self.aeb.accel(now, st.v, ttc_now, gap)
+                    cmd.velocity = 0.0 if self.aeb.braking else self.aeb.law.target
+                    if self.aeb.events and len(self.aeb.events) == 1 and \
+                            self.aeb.events[0]["t"] == round(now, 3):
+                        self.log.info(f"{self.aeb.label}: braking at gap "
+                                      f"{self.aeb.events[0]['gap_m']} m, ttc "
+                                      f"{self.aeb.events[0]['ttc_s']} s, "
+                                      f"{self.aeb.events[0]['v']} m/s")
             self.world.publish(cmd)
             if self.mode == "drive" and cmd.arrived:
                 self.mode = "hold"
@@ -512,6 +650,12 @@ class SimplePilotAgent(scensim_agent.Agent):
             self.ctl.limit = None
             if ep.pose is not None:
                 self.world.place(ep.pose)
+            if self.aeb is not None:
+                try:
+                    self.aeb.reset(ep.parameters)
+                except KeyError as e:
+                    raise scensim_agent.Failed(str(e.args[0])) from None
+                self.ctl.limit = self.aeb.law.target   # the hold's speed, never more
         end = time.monotonic() + float(self.cfg["pose_timeout"])
         topic = getattr(self.world, "topic", "the fake world")
         while self.world.state() is None:

@@ -137,3 +137,96 @@ def test_the_pre_roll_reaches_the_speed_before_the_pose():
         s = max(s + a * dt, 0.0)
         x += s * dt
     assert abs(s - v) <= 0.05
+
+
+# --- simple_pilot's aeb_ttc mode on the fake world: route direct, a wall of lidar points ahead
+
+from scensim_agent import Episode   # noqa: E402
+from scensim_agent.adapters.simple_pilot import SimplePilotAgent, pose_dict   # noqa: E402
+
+
+def agent(source="lidar", target="$ego_speed", **extra):
+    return SimplePilotAgent({"world": "fake", "fake_realtime": False, "route": "direct",
+                             "max_speed_kmh": 60,
+                             "aeb_ttc": {"source": source, "target_speed": target, **extra}})
+
+
+def drive(a, ego_speed, wall_x=None, seconds=30.0):
+    """Reset at the origin heading +x, a goal 200 m ahead; step; the speed and accel trace."""
+    w = a.world
+    w.advance(0.05)
+    a.on_reset(Episode(pose=pose_dict(0.0, 0.0, 0.0, 0.0), parameters={"ego_speed": ego_speed}))
+    if wall_x is not None:
+        w.obstacles = [(wall_x, y / 10, z / 10) for y in range(-3, 4) for z in range(3, 15)]
+    a.on_goal(pose_dict(200.0, 0.0, 0.0, 0.0), [])
+    trace = []
+    for _ in range(int(seconds / 0.05)):
+        w.advance(0.05)
+        trace.append((w.t, w.x, w.v, w.command.accel))
+    return trace
+
+
+def test_the_aeb_mode_holds_the_record_s_speed():
+    a = agent()
+    try:
+        tr = drive(a, 7.0, seconds=12.0)
+        assert abs(tr[-1][2] - 7.0) < 0.05                  # held, not the map's limit
+        assert a.aeb.label == "aeb_ttc (lidar)" and a.name == "simple_pilot aeb_ttc (lidar)"
+    finally:
+        a.close()
+
+
+def test_the_aeb_mode_brakes_at_ttc_1_5_s_and_stays_braked():
+    a = agent()
+    try:
+        tr = drive(a, 8.0, wall_x=80.0)
+        i = next(k for k, (_t, _x, _v, acc) in enumerate(tr) if acc <= -A.DECEL + 1e-9)
+        t, x, v, _ = tr[i]
+        geo = A.lidar_gap([(80.0 - x, 0.0, 0.8)], a.aeb.box[0], a.aeb.box[1], a.aeb.box[2],
+                          a.aeb.box[3])
+        assert geo / max(v, 1e-9) == pytest.approx(A.TTC, abs=0.05 * 8 / max(v, 1e-9) + 0.06)
+        assert all(acc == -A.DECEL for _t, _x, vv, acc in tr[i:] if vv > 0.05)
+        assert tr[-1][2] < 0.05                             # stopped
+        assert a.aeb.braking and a.aeb.events[0]["ttc_s"] < A.TTC
+    finally:
+        a.close()
+
+
+def test_the_aeb_mode_needs_its_target_speed():
+    import scensim_agent
+    a = agent(target="$no_such_param")
+    try:
+        a.world.advance(0.05)
+        with pytest.raises(scensim_agent.Failed, match="no_such_param"):
+            a.on_reset(Episode(pose=pose_dict(0.0, 0.0, 0.0, 0.0), parameters={}))
+    finally:
+        a.close()
+
+
+def test_truth_debug_is_named_as_a_debug_pilot():
+    a = agent(source="truth_debug", walker="walker")
+    try:
+        assert a.aeb.label == "aeb_ttc (truth_debug)"
+        assert a.name == "simple_pilot aeb_ttc (truth_debug)"
+    finally:
+        a.close()
+
+
+def test_an_unknown_source_is_refused():
+    with pytest.raises(ValueError, match="lidar or truth_debug"):
+        agent(source="v2x")
+
+
+def test_truth_debug_reads_the_entities_own_boxes_and_poses():
+    boxes = {"ego": (1.4, 4.7, 1.85), "walker": (0.0, 0.5, 0.5)}
+    frame = {"ego": (0.0, 0.0, 0.0), "walker": (20.0, 0.3, 1.57)}
+    want = A.ttc((0.0, 0.0, 0.0, 1.4, 4.7, 1.85), (20.0, 0.3, 1.57, 0.0, 0.5, 0.5), 8.0)
+    assert A.truth_ttc(boxes, frame, "ego", "walker", 8.0) == want and math.isfinite(want)
+    assert A.truth_ttc(boxes, {"ego": frame["ego"]}, "ego", "walker", 8.0) == math.inf
+
+
+def test_the_box_is_autoware_s_from_the_spec_geometry():
+    cx, length, width, height = A.box_of(A.FALLBACK_GEOMETRY)
+    assert length == pytest.approx(0.977 + 2.875 + 0.841)
+    assert cx + length / 2 == pytest.approx(2.875 + 0.841)          # the front from base_link
+    assert width == pytest.approx(1.580 + 0.254 + 0.254) and height == 1.443

@@ -129,3 +129,83 @@ def pre_roll_time(v, dt=1.0 / 30):
         x += s * dt
         t += dt
     return t
+
+
+# --- the mode simple_pilot runs (its config's `aeb_ttc:` block) -----------------------------
+
+SOURCES = ("lidar", "truth_debug")
+# the Tesla Model 3's spec (sim_vehicle_spec), base_link at the rear axle: what a pilot without
+# its spec uses, as simple_pilot's FALLBACK geometry
+FALLBACK_GEOMETRY = {"wheel_base": 2.875, "wheel_tread": 1.580, "front_overhang": 0.841,
+                     "rear_overhang": 0.977, "left_overhang": 0.254, "right_overhang": 0.254,
+                     "vehicle_height": 1.443}
+
+
+def box_of(geometry):
+    """(cx, length, width, height) of the car's box in base_link from a spec's `geometry`, as
+    Autoware's vehicle_info derives them."""
+    g = {**FALLBACK_GEOMETRY, **{k: v for k, v in (geometry or {}).items() if v is not None}}
+    length = g["rear_overhang"] + g["wheel_base"] + g["front_overhang"]
+    front = g["wheel_base"] + g["front_overhang"]
+    width = g["wheel_tread"] + g["left_overhang"] + g["right_overhang"]
+    return (front - length / 2, length, width, g["vehicle_height"])
+
+
+class Mode:
+    """simple_pilot's aeb_ttc mode: the law over the source's time to collision; the pilot keeps
+    its route and steering. `events` records each brake onset (time, gap, ttc, speed)."""
+
+    def __init__(self, cfg, geometry=None):
+        cfg = dict(cfg or {})
+        self.source = cfg.get("source", "lidar")
+        if self.source not in SOURCES:
+            raise ValueError(f"aeb_ttc source {self.source!r}: lidar or truth_debug (v2x is not "
+                             f"built)")
+        self.label = f"aeb_ttc ({self.source})"
+        self.target_spec = cfg.get("target_speed", "$ego_speed")
+        self.ttc_s = float(cfg.get("ttc_s", TTC))
+        self.decel = float(cfg.get("decel", DECEL))
+        self.walker = cfg.get("walker", "walker")
+        self.lidar_topic = cfg.get("lidar_topic", "/sensing/lidar/concatenated/pointcloud")
+        self.box = box_of(geometry)
+        self.law = Law(0.0, self.ttc_s, self.decel)
+        self.events = []
+
+    @property
+    def braking(self):
+        return self.law.braking
+
+    def target(self, parameters):
+        """The hold's speed from the episode's parameters (`$name`) or a number."""
+        t = self.target_spec
+        if isinstance(t, str) and t.startswith("$"):
+            name = t[1:]
+            if name not in (parameters or {}):
+                raise KeyError(f"aeb_ttc target_speed {t}: the scenario gave no parameter {name}")
+            return float(parameters[name])
+        return float(t)
+
+    def reset(self, parameters):
+        self.law = Law(self.target(parameters), self.ttc_s, self.decel)
+        self.events = []
+
+    def accel(self, now, v, ttc_now, gap=None):
+        """The commanded acceleration for the source's time to collision (s, inf: nothing in
+        the corridor); `gap` (m), when the source has one, goes into the brake's record."""
+        was = self.law.braking
+        a = self.law.accel(ttc_now, v)
+        if self.law.braking and not was:
+            self.events.append({"t": round(now, 3),
+                                "gap_m": None if gap is None else round(gap, 3),
+                                "ttc_s": round(ttc_now, 3), "v": round(v, 3)})
+        return a
+
+
+def truth_ttc(entities, frame, ego, walker, v):
+    """truth_debug's time to collision from the truth stream: `entities` {name: (cx, length,
+    width)} (TruthEntities' declared boxes), `frame` {name: (x, y, yaw)} (a TruthFrame's poses,
+    the map frame); inf when either is missing from the frame. pointmass.ttc's inputs exactly:
+    the entities' own poses and boxes, as the batch's aeb_ttc reads them."""
+    if ego not in frame or walker not in frame or ego not in entities or walker not in entities:
+        return math.inf
+    return ttc((*frame[ego], *entities[ego]), (*frame[walker], *entities[walker]), v)
