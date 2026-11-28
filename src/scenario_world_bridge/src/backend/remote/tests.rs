@@ -49,6 +49,16 @@ const CARLA_LIKE: &[wire::Capability] = &[
     wire::Capability::Environment,
 ];
 
+const CARLA_LIKE_STARTS: &[wire::Capability] = &[
+    wire::Capability::Signals,
+    wire::Capability::TracksTargets,
+    wire::Capability::ReadsBack,
+    wire::Capability::Autopilot,
+    wire::Capability::AgentVehicles,
+    wire::Capability::Contacts,
+    wire::Capability::InitialSpeed,
+];
+
 /// A server that behaves as the real ones do, as far as the backend can tell, with
 /// `caps`. Under `READS_BACK` it reads the ego back at x + 0.5 and reports a sample for
 /// every server-tracked body.
@@ -248,6 +258,7 @@ fn honest_with(caps: &'static [wire::Capability], instance: &'static str) -> Beh
                 })))
             }
             R::SetGoal(_)
+            | R::SetInitialSpeed(_)
             | R::SetStepTime(_)
             | R::Shutdown(_)
             | R::SetSignals(_)
@@ -2018,4 +2029,59 @@ fn k9f_a_a_road_condition_and_its_read_backs_are_recorded() {
     assert_eq!(roads[1]["applied"]["zones"]["goal"]["surface_class"], "ice");
     assert!(roads[1]["applied"]["zones"]["goal"]["water_depth"].is_null());
     assert!(roads[1]["frame"].as_u64() > roads[0]["frame"].as_u64());
+}
+
+/// scensim issue 204: SSv2's UpdateEntityInitialSpeed reaches a server offering INITIAL_SPEED
+/// as SetInitialSpeed, by the entity's handle; the server's refusal is SSv2's.
+#[test]
+fn a_start_speed_goes_to_a_server_offering_it() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let mut inner = honest_with(CARLA_LIKE_STARTS, "starts");
+    let mut b = backend(&server(Box::new(move |req| {
+        if let Some(wire::request::Request::SetInitialSpeed(r)) = &req.request {
+            log.lock().unwrap().push((r.handle, r.speed));
+            if r.speed > 50.0 {
+                return Some(refused("'fast' stands at pitch 9.0 deg", false));
+            }
+        }
+        inner(req)
+    })));
+    b.initialize(&episode()).unwrap();
+    b.spawn(&vehicle("ap", Driver::SimulatorAutopilot, 0.0))
+        .unwrap();
+    assert_eq!(b.update_entity_initial_speed("ap", 7.5), Ok(()));
+    let sent = seen.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, 7.5);
+    let e = b.update_entity_initial_speed("ap", 60.0).unwrap_err();
+    assert!(e.to_string().contains("pitch 9.0 deg"), "{e}");
+    let e = b.update_entity_initial_speed("nobody", 5.0).unwrap_err();
+    assert!(e.to_string().contains("'nobody' not found"), "{e}");
+}
+
+/// A server without INITIAL_SPEED: a nonzero start speed is refused by name (issue 204), and
+/// nothing is sent; zero is every server's start.
+#[test]
+fn a_start_speed_without_the_capability_is_refused_by_name() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let log = seen.clone();
+    let mut inner = honest_with(CARLA_LIKE, "no-starts");
+    let mut b = backend(&server(Box::new(move |req| {
+        if let Some(wire::request::Request::SetInitialSpeed(_)) = &req.request {
+            *log.lock().unwrap() += 1;
+        }
+        inner(req)
+    })));
+    b.initialize(&episode()).unwrap();
+    b.spawn(&vehicle("ap", Driver::SimulatorAutopilot, 0.0))
+        .unwrap();
+    let e = b.update_entity_initial_speed("ap", 7.5).unwrap_err();
+    let e = e.to_string();
+    assert!(
+        e.contains("INITIAL_SPEED") && e.contains("issue 204"),
+        "{e}"
+    );
+    assert_eq!(b.update_entity_initial_speed("ap", 0.0), Ok(()));
+    assert_eq!(*seen.lock().unwrap(), 0);
 }
