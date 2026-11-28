@@ -48,9 +48,9 @@ From the design's section 10.
 | K9 | 093 D2's world interface beyond knobs: anchors (lanes, regions, conflict points, curves) declared by a world and checked by `testbench check`, knob profiles (`profile: true`, CS5), the pilot's map variants (`maps.pilot_variants`, CS3) | spec, component | K1 | | done 2026-11-25 but K9f (swb 243; K9f, region-scoped knobs and prop layouts, planned below): K9a done 2026-11-22, a map's lanes: `<map dir>/anchors.yaml`, resolved by the map's author with `python3 -m scensim_batch.anchors resolve` (torch) into `anchors.resolved.json` (length, speed limit, ends, a heading table within 1e-3 rad in SSv2's arc length, the map's digest), read by the sampler and scensim with ROS 2 alone and merged with `world.anchors`; `anchor.<lane>.heading(s)`; the record's `anchor_source`; Town01's anchors (west_street, west_left_turn) published 2026-11-22 as the maps dataset's revision deb23e3a, tag v2026.11d, with the user's OK; every testbench's lock on it; K9b done 2026-11-22: FileHeader `scensim.anchor.<parameter> = <anchor>.<attribute>` or `<anchor>.<function>(<arg>)`, `$<parameter>` for a drawn anchor or argument; resolved lanes gain `lanelet_at(s)` and `local_s(s)`, a stated lane its `lanelet`; the sampler checks bindings before drawing and rejects a draw off its lane by name; `scensim run` sets a scenario's bound parameters before SSv2 starts, checks a record's against the world, refuses a given value and SSv2's own distribution of a bound scenario, and records `result.json` `anchors`; `compilable` refuses a named laneId with the binding as its fix; CS6 and CS7 bind their lanes. K9c done 2026-11-22: conflicts (two lanes crossing once: `s_<lane>`, `x`, `y`, `angle`, `position_error`), curves (`length`, `turn`, `direction`, `min_radius` over 2 m, `mean_radius`) and regions (polygon: `area`, centroid, each lane's `from_`/`to_`) resolved from the map's file; Town01's conflict west_left_turn x north_through (the turn crossing the northbound through lane) with its bend and junction, published 2026-11-22 with the user's OK as the maps dataset's revision 19d52699, tag v2026.11e, every testbench's lock on it. K9d done 2026-11-22: `testbench check` refuses a scenario's bindings the world cannot satisfy (an anchor or attribute it lacks, a function on a stated anchor, a bare heading, a constant s off the lane, a stale resolved file); `anchor_source` names the lock's dataset and commit when the lock holds the file read; a stated lane's `lanelet` passes `testbench check`. The anchors are done (K9a-d). Knob profiles built 2026-11-22 (CS5): `profile: true` knobs (a range, the field they set), bound to breakpoints along `time` or `s(<lane>)`, applied by the bridge each frame (`set_knob_profiles`; a send when the value moved by its step and `min_interval`, 1 s by default, has passed, or at once on a crossed breakpoint: a send every frame took CARLA's frame p95 to 21-222 ms, one a second kept it at 1-4 ms), read back by the world servers (`ENVIRONMENT_APPLIED`), recorded per frame in the gap trace's `knob` lines and judged in `result.json` `knobs.profiles` (`knob_profile` error runs); resolved lanes gain their centreline (`x`, `y`). The pilot's map variants (CS3) done 2026-11-24 ("K9's CS3" below). K9e done 2026-11-25: the same names on Isaac, CS3 unchanged on both targets with the same anchors, knob and map variants, the environment form and issue 154 ("K9e" below). Before: K8 built the minimal anchor declaration it extends (`world.anchors` in testbench.yaml, numbers the project states): K9 adds anchors a world declares beside its map, attributes computed from the map (`heading(s)`, length and speed limit from lanelets, conflict points), regions and curves, binding entities to anchors, and the check |
 | K10 | 093 D3's behaviour models (scenario-description.md section 4): the model interface (a parameter schema, `reset`, `step`, one array API code for numpy on seats and `step_batch` in torch; truth in, a kinematic command out, decisions into the truth), the starter model (a gap-acceptance walker for CS1, from a published model named before any coefficient), batched in scensim_batch, on seats as a K4 attachment that commands its entity through K12; the agreement check in K2.4's style (the same records on both forms: decisions and their frames, the walker's trajectory error, trigger times, verdict); the latency from a truth frame to the command taking effect measured free-running and in lockstep (093's open question 1) | component | K2, K4, K12 | swb 241 | done 2026-11-24; its open recheck (issue 130) closed the same day, the decisions at the same frames on new seats runs ("K10's open recheck" below) (the close-out below: the engines' map-frame velocity, D3's section 4 out of draft; not covered: a vehicle model, parked with the user, and an agreement with an engine in the loop, until both targets share an ego). Before: planned 2026-11-22 (133 approved), the section 4 draft corrected (SSv2 takes a world-owned pose for any entity; pilots do not see truth, attachments do); (i)-(ii) landed ce760b69: `scensim.behaviour`, the walker on numpy and torch bit for bit (0 of 2800 arrays differ on an RTX 5090), its coefficients the cited set `khaki2021_restricted` (Khaki and Mohammadnazar 2021, CC0; the gap's 2.021 against the 2021 meta-analysis's pooled 1.98); (iii) in the batch: a model entity (role `model`) compiled from its ObjectController (its properties per slot, `anchor.*` for the crossing, its seed from `seeds.pilots.<entity>`), stepped after the ego's physics on its truth and moved kinematically within its acceleration limit; CS1's start trigger is the model's `start_gap` (`$ttc_entry`), as the subset keeps ActivateControllerAction seats-only; the walker decides where it can still stop at the kerb; `cs1_walker_gap_acceptance.xosc` the batch example (the description's CS1 stays refused: a storyboard SpeedAction on a model entity); (iv) the agreement with seats passed 2026-11-24 on K12's exit set 3 ("K10's agreement" below: the seats ego played back, no engine; the batch now takes a model entity as world-owned with the channel's lag 1), (v) the latency is K12's (set 3: lag 1 in lockstep and free-running); not covered: an engine in the loop, the engines' map-frame velocity |
 | K12 | Truth-fed pilots: a command channel from a K4 attachment to the world server (`entity_command`: an entity's kinematic command, carried with the tick gate's acknowledgement, integrated and applied by the world, read back to SSv2, whose fork adopts it for a simulator-driven pedestrian), under lockstep held to one frame; for K10's behaviour models and learned background agents | component | K4 | swb 243 | landed 2026-11-23 (scensim 0cc054d8; the SSv2 fork's model pedestrian, COMMANDED on the world protocol, the CARLA world server's integrator, the bridge, truth schema 3, attachments' `commands:`, `scensim.behaviour.seats`); pedestrians first, CARLA only; exit passed 2026-11-23 on set 3, by the rule fixed before the runs ("K12's exit runs" below) |
-| K11 | 093 D4's search (purpose B): an adaptive search over cells that writes the record's reserved `search` | component | K1, K7 | swb 241 | in progress: K11a done 2026-11-24 (`scensim-sample search`; "K11a's result" below, check 1's fourth part failed, its cause named); K11b done 2026-11-24 (`python3 -m scensim.truth outcomes`, b49efe26; check 4 passed as worded, and per frame after issue 130 on K10's recheck runs, c2f01277); K11c's search done 2026-11-24 ("K11c's result" below), its seats replay of the fresh stage's 14 failures done 2026-11-28 (243, CARLA; 0 of 14 fail on seats, the pilot's gap and, by issue 205, the walker's fallback seed; not seats' fidelity: "K11c's seats replay" below); K11d and K11e done 2026-11-24 (their results below); K11f done 2026-11-27 (the batch's score in the batch, `scensim_batch.score`; "K11f's result" below) |
+| K11 | 093 D4's search (purpose B): an adaptive search over cells that writes the record's reserved `search` | component | K1, K7 | swb 241 | in progress: K11a done 2026-11-24 (`scensim-sample search`; "K11a's result" below, check 1's fourth part failed, its cause named); K11b done 2026-11-24 (`python3 -m scensim.truth outcomes`, b49efe26; check 4 passed as worded, and per frame after issue 130 on K10's recheck runs, c2f01277); K11c's search done 2026-11-24 ("K11c's result" below), its seats replay of the fresh stage's 14 failures done 2026-11-28 (243, CARLA; 0 of 14 fail on seats, the pilot's gap and, by issue 205, the walker's fallback seed; not seats' fidelity: "K11c's seats replay" below); redone 2026-11-28 with aeb_ttc and issues 205 and 206's fixes (139, E1b row 2): seats agree with the batch on 13 of 14, "K11c's seats replay with aeb_ttc" below; K11d and K11e done 2026-11-24 (their results below); K11f done 2026-11-27 (the batch's score in the batch, `scensim_batch.score`; "K11f's result" below) |
 | K13 | A vehicle behaviour model ([vehicle-behaviour-model.md](../design/vehicle-behaviour-model.md)): the Intelligent Driver Model as a car-follower on a lane anchor, its coefficients a cited set (`zhang2024_highd_car`), commanded through K12's channel as it is (speed, heading, acceleration limit); K12's vehicle side in the fork and `scensim run`; numpy and torch bit for bit; seats against the batch; a first K11 search on a platoon | component | K10, K12, K11 | swb 241 | landed 2026-11-25 (scensim 73575ba9; issues 160, 163, 164, 165 after it); exit (corrected 2026-11-25 (133): exit check 4 had been misread as step (ii)'s check 4): exit checks 1 and 2 held (2 on its rerun after issue 163); check 3 held except one threshold event, failed with its cause ("K13's exit check 3" below); check 4 (step v, the search) held, 0 failures in 21000 runs, the tool's [0, 0] interval not an answer (issue 183), prediction 4 FAILED and 5 FAILED in part ("K13 step v's plan" below). The step (ii) runs' own check 4 (the trail, amended wording) held. Before: planned 2026-11-25 (user approved the model through 133); plan below, approved by 133 the same day |
-| E1 | Examples | examples | the above | swb 139 (E1a) | in progress: E1a (2026-11-28, plan approved by 133): the sampling patterns on the CPU, from a source checkout. Tutorials 08 (sample scenarios: K1, K8), 09 (CS1's walker search on a generated straight world: K10, K11, K11e's settings, the interim `search_run.py`, to move to `scensim bench` with K2.5) and 10 (coverage: K7, with a study's catalogue); files in `src/scensim_examples/sampling/`; each tutorial's exit test in `just test` (`test_examples_sampling.py` in scensim_sampler and scensim_batch, about 25 s together); issue 200 fixed on the way. E1b (the seats and GPU patterns of the design's E1) not planned |
+| E1 | Examples | examples | the above | swb 139 (E1a) | in progress: E1a (2026-11-28, plan approved by 133): the sampling patterns on the CPU, from a source checkout. Tutorials 08 (sample scenarios: K1, K8), 09 (CS1's walker search on a generated straight world: K10, K11, K11e's settings, the interim `search_run.py`, to move to `scensim bench` with K2.5) and 10 (coverage: K7, with a study's catalogue); files in `src/scensim_examples/sampling/`; each tutorial's exit test in `just test` (`test_examples_sampling.py` in scensim_sampler and scensim_batch, about 25 s together); issue 200 fixed on the way. E1b (the seats and GPU patterns of the design's E1; plan approved by 133, 2026-11-28): row 1, an rsl_rl actor exported as a pilot's model and checked against its checkpoint (`scensim_batch.policy_export`), landed 2026-11-28 (25a6f050); row 2, the seats replay of K11c's failures with aeb_ttc (simple_pilot's aeb_ttc mode, `scensim run --replay --pre-roll`, Tutorial 11; seats agree with the batch on 13 of 14, "K11c's seats replay with aeb_ttc" below), done 2026-11-28, with issues 204 (open), 205 and 206 (fixed) on the way |
 
 ## K6: Jazzy for the whole set (plan, 2026-11-24, 243; approved by 133, before any build)
 
@@ -1423,6 +1423,18 @@ checks 1 to 3, so K12's exit holds. Seed 1 rejected in all three sets, against t
 (an accept on a thin margin, U - logit(u) = 0.08); seed 31 (2.61) was the accept branch in
 sets 1 to 3, so both branches were covered as (c) provides.
 
+**Correction (2026-11-28, issue 206; 243's audit of its run roots and 139's of the NAS copies).**
+The L seed 31 run of each set, the one where the walker accepts, overlapped the ego's box.
+carla_basic never brakes for walkers, and its pass stood on `physical_verdict`, which sees no
+commanded-walker contact:
+- set 2, 2026-11-23T22-12-57: box_gap -1.231 m to walker, passed -> failed;
+- set 3, 2026-11-23T23-09-24: -1.231 m, passed -> failed;
+- set 1, 21-38-43: -1.227 m, already an error.
+
+K12's checks 1 to 4, which measure the command channel, are unaffected, and the exit stands.
+Only those runs' pass verdicts flip. The audit is at `~/nas/home/2026-11-28 issue 206 audit of
+243's runs (243)/audit_243.tsv`.
+
 ## K10's next step: the walker's agreement, seats against the batch (plan, 2026-11-23, 241; approved by 133 with its additions, before any code)
 
 K10's row has two parts left: the agreement check in K2.4's style, and the latency from a truth
@@ -1979,6 +1991,12 @@ table's ego row compared the batch's entity pose with the seats body pose and so
 check 2) still fed its model the body pose (every event 3 frames early, 0.21 m), fixed by 243
 in scensim 79775334.
 
+**Correction (2026-11-28, issue 206).** Run 2026-11-24T04-34-56, the accepting seed (L seed
+31), overlapped the ego's box: box_gap -1.262 m to walker, so its pass flips to failed.
+`physical_verdict` sees no commanded-walker contact. K10's agreement still stands: seats
+against batch decisions, their frames and the trajectory error. Only the run's pass verdict
+flips. 04-34-20 passes (+0.488 m).
+
 ### K11c's run: the restart and the two-commit span (2026-11-24, 241)
 
 **The restart.** g0 at N = 1000 took 3649 s: `scensim_batch.truth`'s writer computed the
@@ -2212,6 +2230,45 @@ that. So the 0 of 14 is the pilot's gap and the walker's different draw together
 replay needs issue 205's fix as well as a pilot that brakes as aeb_ttc does and starts at
 `ego_speed`. This run used no pre-roll, so 205's other part (the kerb and conflict point from
 the wrong file under a pre-roll) did not apply here.
+
+### K11c's seats replay with aeb_ttc (2026-11-28, 139; 092 E1b row 2, 133's plan)
+
+The replay that K11c's seats replay asked for, on CARLA 0.9.16 Town01, seat 0:
+- **Pilot:** `simple_pilot`'s aeb_ttc mode (the batch's law: hold `ego_speed`, then brake at
+  6 m/s^2 below TTC 1.5 s), in two columns: on the car's top lidar, and on the truth stream
+  (`truth_debug`, marked debug).
+- **Start:** `scensim run --replay --pre-roll shift`. A seat spawns every car at rest (issue
+  204), so the scene is moved 24.6 to 38.1 m downstream for the ego to reach the record's speed.
+- **The build:** issue 205's two fixes, so the attachments model the played copy and get the
+  record; issue 206's box_gap judges the contacts.
+- **The batch:** rerun on the CPU from the records with its truth (`search_run.py --truth`).
+  It reproduces 14 of 14 failed.
+
+Per record (`tools/replay_table.py` in k12_commanded; Tutorial 11 walks through it):
+
+| | lidar | truth_debug | batch |
+|---|---|---|---|
+| ego at the record's speed at its pose (>= 0.95) | 14 of 14 (-0.03 to -0.04 m/s) | 14 of 14 | from t = 0 |
+| the walker's decision, as the batch's | 13 of 14 | 13 of 14 | |
+| corridor entry TTC, against the batch's | within 0.05 s (12 that enter) | within 0.04 s | 0.00 to 0.70 s |
+| aeb_ttc's brake onset (TTC) | 0.00 to 0.68 s | 0.00 to 0.55 s | at the entry |
+| box_gap <= 0 (contact) | 13 of 14, -0.23 to -1.27 m | 13 of 14, -0.23 to -1.27 m | 14 of 14, -0.23 to -1.26 m |
+
+Seats agree with the batch on 13 of 14 outcomes on both sources. In every contact the walker
+enters the ego's path at a TTC below the 1.5 s threshold, so aeb_ttc brakes too late, as in
+the batch.
+
+Record 1 (5bc9dcd3) is the one difference, and it is real and small, not a bug. The batch's
+walker accepted by a margin of 0.054 in U (-4.120 against its threshold -4.174). On seats it
+decided at a gap 0.041 s shorter (1.335 against 1.376 s, about 0.3 m of the ego's position at
+the decision frame), so U was -4.202. It rejected and no contact followed (+0.46 m on both
+sources).
+
+Lidar's brake onset comes up to 0.2 s of TTC earlier than truth's: lidar counts the walker's
+leading points within the corridor's 0.1 m margin.
+
+Runs, the batch's trace, tables and scripts: `~/nas/autoveh/logs/092-e1/139/aeb-ttc-k11c/`
+(SHA256SUMS).
 
 ### K11c, K11d and K11e: the hashes the runs executed, and their main equivalents (2026-11-24, 241)
 

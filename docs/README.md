@@ -60,6 +60,8 @@ first, Isaac Sim from tutorial 6.
    rare failure, run in a batch on the CPU
 10. [Coverage](tutorials/10-coverage.md): what a set of runs covered against a study's
    catalogue
+11. [Replay on a seat](tutorials/11-replay-on-a-seat.md): batch failures replayed on CARLA with
+   the batch's pilot, and which column measures what
 
 ## How-to guides
 

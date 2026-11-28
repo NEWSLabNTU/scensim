@@ -1,0 +1,3 @@
+# Tutorial 11 (092 E1b row 2): simple_pilot's aeb_ttc on the car's top lidar
+aeb_ttc: {source: lidar, target_speed: $ego_speed}
+max_speed_kmh: 60

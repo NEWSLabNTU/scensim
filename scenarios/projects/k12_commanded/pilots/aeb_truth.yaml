@@ -1,0 +1,4 @@
+# Tutorial 11 (092 E1b row 2): aeb_ttc on the truth stream, a DEBUG pilot (runs marked debug,
+# never an evaluation; a suite refuses it)
+aeb_ttc: {source: truth_debug, target_speed: $ego_speed, walker: walker}
+max_speed_kmh: 60

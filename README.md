@@ -129,6 +129,7 @@ its dependencies. The documentation is then organised as follows:
    8. [Sample scenarios](docs/tutorials/08-sample-scenarios.md)
    9. [Search for failures](docs/tutorials/09-search-for-failures.md)
    10. [Coverage](docs/tutorials/10-coverage.md)
+   11. [Replay on a seat](docs/tutorials/11-replay-on-a-seat.md)
 3. **How-to guides**, for a specific task: [the list](docs/README.md#how-to-guides)
 4. **Reference**, for exact behaviour: [the list](docs/README.md#reference)
 5. **Explanation**, for the design: [How it works](docs/explanation/how-it-works.md),

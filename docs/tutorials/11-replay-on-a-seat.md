@@ -1,0 +1,215 @@
+# Tutorial 11: Replay batch failures on a seat
+
+**Goal**: take failures that a search found in the batch and replay each one on CARLA, then
+read the two results side by side. The lesson is which column measures what. A seat's pass is
+only evidence about the batch when the pilot, the start and the judge are the batch's.
+
+```
+$ python3 tools/replay_table.py --records searches/k11c_fresh_failures.jsonl \
+      --batch batch runs/*_replay
+| # | record | seats verdict | v at pose (need) | batch decision | seats decision | ...
+| 0 | 5693d9f7 | failed | 7.9569 (7.5884) | 1.21 s, go | go | ...
+...
+the walker's decision agrees with the batch on 13 of 14
+```
+
+## You will learn
+
+- why a seats replay of a batch record needs the batch's pilot (`aeb_ttc`), and what
+  `carla_basic` measures instead;
+- why a record whose ego starts at speed needs `--pre-roll`, since every car on a seat spawns
+  at rest (issue 204);
+- how to check the alignment record by record: the walker's decision, its corridor entry and
+  the ego's speed at the record's pose, not only the verdict;
+- what `box_gap` judges, and why a commanded walker needs it (issue 206);
+- what a knife-edge record looks like, and why one disagreement is a finding, not a bug.
+
+## Before you start
+
+- [Tutorial 9](09-search-for-failures.md): a search, its fresh stage and its failures.
+- A seat with CARLA 0.9.16 (Tutorial 1) and the `k12_commanded` project's Town01 fetched
+  (`scensim assets fetch .` in it).
+- About 25 minutes: each replay takes about 40 s on a running stack.
+
+## 1. The records and the batch's own trace
+
+K11c's search (roadmap 092) ran CS1's gap-acceptance walker on Town01's street 6583. It used
+the batch's invented emergency brake, `aeb_ttc`: hold the record's speed, then brake at 6 m/s^2
+once the time to collision with the walker falls below 1.5 s. Its fresh stage failed 14
+records, which the project keeps in `searches/k11c_fresh_failures.jsonl`. Rerun those 14 in
+the batch on the CPU, with the truth exported, so every frame can be compared later:
+
+```bash
+cd ~/scensim/scenarios/projects/k12_commanded
+python3 -m scensim_batch.map_export -o town01.json assets/maps/Town01
+python3 ~/scensim/src/scensim_batch/scripts/search_run.py \
+    --records searches/k11c_fresh_failures.jsonl \
+    --scenario scenarios/cs1_town01_k11c.xosc --world town01.json --out batch --truth
+```
+
+**Check**: the summary line ends `"failed": 14, "errors": 0`. In the batch, every one of the
+14 walkers accepts the gap and is hit.
+
+## 2. The wrong replay first: carla_basic
+
+The project's ego is `carla_basic`, CARLA's BasicAgent. Replay one record with it:
+
+```bash
+scensim run --replay searches/k11c_fresh_failures.jsonl --index 0 --project . \
+    --start-stack
+```
+
+**Check**: `failed`, by `box_gap` (gap -0.58 m to walker), and the walker's
+`attachments/walker/decisions.jsonl` reads `appear`, `go`, `hesitate`, `resume`.
+
+It fails as the batch's record did, but that says nothing yet about the seat:
+- `carla_basic` starts from rest and drives at its own 30 km/h, whatever the record's
+  `ego_speed`;
+- it never brakes for walkers.
+
+The walker saw another ego's approach, so this replay compares two different egos. (Before
+issues 205 and 206, 243's carla_basic replay of the same 14 read 0 failures: the walker was
+given the wrong file and seed, and the contact went unjudged.)
+
+## 3. The batch's pilot on the seat
+
+`simple_pilot` has an `aeb_ttc` mode that runs the batch's law. It keeps its own route and
+steering. The project ships its config, `pilots/aeb_lidar.yaml`:
+
+```yaml
+aeb_ttc: {source: lidar, target_speed: $ego_speed}
+max_speed_kmh: 60
+```
+
+Make it the ego in a copy of the project (`cp -r k12_commanded ~/k11c_seats`), with
+`lifetime: run` so that each run's pilot reads that run's parameters:
+
+```yaml
+pilots:
+  ego:
+    kind: simple
+    vehicle: tesla_model3
+    lifetime: run
+    args: {config: pilots/aeb_lidar.yaml}
+```
+
+`source: lidar` reads the car's top lidar, moved into `base_link` by its mount. `source:
+truth_debug` (`pilots/aeb_truth.yaml`) reads the walker's true box from the truth stream
+instead. It is a debug pilot: its runs are marked `debug`, they never count as an evaluation,
+and a suite refuses it.
+
+**Check**: `scensim testbench check .` passes and names nothing for the lidar pilot. With
+`pilots/aeb_truth.yaml` it notes `pilots.ego: aeb_ttc truth_debug is a debug pilot ...`.
+
+## 4. Start at the record's speed: --pre-roll
+
+A seat spawns every car at rest (issue 204). The record's ego starts at `ego_speed`, 5 m after
+a T-junction with no straight lane behind it. So shift the scene downstream by the distance
+`aeb_ttc` needs to reach that speed:
+
+```bash
+scensim run --replay searches/k11c_fresh_failures.jsonl --index 0 --project . \
+    --start-stack --pre-roll shift
+```
+
+The run's result names what changed in `replay.pre_roll`:
+- the distance and time (31.0 m and 5.9 s for record 0);
+- each shifted entity;
+- the lane's bend over the span;
+- `check`, the ego's speed where it reaches the record's pose.
+
+Below 0.95 of the record's speed there, the run is an error. The record and its hash are
+unchanged.
+
+**Check**: `replay.pre_roll.check` reads `{"v_at_pose": 7.9569, ..., "need": 7.5884, "ok":
+true}`.
+
+## 5. Read it record by record
+
+Run all 14 (a loop over `--index 0` to `13`). Then build the table, which pairs each seats run
+with its batch slot by the record it replays:
+
+```bash
+python3 tools/replay_table.py --records searches/k11c_fresh_failures.jsonl \
+    --batch batch ~/.local/state/scensim/logs/<project>/runs/*_replay
+```
+
+Read these columns, not the verdict first:
+- **The walker's decision**: the batch's (gap at the decision, accept or reject) against the
+  seats walker's events. They agree on 13 of 14.
+- **Corridor entry TTC**: the ego's time to collision when the walker's box first enters its
+  path. On seats it is within 0.05 s of the batch's on every record that enters.
+- **Speed at the record's pose**: 0.03 to 0.04 m/s under the record's on all 14.
+- **box_gap**: the ego's box-to-box gap to the walker, the batch's own score. 13 of 14 overlap,
+  by 0.23 to 1.27 m. The batch's 14 overlap by 0.23 to 1.26 m.
+
+**Check**: the last line reads `the walker's decision agrees with the batch on 13 of 14`.
+
+## 6. The judge that was missing
+
+Before issue 206, those 13 runs *passed*.
+
+A seat's contacts came only from `physical_verdict`, the contact impulses the world server
+reports. A walker commanded on the tick gate reports none on CARLA, so the ego passed through
+it.
+
+`box_gap` now judges every run that commands an entity, built in, with no off switch. A gap at
+or below 0 to a pedestrian or a vehicle fails the run.
+
+**Check**: `judges/box_gap.json` in a failed run reads
+`"message": "the ego's box meets walker (pedestrian): gap -0.5739 m ..."`.
+
+## 7. The one disagreement
+
+Record 1's walker accepts in the batch and rejects on the seat. It is a knife edge:
+- in the batch it accepted by 0.054 in U (-4.120 against its threshold -4.174);
+- on the seat it decided at a gap 0.041 s shorter, about 0.3 m of the ego's position at that
+  frame, so U was -4.202 and it rejected.
+
+The seat and the batch differ that little. That record's margin is smaller than the
+difference.
+
+**Check**: record 1's row reads `1.38 s, go` for the batch and `reject` for the seat, with a
+seats `box_gap` of `0.46`: no contact.
+
+## What happened
+
+**The alignment.** With the batch's pilot, start and judge, the seat agrees with the batch on
+13 of 14 records, and on the walker's corridor entry within 0.05 s. Every earlier mismatch
+had a named cause: the pilot, the start (issue 204), the scenario and the record the walker
+model was given (issue 205), and the judge (issue 206).
+
+**Which column measures what.**
+
+| column | measures |
+|---|---|
+| the batch, `aeb_ttc` on a point mass | the invented brake against the walker model, on the batch's physics |
+| seats, `carla_basic` | another ego (from rest, its own speed, no brake): not the seat |
+| seats, `aeb_ttc` (lidar) | the seat's fidelity to the batch, perception included: 13 of 14 agree |
+| seats, `aeb_ttc` (truth_debug) | the same without perception, debug only: 13 of 14, the same 13 |
+
+## Exercises
+
+1. **Easy.** Replay record 1 with `source: truth_debug`. Check: its walker still rejects, and
+   the run's line ends `[debug: aeb_ttc_truth_debug; not an evaluation]`.
+2. **Medium.** Replay record 0 with `--pre-roll back` instead. Check: refused by name before any
+   stack starts: `--pre-roll back: 2 lanes before lane 6583 (41654, 42296), 0 of them
+   straight`. The T-junction's two lanes in are turns, which is why this tutorial shifts the
+   scene.
+3. **Open.** Put the lidar pilot in a suite of the 14 replays. Check: a lidar suite runs. The
+   same suite with the `truth_debug` config is refused by name.
+
+## If it does not work
+
+| Symptom | Fix |
+|---|---|
+| `pilot ego: its reset failed: aeb_ttc target_speed $ego_speed: no parameter ego_speed ...` | the pilot needs `lifetime: run` to read the run's parameters |
+| `the stack ... was started from another project state ...; restart the stack` | `scensim stack . --stop`, then run again |
+| `--pre-roll shift: ... past the lane's end` or `... turns more than 2 degrees` | the record's scene cannot shift on this street: `--pre-roll back`, if its lanes behind allow it |
+| `--pre-roll: the ego was at ... m/s at the record's pose, under 0.95 x ...` | the pilot did not reach the record's speed: check its `max_speed_kmh` |
+
+## Next
+
+[Tutorial 1](01-first-drive.md) puts an autopilot on the seat. Once it drives, the same
+replay compares the autopilot with the batch's invented brake, and from there with its batch
+twin.
