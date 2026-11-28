@@ -372,12 +372,13 @@ def check_commands(spec, project: Path):
     except (ValueError, OSError):
         return   # the run reports an unreadable scenario itself
     try:
-        attached = config.project_settings(project).get("attachments") or []
+        settings = config.project_settings(project)
     except config.ConfigError:
-        attached = []   # no project file: the run refuses that itself, later
+        settings = {}   # no project file: the run refuses that itself, later
+    attached = settings.get("attachments") or []
     if not attachmentsmod.commanded(sc.entities) and not attachmentsmod.claims(attached):
         return
-    probs = (attachmentsmod.initial_speed_problems(path, sc.entities)
+    probs = (attachmentsmod.initial_speed_problems(path, sc.entities, settings.get("simulator"))
              + attachmentsmod.command_problems(attached, sc.entities))
     if probs:
         raise Refused(f"{path}: " + "; ".join(probs))

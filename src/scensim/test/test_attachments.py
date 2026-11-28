@@ -294,8 +294,11 @@ def test_seats_refuse_a_model_entitys_initial_speed_naming_175(tmp_path):
     sc = P.read_scenario(f)
     (m,) = at.initial_speed_problems(f, sc.entities)
     assert "entity follower: an Init SpeedAction on a model entity" in m and "issue 175" in m
-    found = [x for x in P.check_scenario(tmp_path, sc, {}) if "issue 175" in x.what]
+    found = [x for x in P.check_scenario(tmp_path, sc, {"simulator": "isaac"})
+             if "issue 175" in x.what]
     assert len(found) == 1 and found[0].refused
+    tb = tmp_path / "testbench.yaml"   # issue 204: on CARLA it runs; Isaac still refuses it
+    tb.write_text(tb.read_text().replace("simulator: carla", "simulator: isaac"))
     try:
         R.check_commands(SimpleNamespace(scenario=str(f)), tmp_path)
         raise AssertionError("scensim run took a model entity's initial speed")

@@ -967,6 +967,14 @@ INSTALLED_CATALOG = "$(find-pkg-share sim_vehicle_spec)/catalogs"
 VEHICLES_CATALOG = "$(env SCENSIM_VEHICLES)"
 
 
+def _is_zero(value: str) -> bool:
+    """Whether a scenario value is written as 0 (a $parameter may be anything)."""
+    try:
+        return float(value) == 0.0
+    except ValueError:
+        return False
+
+
 def check_scenario(project: Path, sc: Scenario, settings: dict, managed: bool = True) -> list:
     """``managed``: False when the scenario runs with ``managed_ego: false`` (its ego needs
     no pilot)."""
@@ -1003,11 +1011,13 @@ def check_scenario(project: Path, sc: Scenario, settings: dict, managed: bool = 
         if not (project / "assets" / "maps" / name).is_dir():
             out.append(Finding(rel, f"map {name} is not fetched (assets/maps/{name})",
                                _map_fix(name, settings), refused=True, host=True))
-    # issue 175: a model entity's initial speed is the batch's only; seats start it at rest
+    # issues 175 and 204: a model entity's initial speed, where the world server starts it
+    # at rest
     if sc.path.suffix == ".xosc":
-        out += [Finding(rel, msg, "remove the SpeedAction (a model entity starts at rest), or "
-                        "run the scenario in the batch", refused=True)
-                for msg in attachmentsmod.initial_speed_problems(sc.path, sc.entities)]
+        out += [Finding(rel, msg, "remove the SpeedAction (a model entity starts at rest), "
+                        "simulator: carla, or run the scenario in the batch", refused=True)
+                for msg in attachmentsmod.initial_speed_problems(
+                    sc.path, sc.entities, settings.get("simulator"))]
     # issue 166: a LanePosition written into the scenario inside a reversed stretch of SSv2's
     # spline (an entity placed there faces backward)
     if lf and lf.startswith(MAPS_PREFIX) and "LanePosition" in _text(sc.path):
@@ -1060,6 +1070,15 @@ def check_scenario(project: Path, sc: Scenario, settings: dict, managed: bool = 
                                " or, for a process of your own, the scenario's"
                                ' <Controller name="agent"> on that entity',
                                refused=True))
+        speed = (attachmentsmod.init_speeds(sc.path) if sc.path.suffix == ".xosc"
+                 else {}).get(ent.name)
+        if p.get("kind") == "autoware" and speed is not None and not _is_zero(speed):
+            # issue 204: Autoware cannot start moving (it localizes and engages at rest)
+            out.append(Finding(rel, f"entity {ent.name}: Init speed {speed} for pilot {key}, "
+                               "kind autoware: an Autoware ego starts at rest (it localizes "
+                               "and is engaged standing; scensim issue 204)",
+                               "remove the ego's Init SpeedAction (or write it as 0), or a "
+                               "kind simple pilot", refused=True))
         car = p.get("vehicle")
         if car and ent.catalog_entry and car != ent.catalog_entry:
             out.append(Finding(rel, f"entity {ent.name} is a {ent.catalog_entry}, its pilot"
