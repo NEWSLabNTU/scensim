@@ -446,3 +446,28 @@ of 118's checkouts. So the ignored `notag=true` did no harm there.
 
 **Result:** the 39 gate tests pass. By hand, `just gate-clean HEAD unlanded=true` gives
 "gate-clean: 'unlanded=true': arguments are name:=value (unlanded:=true)", exit 2.
+
+## The eighth follow-up: a gate rebased past a docs-only neighbour (241, 2026-11-29)
+
+**What happened.** 211's gate (`gate-3d2c60c5`) was refused after the landing: main's README
+index gained 207's and 208's rows between the gate and the push, so the docs commit's hunk had
+moved context, and `git cherry` (a patch-id at three lines of context) saw no equivalent. The
+tree's commits had landed, rebased. A second shape is 243's 9574e315.
+
+**The rule.** A `+` commit from `git cherry` counts as landed when it has exactly one
+counterpart in `base..origin/main` with the same subject, author and author date, and the two
+have the same patch-id file by file: at `-U3` outside `docs/`, at `-U0` inside it. File by
+file, because git 2.34's whole-diff `-U0` patch-id differed on 211's docs commit where every
+file's agreed. A code hunk whose context moved still counts as not landed, as do a changed docs
+line, a second counterpart, and one of two docs files gaining a line in the rebase.
+`dry_run:=true` reports and changes nothing.
+
+**Tests** (`scripts/test_gate.py`): landed for a moved docs context, and over several docs
+files; kept for a changed docs line, for a code hunk with moved context, for two counterparts,
+and for one of two docs files gaining a different line (133's); a dry run removes nothing. And
+the first line names each flag as true or false: 139 saw `notag:=true1`, the flag's internal
+1 printed after `${notag:+true}` (test first, failing with that line). 47 of 47 pass.
+
+**Result.** The dry run on `gate-3d2c60c5` reported it landed and "would tag/remove", exit 0,
+nothing touched. The tree stays until its user's answer.
+

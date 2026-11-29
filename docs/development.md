@@ -240,12 +240,15 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
 
   The full log is `<worktree>/gate.log`. `just gate-clean <commit>` removes the worktree once
   the commit is on origin. A commit gated and then rebased before landing counts too, when
-  every commit of it is patch-equivalent on origin/main (`git cherry`). It first gets the
+  every commit of it is patch-equivalent on origin/main (`git cherry`), or, past a
+  docs-only neighbour, has exactly one counterpart there (same subject, author and author date)
+  whose patch-ids match file by file: outside `docs/` with context, inside it with none. It first gets the
   local tag `gate/gate-<sha8>`, so the SHA the gate's line cites stays reachable.
   Its arguments are `name:=value`; a bare `name=value` is refused.
   - `notag:=true` never tags: such a gate is kept, and the `git tag` command is printed.
   - `dir:=<path>` takes a gate made with `just gate <commit> <dir>`; it must be a worktree of
     this repository at that commit.
+  - `dry_run:=true` reports what it would remove or tag and changes nothing.
   - `unlanded:=true` removes the gate of a commit that never landed, when a local branch or
     tag (not `gate/*`) holds the SHA.
 
