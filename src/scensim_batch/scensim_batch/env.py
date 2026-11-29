@@ -220,10 +220,9 @@ class ScensimEnv(DirectRLEnv):
             self._start_log = open(path, "a") if path else None
             self.start_log = []
             import json
-            run = {"run": {"seed": seed, "pool_seeding": self.pool.seeding, "knobs": knobs,
-                           "distribution": str(sp["distribution"]),
-                           "run_knobs": sp.get("run_knobs") or None,
-                           "replayed": len(sp["records"]) if sp.get("records") else None}}
+            from .start_pool import run_header
+            run = run_header(self.pool, seed, knobs, sp["distribution"], sp.get("run_knobs"),
+                             len(sp["records"]) if sp.get("records") else None)
             self.start_log.append(run)
             if self._start_log is not None:
                 self._start_log.write(json.dumps(run) + "\n")

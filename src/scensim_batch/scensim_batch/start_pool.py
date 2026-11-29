@@ -102,6 +102,14 @@ class ReplaySampler:
                                summary=lambda: f"replayed {len(out)}")
 
 
+def run_header(pool, seed, knobs, distribution, run_knobs, replayed) -> dict:
+    """The starts log's first line for a run drawing from ``pool``: its seed and the version
+    its chunks are drawn by (``pool_seeding``, issue 213), its knobs and distribution."""
+    return {"run": {"seed": seed, "pool_seeding": pool.seeding, "knobs": knobs,
+                    "distribution": str(distribution), "run_knobs": run_knobs or None,
+                    "replayed": replayed}}
+
+
 class StartPool:
     """Sample records of one distribution, compiled to the ego's Init, taken one per reset."""
 
