@@ -26,6 +26,10 @@ class FakeHub:
         self.repos = {}
         self.downloads = []
         self._n = 0
+        # issue 211: each file's size, as the Hub's revision API gives it with ?blobs=true
+        # (`sizes` False: a Hub that gives none); `size_of` overrides {(repo, path): bytes}
+        self.sizes = True
+        self.size_of = {}
 
     def commit(self, repo, files, tag=None, branch="main", when=None, manifest=False):
         self._n += 1
@@ -53,6 +57,8 @@ class FakeHub:
 
     def handle(self, path):
         """``(status, body bytes)`` for a GET."""
+        path, _, query = path.partition("?")
+        blobs = "blobs=true" in query.split("&")
         path = urllib.parse.unquote(path)
         if path.startswith("/api/datasets/"):
             rest = path[len("/api/datasets/"):]
@@ -70,8 +76,12 @@ class FakeHub:
                 if sha is None:
                     return 404, b"{}"
                 c = r["commits"][sha]
-                body = {"sha": sha, "lastModified": c["lastModified"],
-                        "siblings": [{"rfilename": f} for f in sorted(c["files"])]}
+                sib = [{"rfilename": f} for f in sorted(c["files"])]
+                if blobs and self.sizes:
+                    for x in sib:
+                        x["size"] = self.size_of.get((repo, x["rfilename"]),
+                                                     len(c["files"][x["rfilename"]]))
+                body = {"sha": sha, "lastModified": c["lastModified"], "siblings": sib}
                 return 200, json.dumps(body).encode()
         if path.startswith("/datasets/"):
             parts = path[len("/datasets/"):].split("/")

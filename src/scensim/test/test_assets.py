@@ -733,3 +733,151 @@ def test_a_store_that_adds_nothing_leaves_the_modes_alone(host, maps_hub):
         pass
     assert oct(cdir.stat().st_mode & 0o777) == "0o755"
     os.chmod(cdir, 0o555)
+
+
+# --- issue 211: the cache disk's free space -------------------------------------------------
+
+USD = "jerry73204/carla-0.9.16-isaac-usd"
+GB = 10 ** 9
+USD_ONLY = USD_PROJECT.replace("  - {dataset: carla-town-autoware-maps, take: [Town01]}\n", "")
+
+
+def _disk(monkeypatch, free):
+    """The cache's disk, stubbed: ``free`` bytes free; returns the paths it was asked about."""
+    asked = []
+
+    def free_bytes(path):
+        asked.append(Path(path))
+        return free
+
+    monkeypatch.setattr(assets, "_free_bytes", free_bytes, raising=False)
+    return asked
+
+
+def _big_usd(hub, vehicles=17 * GB, town=int(1.5 * GB)):
+    hub.size_of[(USD, "vehicles/vehicles.json")] = vehicles
+    hub.size_of[(USD, "Town01/Town01_physics.usda")] = town
+
+
+def test_a_set_too_large_for_the_cache_disk_is_refused_by_name_and_nothing_written(
+        host, maps_hub, monkeypatch):
+    """Issue 211: 18.5 GB to download, 25 GB free, 10 GiB to keep: refused before anything is
+    downloaded, naming the set, both numbers, the margin and the two ways out."""
+    _big_usd(maps_hub)
+    asked = _disk(monkeypatch, 25 * GB)
+    p = project(host["tmp"], USD_ONLY)
+    with pytest.raises(assets.AssetError) as e:
+        assets.fetch(p, out=[].append)
+    assert not isinstance(e.value, assets.HubUnreachable)
+    msg = str(e.value)
+    assert msg.startswith("carla-0.9.16-isaac-usd: ")
+    assert "18.5 GB to download" in msg and "25.0 GB free" in msg
+    assert "10.7 GB must stay free" in msg        # max(10 GiB, 5 % of 18.5 GB)
+    assert str(host["cache"]) in msg
+    assert "`datasets: {carla-0.9.16-isaac-usd: <dir>}`" in msg and "`cache`" in msg
+    assert [rel for repo, rel in maps_hub.downloads if repo == USD] == []
+    assert not (host["cache"] / "datasets" / USD).exists()
+    assert not (p / "scensim.lock").exists()
+    assert asked and all(host["cache"] == a or a in host["cache"].parents for a in asked)
+
+
+def test_the_cli_refuses_a_set_too_large_for_the_cache_disk(host, maps_hub, monkeypatch, capsys):
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 25 * GB)
+    p = project(host["tmp"], USD_ONLY)
+    assert assets.main(["--project", str(p), "fetch"]) == 3
+    assert "problem: carla-0.9.16-isaac-usd: 18.5 GB to download" in capsys.readouterr().err
+
+
+def test_a_set_that_fits_is_fetched_and_a_large_one_is_announced(host, maps_hub, monkeypatch):
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 40 * GB)                    # 18.5 + 10.7 fits
+    p = project(host["tmp"], USD_ONLY)
+    out = []
+    assets.fetch(p, out=out.append)
+    cdir = host["cache"] / "datasets" / USD / maps_hub.repos[USD]["refs"]["tags"]["2026-10-23"]
+    assert (cdir / "vehicles" / "vehicles.json").read_text() == "{}"
+    note = [o for o in out if "18.5 GB" in o]
+    assert len(note) == 1, out
+    assert note[0].startswith("carla-0.9.16-isaac-usd: downloading 18.5 GB into the cache")
+    assert "40.0 GB free" in note[0]
+    assert "`datasets: {carla-0.9.16-isaac-usd: <dir>}`" in note[0]
+    assert "not in total" not in note[0]           # one dataset to download
+
+
+def test_a_small_set_says_nothing_of_the_disk(host, maps_hub, monkeypatch):
+    _disk(monkeypatch, 40 * GB)
+    p = project(host["tmp"], USD_ONLY)
+    out = []
+    assets.fetch(p, out=out.append)
+    assert not any("GB" in o for o in out), out
+
+
+def test_only_what_is_still_to_download_counts(host, maps_hub, monkeypatch):
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 40 * GB)
+    p = project(host["tmp"], USD_ONLY.replace("[Town01, vehicles]", "[vehicles]"))
+    assets.fetch(p, out=[].append)                 # 17 GB in the cache
+    _disk(monkeypatch, 13 * GB)                    # 1.5 + 10.7 fits; 18.5 + 10.7 would not
+    (p / "testbench.yaml").write_text(USD_ONLY)
+    assets.fetch(p, out=[].append)
+    assert set(lock(p)["datasets"]["carla-0.9.16-isaac-usd"]["files"]) == {
+        "Town01/Town01_physics.usda", "vehicles/vehicles.json"}
+
+
+def test_a_host_copy_counts_only_what_it_downloads(host, maps_hub, monkeypatch):
+    """The host's own copy (issue 076): the files its manifest covers are not downloaded, so
+    they do not count; a 1 GB disk is enough."""
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 1 * GB)
+    p = project(host["tmp"], USD_ONLY)
+    _host_copy(host, "carla-0.9.16-isaac-usd",
+               {"Town01/Town01_physics.usda": "usda", "vehicles/vehicles.json": "{}"})
+    assets.fetch(p, out=[].append)
+    assert [rel for repo, rel in maps_hub.downloads if repo == USD] == ["MANIFEST.sha256"]
+
+
+def test_a_locked_set_with_missing_files_is_checked_too(host, maps_hub, monkeypatch):
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 40 * GB)
+    p = project(host["tmp"], USD_ONLY)
+    assets.fetch(p, out=[].append)
+    commit = maps_hub.repos[USD]["refs"]["tags"]["2026-10-23"]
+    vdir = host["cache"] / "datasets" / USD / commit / "vehicles"
+    os.chmod(vdir, 0o755)
+    (vdir / "vehicles.json").unlink()
+    os.chmod(vdir, 0o555)
+    _disk(monkeypatch, 20 * GB)                    # 17 + 10.7 does not fit
+    with pytest.raises(assets.AssetError) as e:
+        assets.fetch(p, out=[].append)
+    assert "carla-0.9.16-isaac-usd: 17.0 GB to download" in str(e.value)
+    assert not (vdir / "vehicles.json").exists()
+
+
+def test_a_hub_without_sizes_fetches_and_says_the_space_was_not_checked(host, maps_hub,
+                                                                         monkeypatch):
+    maps_hub.sizes = False
+    _disk(monkeypatch, 1)                          # would refuse anything it could size
+    p = project(host["tmp"], USD_ONLY)
+    out = []
+    assets.fetch(p, out=out.append)
+    assert lock(p)["datasets"]["carla-0.9.16-isaac-usd"]["files"]
+    assert any(o.startswith("carla-0.9.16-isaac-usd: ") and
+               "size unknown" in o and "free space not checked" in o for o in out), out
+
+
+def test_several_datasets_to_download_are_checked_each_not_in_total(host, maps_hub,
+                                                                     monkeypatch):
+    _big_usd(maps_hub)
+    _disk(monkeypatch, 40 * GB)
+    p = project(host["tmp"], USD_PROJECT)          # the maps and the USD set
+    out = []
+    assets.fetch(p, out=out.append)
+    note = [o for o in out if "18.5 GB" in o]
+    assert len(note) == 1 and "checked per dataset, not in total" in note[0], out
+
+
+def test_the_free_space_of_a_cache_not_made_yet_is_its_nearest_parents(tmp_path):
+    free = assets._free_bytes(tmp_path / "no" / "such" / "cache")
+    assert isinstance(free, int) and free > 0
+    assert not (tmp_path / "no").exists()
