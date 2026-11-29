@@ -116,7 +116,7 @@ scensim run --replay searches/k11c_fresh_failures.jsonl --index 0 --project . \
 **Check**: in the run's gap trace, the first frame with `npc_logic_started` reads the ego at
 7.986 m/s for record 0 (the record's 7.988). The table in step 5 shows it as `v at pose`.
 
-A world server without INITIAL_SPEED (Isaac's, for now) refuses that start by name. There,
+A world server without INITIAL_SPEED refuses that start by name. There,
 `--pre-roll shift` moves the scene downstream by the distance `aeb_ttc` needs to reach the
 speed (31.0 m and 5.9 s for record 0), since the record's start is 5 m after a T-junction
 with no straight lane behind it. The run's result names the change in `replay.pre_roll`, and

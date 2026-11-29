@@ -1,8 +1,8 @@
 # 204: a seat spawns every car at rest, whatever its Init SpeedAction
 
-**Status:** fixed on CARLA in code and tests (139; plan approved by 133, 2026-11-28). Isaac's
-world server has no INITIAL_SPEED yet: there a nonzero start speed is refused by name, and its
-fix is a follow-up landing. `--pre-roll` stays, opt-in. **Severity:** medium. A batch record whose ego starts at speed cannot be
+**Status:** fixed in code and tests on CARLA (139; plan approved by 133, 2026-11-28) and on
+Isaac for an ego of the autoware interface (2026-11-29). A world server without INITIAL_SPEED
+refuses a nonzero start speed by name. `--pre-roll` stays, opt-in. **Severity:** medium. A batch record whose ego starts at speed cannot be
 replayed on a seat as it was drawn, so the batch-to-seats comparison of a record changes the
 start. **Found:** 2026-11-28, 139, planning 092 E1b row 2 (the aeb_ttc pilot for K11c's seats
 replay). 243's K11c replay showed the effect.
@@ -89,11 +89,48 @@ compared as "not > 0", never "<= 0".
 - **An Autoware ego at speed is refused** in `scensim`'s project check, by name. Autoware
   localizes and is engaged standing, so it cannot start moving. The fork's start speed serves
   only non-Autoware egos (`simple`, agents) and model entities.
-- **Issue 175's refusal stays where the server starts at rest**: on Isaac, a model entity's
-  Init speed is still refused, now naming this issue. On CARLA it starts at that speed.
+- **Issue 175's refusal stays where the server starts at rest**: on Isaac only an ego takes a
+  start speed, so a model entity's Init speed is still refused there, naming this issue. On
+  CARLA it starts at that speed.
 - **The pedestrian gap stays.** A walker's model sets its own speed.
-- **Isaac's INITIAL_SPEED** is a follow-up landing: the PhysX vehicle's linear velocity, its
-  wheels spun to v / r, and the same pre-motion rule in aib's vehicle interface.
+- **An Isaac ego of another interface** (ackermann, vesc) is refused a start speed by name: its
+  commands do not follow acb's rule yet. A follow-up if one is wanted.
+- **The coast-down's wheel damping** (follow-up, not an issue yet): Isaac's car loses 0.146 m/s
+  in 1 s at 10 m/s, a real Model 3 about 0.11. aib's road load is the spec's, field by field
+  (Crr 0.0095, Cd 0.23, A 2.2 m^2); the difference is the spec's PhysX wheel damping_rate 0.25,
+  0.041 m/s^2 at 10 m/s.
+
+## The fix on Isaac (2026-11-29)
+
+- **aib** (997717312). `Ego.start_at` at the scenario's start: the body's velocity along its
+  heading through the tensor view, each wheel spun to v / r, the onboard computers reset so
+  their estimator reads the speed from the wheels. It refuses, by name, a car not landed from
+  its spawn (still under 0.1 m/s vertically after 0.2 s, or 0.5 s in any case) or pitched over
+  7 degrees, as CARLA's world server does, and logs the vertical speed at the start.
+- **The car coasts from the start until a command applies** (`PreMotion`). This vehicle runs
+  its latest command every substep, where acb applies a command once on arrival, so the stale
+  pre-start hold would brake the moving car. `PreMotion` is acb's rule: before the session's
+  first command asking for motion, a stop command to a car at rest does nothing; anything else
+  applies, a stop to a moving car included.
+- **scensim_isaac_world** (e756c25b). INITIAL_SPEED, held by the shell until the start step
+  and handed to the ego there (tested under the real shell). A refusal from the car fails that
+  frame by name.
+- **Conformance** (world_protocol 7d6beda6): 2 s before the start (Isaac's suspension rings
+  for 1.5 s after the check's 0.5 m spawn drop, and its sticky tyres catch a 1 cm sideways
+  slide at 1.2 s) and a coast allowance of 0.2 m/s in 1 s beyond the grade, which hold both
+  servers. Isaac 6.2 Town01: 40 passed, 1 failed, the failure issue 210, not this one (it
+  fails on the base too). CARLA Town01: 42 passed.
+
+Measured in Isaac (aib's steptest and conformance):
+
+| | start frame | after 1 s with no command |
+|---|---|---|
+| 5 m/s, conformance | 4.996 m/s | 4.886 m/s |
+| 10 m/s, conformance | 9.994 m/s | 9.854 m/s |
+| 8 m/s, flat (steptest) | 7.995 m/s | loss 0.132 against the road load's 0.134 |
+| 8 m/s, 5 degrees up (steptest) | 7.950 m/s | loss 0.966 against 0.989 |
+
+No drive or brake torque reached the wheels while the car coasted under the stale hold.
 
 ## --pre-roll, now opt-in
 
