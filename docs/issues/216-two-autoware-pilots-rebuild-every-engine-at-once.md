@@ -150,3 +150,62 @@ play_launch's progress lines in the form 065's parser reads:
 predictions are fixed in the commit that lands the code, before the run. Among them is the
 host's lowest MemAvailable. One default-profile pilot building alone took 139 from 47 to 9 GB.
 If the prediction is under 12 GB, the run needs the user's OK first.
+
+## Step 2, the serial start: built (243, 2026-11-30, on issue 065's fix, 6567946c)
+
+The design above, with three changes agreed with 133 before the code.
+
+**The release, as built.** The release reads issue 065's `timeline.composables_state` on the
+console of the pilot before, from its current start's offset:
+- under play_launch, the load is done when the state says complete (`Startup complete`,
+  `STARTUP_SUMMARY`, or a progress line with 0 pending). Before its first progress line
+  (`declared` None) the pilot stays held;
+- under ros2 launch, the counts are not proof in either direction (065: on 139 one console had
+  107 loads taken against 127 answered, since some containers' `Instantiate class` lines never
+  reach it). So the load is done only when three things hold together: the pilot before is ready
+  (its `ready_at`); step 1's check is clean on the shared data_path (the runtime known, at least
+  one cached engine, none stale or unreadable); and no engine there was written in the last
+  `ENGINE_QUIET` (60 s).
+
+**The gap under ros2 launch.** A model whose engine the pilot before has not yet begun to build
+is invisible to that rule. If the engines on disk are current and quiet and the pilot reports
+ready, the next pilot is released early and may build that engine too. play_launch has no such
+gap, because its own count holds until every composable has loaded.
+`test_ros2_launch_gap_a_build_not_yet_started_can_release_early` pins the gap: the same moment
+releases under ros2 launch and holds under play_launch.
+
+**Never silent.** A held pilot logs a line every `SERIAL_NOTE_EVERY` (5 min): the event
+`pilot.held.still` (entity, behind, why) and "scensim stack: pilot bg_av_1 still waits for ego
+(10 of 20 min): <why>". At `SERIAL_TIMEOUT` (20 min) it starts, with `pilot.released` how
+timeout, its reason, and a warning on stderr naming the pilot it gave up waiting for. A pilot
+held behind one that is itself held counts its 20 min from that one's release.
+
+**Code.** `tools.engine_groups(entries, tensorrt_lib)` gives `{data_path: {pilots, serial,
+why}}`. `stack.Pilots.start_all` holds the second and later pilots of a serial group, and
+`Pilots.supervise` releases them. The readiness loop skips a held pilot. `stop_all` (the
+stack's stop, a map switch) clears the holds, and the next `start_all` decides again. Step 1's
+note for a shared data_path now says the stack starts the pilots one at a time.
+
+**Tests, no GPU** (test_serial_start.py, 11; the console state and the clock injected):
+engine_groups' decision (stale, current, a first start, an unknown runtime, one pilot); the
+second pilot released on the first's complete load; current engines and two data_paths starting
+at once; a carla_basic pilot not waiting; a failed first pilot (load restarts, unready exits)
+releasing the next; the note and the timeout; a respawn of the first keeping the next held on
+its new offset; ros2 counts alone never releasing; and the gap.
+
+**The live test's predictions, fixed before the run** (139, Tutorial 4, both autoware pilots
+on one data_path, its stale 10.9 engines left in place, play_launch):
+- **L1.** `start_all` starts the ego alone: one `pilot.held` for bg_av_1, behind ego, its why
+  naming at least one engine built by TensorRT 10.9.0.
+- **L2.** bg_av_1 is released with how loaded, between 2 and 15 min after the ego's
+  `pilot.start` (the times of the two events).
+- **L3.** bg_av_1 builds nothing: its console has no "Plan was created with a different
+  version" and no "Rebuilding" line, and no engine under the data_path has an mtime later than
+  bg_av_1's `pilot.released`.
+- **L4.** bg_av_1's composables are complete (065's state) within 3 min of its release.
+- **L5.** No `pilot.released` with how timeout. The stack reaches `stack.ready`.
+- **L6.** The host's lowest MemAvailable, sampled from /proc/meminfo every 5 s from the ego's
+  start to `stack.ready`, is between 7 and 13 GB. One pilot building alone took 139 from 47 to
+  9 GB. The prediction reaches below 12 GB, so the run waits for the user's OK.
+- **L7.** A second start of the same stack (a map switch back to the same map with restart)
+  holds nobody: no `pilot.held`, because the engines are now current.

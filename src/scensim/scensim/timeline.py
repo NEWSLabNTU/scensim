@@ -206,7 +206,12 @@ def composables_pending(path, offset=0, launch=False) -> str:
         # not started, so nothing it loads can be known done (243, 2026-11-30: read 5 ms after
         # the start, an empty console counted as ready); for the others there is nothing to load
         return "no launch line in its console yet" if launch else ""
-    if st["complete"]:
+    return describe_pending(st)
+
+
+def describe_pending(st) -> str:
+    """composables_pending's text for a composables_state ``st`` (None: "")."""
+    if st is None or st["complete"]:
         return ""
     if st["launcher"] == "ros2 launch":
         return f"{st['answered']} of {st['taken']} loads answered"

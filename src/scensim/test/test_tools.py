@@ -273,7 +273,7 @@ def test_two_pilots_on_one_data_path_are_told_they_rebuild_at_once(tmp_path, mon
     host = _runtime(tmp_path)
     two = {"pilots": {"ego": {"kind": "autoware"}, "bg_av_1": {"kind": "autoware"}}}
     note = tools.engine_note(two, host, mem_gb=lambda: 46.0)
-    assert "the autoware pilots bg_av_1 and ego share" in note and "at once" in note
+    assert "the autoware pilots bg_av_1 and ego share" in note and "one at a time" in note
     assert "one pilot alone first" in note
     # each on its own data_path: no shared rebuild, each named with its own directory
     other = tmp_path / "other" / "m"

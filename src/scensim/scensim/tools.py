@@ -425,14 +425,7 @@ def engine_note(settings: dict, host: dict, mem_gb=None) -> str:
     v = ".".join(str(x) for x in runtime)
     parts, shared = [], False
     for path, users in autoware_data_paths(settings).items():
-        stale = []
-        for e in cached_engines(path):
-            built = engine_trt_version(e)
-            if built is None:
-                stale.append(f"{e.parent.name}/{e.name} (an unreadable header)")
-            elif tuple(built[:3]) != runtime:
-                stale.append(f"{e.parent.name}/{e.name} (TensorRT "
-                             f"{'.'.join(str(x) for x in built[:3])})")
+        stale = stale_engines(path, runtime)
         if not stale:
             continue
         who = (f"the autoware pilot {users[0]} runs" if len(users) == 1 else
@@ -440,7 +433,8 @@ def engine_note(settings: dict, host: dict, mem_gb=None) -> str:
         text = f"{path} holds engines {', '.join(stale)}, and {who} TensorRT {v}: "
         if len(users) > 1:
             shared = True
-            text += "they rebuild them at once, into the same files, at their start"
+            text += ("the stack starts them one at a time, so the first rebuilds them and "
+                     "the others load them (issue 216)")
         else:
             text += "it rebuilds them at its start"
         parts.append(text)
@@ -451,3 +445,66 @@ def engine_note(settings: dict, host: dict, mem_gb=None) -> str:
     note = "; ".join(parts) + (f". A first build took about {FIRST_BUILD_GB} GB of RAM per "
                                f"default-profile pilot on a 60 GB host{mem}")
     return note + (f". Fix: {ENGINE_FIX}" if shared else "")
+
+
+def stale_engines(data_path, runtime) -> list:
+    """The cached engines under ``data_path`` that runtime ``runtime`` (major, minor, patch)
+    would rebuild: "<model>/<file> (TensorRT x.y.z)", or "(an unreadable header)"."""
+    out = []
+    for e in cached_engines(data_path):
+        built = engine_trt_version(e)
+        if built is None:
+            out.append(f"{e.parent.name}/{e.name} (an unreadable header)")
+        elif tuple(built[:3]) != runtime:
+            out.append(f"{e.parent.name}/{e.name} (TensorRT "
+                       f"{'.'.join(str(x) for x in built[:3])})")
+    return out
+
+
+def engines_unclean(data_path, runtime) -> str:
+    """Why the engines under ``data_path`` would be built at a start under ``runtime`` (issue
+    216): an unknown runtime, no cached engine (a first start), or stale ones; "" when every
+    cached engine is current."""
+    if runtime is None:
+        return "the runtime's TensorRT version is unknown (autoware.tensorrt_lib unset or unnamed)"
+    if not cached_engines(data_path):
+        return f"{data_path} holds no cached engine yet (a first start)"
+    stale = stale_engines(data_path, runtime)
+    if stale:
+        v = ".".join(str(x) for x in runtime)
+        return f"{data_path} holds engines {', '.join(stale)}, and the runtime is TensorRT {v}"
+    return ""
+
+
+def newest_engine_mtime(data_path):
+    """The latest mtime of a cached engine under ``data_path``, None with none."""
+    times = []
+    for e in cached_engines(data_path):
+        try:
+            times.append(e.stat().st_mtime)
+        except OSError:
+            pass
+    return max(times) if times else None
+
+
+def entry_data_path(entry: dict) -> Path:
+    """An autoware pilot entry's data_path: its args', else ~/autoware_data."""
+    args = entry.get("args") if isinstance(entry.get("args"), dict) else {}
+    return Path(os.path.expanduser(str(args.get("data_path") or "~/autoware_data")))
+
+
+def engine_groups(entries, tensorrt_lib) -> dict:
+    """The autoware pilot entries (a stack's ``pilot_entries``, in the testbench's order)
+    grouped by data_path: ``{path: {pilots, serial, why}}`` (issue 216). A group of two or more
+    is serial when its engines would be built at the start (``engines_unclean``): then its
+    pilots start one at a time, each loading what the one before built."""
+    runtime = runtime_trt_version(tensorrt_lib)
+    groups = {}
+    for e in entries or []:
+        if e.get("kind") == "autoware":
+            groups.setdefault(entry_data_path(e), []).append(e["entity"])
+    out = {}
+    for path, names in groups.items():
+        why = engines_unclean(path, runtime) if len(names) > 1 else ""
+        out[path] = {"pilots": names, "serial": bool(why), "why": why}
+    return out

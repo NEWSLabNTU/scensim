@@ -80,6 +80,14 @@ RESPAWN_DELAY = 5.0   # as stack.launch.py's nested launches
 STOP_GRACE = 20.0     # SIGINT, then SIGTERM, then SIGKILL
 LOAD_RESTARTS = 2     # restarts of a pilot whose start did not load its composables (088, 064)
 EXITS_UNREADY = 2     # a pilot ending this often before it was ready fails the stack (089)
+# Issue 216's serial start: autoware pilots sharing a data_path whose engines would be built at
+# the start start one at a time. A held pilot is released once the one before it has loaded,
+# failed, or been waited for SERIAL_TIMEOUT (one pilot's 11 builds took 3 to 5 min on a loaded
+# host); it says so every SERIAL_NOTE_EVERY. Under ros2 launch, whose load counts are not proof
+# (065), "loaded" is the one before ready, its engines current and none written for ENGINE_QUIET.
+SERIAL_TIMEOUT = 1200.0
+SERIAL_NOTE_EVERY = 300.0
+ENGINE_QUIET = 60.0
 
 # kind -> its launch under scensim_launch's launch/pilots/ (stack.launch.py's PILOT_KINDS)
 PILOT_FILES = {"autoware": "autoware.launch.xml", "carla_basic": "carla_basic.launch.py",
@@ -1596,10 +1604,17 @@ def stop_incomplete(stack_dir: Path) -> bool:
 class Pilots:
     """The stack's pilots as the keeper's children: started, respawned, stopped."""
 
-    def __init__(self, stack_dir: Path, command=None, respawn_delay=RESPAWN_DELAY):
+    def __init__(self, stack_dir: Path, command=None, respawn_delay=RESPAWN_DELAY, state=None,
+                 ready=None, clock=None):
         self.stack_dir = Path(stack_dir)
         self.command = command or pilot_argv
         self.respawn_delay = respawn_delay
+        # issue 216's serial start: how far a pilot has loaded (065), whether it is ready (the
+        # keeper's readiness loop sets ready_at), and the clock its waits are timed on
+        self.state = state or timelinemod.composables_state
+        self.ready = ready or (lambda rec, p: bool(p.get("ready_at")))
+        self.clock = clock or time.time
+        self.held = {}    # entity -> {behind, since, noted, why, path}: not started yet (216)
         self.procs = {}   # entity -> Popen
         self.due = {}     # entity -> wall time of its (re)start
         self.started = {}  # entity -> wall time its running process started
@@ -1639,12 +1654,121 @@ class Pilots:
               map=rec.get("map"))
 
     def start_all(self, rec):
+        """Start the stack's pilots; of each group of autoware pilots on one data_path whose
+        engines would be built now, only the first (issue 216): the others are held, each
+        behind the one before it, and released by ``supervise``."""
         self.due.clear()
+        self.held.clear()
+        behind = {}
+        groups = toolsmod.engine_groups(
+            [e for _, e in self.stack_pilots(rec)], (rec.get("autoware_env") or {}).get(
+                "tensorrt_lib"))
+        for path, g in groups.items():
+            if g["serial"]:
+                for prev, name in zip(g["pilots"], g["pilots"][1:]):
+                    behind[name] = (prev, path, g["why"])
+        now = self.clock()
         for p, entry in self.stack_pilots(rec):
-            self._start(rec, p, entry)
+            if p["entity"] not in behind:
+                self._start(rec, p, entry)
+                continue
+            prev, path, why = behind[p["entity"]]
+            self.held[p["entity"]] = {"behind": prev, "since": now, "noted": now, "why": why,
+                                      "path": path}
+            p["held_behind"] = prev
+            p["held_since"] = iso_now()
+            event(self.stack_dir, "pilot.held", entity=p["entity"], behind=prev, why=why)
+            print(f"scensim stack: pilot {p['entity']} waits for {prev} to load its engines "
+                  f"(issue 216): {why}", flush=True)
+
+    def _release(self, rec, p, entry, how, reason=""):
+        h = self.held.pop(p["entity"])
+        p.pop("held_behind", None)
+        p.pop("held_since", None)
+        event(self.stack_dir, "pilot.released", entity=p["entity"], after=h["behind"], how=how,
+              **({"reason": reason} if reason else {}))
+        if how == "timeout":
+            print(f"scensim stack: pilot {p['entity']} gave up waiting for {h['behind']} after "
+                  f"{SERIAL_TIMEOUT / 60:.0f} min ({reason}); it starts now (issue 216)",
+                  file=sys.stderr, flush=True)
+        else:
+            print(f"scensim stack: pilot {p['entity']} starts: {h['behind']} has "
+                  f"{'loaded' if how == 'loaded' else 'failed'} (issue 216)", flush=True)
+        # the next one waits for this one's start from now
+        for other in self.held.values():
+            if other["behind"] == p["entity"]:
+                other["since"] = other["noted"] = self.clock()
+        self._start(rec, p, entry)
+
+    def _waits(self, rec, h, by_entity) -> str:
+        """Why the pilot held by ``h`` still waits; "" when the one before it has loaded,
+        "failed" when it has failed."""
+        prev = by_entity.get(h["behind"])
+        if prev is None:
+            return ""
+        pp = prev[0]
+        if (int(pp.get("load_restarts") or 0) >= LOAD_RESTARTS
+                or int(pp.get("exits_unready") or 0) >= EXITS_UNREADY):
+            return "failed"
+        if h["behind"] in self.held:
+            return f"{h['behind']} is itself held"
+        if h["behind"] not in self.procs:
+            return f"{h['behind']} is between a start and its respawn"
+        console = Path(rec["proc"]) / f"pilot-{h['behind']}" / "console.log"
+        st = self.state(console, offset=self.offset.get(h["behind"], 0))
+        if st is None:
+            return f"{h['behind']}'s console has no launch yet"
+        if st["launcher"] != "ros2 launch":
+            return "" if st["complete"] else (
+                f"{h['behind']}: {timelinemod.describe_pending(st) or 'loading'}")
+        # ros2 launch: its counts are no proof either way (065); the one before ready, the
+        # shared engines current, and none written for ENGINE_QUIET s
+        if not self.ready(rec, pp):
+            return f"{h['behind']} is not ready yet (ros2 launch)"
+        unclean = toolsmod.engines_unclean(
+            h["path"], toolsmod.runtime_trt_version(
+                (rec.get("autoware_env") or {}).get("tensorrt_lib")))
+        if unclean:
+            return unclean
+        newest = toolsmod.newest_engine_mtime(h["path"])
+        quiet = self.clock() - newest if newest is not None else None
+        if quiet is not None and quiet < ENGINE_QUIET:
+            return (f"an engine in {h['path']} was written {max(quiet, 0):.0f} s ago "
+                    f"(ros2 launch: waiting for {ENGINE_QUIET:.0f} s of quiet)")
+        return ""
+
+    def _supervise_held(self, rec, by_entity) -> bool:
+        changed = False
+        now = self.clock()
+        for entity, h in list(self.held.items()):
+            if entity not in self.held or entity not in by_entity:
+                continue
+            p, entry = by_entity[entity]
+            why = self._waits(rec, h, by_entity)
+            if why == "":
+                self._release(rec, p, entry, "loaded")
+                changed = True
+            elif why == "failed":
+                self._release(rec, p, entry, "failed")
+                changed = True
+            elif now - h["since"] >= SERIAL_TIMEOUT:
+                self._release(rec, p, entry, "timeout", reason=why)
+                changed = True
+            elif now - h["noted"] >= SERIAL_NOTE_EVERY:
+                h["noted"] = now
+                event(self.stack_dir, "pilot.held.still", entity=entity, behind=h["behind"],
+                      why=why)
+                print(f"scensim stack: pilot {entity} still waits for {h['behind']} "
+                      f"({(now - h['since']) / 60:.0f} of {SERIAL_TIMEOUT / 60:.0f} min): {why}",
+                      flush=True)
+        return changed
 
     def stop_all(self, rec=None):
         self.due.clear()
+        self.held.clear()
+        for p in (rec or {}).get("pilots", []):
+            p.pop("held_behind", None)
+            p.pop("held_since", None)
         procs = list(self.procs.values())
         self.procs.clear()
         stop_processes(procs)
@@ -1709,6 +1833,8 @@ class Pilots:
                 del self.due[entity]
                 self._start(rec, *by_entity[entity])
                 changed = True
+        if self.held and self._supervise_held(rec, by_entity):
+            changed = True
         return changed
 
 
@@ -2156,8 +2282,8 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
                     if stop["now"] or external_refused():
                         break
                     console = Path(rec["proc"]) / f"pilot-{p['entity']}" / "console.log"
-                    if p["entity"] in pilots.due:
-                        continue  # between a restart and its respawn
+                    if p["entity"] in pilots.due or p["entity"] in pilots.held:
+                        continue  # between a restart and its respawn, or held (issue 216)
                     since, offset = pilots.started.get(p["entity"]), pilots.offset.get(p["entity"], 0)
                     missing = timelinemod.missing_composables(console, offset=offset)
                     # a start that did not load its composables -- one failed (064) or one that
