@@ -892,3 +892,44 @@ with the widest speed span, with both targets also reported. Each model predicts
 The runs wait for 118's GPU0 and 118's user. A model that fits lands nothing by itself: whether
 motion BVH goes into the stack's defaults is the user's call, with the lidar stopgap question.
 The readers and the rows are on NAS, home/2026-11-28 issue 196 diagnosis plan (243)/.
+
+## The stock repro never rendered on 139 (host setup), and check 1's predictions (243, 2026-11-30; predictions before the run)
+
+**What the repro's runs showed.** The stock repro (repro196.py, NAS, the diagnosis plan folder)
+gave 0 points and an all-zero transform from frame 0 in runs 3, 4 and 5 on 139, whatever the
+scene: an implicit cube, a mesh wall, Town01. Run 5's predictions W1 and W2 both failed as
+written, which ruled out the geometry.
+
+**Why, from run 5's Kit log files** (NAS, logs/196-repro/139/run5-v5/, info level). On 139 Kit's
+RTX renderer never finished its start:
+- after "carb.graphics optional features library path" the sequence stops, with no
+  "UsdManager::initializeHydraEngineInstance" and no "createViewport - handle";
+- SimulationApp logs "Timeout waiting for viewport" after 120 frames and goes on, and each
+  world.step(render=True) then takes about 2 ms;
+- the lidar's annotator is attached, but "Sensor Type is eOmniLidar" never appears.
+In the stack's Kit log of the motion BVH pair (118) the same sequence runs through, and the
+engine is initialized 24 frames into the wait. So run 5 never rendered, and its 0 points say
+nothing about the lidar. Runs 3 and 4 had the same symptom; their Kit log files were not read.
+The run logs' Kit console lines print late, so the order was read from the Kit log files only.
+
+**139's no-render is a host setup question,** kept apart from the lag. It gets no fix until
+check 1 is in. What is known (139, 2026-11-30, from the newest six Kit log files of its Isaac
+install, the same app, driver 580.105.08 and Vulkan library each time):
+- the renderer initialized in the two runs at 16:26 local on 2026-11-29, and failed with
+  "Timeout waiting for viewport" in all four since 20:10, run 5's two among them;
+- in the 20:10 run Vulkan's init came 13.1 s into the start, against 0.23 s at 16:26;
+- 139's /home was found at 100 %, 0 bytes free. It holds ~/.cache/nvidia/GLCache, the driver's
+  shader cache. When it filled is not known.
+A full disk under the shader cache fits, but is not shown; the disk is the user's to clear.
+
+**Check 1, fixed before it runs.** The same v5 scripts (repro196.py 6db27cb4, run_repro196.sh
+22512d37), one run at n = 1 with the mesh wall, on a host whose Isaac stack renders (118's GPU0,
+or 243's when no other user is on it; one of the two only):
+- H1: the Kit log file has "UsdManager::initializeHydraEngineInstance" before "Viewport wait
+  completed", and no "Timeout waiting for viewport";
+- H2: it has "Sensor Type is eOmniLidar";
+- H3: the run log's warm-up line reads "points after k frame(s)", with k at most 60.
+If all three hold, the repro is valid there, and its lag runs (n = 1, 2, 3 and 6 and the motion
+BVH twins) move to that host. If H1 holds and H3 fails, the repro's lidar setup is at fault. If
+H1 fails, the repro's app start fails there too, and it is compared with the world server's
+start in the Kit logs. The full text is in REPRO.md (NAS, the diagnosis plan folder).
