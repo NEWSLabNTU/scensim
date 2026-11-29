@@ -168,6 +168,13 @@ class SideFileTest(unittest.TestCase):
             RS.resume_args(["--checkpoint", str(self.ckpt), "env.pool_seed=5"])
         self.assertIn("env.pool_seed=5", str(e.exception))
 
+    def test_a_non_integer_override_is_refused_by_name(self):
+        """139's nit: not int()'s bare ValueError."""
+        RS.write_side(self.ckpt, FakePool(), iteration=800)
+        with self.assertRaises(RS.ResumeError) as e:
+            RS.resume_args(["--checkpoint", str(self.ckpt), "env.pool_seed=abc"])
+        self.assertIn("env.pool_seed=abc", str(e.exception))
+
     def test_an_unknown_side_file_version_is_refused(self):
         RS.write_side(self.ckpt, FakePool(), iteration=800)
         p = RS.side_path(self.ckpt)
@@ -177,6 +184,27 @@ class SideFileTest(unittest.TestCase):
         with self.assertRaises(RS.ResumeError) as e:
             RS.resume_args(["--checkpoint", str(self.ckpt)])
         self.assertIn("version 99", str(e.exception))
+
+
+class DriftResumeTest(unittest.TestCase):
+    """train_drift.py trains with WheeledLab's train_rl.py, which resumes through
+    train.load_run; 212's fix does not cover it, so it refuses a resume by name (133)."""
+
+    def test_a_drift_resume_is_refused_by_name(self):
+        for arg in ("train.load_run=2026-11-22_10-00-00", "train.load_run_checkpoint=500"):
+            with self.assertRaises(RS.ResumeError) as e:
+                RS.refuse_drift_resume(["-r", "SCENSIM_DRIFT_CONFIG", arg])
+            self.assertIn("issue 212", str(e.exception))
+            self.assertIn("not handled for drift yet", str(e.exception))
+
+    def test_a_drift_run_without_a_resume_passes(self):
+        RS.refuse_drift_resume(["-r", "SCENSIM_DRIFT_CONFIG", "train.load_run=null",
+                                "train.log.no_wandb=True"])
+
+    def test_train_drift_refuses_before_kit(self):
+        text = (HERE.parent / "scripts" / "train_drift.py").read_text()
+        i = text.index("refuse_drift_resume(")
+        self.assertLess(i, text.index("app_exit.run("))
 
 
 @unittest.skipIf(torch is None, "no torch")
