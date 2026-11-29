@@ -273,7 +273,8 @@ It needs no simulator. Its layers are those of
      assumes the weights are unrelated to failure, and a proposal aimed at failures makes them
      strongly related. With no failures the delta variance is 0, and the interval falls back to
      a Wilson bound on the effective count, which is conservative. The report names the method
-     it used (`interval_method`).
+     it used (`interval_method`). The alternatives were measured too; see "The weighted
+     interval under heavy weights" at the end of this section.
    - **Mixed:** a cell that mixes weighted and unweighted runs, or several proposals or bases,
      gets no rate, and says why. They are not blended.
 
@@ -304,6 +305,63 @@ the study's choice, and the report prints no overall number without one.
 missing tuple. Failure clusters, the reference driver's classes (avoidable or not) and the
 sample density near a boundary are not here yet. Each needs a judge or a metric that the runs do
 not record yet.
+
+### The weighted interval under heavy weights (a study, 2026-11-29)
+
+Roadmap 092 K7 left open whether another interval covers better under heavy weights. 241's
+study (`scripts/k7_interval_study.py` at d28cd611, on a local branch; the script and its
+outputs are on NAS `home/2026-11-29 092 K7 interval study (241)/`, SHA256SUMS) draws the
+table above again: n = 200 and 1000, 2000 repetitions per row, every method on the same draws.
+With no failure, every method falls back to the Wilson bound on n_eff, as the report does.
+
+**The reproduction.** The delta interval covered 0.940 and 0.927 on the base, 0.932 and 0.938
+on N(1.5, 1), 0.896 and 0.910 on N(2, 1), 0.823 and 0.828 on N(2.5, 1), 0.764 and 0.759 on
+N(3, 1), and 0.657 and 0.636 on N(2, 0.7). n_eff / n agreed with the table. The 0.636 against
+0.61 is 2.4 standard errors; that proposal's weights have no finite variance, so its coverage
+depends on the seed.
+
+**The methods.** Coverage of a nominal 95 % at n = 200 and 1000, and the mean width as a
+multiple of the true rate, on the three heaviest rows:
+
+| Method | N(2.5, 1) | N(3, 1) | N(2, 0.7) | Width / p |
+|---|---|---|---|---|
+| delta (the report's) | 0.82, 0.83 | 0.76, 0.76 | 0.66, 0.64 | 1.0 to 3.2 |
+| delta on the logit scale | 0.75, 0.80 | 0.60, 0.69 | 0.55, 0.57 | 1.1 to 3.8 |
+| bootstrap over records, percentile (B = 1000) | 0.73, 0.79 | 0.58, 0.66 | 0.52, 0.57 | 1.1 to 4.9 |
+| bootstrap over records, BCa | 0.79, 0.83 | 0.66, 0.74 | 0.61, 0.65 | 1.0 to 3.8 |
+| Clopper-Pearson on n* = p (1 - p) / var, k* = p n* | 0.87, 0.83 | 1.00, 1.00 | 0.70, 0.61 | 1.1 to 17 |
+| Wilson on the same n*, k* | 0.80, 0.80 | 0.96, 0.97 | 0.62, 0.57 | 1.1 to 17 |
+| Wilson on Kish's n_eff | 0.99, 1.00 | 1.00, 1.00 | 0.97, 0.99 | 9.9 to 310 |
+| the plain estimate, its normaliser known | 0.94, 0.95 | 0.95, 0.95 | 0.95, 0.94 | 0.15 to 0.51 |
+
+On N(2, 1), Clopper-Pearson on n* covered 0.98 and the bootstrap 0.86 to 0.90. The closed
+forms took 0.13 to 0.18 ms per interval together. The bootstrap took 0.75 to 1.4 ms at n = 200
+and 4 to 5.7 ms at n = 1000.
+
+**The reading.** No interval around the self-normalised estimate repairs it, because the
+defect is in the estimate itself. A proposal aimed at the failures rarely draws the base's
+bulk, whose weights are large and whose runs pass; a sample that misses them puts the estimate
+above the truth. The distribution is skewed and centred high. Under heavy weights the delta
+interval missed above the truth 12 to 33 % of the time and below it 3 to 6 %. A bootstrap
+resamples the same records and misses the same weights. The effective-count intervals fail on
+the two hardest rows or grow too wide. Wilson on n_eff covers at many times the width.
+
+The plain estimate, `Σ w_i f_i / n` with the weights' true normaliser, has no such skew: it
+does not divide by the sample's own `Σ w`. It is valid only when the base and the proposal are
+both normalised densities over the same support, with no constraint, no rejected draw and no
+truncation, so that `w` is the exact density ratio and `n` counts every draw. Section 5's
+reasons for self-normalising are exactly those cases. A search's fresh stage gets there
+another way, its recorded `normaliser` making `w` the exact density ratio, and the report takes
+the plain path for it already.
+
+**Proposed, not built** (it changes the record; K7 is 139's):
+
+1. The record gains `normaliser` on a plain proposal draw, as a search's stage carries it.
+2. It is 1, and written, only when base and proposal are normalised over the same support
+   with no constraint, rejection or truncation; otherwise it is null.
+3. A cell whose runs all carry one `normaliser` gets the plain estimate and its interval.
+4. Every other weighted cell keeps the delta interval and its warning, unchanged.
+5. The test suite repeats this study's N(2.5, 1) and N(2, 0.7) rows on the plain path.
 
 ## 9. What is not here yet
 
