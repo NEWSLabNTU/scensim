@@ -118,7 +118,8 @@ compared as "not > 0", never "<= 0".
 - **Conformance** (world_protocol 7d6beda6): 2 s before the start (Isaac's suspension rings
   for 1.5 s after the check's 0.5 m spawn drop, and its sticky tyres catch a 1 cm sideways
   slide at 1.2 s) and a coast allowance of 0.2 m/s in 1 s beyond the grade, which hold both
-  servers. Isaac 6.2 Town01: 40 passed, 1 failed, the failure issue 210, not this one (it
+  servers. Isaac 6.2, on the flat ground plane the check's LoadWorld gives Isaac (no `world`;
+  issue 210): 40 passed, 1 failed, the failure issue 210, not this one (it
   fails on the base too). CARLA Town01: 42 passed.
 
 Measured in Isaac (aib's steptest and conformance):
