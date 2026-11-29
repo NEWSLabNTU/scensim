@@ -93,3 +93,60 @@ two versions and the pilots that share the directory, with the host's available 
 243, with two autoware pilots, it names the three 10.9 engines in `~/autoware_data` and passes
 over the four built by 10.8. The check warns and refuses nothing. With the runtime unknown
 (`autoware.tensorrt_lib` unset) it says nothing, and `tensorrt_note` covers that case.
+
+## Step 2, the serial start: design (243, 2026-11-30; no code until issue 065's fix lands)
+
+**What it does.** When the autoware pilots that share a `data_path` would build engines at
+their start, the stack starts them one at a time. Each next one starts after the one before has
+loaded every composable, so it loads that pilot's engines instead of building them again. When
+their engines are current, they start together, as today.
+
+**Where it hooks in.** `stack.Pilots`, the stack's keeper of its `lifetime: stack` pilots, which
+Tutorial 4's two Autowares are. `start_all` (at the stack's start and after each map switch)
+starts every pilot in one loop today. A `lifetime: run` pilot starts with its run and is not
+gated; no autoware pilot of ours runs that way.
+
+**The decision, at each `start_all`.** The autoware stack pilots are grouped by `data_path`
+(step 1's `autoware_data_paths`). A group of two or more is serial when any of these holds:
+- a cached engine there is stale, or its header unreadable (step 1's check);
+- the runtime's version is unknown (`autoware.tensorrt_lib` unset or unnamed);
+- the directory holds no cached engine at all (a first start).
+Otherwise the group starts together. Pilots on different data_paths never wait for each other,
+and the other kinds (carla_basic, command, launch) start at once, as today. The decision is
+made again at every `start_all`: after one serial start the engines are current, so the next
+map's start is parallel.
+
+**The order and the release.** Within a group the pilots start in the testbench's order (the
+ego first). A held pilot is released when the pilot before it:
+- has finished loading: issue 065's `timeline.composables_pending` on its console, from its
+  current start's offset, gives 0 pending with every declared composable loaded;
+- or has failed: left not ready after `LOAD_RESTARTS` load restarts, or out after
+  `EXITS_UNREADY` unready exits. The next starts then, and the stack's error stands as today;
+- or has waited `SERIAL_TIMEOUT` (20 min: one pilot's 11 builds took 3 to 5 min on a loaded
+  host). The next starts with a warning, which names the pilot it gave up waiting for.
+A respawn of the pilot before it keeps the next one held. The wait follows the new start,
+because `Pilots.offset` is reset at each start.
+
+**What it shows.** In `stack.json`, a held pilot has `held_behind` (the pilot it waits for) and
+`held_since`. The events are `pilot.held` (entity, behind, why: step 1's note for the group) and
+`pilot.released` (entity, after, how: loaded, failed or timeout). The console says once
+"scensim stack: pilot bg_av_1 waits for ego to load its engines (issue 216): <why>". A held
+pilot is not ready, so the stack is not ready until it is. The readiness loop skips it, as it
+skips a pilot between a restart and its respawn (`pilots.due`), so its missing console is
+never read as a missing composable.
+
+**Tests, no GPU.** In test_stack.py, with Pilots' fake command and fake console files carrying
+play_launch's progress lines in the form 065's parser reads:
+- stale engines, two autoware pilots on one data_path: start_all starts only the ego, and the
+  second starts in the first supervise after the ego's console reaches 0 pending;
+- current engines: both start in the same start_all;
+- two data_paths: both start at once, each with its own decision;
+- the ego left not ready, or out after unready exits: the second starts, and the error stands;
+- the timeout: the second starts after SERIAL_TIMEOUT (a short one in the test), with the warning;
+- the ego respawned while the second is held: the wait follows the new console offset;
+- a carla_basic pilot beside them starts at once.
+
+**The live test, last** (139, Tutorial 4, with its stale 10.9 engines left in place). The
+predictions are fixed in the commit that lands the code, before the run. Among them is the
+host's lowest MemAvailable. One default-profile pilot building alone took 139 from 47 to 9 GB.
+If the prediction is under 12 GB, the run needs the user's OK first.
