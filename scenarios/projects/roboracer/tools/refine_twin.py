@@ -3,7 +3,8 @@ candidate, and the error is in the protocol's own quantities: the long-horizon e
 matched starts, since every run starts from rest at the start of its manoeuvre.
 
     python3 refine_twin.py --logs REAL_LOGS --fitted FITTED.yaml --out REFINED.yaml
-        --twin-cmd "CMD" [--only M1,M3,M5,M6,M6b] [--max-evals 80] [--params a,b] [--grid 4] [--anchor 1]
+        --twin-cmd "CMD" [--only M1,M3,M5,M6,M6b] [--max-evals 80] [--params a,b] [--grid 4]
+        [--anchor 1]
 
 The fit's stages (fit_twin.py) take each parameter from the manoeuvre that shows it most
 directly, through simple models. Some parameters those models cannot reach. A rear tyre that
@@ -22,11 +23,12 @@ latency apart and prefers one far from the stage's, making up for the tyres.
 The search first lays a coarse grid (`--grid`, points per axis) over the frictions among the
 refined parameters, over GRID_RANGE (fit.FRICTION_SPAN, 0.3 to 1.6), the others at the fit,
 and runs Nelder-Mead from the best of the grid and the fit. A friction outside the span is
-reached only by that Nelder-Mead step. From the fit alone it fell into a false valley (W12's probe A, main
-826451f5's p1: front 0.535 and rear 0.638 at cost 14.45, where the truth costs 1.36): a rear
-friction the logs do not identify starts at its lower bound, and a low front made up for it.
-A start chosen for one draw would fall into another valley on the next; the grid costs its
-points (16 at 4 per axis on both frictions), about 10 to 15 % of a pass.
+reached only by that Nelder-Mead step. From the fit alone the search fell into a false valley
+(issue 215; W12's probe A, main 826451f5's p1: front 0.535 and rear 0.638 at cost 14.45, where
+the truth costs 1.36): a rear friction the logs do not identify starts at its lower bound, and
+a low front made up for it. A start chosen for one draw would fall into another valley on the
+next; the grid costs its points (16 at 4 per axis on both frictions), about 10 to 15 % of a
+pass.
 
 The cost is the mean, over the chosen runs' quantities, of the squared difference from the
 real runs' mean in units of 5.3's band half-width. `--twin-cmd` runs the twin: a shell command
