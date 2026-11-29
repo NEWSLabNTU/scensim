@@ -92,4 +92,7 @@ run's.
   edge, and not a same-seed restart's records; the RNG round-trip; the side file; the argument
   handling and its refusals; the runner hooks on an rsl_rl-shaped stand-in; drift's refusal),
   and `test_resume_e2e.py`, opt-in (`SCENSIM_RESUME_E2E=1`, a GPU for minutes): an unbroken run
-  of 5 iterations, a first run of 3 and its resume from model_2, compared by row.
+  of 30 iterations, a first run of 3 and its resume from model_2, 16 envs, compared by row
+  (passed 2026-11-29 on 241's GPU 1: the resume took rows 19 to 37, each the unbroken run's).
+  It stays within one chunk (85 rows of 10000); a start across a chunk's edge is proved by the
+  unit tests only.
