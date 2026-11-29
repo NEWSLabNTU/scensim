@@ -284,6 +284,123 @@ def test_gate_clean_keeps_a_worktree_with_tracked_changes(tmp_path):
     assert d.exists()
 
 
+# --- gate_clean.sh: a commit rebased past a docs-only neighbour (211's, 243's 9574e315) ------
+# A commit whose patch-id changed in a rebase only because docs/ context moved (another
+# issue's index row beside its own) counts as landed: outside docs/ its patch must be the
+# same, context and all; inside docs/ its added and removed lines, context ignored.
+
+INDEX = "r209\nr210\nr211 open\nr212\nr213\n"
+
+
+def wfile(r, name, text):
+    (r / name).parent.mkdir(parents=True, exist_ok=True)
+    (r / name).write_text(text)
+    git(r, "add", name)
+
+
+def docs_context_gate(tmp_path, topic_index="r209\nr210\nr211 fixed\nr212\nr213\n",
+                      main_index="r209\nr210\nr211 open\nr212\nr213\nr214\n",
+                      main_code=None, resolve=None, amend=None):
+    """main has an issue index and a code file; topic changes the code and its index row
+    (two commits, the gated stack); main then gains a neighbour row (and, if asked, a code
+    change); topic is rebased onto it and pushed as main; nothing local holds the gated SHA."""
+    r, root = landed_repo(tmp_path)
+    wfile(r, "docs/issues/README.md", INDEX)
+    wfile(r, "src/code.py", "a = 1\nb = 2\nc = 3\nd = 4\n")
+    git(r, "commit", "-qm", "index and code")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "-b", "topic")
+    wfile(r, "src/code.py", "a = 1\nb = 20\nc = 3\nd = 4\n")
+    git(r, "commit", "-qm", "code: b is 20")
+    wfile(r, "docs/issues/README.md", topic_index)
+    git(r, "commit", "-qm", "docs: 211 fixed")
+    sha = git(r, "rev-parse", "HEAD")
+    d = gate_tree(r, root, sha)
+    git(r, "checkout", "-q", "main")
+    wfile(r, "docs/issues/README.md", main_index)
+    if main_code:
+        wfile(r, "src/code.py", main_code)
+    git(r, "commit", "-qm", "docs: 214 filed")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "topic")
+    p = subprocess.run(["git", "-C", str(r), "rebase", "-q", "main"], capture_output=True,
+                       text=True, env=ENV)
+    if p.returncode:                         # a conflict: resolve it as the test says
+        resolve(r)
+        subprocess.run(["git", "-C", str(r), "-c", "core.editor=true", "rebase", "--continue"],
+                       check=True, capture_output=True, env=ENV)
+    if amend:                                # the rebased docs commit changed by hand
+        amend(r)
+        git(r, "commit", "-q", "--amend", "--no-edit")
+    git(r, "push", "-q", "origin", "topic:main")
+    git(r, "checkout", "-q", "main")
+    git(r, "pull", "-q", "--ff-only", "origin", "main")
+    git(r, "branch", "-q", "-D", "topic")
+    return r, root, sha, d
+
+
+def take_both_rows(text):
+    def resolve(r):
+        wfile(r, "docs/issues/README.md", text)
+    return resolve
+
+
+def test_a_stack_whose_docs_context_moved_in_a_rebase_counts_as_landed(tmp_path):
+    r, root, sha, d = docs_context_gate(
+        tmp_path, resolve=take_both_rows("r209\nr210\nr211 fixed\nr212\nr213\nr214\n"))
+    assert git(r, "cherry", "origin/main", sha, git(r, "merge-base", sha, "origin/main"))\
+        .count("+") == 1                                          # today's check: kept
+    p = clean(r, root, sha)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "outside docs/, its docs/ lines identical with context ignored" in p.stdout
+    assert f"tag gate/gate-{sha[:8]} -> {sha}" in p.stdout
+    assert not d.exists()
+
+
+def test_a_docs_line_changed_in_the_rebase_is_kept(tmp_path):
+    r, root, sha, d = docs_context_gate(
+        tmp_path, amend=take_both_rows("r209\nr210\nr211 fixed, reworded\nr212\nr213\nr214\n"))
+    assert "r211 fixed, reworded" in git(r, "show", "origin/main:docs/issues/README.md")
+    p = clean(r, root, sha)
+    assert p.returncode == 1 and "kept" in p.stdout, p.stdout + p.stderr
+    assert d.exists() and git(r, "tag", "-l") == ""
+
+
+def test_a_code_hunk_whose_context_moved_is_kept(tmp_path):
+    r, root, sha, d = docs_context_gate(
+        tmp_path, main_index=INDEX, main_code="a = 1\nb = 2\nc = 30\nd = 4\n",
+        resolve=lambda r: wfile(r, "src/code.py", "a = 1\nb = 20\nc = 30\nd = 4\n"))
+    assert git(r, "show", "origin/main:src/code.py") == "a = 1\nb = 20\nc = 30\nd = 4"
+    base = git(r, "merge-base", sha, "origin/main")
+    assert git(r, "cherry", "origin/main", sha, base).count("+") >= 1   # the code commit moved
+    p = clean(r, root, sha)
+    assert p.returncode == 1 and "kept" in p.stdout, p.stdout + p.stderr
+    assert d.exists()
+
+
+def test_two_counterparts_with_the_same_subject_are_kept(tmp_path):
+    r, root, sha, d = docs_context_gate(
+        tmp_path, resolve=take_both_rows("r209\nr210\nr211 fixed\nr212\nr213\nr214\n"))
+    msg = git(r, "log", "-1", "--format=%s", "origin/main")
+    date = git(r, "log", "-1", "--format=%ad", "--date=raw", "origin/main")
+    wfile(r, "other.txt", "x\n")
+    subprocess.run(["git", "-C", str(r), "commit", "-qm", msg], check=True,
+                   env=dict(ENV, GIT_AUTHOR_DATE=date))
+    git(r, "push", "-q", "origin", "main")
+    p = clean(r, root, sha)
+    assert p.returncode == 1 and "kept" in p.stdout, p.stdout + p.stderr
+    assert d.exists()
+
+
+def test_a_dry_run_reports_and_removes_nothing(tmp_path):
+    r, root, sha, d = docs_context_gate(
+        tmp_path, resolve=take_both_rows("r209\nr210\nr211 fixed\nr212\nr213\nr214\n"))
+    p = clean(r, root, sha, "dry_run:=true")
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert "dry run: would tag" in p.stdout and "would remove" in p.stdout
+    assert d.exists() and git(r, "tag", "-l") == ""
+
+
 # --- gate_clean.sh after an interrupted checkout, and --dir (issue 191's fifth follow-up) ----
 
 def git_f(r, *a):
