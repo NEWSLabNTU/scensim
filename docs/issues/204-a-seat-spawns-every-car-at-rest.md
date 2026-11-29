@@ -133,6 +133,22 @@ Measured in Isaac (aib's steptest and conformance):
 
 No drive or brake torque reached the wheels while the car coasted under the stale hold.
 
+**K11c's records on Isaac** (Town01, the simple aeb_ttc pilot on lidar; from the gate install
+of 80ec21b1). The start compares with CARLA's on the same records:
+
+| record | ego_speed | Isaac, start frame | CARLA, start frame | pose before the start |
+|---|---|---|---|---|
+| 0 | 7.988 m/s | 8.016 | 7.986 | held, 0.0 m (both) |
+| 2 | 9.279 m/s | 9.308 | 9.277 | held, 0.0 m (both) |
+
+These are not replays. The walker is COMMANDED and Isaac's world server has no COMMANDS, so a
+scratch copy of the project stands the walker (no model controller, no attachment). A replay
+refuses that copy, since the record pins its scenario file's hash, so each run is the scenario
+with its record's values as `--param` (`street` from its anchor). With the walker standing, the
+storyboard never ends and SSv2 times out: the verdict is an error, and only the start is
+compared. K11c's full comparison on Isaac (the walker's decision, box_gap) waits for COMMANDS
+there.
+
 ## --pre-roll, now opt-in
 
 For a server without INITIAL_SPEED, or to compare with a pre-rolled start, `scensim run
