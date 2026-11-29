@@ -15,9 +15,10 @@ Beside every ``model_N.pt`` rsl_rl saves, this writes ``model_N.scensim.json``:
   arguments, and names the side file in ``SCENSIM_RESUME_STATE``. The hooked runner.load then
   restores the RNG states once the checkpoint is loaded. warp's RNG is not saved; the env
   re-seeds it.
-- A checkpoint without a side file is refused by name, unless ``env.pool_start_row=<n>`` is
-  given by hand (the first run's starts.jsonl names every row taken); its RNGs then start from
-  the seed.
+- A checkpoint without a side file is refused by name, unless ``env.pool_start_row=<n>`` and
+  ``env.pool_seeding=<v>`` are given by hand (the first run's starts.jsonl names every row
+  taken, and its header the seeding: none for a run before issue 213, version 1); its RNGs then
+  start from the seed.
 
 No checkpoint holds the env's state, so at a resume every env starts a fresh episode and the
 rollout storage is empty: a resume continues the draws, not the run.
@@ -143,6 +144,11 @@ def resume_args(argv):
     side = side_path(path)
     by_hand = _override(argv, "env.pool_start_row")
     if by_hand is not None and not side.is_file():
+        if _override(argv, "env.pool_seeding") is None:
+            raise ResumeError(f"env.pool_start_row={by_hand} without {side.name}: name the "
+                              "first run's seeding too, env.pool_seeding=1 for a run before "
+                              "issue 213 (its starts.jsonl header has no pool_seeding) or 2, "
+                              "so the resume draws the stream its first run drew")
         return argv + [f"env.resumed_from={path}"], {}
     if not side.is_file():
         raise ResumeError(f"{side.name}: no side file beside {path}, so the resume would draw "
