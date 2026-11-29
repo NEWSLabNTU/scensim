@@ -1810,3 +1810,65 @@ traffic); every live lap after the landing adds its clean stretches to it (133).
 - P6 the deceleration over 0.5 s as live, 4.0 to 4.4 m/s^2 (the decision is still inside the
   5 m margin, so obstacle_stop brakes as hard as before).
 *With a3 as well*: P3 5.7 to 8.7 m, P4 1.4 to 4.6 m short, the rest as above.
+
+## The live lap with a3: the stop holds, 7 of 12 rock checks hit (118's runs, 241's reading, 2026-11-30)
+
+118 ran scensim f758f220 (asv 7c4c721c, acb 8e278e9c, aib 6e311443, siw f2b182a4), both
+workspaces rebuilt clean: two runs on the s 100 rock (R180_A3_1, A3_2) and four clean laps
+(CL_A3C1, C2 on c6b_down; CL_A3H1, H2 on Haruna). Each live lane_height_check was read from
+`/proc` (acb's install copy, deps asv at 7c4c721c). Records: NAS autoveh/logs/2026 SSv2 on
+CARLA/2026-11-29 issue 180 live a3 on the s 100 rock (118)/runs/. Scored as written, against
+the predictions above; distances from the bumper to the rock's near face (x 99.827).
+
+| run | P1 | P2 | P3 | P4 | P5 | P6 |
+|---|---|---|---|---|---|---|
+| R180_A3_1 | hit | hit, 7.79 m | hit, 6.75 m | hit, 1.83 m short | hit | miss, 3.96 m/s^2 |
+| R180_A3_2 | hit | miss, 10.14 m (early) | miss, 9.10 m (early) | miss, 4.91 m short | hit | miss, 4.76 m/s^2 |
+
+P1 in both: the check out +161 ms after the stamp (p95 168), 20.0 Hz; the first factor 0.25 s
+from the first non-empty cloud's stamp, the first planner cycle after its arrival. Contact 0
+in both, held to the 60 s timeout, no factor away from the rock, no creep. pose_age is in no
+reader's output, so that clause of P1 is unread.
+
+The clean laps, against "no planner cycle with a factor": all four hit, 0 factors on each
+(1165, 1165 factor messages on c6b; Haruna's two none with a factor). P1 there: the check out
++162, +162, +177 and +175 ms (p50), 20.0 Hz. H2's p95 is 240 ms, the only one past 0.2 s in
+the six runs: a margin to watch, not a miss (P1 is a p50).
+
+*The verdict.*
+1. a3 adds no false positive on the four laps, the condition it landed on.
+2. On the rock both runs stopped short without contact and held. The chain from the cloud
+   to the factor was the same in both, as a3 intends.
+3. The predictions' bands: 7 of 12 rock checks hit. Every miss lies on the early, the
+   further-short or the harder side. The bands were too narrow, for two reasons. The four
+   replay recordings under-sampled the spread in first detection: their first published ran
+   7.19 to 9.93 m, and A3_2 saw the rock at 10.14 m. And P6's band, 4.0 to 4.4, was narrower
+   than the earlier live runs' own spread on the same reader (E1B2 A1 4.00, A2 4.36, B1
+   3.82). The misses stand as misses; nothing is re-tuned. The next prediction takes its bands
+   from the live runs, through the reader that scores it.
+
+*The clean laps' tightest margin* (after the data). On CL_A3C1 the check published 1 to 4
+points at (186.7, 3.1) in 29 consecutive frames from 1045.7, 6.1 to 11.9 m ahead and 1.48 to
+1.50 m left of base_link. They are a real rock: siw f2b182a4's `rocks.place`, on the clean
+map's road_detail.yaml (sha256 f8c6945e..., `at: []`, shoulder cover 0.01) and its
+course/section.npz (6906e64c...), both checked against the run's map by 118, seeds a loose
+shoulder rock at (186.889, 3.329): 0.188 m tall, 22 kg, reaching 0.199 m from its centre, so
+about 0.12 m into the lane. obstacle_stop's polygon reaches 1.344 m from base_link (the half
+width, 1.58 / 2 + 0.254, plus `lateral_margin.nominal.pointcloud` 0.3), so the rock lay 0.14
+to 0.16 m outside it, and no factor came. Whether a clean map should seed rocks that reach
+into the lane is a map-design question, open; nothing changes now.
+
+*Open* (after the data, no verdict):
+- The early braking ramp differs between runs: over the first second after the first factor,
+  1.35 m/s^2 in A3_1, 1.77 in A3_2, 1.84 to 1.95 in E1B2. obstacle_stop only places the stop
+  point (autoware_core 1.5.0, the installed one, obstacle_stop_module.cpp L1088; with
+  `suppress_sudden_stop` false, L1089 to 1123 are skipped), so the ramp comes from the
+  velocity smoother or the controller, which are not read. An early reading, "a stop point
+  still ahead brakes softer", is withdrawn: A3_2's was further ahead and braked harder.
+- pose_age is not read.
+- Why CL_A3C2 published nothing at the shoulder rock is not checked.
+
+Readers: NAS home/2026-11-29 issue 180 real-time replay (241)/gate180b.py (sha256
+596caa809ad9f8d25cb398ae4dfd7fe1fb97afc1aed5cf3a544a9c63f7d5eef3: gate180 with the clock
+offset from velocity_status or kinematic_state when control_cmd is not recorded, reading the
+clouds' headers only) and brake180.py (9349a4c26e1020c45ab7303849f45e28f922a6fad5532f67435fc4657b765a46).
