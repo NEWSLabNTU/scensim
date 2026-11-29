@@ -118,11 +118,16 @@ def read_ros2_launch(lines, ready, end=None) -> dict:
         return {}
     if at_ready is None:
         at_ready = (answered, taken)
-    pending = at_ready[1] - at_ready[0]
+    # more replies than instantiations: some containers' own output never reaches the console
+    # (118: 127 replies, 107 instantiations), so the counts show no pending load but cannot
+    # rule one out
+    pending = max(0, at_ready[1] - at_ready[0])
+    note = (f"more replies than instantiations in the console ({at_ready[0]} against "
+            f"{at_ready[1]}): the counts are incomplete" if at_ready[0] > at_ready[1] else "")
     # its replies carry no time: a load pending at ready finished at an unknown time, or never
-    finished = ready if pending == 0 else ("unknown" if answered == taken else None)
+    finished = ready if pending == 0 else ("unknown" if answered >= taken else None)
     return {"launcher": "ros2 launch", "at_ready": at_ready, "pending_at_ready": pending,
-            "max_during": None, "finished": finished, "names": []}
+            "max_during": None, "finished": finished, "names": [], "note": note}
 
 
 def _is_start(line) -> bool:
@@ -216,7 +221,8 @@ def audit(*roots):
                 else:
                     until = max(0.0, fin - ready)
                 row = dict(base, launcher=got["launcher"], at_ready=got["at_ready"],
-                           max_during=got["max_during"], names=got["names"], pending_until=until)
+                           max_during=got["max_during"], names=got["names"], pending_until=until,
+                           note=got.get("note", ""))
                 row["flagged"] = bool(got["pending_at_ready"] or (got["max_during"] or 0) > 0)
                 if row["flagged"] and isinstance(fin, float) and fin <= ready:
                     row["flagged"] = False
@@ -254,6 +260,10 @@ def main(argv=None) -> int:
         print("|---|---|---|---|---|---|---|---|---|---|")
         for r in (rows if show_all else flagged):
             print(_fmt(r))
+        noted = [r for r in rows if r.get("note")]
+        if noted:
+            print(f"\n{len(noted)} pilot launches not flagged whose counts are incomplete "
+                  f"(e.g. {noted[0]['run']}: {noted[0]['note']})")
         if missing:
             print("\nnot readable:")
             for m in missing:

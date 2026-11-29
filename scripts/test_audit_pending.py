@@ -176,3 +176,20 @@ def test_a_composable_still_constructing_after_the_run_is_named(tmp_path):
                              pl_constructing(T0 + 77, name)])   # said again after the end
     (r,) = ap.audit(tmp_path)[0]
     assert r["names"] == [name]
+
+
+def test_ros2_launch_with_more_replies_than_instantiations_is_not_flagged(tmp_path):
+    """118 (2026-11-29): a ros2 launch console with 127 'Loaded node' replies and 107
+    'Instantiate class' lines (some containers' own output never reaches it). That is no
+    pending load: not flagged, with a note that the counts are incomplete."""
+    make_run(tmp_path, ready={"ego": T0 + 20})
+    loaded = "[INFO] [launch_ros.actions.load_composable_nodes]: Loaded node '/{}' in container '/c'"
+    stack_console(tmp_path, [
+        "[INFO] [launch]: All log files can be found below /x",
+        f"[c-1] [INFO] [{T0 + 1:.3f}] [c]: Instantiate class: a::A",
+        loaded.format("a"), loaded.format("b"), loaded.format("c"),
+        f"[r-2] [INFO] [{T0 + 25:.3f}] [rviz]: tick",
+    ])
+    (r,) = ap.audit(tmp_path)[0]
+    assert not r["flagged"]
+    assert r["at_ready"] == (3, 1) and "more replies than instantiations" in r["note"]
