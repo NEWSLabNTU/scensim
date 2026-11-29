@@ -396,6 +396,12 @@ misses p1's friction in the refinement (front -21 %), and the stage fit moved by
   are M6b's braking in a turn and M6's lateral acceleration at the slide.
 - Next (133): probe A, the twin at p1's truth against the same real logs, to tell a twin that
   differs from its generator from a refinement that trips on the stage's other misfits.
+- For W11 (b): M6b's `sideslip_peak` band fails at the truth. Probe A (241, NAS home
+  `2026-11-29 W12 probe A twin at p1 truth (241)`) ran the twin at p1's sealed values against
+  real_p1 and passed 138 of 142 bands; the four failures are `sideslip_peak` on both sides at
+  both speeds, the twin low (side 1 at 3.0 m/s: 0.0458 against [0.0761, 0.162]). The real
+  logs are five noisy repetitions and the twin one, without noise, so the band's width or the
+  quantity's estimator, not the twin, is to be checked.
 
 ## Not in scope
 
