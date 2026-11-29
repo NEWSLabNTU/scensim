@@ -1393,6 +1393,8 @@ def test_managed_ego_false_hands_the_ego_to_no_pilot(live, where):
     resolved = yaml.safe_load((run_dir / "resolved.yaml").read_text())
     assert set(resolved["pilots"]) == {"lead", "follower"}   # no ego: SSv2 drives it not
     assert set(results.RunResult.read(run_dir / "result.json").pilots) == {"lead", "follower"}
+    # issue 065: each pilot's record says how far its launch had loaded (null without a console)
+    assert all("composables" in p for p in results.RunResult.read(run_dir / "result.json").pilots.values())
 
 
 def test_the_stacks_play_launch_runs_on_the_seats_dds():
@@ -1587,6 +1589,34 @@ def test_a_pilot_missing_a_composable_is_not_ready(monkeypatch, tmp_path):
     assert "cudaErrorMemoryAllocation" in msg and str(console) in msg
     console.write_text("INFO Step 1/3: Parsing launch file...\nINFO STARTUP_SUMMARY "
                        '{"composable_shortfall":[],"ok":true}\n')
+    assert run.wait_pilots_ready(ctx) is None
+
+
+def test_a_pilot_still_loading_composables_is_not_ready(monkeypatch, tmp_path):
+    """Issue 065: topics up and nothing failed, but the launch still constructing composables
+    (139, 2026-11-29: a run passed with lidar_centerpoint still loading) is not ready; the wait
+    ends at its timeout naming what is pending, and is ready once the load completes."""
+    import types
+    monkeypatch.setattr(stack, "check_ready", lambda *a, **k: True)
+    console = tmp_path / "pilot-ego" / "console.log"
+    console.parent.mkdir()
+    lidar = "/perception/object_recognition/detection/centerpoint/lidar_centerpoint"
+    head = ("2026-11-29T10:29:29Z  INFO Step 1/3: Parsing launch file...\n"
+            "2026-11-29T10:29:39Z  INFO Startup: nodes 68/68 running, containers 21/21 running, "
+            "composable 140/146 loaded (6 pending)\n"
+            f"2026-11-29T10:29:45Z  INFO container:/pointcloud_container: 'composable:{lidar}' "
+            "still constructing after 15s (pid 1, alive)\n")
+    console.write_text(head)
+    ctx = types.SimpleNamespace(
+        stack={"pilots": [{"entity": "ego", "domain": 2, "ready": ["true"]}],
+               "domains": {"scenario": 1}, "env": {}, "proc": str(tmp_path)},
+        ready_timeout=0.5)
+    msg = run.wait_pilots_ready(ctx)
+    assert msg.startswith("pilot ego is not ready: its launch is still loading composables "
+                          "(0 s): 140 of 146 loaded, 6 pending")
+    assert lidar in msg and str(console) in msg
+    console.write_text(head + "2026-11-29T10:30:59Z  INFO Startup complete: all nodes ready "
+                       "(nodes 68/68, containers 21/21, composable 146/146)\n")
     assert run.wait_pilots_ready(ctx) is None
 
 

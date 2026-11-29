@@ -135,6 +135,77 @@ def missing_composables(path, offset=0) -> str:
         return ""
     return "; ".join(f"{name} ({why[:200]})" for name, why in failed.items())
 
+def composables_state(path, offset=0):
+    """How far a pilot's launch (its console at ``path``) has loaded its composables, in its
+    current instance (``offset`` as ``missing_composables``'); None when there is no console,
+    or no launch in it (a pilot with none: carla_basic, a command pilot).
+
+    - play_launch: ``{launcher, complete, loaded, declared, pending}``: complete at ``Startup
+      complete``, ``STARTUP_SUMMARY`` or a progress line with nothing pending; ``pending`` the
+      composables it reports still constructing (until complete); loaded and declared from its
+      last progress line (or the complete line's count), None before any.
+    - ros2 launch (no summary, no progress): ``{launcher, complete, taken, answered}``: the loads
+      its containers took against the launch's replies; complete when every one is answered."""
+    text = _console_text(path, offset)
+    if not text and not Path(path).is_file():
+        return None
+    lines = text.splitlines()
+    start = None
+    for i, line in enumerate(lines):
+        if LAUNCH_START.match(line) or PLAY_LAUNCH_START.search(line):
+            start = i
+    if start is None:   # no launch (carla_basic, a command pilot): nothing of its to load
+        return None
+    lines = lines[start:]
+    if lines and LAUNCH_START.match(lines[0]):
+        taken = sum(1 for x in lines if _INSTANTIATE.match(x))
+        answered = sum(1 for x in lines if _LOADED.search(x) or _ROS_LOAD_FAILED.search(x))
+        return {"launcher": "ros2 launch", "complete": answered >= taken, "taken": taken,
+                "answered": answered}
+    loaded = declared = None
+    names = {}
+    for line in lines:
+        if _PL_DONE.search(line):
+            m = _PL_COMPLETE_COUNT.search(line)
+            if m:
+                loaded, declared = int(m.group(1)), int(m.group(2))
+            elif declared is not None:
+                loaded = declared
+            return {"launcher": "play_launch", "complete": True, "loaded": loaded,
+                    "declared": declared, "pending": []}
+        m = _PL_PROGRESS.search(line)
+        if m:
+            loaded, declared = int(m.group(1)), int(m.group(2))
+            if int(m.group(3)) == 0:
+                return {"launcher": "play_launch", "complete": True, "loaded": loaded,
+                        "declared": declared, "pending": []}
+            continue
+        m = _PL_CONSTRUCTING.search(line)
+        if m:
+            names[m.group(1)] = True
+    return {"launcher": "play_launch", "complete": False, "loaded": loaded,
+            "declared": declared, "pending": list(names)}
+
+
+def composables_pending(path, offset=0) -> str:
+    """What a pilot's launch (its console at ``path``) has still to load, in its current
+    instance; "" once the load is complete, or when there is no console (composables_state).
+    Issue 065: readiness waits for this, so no run is judged against an Autoware still
+    constructing a composable (a TensorRT build). "<a> of <b> loaded, <k> pending: <names>"
+    under play_launch ("no load report yet" before its first progress line), "<a> of <b> loads
+    answered" under ros2 launch."""
+    st = composables_state(path, offset)
+    if st is None or st["complete"]:
+        return ""
+    if st["launcher"] == "ros2 launch":
+        return f"{st['answered']} of {st['taken']} loads answered"
+    if st["declared"] is None:
+        return "no load report yet"
+    named = f": {', '.join(st['pending'])}" if st["pending"] else ""
+    return (f"{st['loaded']} of {st['declared']} loaded, {st['declared'] - st['loaded']} "
+            f"pending{named}")
+
+
 # A composable load that never ends (issue 088): launch_ros (Humble) asks a container to load its
 # composables one request at a time and waits for each reply with no time limit. When a reply is
 # lost (the container's "failed to send response to .../_container/load_node"), the launch waits
@@ -155,6 +226,8 @@ _PL_TIME = re.compile(r"^(\d{4}-\d\d-\d\dT\S+Z)\s")
 _PL_LOST = re.compile(r"\bWARN container:(\S+): LoadNode response lost for composable:(\S+)")
 _PL_PROGRESS = re.compile(r"\bINFO Startup: .*\bcomposable (\d+)/(\d+) loaded \((\d+) pending\)")
 _PL_DONE = re.compile(r"\bStartup complete\b|\bSTARTUP_SUMMARY ")
+_PL_CONSTRUCTING = re.compile(r"'composable:([^']+)' still constructing")
+_PL_COMPLETE_COUNT = re.compile(r"\bcomposable (\d+)/(\d+)\)")
 _LOST_REPLY = re.compile(r"^\[[^\]]+\]\s+\[WARN\]\s+\[(\d+(?:\.\d+)?)\]\s+\[[^\]]+\]:\s+"
                          r"failed to send response to (\S+)/_container/load_node\b")
 LOST_GRACE = 30.0   # s after a lost reply: the launch will not get it; a little slack for ordering

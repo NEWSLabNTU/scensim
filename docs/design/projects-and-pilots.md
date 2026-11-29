@@ -770,6 +770,13 @@ not logged, so a run under 200 frames has no frame metrics.
 Only a sampled run or a replay has them, and the readers of results are scensim's own, changed
 with the validator in the same commit.
 
+`pilots.<entity>.composables` (issue 065, also without a new version): how far the pilot's
+launch had loaded its composables at the run's end, from its console (`timeline.composables_state`):
+under play_launch `{launcher, complete, loaded, declared, pending}` (`pending` the composables
+still constructing), under ros2 launch `{launcher, complete, taken, answered}`; null for a pilot
+with no console. A pilot is ready only once its launch's load is complete, so `complete` is
+true for every pilot of a run that was judged.
+
 Event types (fixed names): `collision.vehicle`, `collision.pedestrian`, `collision.static`,
 `red_light`, `off_lane`, `stuck`, `route_complete`, `pilot.restart`, `stack.error`. The verdict
 is `error` when the run cannot be judged for the stack's fault (a world server or bridge

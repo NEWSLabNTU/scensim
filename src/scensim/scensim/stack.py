@@ -2181,6 +2181,19 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
                         if once and int(p.get("load_restarts") or 0) >= LOAD_RESTARTS:
                             left = p["entity"]
                         continue
+                    # still constructing a composable (a TensorRT build): not ready, whatever
+                    # its topics say (issue 065); said once per load, not every check
+                    pending = timelinemod.composables_pending(console, offset=offset)
+                    if pending:
+                        if re.sub(r"\d+", "N", p.get("loading") or "") != re.sub(r"\d+", "N", pending):
+                            p["loading"] = pending
+                            event(stack_dir, "pilot.loading", entity=p["entity"],
+                                  composables=pending)
+                            print(f"scensim stack: pilot {p['entity']} is not ready yet: its "
+                                  f"launch is still loading composables: {pending}",
+                                  file=sys.stderr, flush=True)
+                        continue
+                    p.pop("loading", None)
                     if check_ready(p.get("ready"), ros_env(rec, p["domain"])):
                         p["ready_at"] = iso_now()
                         p["load_restarts"] = 0  # a later start that fails to load gets its own

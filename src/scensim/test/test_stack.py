@@ -1239,6 +1239,10 @@ def test_a_pilot_stuck_on_a_lost_load_reply_is_restarted(where, maps_hub, monkey
                {e["entity"] for e in stalls})
 
 
+_CLEAN_SUMMARY = ('2026-11-20T20:02:00.000000Z  INFO STARTUP_SUMMARY {"composable_loaded":3,'
+                  '"composable_shortfall":[],"composable_total":3}')
+
+
 def _composables_pilot(marker, first, then=None):
     """A pilot command whose first start writes ``first`` (console lines) and sleeps; later ones
     write ``then`` and touch ``marker`` (its ready check), or repeat ``first`` when ``then`` is None."""
@@ -1274,8 +1278,9 @@ def test_a_play_launch_start_summarised_with_composables_missing_is_restarted(wh
     summary = ('2026-11-20T20:01:36.749409Z  INFO STARTUP_SUMMARY {"composable_loaded":0,'
                '"composable_shortfall":[{"container":"/planning/stall_container","declared":3,'
                '"loaded":0,"missing":["/listener","/server","/talker"]}],"composable_total":3}')
+    # the second start loads its composables (issue 065: a start is ready once it says so)
     cmd, starts = _composables_pilot(marker, ["INFO Step 1/3: Parsing launch file...", summary],
-                                     ["INFO Step 1/3: Parsing launch file..."])
+                                     ["INFO Step 1/3: Parsing launch file...", _CLEAN_SUMMARY])
     assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
                       once_timeout=30) == 0
     events = [json.loads(x) for x in (p.stack_dir / "events.jsonl").read_text().splitlines()]
@@ -1308,6 +1313,33 @@ def test_a_start_that_never_loads_is_restarted_twice_then_left_not_ready(where, 
     missing = [e for e in events if e["event"] == "pilot.missing"]
     assert len(missing) == 1 and missing[0]["composables"].startswith(
         "(stalled) /planning/behavior_planning_container (its reply")
+
+
+def test_a_pilot_still_loading_composables_is_not_ready_in_the_keeper(where, maps_hub, tmp_path):
+    """Issue 065: the ego's ready check passes (its topics are up) while its launch still
+    constructs composables; the keeper does not count it ready, says so once (pilot.loading),
+    and keep(once) ends at its timeout with the pilot not ready."""
+    d = make(where)
+    p = stack.plan(project_arg=str(d), map_name="Town01")
+    marker = tmp_path / "ready"
+    marker.touch()
+    _ego_ready_on(p, marker)
+    stack.write_plan(p)
+    lidar = "/perception/object_recognition/detection/centerpoint/lidar_centerpoint"
+    lines = ["2026-11-29T10:29:29Z  INFO Step 1/3: Parsing launch file...",
+             "2026-11-29T10:29:39Z  INFO Startup: nodes 68/68 running, containers 21/21 running, "
+             "composable 140/146 loaded (6 pending)",
+             f"2026-11-29T10:29:45Z  INFO container:/pointcloud_container: 'composable:{lidar}' "
+             "still constructing after 15s (pid 1, alive)"]
+    cmd, starts = _composables_pilot(marker, lines)
+    assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
+                      once_timeout=3) == 3
+    events = [json.loads(x) for x in (p.stack_dir / "events.jsonl").read_text().splitlines()]
+    loading = [e for e in events if e["event"] == "pilot.loading"]
+    assert len(loading) == 1 and loading[0]["entity"] == "ego"
+    assert loading[0]["composables"].startswith("140 of 146 loaded, 6 pending") and lidar in loading[0]["composables"]
+    rec = json.loads((p.stack_dir / "stack.json").read_text())
+    assert not [x for x in rec["pilots"] if x["entity"] == "ego" and x.get("ready_at")]
 
 
 def test_a_stack_pilot_that_ends_before_it_is_ready_fails_the_stack(where, maps_hub):

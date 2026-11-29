@@ -342,3 +342,90 @@ def test_a_container_still_busy_is_not_stalled_without_a_lost_reply(tmp_path, mo
                  *lost[1:])
     monkeypatch.setattr(timeline, "_cpu_busy", lambda pid: True)
     assert "was lost" in timeline.stalled_loads(p, now=t0 + 60)
+
+
+# Issue 065: a pilot is ready only once its launch has finished loading its composables (139,
+# 2026-11-29: a run passed with "composable 140/146 loaded (6 pending)", lidar_centerpoint among
+# them, so it was judged with no lidar object detection)
+_START = _PL.format(s="18", level="INFO", msg="Step 1/3: Parsing launch file...")
+_LIDAR = "/perception/object_recognition/detection/centerpoint/lidar_centerpoint"
+
+
+def _progress(s, loaded, declared):
+    return _PL.format(s=s, level="INFO", msg=f"Startup: nodes 68/68 running, containers 21/21 "
+                      f"running, composable {loaded}/{declared} loaded ({declared - loaded} pending)")
+
+
+def _constructing(s, name):
+    return _PL.format(s=s, level="INFO", msg=f"container:/pointcloud_container: 'composable:{name}' "
+                      "still constructing after 15s (pid 1, alive)")
+
+
+def test_composables_still_loading_are_pending_with_their_names(tmp_path):
+    p = _console(tmp_path, _START, _progress("29", 139, 146), _constructing("35", _LIDAR),
+                 _progress("39", 140, 146))
+    got = timeline.composables_pending(p)
+    assert got.startswith("140 of 146 loaded, 6 pending")
+    assert _LIDAR in got
+
+
+def test_a_finished_load_is_not_pending(tmp_path):
+    assert timeline.composables_pending(
+        _console(tmp_path, _START, _progress("29", 139, 146), _progress("39", 146, 146))) == ""
+    assert timeline.composables_pending(
+        _console(tmp_path, _START, _progress("29", 126, 127),
+                 _PL.format(s="31", level="INFO", msg="Startup complete: all nodes ready "
+                            "(nodes 61/61, containers 18/18, composable 127/127)"))) == ""
+    assert timeline.composables_pending(
+        _console(tmp_path, _START, _progress("29", 126, 127),
+                 _PL.format(s="31", level="INFO", msg=_CLEAN))) == ""
+
+
+def test_a_play_launch_that_has_reported_nothing_yet_is_pending(tmp_path):
+    assert timeline.composables_pending(_console(tmp_path, _START)) == "no load report yet"
+
+
+def test_only_the_current_launch_counts_for_pending(tmp_path):
+    p = _console(tmp_path, _START, _progress("29", 146, 146), _START, _progress("50", 100, 146))
+    assert timeline.composables_pending(p).startswith("100 of 146 loaded, 46 pending")
+    assert timeline.composables_pending(tmp_path / "none.log") == ""
+
+
+def test_ros2_launch_loads_unanswered_are_pending(tmp_path):
+    inst = ("[component_container_mt-1] [INFO] [1795948170.000] [pointcloud_container]: "
+            "Instantiate class: {}")
+    loaded = ("[INFO] [launch_ros.actions.load_composable_nodes]: Loaded node '/{}' in container "
+              "'/pointcloud_container'")
+    head = "[INFO] [launch]: All log files can be found below /x"
+    p = _console(tmp_path, head, inst.format("a::A"), loaded.format("a"), inst.format("b::B"))
+    assert timeline.composables_pending(p) == "1 of 2 loads answered"
+    p = _console(tmp_path, head, inst.format("a::A"), loaded.format("a"))
+    assert timeline.composables_pending(p) == ""
+
+
+def test_composables_state_is_what_the_run_record_keeps(tmp_path):
+    """Issue 065: result.json's pilots.<entity>.composables, so a later audit needs no stack logs."""
+    p = _console(tmp_path, _START, _progress("29", 139, 146), _constructing("35", _LIDAR),
+                 _progress("39", 140, 146))
+    assert timeline.composables_state(p) == {
+        "launcher": "play_launch", "complete": False, "loaded": 140, "declared": 146,
+        "pending": [_LIDAR]}
+    p = _console(tmp_path, _START, _progress("29", 126, 127),
+                 _PL.format(s="31", level="INFO", msg="Startup complete: all nodes ready "
+                            "(nodes 61/61, containers 18/18, composable 127/127)"))
+    assert timeline.composables_state(p) == {
+        "launcher": "play_launch", "complete": True, "loaded": 127, "declared": 127, "pending": []}
+    head = "[INFO] [launch]: All log files can be found below /x"
+    inst = ("[component_container_mt-1] [INFO] [1795948170.000] [pointcloud_container]: "
+            "Instantiate class: a::A")
+    assert timeline.composables_state(_console(tmp_path, head, inst)) == {
+        "launcher": "ros2 launch", "complete": False, "taken": 1, "answered": 0}
+    assert timeline.composables_state(tmp_path / "none.log") is None
+
+
+def test_a_console_with_no_launch_has_nothing_pending(tmp_path):
+    """A pilot with no launch (carla_basic, a command pilot, a test's fake) writes neither
+    launcher's start line: nothing of its is pending, so it is never held back for it."""
+    p = _console(tmp_path, "agent registered: lead", "goal accepted")
+    assert timeline.composables_pending(p) == ""
+    assert timeline.composables_state(p) is None

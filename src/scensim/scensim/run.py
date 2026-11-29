@@ -1850,6 +1850,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         watches = {p["entity"]: CrashWatch(pilot_console(rec, p, logs)) for p in waiting}
         why = {p["entity"]: [] for p in waiting}
         started = {e["entity"]: e["t_wall"] for e in run_events if e["event"] == "pilot.start"}
+        loading = {}    # entity: what its launch still has to load (issue 065)
         while waiting:
             for p in list(waiting):
                 # a composable that did not load is not ready, whatever its topics say
@@ -1879,6 +1880,13 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                     infra.append(f"pilot {p['entity']} is not coming up: "
                                  f"{stackmod.exited_why(watches[p['entity']].path, code)}")
                     continue
+                # still constructing a composable (a TensorRT build): not ready, whatever its
+                # topics say, or the run is judged against a half-loaded Autoware (issue 065)
+                pending = timeline.composables_pending(watches[p["entity"]].path)
+                if pending:
+                    loading[p["entity"]] = pending
+                    continue
+                loading.pop(p["entity"], None)
                 if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"]),
                                         why=why[p["entity"]]):
                     waiting.remove(p)
@@ -1900,6 +1908,11 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             if waiting and time.time() >= deadline:
                 for p in waiting:
                     last = why[p["entity"]]
+                    if p["entity"] in loading:
+                        infra.append(f"pilot {p['entity']} is not ready: its launch is still "
+                                     f"loading composables ({ctx.ready_timeout:.0f} s): "
+                                     f"{loading[p['entity']]} (see {watches[p['entity']].path})")
+                        continue
                     infra.append(f"pilot {p['entity']} never became ready "
                                  f"({ctx.ready_timeout:.0f} s)"
                                  + (f": {last[0]}" if last else ""))
@@ -2209,7 +2222,11 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         metrics={"duration_s": round(t_end - t_start, 3), **frame_metrics},
         pilots={p["entity"]: {"kind": p["kind"], "vehicle": p.get("vehicle"),
                               "inputs": p.get("inputs") or [],
-                              "lifetime": p.get("lifetime", "stack")} for p in pilots},
+                              "lifetime": p.get("lifetime", "stack"),
+                              # how far its launch had loaded at the run's end (issue 065), so an
+                              # audit needs no stack logs; None for a pilot with no console
+                              "composables": timeline.composables_state(
+                                  pilot_console(rec, p, logs))} for p in pilots},
         provenance=prov, sample=sample_block, replay=replay_block,
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,
@@ -2258,6 +2275,7 @@ def wait_pilots_ready(ctx: Context):
     watches = {p["entity"]: CrashWatch(pilot_console(rec, p, None)) for p in waiting
                if rec.get("proc")}
     deadline = time.time() + ctx.ready_timeout
+    loading = {}    # entity: what its launch still has to load (issue 065)
     while waiting:
         for p in list(waiting):
             # a composable that did not load is not ready, whatever its topics say (issue 064)
@@ -2266,6 +2284,14 @@ def wait_pilots_ready(ctx: Context):
             if missing:
                 return (f"pilot {p['entity']} is not ready: its launch did not load {missing} "
                         f"(see {watches[p['entity']].path})")
+            # nor is one still constructing a composable (a TensorRT build), whatever its topics
+            # say: a run would be judged against an Autoware with, say, no lidar detection (065)
+            pending = (timeline.composables_pending(watches[p["entity"]].path)
+                       if p["entity"] in watches else "")
+            if pending:
+                loading[p["entity"]] = pending
+                continue
+            loading.pop(p["entity"], None)
             if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"]),
                                     why=why[p["entity"]]):
                 waiting.remove(p)
@@ -2275,9 +2301,13 @@ def wait_pilots_ready(ctx: Context):
                 return (f"pilot {p['entity']} is not coming up: {failed} (see "
                         f"{watches[p['entity']].path})")
         if waiting and time.time() >= deadline:
-            return "; ".join(f"pilot {p['entity']} never became ready ({ctx.ready_timeout:.0f} s)"
-                             + (f": {why[p['entity']][0]}" if why[p["entity"]] else "")
-                             for p in waiting)
+            return "; ".join(
+                (f"pilot {p['entity']} is not ready: its launch is still loading composables "
+                 f"({ctx.ready_timeout:.0f} s): {loading[p['entity']]} (see "
+                 f"{watches[p['entity']].path})") if p["entity"] in loading else
+                (f"pilot {p['entity']} never became ready ({ctx.ready_timeout:.0f} s)"
+                 + (f": {why[p['entity']][0]}" if why[p["entity"]] else ""))
+                for p in waiting)
         if waiting:
             time.sleep(2.0)
     return None

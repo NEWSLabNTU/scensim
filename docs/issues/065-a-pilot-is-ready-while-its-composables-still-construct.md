@@ -1,7 +1,7 @@
 # 065: A pilot is counted ready while its composables are still constructing
 
 **Severity**: medium. A run starts on an Autoware that has not finished loading, and a later
-failure (a composable that never loads) is not seen by 064's check. **Status**: open.
+failure (a composable that never loads) is not seen by 064's check. **Status**: fixed in code and tests 2026-11-29 (139; "The fix, as built" below).
 **Found**: 2026-11-19, swb 243, roadmap 083 step 6 (T3 on CARLA 1.0, then a live check of
 safety_suite on CARLA 0.9.16).
 
@@ -81,6 +81,26 @@ the keeper and `scensim run` say what it waits for ("waiting for its launch's co
 N of M loaded"). The ready timeout (`--ready-timeout`, default 600 s) bounds the wait; a TRT
 build longer than that fails the readiness with that reason rather than a run that drives a
 half-started Autoware.
+
+## The fix, as built (139, 2026-11-29; 133's six points)
+
+- `timeline.composables_state(console, offset)` reads how far a launch has loaded its
+  composables, in its current instance: under play_launch from its progress lines, `Startup
+  complete`, `STARTUP_SUMMARY` and the composables it reports still constructing; under ros2
+  launch from its containers' instantiations against the launch's replies.
+  `timeline.composables_pending(console, offset) -> str` is "" once the load is complete (or
+  with no console), else "<a> of <b> loaded, <k> pending: <names>", "no load report yet", or
+  "<a> of <b> loads answered".
+- A pilot is ready only when that is "", after 064's missing check, in all three places that
+  decide: `wait_pilots_ready` (stack pilots, before a run), the run's own wait (run pilots), and
+  the stack's keeper (which says it once, `pilot.loading`). Until then it is not ready whatever
+  its topics say; `ready_timeout` bounds the wait, and the run is `error`: "pilot ego is not
+  ready: its launch is still loading composables (600 s): 140 of 146 loaded, 6 pending: ...".
+- During a run, a composable that crashes (and so would load again) already ends the run
+  `error` (`RunCrashWatch`, "component ... crashed ... during the run"); play_launch reports no
+  progress after its load completes, so that is the only way a composable becomes pending again.
+- `result.json`'s `pilots.<entity>.composables` records the load at the run's end.
+- Past runs: `scripts/audit_pending.py` (above).
 
 ## Test (proposed)
 
