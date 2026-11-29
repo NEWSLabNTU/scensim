@@ -66,6 +66,44 @@ class StartPoolTest(unittest.TestCase):
         self.assertEqual(a, b)
         self.assertEqual(len(set(a)), len(a))
 
+    # --- issue 213: each chunk's seed from (pool seed, k), not their sum ------------------
+
+    def _chunks(self, seed, n, **kw):
+        p = SP.StartPool(DRIFT, StraightWorld(), seed=seed, chunk=20, catalogs=CATALOGS,
+                         background=False, **kw)
+        while p.chunks < n:
+            p.refill()
+        return p, [{r["id"] for r in p.records if r["pool_chunk"] == k} for k in range(n)]
+
+    def test_adjacent_pool_seeds_share_no_record(self):
+        """Issue 213: with seed + k, chunk k + 1 of seed 4 was chunk 0 of seed 5."""
+        _, a = self._chunks(4, 4)
+        _, b = self._chunks(5, 4)
+        self.assertFalse(set().union(*a) & set().union(*b))
+
+    def test_a_chunk_is_drawn_with_the_seed_of_its_pool_seed_and_index(self):
+        p, chunks = self._chunks(4, 2)
+        self.assertEqual(p.seeding, 2)
+        self.assertNotEqual(SP.chunk_seed(4, 1), SP.chunk_seed(5, 0))
+        for k in range(2):
+            want = {r["id"] for r in p.sampler.draw(n=20, seed=SP.chunk_seed(4, k)).records}
+            self.assertEqual(chunks[k], want)
+        self.assertEqual(SP.chunk_seed(4, 1), SP.chunk_seed(4, 1))   # reproducible
+
+    def test_seeding_1_still_draws_the_old_stream(self):
+        """A pool asked for version 1 (an old run's) draws seed + k, as runs before 213 did."""
+        p4, a = self._chunks(4, 2, seeding=1)
+        _, b = self._chunks(5, 1, seeding=1)
+        self.assertEqual(p4.seeding, 1)
+        self.assertEqual(a[1], b[0])
+
+    def test_an_unknown_pool_seeding_is_refused_by_name(self):
+        with self.assertRaises(SP.PoolError) as e:
+            SP.StartPool(DRIFT, StraightWorld(), seed=4, chunk=20, catalogs=CATALOGS,
+                         background=False, seeding=3)
+        self.assertIn("pool_seeding 3", str(e.exception))
+        self.assertIn("1 (pool_seed + k), 2 (SeedSequence([pool_seed, k]))", str(e.exception))
+
     def test_a_background_refill_lands(self):
         p = self.pool(chunk=20, low_water=15, background=True)
         p.take(10)                                      # 10 left < 15: a refill starts
