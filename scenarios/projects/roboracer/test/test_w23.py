@@ -210,3 +210,62 @@ def test_m5_gives_the_sideslip_at_the_reference(side):
     q = qmod.quantities(session, streams, DOC)
     assert q["sideslip"] == pytest.approx(-0.03, abs=1e-5)
     assert q["radius"] == pytest.approx(v / abs(r), rel=1e-3)
+
+
+# --- M6b's sideslip_peak against the reference's noise (091 W11; 241, 2026-11-29) -------------
+#
+# At p1's sealed truth the twin (one run, no noise) failed all four sideslip_peak bands, low:
+# the peak of a 0.1 s chord's angle over a noisy pose is biased upward, most where the car is
+# slow (a 3 cm chord against 2 mm of noise), and the real runs' peaks all came from that tail.
+
+def noisy_ref(streams, rng, pos=0.002, yaw=0.003):
+    s = dict(streams)
+    n = len(s["ref_t"])
+    s["ref_x"] = s["ref_x"] + rng.normal(0.0, pos, n)
+    s["ref_y"] = s["ref_y"] + rng.normal(0.0, pos, n)
+    s["ref_yaw"] = s["ref_yaw"] + rng.normal(0.0, yaw, n)
+    return s
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_m6b_sideslip_peak_is_not_raised_by_the_references_noise(side):
+    """p1's reference noise (2 mm, 3 mrad) at the reference's 120 Hz: the peak's median over
+    seeds stays within 0.006 rad of the noise-free path's 0.06 (the chord estimator read 0.098
+    here; the line reads 0.063 to 0.064 over 200 seeds, the band's resolution above it)."""
+    session, streams, _ = synthetic_m6b(side, hz=120.0)
+    rng = np.random.default_rng(7)
+    peaks = [qmod.quantities(session, noisy_ref(streams, rng), DOC)["sideslip_peak"]
+             for _ in range(40)]
+    assert np.median(peaks) == pytest.approx(0.06, abs=0.006)
+
+
+def test_m6b_sideslip_peak_ignores_the_slow_tail():
+    """Below half the condition's speed the pose's chord is too short for the angle: a 0.3 rad
+    swing there (the car nearly stopped) is not the brake's sideslip."""
+    session, streams, _ = synthetic_m6b(1, hz=120.0)
+    t = streams["ref_t"]
+    slow = t > 7.3                                        # the speed under 1.0 m/s here
+    v = np.where(t < 6.0, 3.0, 3.0 - 1.5 * (t - 6.0))
+    assert np.all(v[slow] < 0.5 * 3.0)
+    streams = dict(streams)
+    streams["ref_yaw"] = np.where(slow, streams["ref_yaw"] - 0.3, streams["ref_yaw"])
+    assert qmod.quantities(session, streams, DOC)["sideslip_peak"] == pytest.approx(0.06, abs=0.003)
+
+
+def test_m6b_sideslip_floor_is_a_fraction_of_the_conditions_speed(monkeypatch):
+    """The floor is SIDESLIP_MIN_SPEED_FRACTION times the condition's speed, in m/s: at 3.0 m/s
+    and 0.5, 1.5 m/s, so a 0.3 rad swing at 0.9 m/s is ignored; at 0.25 the floor is 0.75 m/s and
+    the same swing (seen through the line's window) is the peak. A fixed 0.5 m/s floor would
+    count it in both."""
+    session, streams, _ = synthetic_m6b(1, hz=120.0)
+    t = streams["ref_t"]
+    v = np.where(t < 6.0, 3.0, 3.0 - 1.5 * (t - 6.0))
+    swing = (v < 1.0) & (v > 0.8)                         # 0.8 to 1.0 m/s, 0.13 s
+    assert swing.any()
+    streams = dict(streams)
+    streams["ref_yaw"] = np.where(swing, streams["ref_yaw"] - 0.3, streams["ref_yaw"])
+    peak = qmod.quantities(session, streams, DOC)["sideslip_peak"]
+    assert peak == pytest.approx(0.06, abs=0.003)
+    monkeypatch.setattr(qmod, "SIDESLIP_MIN_SPEED_FRACTION", 0.25)
+    # the swing, seen through the line's 0.2 s window, well above the brake's 0.06
+    assert qmod.quantities(session, streams, DOC)["sideslip_peak"] > 0.12
