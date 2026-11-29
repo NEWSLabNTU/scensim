@@ -425,8 +425,10 @@ test:
     # Without the user site, as scensim_isaac_world's step: their scipy and torch are the system's,
     # which a numpy 2 in ~/.local breaks at import ("cannot import name 'Inf'", "_ARRAY_API")
     PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scenarios/projects/roboracer/test scenarios/projects/roboracer/component/roboracer_vesc/test
-    # The agent SDK and protocol, and the relay against it (roadmap 030)
-    python3 -m pytest -q src/scensim_agent/test src/scenario_agent_relay/test
+    # The agent SDK and protocol, and the relay against it (roadmap 030); without the user site,
+    # as the lanes above: its aeb_ttc test imports scensim_batch's torch, which a numpy 2 in
+    # ~/.local breaks at import ("_ARRAY_API not found")
+    PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_agent/test src/scenario_agent_relay/test
     # The sampler (scensim_sampler): pure Python, no ROS
     python3 -m pytest -q src/scensim_sampler/test
     # The batch executor (scensim_batch, 092 K2): SSv2's default vehicle behaviour in torch,
