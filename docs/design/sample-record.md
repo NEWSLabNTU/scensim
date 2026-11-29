@@ -124,8 +124,41 @@ where f_i is 1 for a failure and 0 otherwise, per cell. Three reasons:
 
 A draw where the base's density is 0 (outside its range, say) is rejected, not recorded with
 weight 0. That truncates the proposal to the base's support, which is a constant factor and
-cancels as above. **Do not use the weights unnormalised.** A plain mean of w_i f_i, for a
-rare-event probability say, is biased by these constants.
+cancels as above. **Do not use the weights unnormalised** unless the record says they are
+exact. A plain mean of w_i f_i, for a rare-event probability say, is biased by these constants.
+
+### The plain estimate, when the weights are exact (designed, not built; roadmap 092 K7)
+
+When the record carries `normaliser` (section 8), its weights are the exact density ratio of
+two normalised densities, and the rate is the plain mean:
+
+  p̂ = Σ w_i f_i / n,   with the interval p̂ ± 1.96 s / sqrt(n), s the sample deviation of w_i f_i
+
+It has none of the self-normalised estimate's skew (it does not divide by the sample's own
+Σ w), and covered its nominal 95 % within 0.94 to 0.95 on every row of section 8's study. The
+rules:
+
+- **The sampler writes `normaliser`, never the study.** It is 1 only when the sampler itself drew
+  from a closed-form proposal whose support is the base's: no constraint, no rejected draw, no
+  truncation, and no variable whose base is a lookup (an anchor-bound `street`, a derived
+  value). Anywhere else it is null, and the rate is self-normalised as above.
+- **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
+  it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
+  p̂ over its judged runs and, beside it, the bracket over every draw (errors as passes, errors
+  as failures). The bracket's width says how much the errors could matter.
+- **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
+  proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
+  combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
+- **The estimand.** Over a cell's runs, p̂ estimates P(failure and the cell) under the base. The
+  report prints the conditional, P(failure | cell) = p̂ / P(cell), only when P(cell) is exact
+  under the base: a cell defined by base variables whose mass has a closed form. A proposal
+  drawn within the cell against the base conditioned on it needs that conditional base's own
+  normaliser recorded.
+- **No failures.** p̂ is 0 and so is s; the interval falls back to the Wilson bound on the
+  effective count, conservative, as the self-normalised path does. `interval_method` names it.
+- **A defensive mixture** α·base + (1 − α)·q keeps the weights below 1/α and exactly normalised.
+  It repairs the self-normalised interval too (section 8), and it is the proposal a search
+  should use when the plain path is wanted.
 
 ## 6. The model file and the proposal file
 
@@ -354,14 +387,41 @@ reasons for self-normalising are exactly those cases. A search's fresh stage get
 another way, its recorded `normaliser` making `w` the exact density ratio, and the report takes
 the plain path for it already.
 
-**Proposed, not built** (it changes the record; K7 is 139's):
+**The design** (it changes the record; K7 is 139's; 133 accepted the conditions, 2026-11-29;
+not built). Section 5 gives the rules: `normaliser` on a plain proposal draw, written by the
+sampler; the plain estimate for a cell whose runs share one proposal with `normaliser` 1; the
+bracket beside it when the cell has errors; the conditional only with an exact P(cell); and the
+delta interval with its warning for every other weighted cell, unchanged. The tests repeat
+this study's N(2.5, 1) and N(2, 0.7) rows on the plain path, and the three below.
 
-1. The record gains `normaliser` on a plain proposal draw, as a search's stage carries it.
-2. It is 1, and written, only when base and proposal are normalised over the same support
-   with no constraint, rejection or truncation; otherwise it is null.
-3. A cell whose runs all carry one `normaliser` gets the plain estimate and its interval.
-4. Every other weighted cell keeps the delta interval and its warning, unchanged.
-5. The test suite repeats this study's N(2.5, 1) and N(2, 0.7) rows on the plain path.
+**Three more rows** (241, `scripts/k7_extra_rows.py` at fc8d22f6 on the same local branch,
+2000 repetitions a row, seed 11; outputs on NAS `home/2026-11-29 092 K7 interval study (241)/`,
+`k7_extra_2000.{json,txt}`). Coverage of a nominal 95 % at n = 200 and 1000:
+
+| Row | Plain | Delta |
+|---|---|---|
+| defensive mixture, N(2, 0.7), α 0.1 (n_eff/n 0.15) | 0.953, 0.950 | 0.942, 0.949 |
+| defensive mixture, N(2, 0.7), α 0.3 (0.39) | 0.942, 0.945 | 0.935, 0.955 |
+| defensive mixture, N(3, 1), α 0.1 (0.13) | 0.940, 0.949 | 0.943, 0.946 |
+| defensive mixture, N(3, 1), α 0.3 (0.35) | 0.943, 0.951 | 0.949, 0.960 |
+| 5 % errors at random, N(2.5, 1), N(3, 1), N(2, 0.7) | 0.932 to 0.953 | 0.63 to 0.83 |
+| 5 % errors at the largest x (failures, small weights), N(2.5, 1) | 0.931 (n 200), 0.838 (n 1000) | |
+| the same, N(3, 1) | 0.878 at n 1000 | |
+| n = 50: N(2.5, 1), N(3, 1), N(2, 0.7) | 0.932, 0.914, 0.940 | 0.873, 0.881, 0.765 |
+
+- **The mixture** repairs the delta interval by itself (0.94 to 0.96, against 0.64 to 0.76
+  without it); the plain interval is about half delta's width at α 0.1 and 0.7 of it at α 0.3.
+- **Errors.** Plain on the judged runs holds while errors are unrelated to the outcome and the
+  weight, and runs high, by about 1/0.95, when they sit with the failures: at n 1000 its interval
+  is narrow enough to show it (0.838). The bracket covered 0.939 to 0.971 there, at 0.19 to 0.51
+  times p wide; with errors at random it covered 0.99 to 1.00 but 3.5 to 75 times p wide, an
+  error in the base's bulk carrying a large weight. Hence both, side by side.
+- **Small n.** At n = 50 the plain normal interval covers 0.91 to 0.94, missing below (mean(w f)
+  is right-skewed when n is small), still far better than delta, at a fifth to an eighth of its
+  width. A skew-aware form (logit, or a bootstrap-t on the plain mean) is the candidate if runs
+  under 100 matter; the report warns below n = 100 until one is measured.
+
+Each plain and delta interval cost 0.01 to 0.03 ms.
 
 ## 9. What is not here yet
 
