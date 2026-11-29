@@ -25,9 +25,15 @@ sampled record's hash) against the first run's:
 | fixed-LR 3e-4 seed 5 | model_750 | 300 |
 | KL diagnostic seed 2 | model_1150 | 300 |
 
-The 300 rows are 300 distinct records, so they are draws, not a constant, and seed 4's and
-seed 5's first runs share 0 of their first 300: the repeat is the seed's. Records: the batch-T
+The 300 rows are 300 distinct records, so they are draws, not a constant, and the repeat is the
+seed's: a resume rebuilds its seed's chunk 0 and takes rows from row 0. Records: the batch-T
 copies on the NAS (`094-p4/118-ecu-A-kl/{fixed-lr3e-4,diag-seed2,resume}/`).
+
+That seed 4's and seed 5's first runs share none of their first 300 rows holds for chunk 0 only,
+and does not mean their starts are independent. Each chunk k is drawn with seed pool_seed + k,
+so chunk k + 1 of one seed is chunk k of the next, record for record: batch T's five fixed-LR
+seeds share most of their starts at offsets of one chunk (seed 4's and seed 5's distinct records
+all occur in seeds 2 and 3). That is issue 213, filed by 241.
 
 After each resume the median KL is 2 to 4 times its value over the 5 updates before, for 2
 updates (seed 4: 0.035 and 0.033 against 0.007 to 0.015; seed 5: 0.058 and 0.053 against 0.007
