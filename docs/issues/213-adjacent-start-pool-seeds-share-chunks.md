@@ -1,7 +1,8 @@
 # 213: adjacent start-pool seeds share chunks (pool_seed + k)
 
-**Status:** open (filed by 241, 2026-11-29; number from 133). The fix comes first, then issue
-212's (133's order); 241 builds both, 139 reviews. **Severity:** high for any comparison across
+**Status:** fixed in code and tests 2026-11-29 (241; 139 reviewed): chunk k is drawn with
+`SeedSequence([pool_seed, k])`, `pool_seeding` 2 ("The fix, as built" below). Filed by 241;
+number from 133. **Severity:** high for any comparison across
 seeds. Runs meant to be independent trained on mostly the same starts, shifted by a chunk.
 **Found:** 2026-11-29, 241, planning issue 212's fix.
 
@@ -69,3 +70,16 @@ records by design (the A/B pairs); no pair of different seeds is there to compar
   chunks); a pool's chunks are still reproducible from (seed, k); an unknown `pool_seeding` is
   refused.
 - Then issue 212's option 1 on top.
+
+## The fix, as built
+
+- `start_pool.chunk_seed(seed, k, seeding)`: version 2, a 63-bit integer from
+  `SeedSequence([seed, k]).generate_state(2, uint32)` (the sampler takes any integer >= 0);
+  version 1, seed + k, still drawn for an old run's records (`StartPool(seeding=1)`).
+- `StartPool(seeding=)` refuses any other version by name, a non-integer too; `stats()` and
+  the starts log's header (`start_pool.run_header`, which the env writes) name it.
+- The env passes the start pool's `pool_seeding` (default 2); the lead-brake task's
+  `env.pool_seeding`.
+- Tests (`test_start_pool.py`): pools of seeds 4 and 5 share no record over 4 chunks (before,
+  3 whole chunks); each chunk is drawn with `chunk_seed(seed, k)`, reproducibly; version 1
+  draws the old stream; an unknown or non-integer version is refused; the header names it.
