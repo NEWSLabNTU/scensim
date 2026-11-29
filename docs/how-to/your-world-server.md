@@ -171,5 +171,13 @@ problem (this host): world.server: conformance: <the check that failed> (fix: ..
 
 Your server's output goes to `<logs>/my_testbench/world_server.log`.
 
+With `--map <map dir>`, the check loads the world a bridge would load for that map: the
+map's `<simulator>/world.yaml`, where `<simulator>` is the name your server gives in its
+`Hello`. A world file that names its world through a host setting, such as
+`${SCENSIM_CARLA_USD}/Town01/Town01_physics.usda`, needs that setting in the check's own
+environment, as the stack has it. When it is unset, "read the map's world file" fails and
+names the variable. With no world file, the check loads your server's default world. It
+skips the lamp check only when your server refuses to read the map's first lamp there.
+
 The build checks `world.server`'s form only (a package, an executable, no `--port`); that
 the package exists and its server conforms is checked live.

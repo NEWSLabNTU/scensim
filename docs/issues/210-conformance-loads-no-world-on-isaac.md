@@ -1,9 +1,10 @@
 # 210: conformance loads no world on Isaac, so the lamp check (OpenDRIVE id 362) is refused
 
-**Status:** open, owned by 243 (filed by 139 with issue 204's Isaac landing; number from 133,
-2026-11-29; cause found by 243 the same day). The fix plan is approved by 133, and the code
-waits for 139's 204 landing and 241's 208. **Severity:** low: the check's setup is wrong, not
-the Isaac world server, and no scenario run is affected.
+**Status:** fixed, owned by 243 (filed by 139 with issue 204's Isaac landing; number from 133,
+2026-11-29; cause found and fixed by 243 the same day). scensim_world_protocol 0a2b7b06, siw
+5d9ff1c6, and the bridge on the shared rule in this landing. Isaac Town01 conformance passes,
+lamp 362 included. **Severity:** low: the check's setup was wrong, not the Isaac world server,
+and no scenario run was affected.
 
 ## What fails
 
@@ -67,10 +68,51 @@ The order: scensim_world_protocol first (pushed by 243). Then siw's and scensim_
 deps bumps for equal pins, then scensim's pins with the bridge on the moved code. Each is
 gated and asked of 133.
 
+## The result (139's run, 2026-11-29)
+
+Isaac Town01 conformance with siw 5d9ff1c6 and the checker at scensim_world_protocol 0a2b7b06
+(plus 139's issue 209, local) reads **41 passed, 0 failed**:
+- "PASS a lamp shows the colour it was set to: OpenDRIVE id 362: Red, then Green";
+- "PASS a lamp the server does not have is refused".
+
+The world server logged "world /mnt/wd/aeon/carla-usd/Town01/Town01_physics.usda loaded" and
+"traffic signals: 29 of 29 matched to the world's 36 lamp(s) (29 by signal id, 0 by position;
+87 lens(es))". There was no 0-lamp warning, and the ego's ground was Town01's roads, not
+`/World/defaultGroundPlane`.
+
+**The checker needs the stack's host settings now.** It reads the map's world file itself,
+and Town01's names `${SCENSIM_CARLA_USD}`. 139's first run lacked it in the checker's
+environment and failed visibly: "FAIL read the map's world file: .../Town01/isaac/world.yaml:
+world: ${SCENSIM_CARLA_USD} is not set" (39 passed, 1 failed). The lamp check then skipped by
+the server's refusal. The server logged the new warning, "LoadWorld: 29 signal(s) but the world
+has 0 lamps (world: the flat ground plane)", so that warning was also seen live. The how-to
+(`docs/how-to/your-world-server.md`) says to run the check with those settings.
+
+**The `usd:` key is published data.** Of the map datasets' world files on the NAS, 18 write
+`usd:` and none write `world:`:
+
+| dataset | files |
+|---|---|
+| CARLA towns Autoware maps | 5 |
+| NTU twin map | 9 |
+| Haruna and Tsukuba courses | 2 |
+| SVL Shalun | 1 |
+| Town01 point-cloud Isaac world | 1 |
+
+So world_file reads `usd` as a data-format exception, as the published files' `SWB_CARLA_USD`
+token is, and its comment says so.
+
+## Follow-ups
+
+- **For the user:** `world` is the documented key, but no published world file writes it.
+  Consider making `usd` the documented key, or migrating the datasets to `world`.
+
 ## Evidence
 
 - NAS `autoveh/logs/092-e1/139/issue204/conformance/`: both world servers' logs, the
   conformance outputs (isaac-town01-base-72a85631.txt, isaac-town01-7d6beda6.txt,
   carla-town01-7d6beda6.txt), and 139's lamps210.py run on its copy.
 - NAS `home/2026-11-29 issue 210 (243)/`: lamps210.py (the lamps in a USD) and lamps210b.py
-  (siw's search on a stage with the town referenced at `/World/env`).
+  (siw's search on a stage with the town referenced at `/World/env`), the plan (PLAN.md).
+- NAS `autoveh/logs/092-e1/139/issue210-isaac-town01/`: the passing run (conf.txt, ws.log) and
+  the run without SCENSIM_CARLA_USD (conf-no-usd-env.txt).
