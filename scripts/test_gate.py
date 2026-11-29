@@ -209,6 +209,24 @@ def test_gate_clean_removes_a_worktree_whose_commit_is_on_origin(tmp_path):
     assert git(r, "tag", "-l") == ""
 
 
+def test_gate_clean_echoes_each_flag_as_true_or_false(tmp_path):
+    """The first line names every flag as given: 139 saw `notag:=true1` (the flag's internal 1
+    printed after its name)."""
+    r, root = landed_repo(tmp_path)
+    for extra, want in (((), "notag:=false unlanded:=false"),
+                        (("notag:=true",), "notag:=true unlanded:=false"),
+                        (("unlanded:=true", "dry_run:=true"), "notag:=false unlanded:=true"),
+                        (("notag:=true", "unlanded:=true", "dry_run:=true"),
+                         "notag:=true unlanded:=true")):
+        sha = commit(r, f"f{len(extra)}{want[6]}", "x")
+        git(r, "push", "-q", "origin", "main")
+        gate_tree(r, root, sha)
+        first = clean(r, root, sha, *extra).stdout.splitlines()[0]
+        assert want in first, first
+        assert "true1" not in first and "false1" not in first, first
+        assert ("dry_run:=true" in first) == ("dry_run:=true" in extra), first
+
+
 def rebased_gate(tmp_path):
     r, root = landed_repo(tmp_path)
     git(r, "checkout", "-q", "-b", "topic")
