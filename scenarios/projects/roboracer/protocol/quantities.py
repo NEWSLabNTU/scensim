@@ -80,6 +80,30 @@ def _sideslip(streams, t0, side, window=0.1):
     return float(beta[sel].mean()) if sel.any() else None
 
 
+SIDESLIP_HALF_WINDOW = 0.1   # s: M6b's velocity, a line through the pose over +/- this
+SIDESLIP_MIN_SPEED_FRACTION = 0.5   # M6b's sideslip peak only above this fraction of the
+                                    # condition's speed (cond["speed"], m/s): the floor in m/s is
+                                    # the product, 1.25 m/s at 2.5 m/s; there is no fixed floor
+
+
+def _sideslip_line(streams, half_window):
+    """(t, sideslip, speed) from the reference pose: the velocity the slope of a least-squares
+    line through the positions over +/- `half_window` s, the heading the mean yaw over the same
+    window, the sideslip the angle between them (rad). Against a 0.1 s chord between two noisy
+    poses, the line's angle noise is several times lower at the same window (091 W11: at p1's
+    2 mm and 3 mrad a peak over chords read 0.04 to 0.06 rad high; over the line, 0.002)."""
+    rt, yaw = streams["ref_t"], np.unwrap(streams["ref_yaw"])
+    dt = float(np.median(np.diff(rt)))
+    h = max(1, int(round(half_window / dt)))
+    k = np.arange(-h, h + 1, dtype=float)
+    w = (k / (k @ k))[::-1] / dt
+    vx = np.convolve(streams["ref_x"], w, mode="valid")
+    vy = np.convolve(streams["ref_y"], w, mode="valid")
+    heading = np.convolve(yaw, np.ones(2 * h + 1) / (2 * h + 1), mode="valid")
+    beta = np.arctan2(vy, vx) - heading
+    return rt[h:-h], np.arctan2(np.sin(beta), np.cos(beta)), np.hypot(vx, vy)
+
+
 def quantities(session, streams, protocol_doc):
     """{quantity: value} of one run. Names follow design note 5.2."""
     m = session["manoeuvre"]
@@ -152,13 +176,12 @@ def quantities(session, streams, protocol_doc):
         # largest once the brake is on; and the heading's change over the brake
         t0, side = starts[1], float(cond["side"])
         rt, yaw = streams["ref_t"], np.unwrap(streams["ref_yaw"])
-        k = max(1, int(round(0.1 / np.median(np.diff(rt)))))
-        tm = (rt[k:] + rt[:-k]) / 2
-        vx = (streams["ref_x"][k:] - streams["ref_x"][:-k]) / (rt[k:] - rt[:-k])
-        vy = (streams["ref_y"][k:] - streams["ref_y"][:-k]) / (rt[k:] - rt[:-k])
-        beta = np.arctan2(vy, vx) - (yaw[k:] + yaw[:-k]) / 2
-        beta = np.arctan2(np.sin(beta), np.cos(beta)) * side
-        sel = (tm >= t0) & (np.hypot(vx, vy) > 0.3)
+        tm, beta, vel = _sideslip_line(streams, SIDESLIP_HALF_WINDOW)
+        beta = beta * side
+        # a peak over a noisy angle is biased upward, most where the car is slow (a short chord
+        # against the pose's noise): only above SIDESLIP_MIN_SPEED_FRACTION of the condition's
+        # speed (091 W11)
+        sel = (tm >= t0) & (vel > SIDESLIP_MIN_SPEED_FRACTION * float(cond["speed"]))
         out["sideslip_peak"] = float(np.abs(beta[sel]).max()) if sel.any() else None
         y0, y1 = np.interp([t0, rt[-1]], rt, yaw)
         out["heading_change_braking"] = float((y1 - y0) * side)
