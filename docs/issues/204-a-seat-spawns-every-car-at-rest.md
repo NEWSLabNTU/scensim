@@ -149,6 +149,11 @@ storyboard never ends and SSv2 times out: the verdict is an error, and only the 
 compared. K11c's full comparison on Isaac (the walker's decision, box_gap) waits for COMMANDS
 there.
 
+Isaac's start frame reads 0.028 to 0.029 m/s above the record, where CARLA's reads 0.002 below
+and Isaac's conformance start (no command) 0.004 to 0.006 below; plausibly the pilot's first
+command, applied on the start step. Follow-up: confirm by logging the first applied command's
+torque on the start step.
+
 ## --pre-roll, now opt-in
 
 For a server without INITIAL_SPEED, or to compare with a pre-rolled start, `scensim run
