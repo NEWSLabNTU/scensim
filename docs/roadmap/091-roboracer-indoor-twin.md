@@ -396,6 +396,11 @@ misses p1's friction in the refinement (front -21 %), and the stage fit moved by
   are M6b's braking in a turn and M6's lateral acceleration at the slide.
 - Next (133): probe A, the twin at p1's truth against the same real logs, to tell a twin that
   differs from its generator from a refinement that trips on the stage's other misfits.
+- Probe A's answer (241, 2026-11-29): the twin at p1's truth costs 1.36, a minimum; main's
+  refinement had settled in a false valley at 14.45. Issue 215: the refinement now lays a
+  coarse grid over the frictions before Nelder-Mead. Judged on p1, p2 and E5's p3, it recovers
+  p1's front and leaves p2 unchanged; p1's rear stays unidentified above its truth, and p3's
+  front absorbs the stage's mass and latency misfits (issue 215, "Limits found, not fixed").
 - For W11 (b): M6b's `sideslip_peak` band fails at the truth. Probe A (241, NAS home
   `2026-11-29 W12 probe A twin at p1 truth (241)`) ran the twin at p1's sealed values against
   real_p1 and passed 138 of 142 bands; the four failures are `sideslip_peak` on both sides at
