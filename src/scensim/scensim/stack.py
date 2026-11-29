@@ -2183,7 +2183,8 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
                         continue
                     # still constructing a composable (a TensorRT build): not ready, whatever
                     # its topics say (issue 065); said once per load, not every check
-                    pending = timelinemod.composables_pending(console, offset=offset)
+                    pending = timelinemod.composables_pending(
+                        console, offset=offset, launch=p.get("kind") in timelinemod.LAUNCH_KINDS)
                     if pending:
                         if re.sub(r"\d+", "N", p.get("loading") or "") != re.sub(r"\d+", "N", pending):
                             p["loading"] = pending

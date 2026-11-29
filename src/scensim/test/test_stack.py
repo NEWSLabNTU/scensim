@@ -34,10 +34,17 @@ def make(where, template="multi-pilot", testbench_yaml=None, maps_hub=None):
     return d
 
 
+# what a pilot's play_launch prints before its nodes run: its start and its load complete
+FAKE_LAUNCH = ("import time; print('2026-11-30T00:00:00Z  INFO Step 1/3: Parsing launch file...'); "
+               "print('2026-11-30T00:00:01Z  INFO Startup complete: all nodes ready (nodes 1/1, "
+               "containers 0/0, composable 0/0)', flush=True); time.sleep(60)")
+
+
 def fake_pilot(rec, p, entry, log_dir):
-    """A pilot that only sleeps (the keeper's pilot_command in tests)."""
+    """A pilot that starts as a launch does (play_launch's start and its load complete, so a
+    launch kind is ready on its ready check; 243's race, issue 065), then sleeps."""
     import sys
-    return [sys.executable, "-c", "import time; time.sleep(60)"]
+    return [sys.executable, "-c", FAKE_LAUNCH]
 
 
 def test_plan_multi_pilot(where, maps_hub):
@@ -1315,6 +1322,32 @@ def test_a_start_that_never_loads_is_restarted_twice_then_left_not_ready(where, 
         "(stalled) /planning/behavior_planning_container (its reply")
 
 
+def test_an_autoware_pilot_with_an_empty_console_is_not_ready_in_the_keeper(where, maps_hub,
+                                                                             tmp_path):
+    """243 (2026-11-30): the keeper counted the ego ready 5 ms after its start, its console
+    still empty, on its ready check alone. Made deterministic: the ego's launch never prints,
+    its ready check passes, and keep(once) ends at its timeout with the ego not ready."""
+    import sys
+    d = make(where)
+    p = stack.plan(project_arg=str(d), map_name="Town01")
+    marker = tmp_path / "ready"
+    marker.touch()
+    _ego_ready_on(p, marker)
+    stack.write_plan(p)
+
+    def cmd(rec, pilot, entry, log_dir):
+        if pilot["entity"] != "ego":
+            return fake_pilot(rec, pilot, entry, log_dir)
+        return [sys.executable, "-c", "import time; time.sleep(60)"]   # prints nothing
+    assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
+                      once_timeout=3) == 3
+    events = [json.loads(x) for x in (p.stack_dir / "events.jsonl").read_text().splitlines()]
+    assert [e["composables"] for e in events if e["event"] == "pilot.loading"] == [
+        "no launch line in its console yet"]
+    rec = json.loads((p.stack_dir / "stack.json").read_text())
+    assert not [x for x in rec["pilots"] if x["entity"] == "ego" and x.get("ready_at")]
+
+
 def test_a_pilot_still_loading_composables_is_not_ready_in_the_keeper(where, maps_hub, tmp_path):
     """Issue 065: the ego's ready check passes (its topics are up) while its launch still
     constructs composables; the keeper does not count it ready, says so once (pilot.loading),
@@ -1336,8 +1369,10 @@ def test_a_pilot_still_loading_composables_is_not_ready_in_the_keeper(where, map
                       once_timeout=3) == 3
     events = [json.loads(x) for x in (p.stack_dir / "events.jsonl").read_text().splitlines()]
     loading = [e for e in events if e["event"] == "pilot.loading"]
-    assert len(loading) == 1 and loading[0]["entity"] == "ego"
-    assert loading[0]["composables"].startswith("140 of 146 loaded, 6 pending") and lidar in loading[0]["composables"]
+    # read before its launch printed (243's race), it says "not started" first, once; then the load
+    assert {e["entity"] for e in loading} == {"ego"} and 1 <= len(loading) <= 2
+    assert [e["composables"] for e in loading[:-1]] in ([], ["no launch line in its console yet"])
+    assert loading[-1]["composables"].startswith("140 of 146 loaded, 6 pending") and lidar in loading[-1]["composables"]
     rec = json.loads((p.stack_dir / "stack.json").read_text())
     assert not [x for x in rec["pilots"] if x["entity"] == "ego" and x.get("ready_at")]
 

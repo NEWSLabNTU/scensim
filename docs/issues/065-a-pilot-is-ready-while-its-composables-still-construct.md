@@ -102,6 +102,12 @@ half-started Autoware.
   Pinned by `test_a_pilot_crash_during_the_run_ends_it_error_under_either_launcher`, whose
   third case is play_launch's crash-and-reload of a composable mid-run, as bg_av_1's console
   had it (crashed, "reloading in 0.0s (restart 1)", "reloading ... after its crash").
+- A pilot whose kind is a launch that may load composables (`autoware`, `launch`:
+  `timeline.LAUNCH_KINDS`) is not ready before its console shows the launch started: "no launch
+  line in its console yet". 243 found the race on 2026-11-30: the keeper read the ego's console
+  5 ms after its start, still empty, so nothing read as pending and its ready check passed
+  (`test_a_pilot_still_loading_composables_is_not_ready_in_the_keeper` failed 6 of 6 on a
+  loaded host). `carla_basic`, `command` and `simple` load no composables and keep the old rule.
 - `result.json`'s `pilots.<entity>.composables` records the load at the run's end.
 - Past runs: `scripts/audit_pending.py` (above).
 

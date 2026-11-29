@@ -1882,7 +1882,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                     continue
                 # still constructing a composable (a TensorRT build): not ready, whatever its
                 # topics say, or the run is judged against a half-loaded Autoware (issue 065)
-                pending = timeline.composables_pending(watches[p["entity"]].path)
+                pending = timeline.composables_pending(
+                    watches[p["entity"]].path, launch=p.get("kind") in timeline.LAUNCH_KINDS)
                 if pending:
                     loading[p["entity"]] = pending
                     continue
@@ -2286,7 +2287,8 @@ def wait_pilots_ready(ctx: Context):
                         f"(see {watches[p['entity']].path})")
             # nor is one still constructing a composable (a TensorRT build), whatever its topics
             # say: a run would be judged against an Autoware with, say, no lidar detection (065)
-            pending = (timeline.composables_pending(watches[p["entity"]].path)
+            pending = (timeline.composables_pending(
+                watches[p["entity"]].path, launch=p.get("kind") in timeline.LAUNCH_KINDS)
                        if p["entity"] in watches else "")
             if pending:
                 loading[p["entity"]] = pending

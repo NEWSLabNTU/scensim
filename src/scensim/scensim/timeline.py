@@ -135,6 +135,11 @@ def missing_composables(path, offset=0) -> str:
         return ""
     return "; ".join(f"{name} ({why[:200]})" for name, why in failed.items())
 
+# pilot kinds whose launch may load composables (autoware's, a user's own launch file): they are
+# not ready before their console shows the launch started (composables_pending's ``launch``)
+LAUNCH_KINDS = ("autoware", "launch")
+
+
 def composables_state(path, offset=0):
     """How far a pilot's launch (its console at ``path``) has loaded its composables, in its
     current instance (``offset`` as ``missing_composables``'); None when there is no console,
@@ -187,15 +192,21 @@ def composables_state(path, offset=0):
             "declared": declared, "pending": list(names)}
 
 
-def composables_pending(path, offset=0) -> str:
+def composables_pending(path, offset=0, launch=False) -> str:
     """What a pilot's launch (its console at ``path``) has still to load, in its current
     instance; "" once the load is complete, or when there is no console (composables_state).
     Issue 065: readiness waits for this, so no run is judged against an Autoware still
     constructing a composable (a TensorRT build). "<a> of <b> loaded, <k> pending: <names>"
     under play_launch ("no load report yet" before its first progress line), "<a> of <b> loads
-    answered" under ros2 launch."""
+    answered" under ros2 launch. ``launch``: the pilot's kind is a launch that may load
+    composables (``LAUNCH_KINDS``): then no launch line yet is "no launch line in its console yet"."""
     st = composables_state(path, offset)
-    if st is None or st["complete"]:
+    if st is None:
+        # no launch line yet (or no console): for a pilot whose kind is a launch, its launch has
+        # not started, so nothing it loads can be known done (243, 2026-11-30: read 5 ms after
+        # the start, an empty console counted as ready); for the others there is nothing to load
+        return "no launch line in its console yet" if launch else ""
+    if st["complete"]:
         return ""
     if st["launcher"] == "ros2 launch":
         return f"{st['answered']} of {st['taken']} loads answered"

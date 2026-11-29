@@ -71,6 +71,11 @@ FAKE_PILOT = textwrap.dedent('''\
     with open(out / "starts.jsonl", "a") as f:
         f.write(json.dumps({"entity": words.get("entity"), "map_path": words.get("map_path"),
                             "argv": argv}) + "\\n")
+    # what a pilot's play_launch prints before its nodes run (a launch kind is ready only once
+    # its console shows the launch started and loaded: issue 065, 243's race)
+    print("2026-11-30T00:00:00Z  INFO Step 1/3: Parsing launch file...")
+    print("2026-11-30T00:00:01Z  INFO Startup complete: all nodes ready (nodes 1/1, "
+          "containers 0/0, composable 0/0)", flush=True)
     ready = out / (words.get("entity", "x") + "." + Path(words.get("map_path", "")).name)
     ready.touch()
     signal.signal(signal.SIGINT, lambda *a: (ready.unlink(missing_ok=True), sys.exit(0)))
@@ -1599,6 +1604,27 @@ def test_a_pilot_missing_a_composable_is_not_ready(monkeypatch, tmp_path):
     console.write_text("INFO Step 1/3: Parsing launch file...\nINFO STARTUP_SUMMARY "
                        '{"composable_shortfall":[],"ok":true}\n')
     assert run.wait_pilots_ready(ctx) is None
+
+
+def test_a_launch_pilot_whose_launch_has_not_started_is_not_ready(monkeypatch, tmp_path):
+    """243 (2026-11-30): an autoware pilot read before its launch printed a line (its console
+    empty) counted ready on its topics alone. Its console stays empty here, so the wait ends at
+    its timeout naming why; a carla_basic pilot with the same empty console is ready."""
+    import types
+    monkeypatch.setattr(stack, "check_ready", lambda *a, **k: True)
+    console = tmp_path / "pilot-ego" / "console.log"
+    console.parent.mkdir()
+    console.write_text("")
+
+    def ctx(kind):
+        return types.SimpleNamespace(
+            stack={"pilots": [{"entity": "ego", "kind": kind, "domain": 2, "ready": ["true"]}],
+                   "domains": {"scenario": 1}, "env": {}, "proc": str(tmp_path)},
+            ready_timeout=0.5)
+    msg = run.wait_pilots_ready(ctx("autoware"))
+    assert msg.startswith("pilot ego is not ready: its launch is still loading composables "
+                          "(0 s): no launch line in its console yet"), msg
+    assert run.wait_pilots_ready(ctx("carla_basic")) is None
 
 
 def test_a_pilot_still_loading_composables_is_not_ready(monkeypatch, tmp_path):

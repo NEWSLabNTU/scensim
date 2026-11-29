@@ -429,3 +429,19 @@ def test_a_console_with_no_launch_has_nothing_pending(tmp_path):
     p = _console(tmp_path, "agent registered: lead", "goal accepted")
     assert timeline.composables_pending(p) == ""
     assert timeline.composables_state(p) is None
+
+
+def test_a_launch_that_has_not_started_is_pending_for_a_launch_kind(tmp_path):
+    """243 (2026-11-30): the keeper read an autoware pilot's console 5 ms after its start, before
+    its launch printed a line; with no launch line nothing read as pending and its topics check
+    passed. For a pilot whose kind is a launch (it may load composables), an empty console, or one
+    with no launch start yet, is "not started"; for the others it stays nothing pending."""
+    empty = _console(tmp_path)
+    assert timeline.composables_pending(empty, launch=True) == "no launch line in its console yet"
+    assert timeline.composables_pending(empty) == ""
+    early = _console(tmp_path, "some line a wrapper printed first")
+    assert timeline.composables_pending(early, launch=True) == "no launch line in its console yet"
+    assert timeline.composables_pending(tmp_path / "absent.log", launch=True) == \
+        "no launch line in its console yet"
+    started = _console(tmp_path, _START)
+    assert timeline.composables_pending(started, launch=True) == "no load report yet"

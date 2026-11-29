@@ -426,8 +426,17 @@ def make(where, carla):
     return d
 
 
+# what a pilot's play_launch prints before its nodes run: its start and its load complete
+FAKE_LAUNCH = ("import time; print('2026-11-30T00:00:00Z  INFO Step 1/3: Parsing launch file...'); "
+               "print('2026-11-30T00:00:01Z  INFO Startup complete: all nodes ready (nodes 1/1, "
+               "containers 0/0, composable 0/0)', flush=True); time.sleep(60)")
+
+
 def fake_pilot(rec, p, entry, log_dir):
-    return [sys.executable, "-c", "import time; time.sleep(60)"]
+    """A pilot that starts as a launch does (play_launch's start and its load complete, so a
+    launch kind is ready on its ready check; 243's race, issue 065), then sleeps."""
+    import sys
+    return [sys.executable, "-c", FAKE_LAUNCH]
 
 
 def events(p):
