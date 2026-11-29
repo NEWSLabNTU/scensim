@@ -162,11 +162,25 @@ def resume_args(argv):
             "env.pool_seeding": pool["pool_seeding"]}
     for key, value in want.items():
         given = _override(argv, key)
+        if given is not None and not given.strip().lstrip("-").isdigit():
+            raise ResumeError(f"{key}={given}: an integer, as {side.name} has it ({value})")
         if given is not None and int(given) != int(value):
             raise ResumeError(f"{key}={given}: {side.name} continues the first run at "
                               f"{key}={value}; drop the argument to continue it")
     extra = [f"{k}={v}" for k, v in want.items() if _override(argv, k) is None]
     return argv + extra + [f"env.resumed_from={path}"], {ENV_VAR: str(side)}
+
+
+def refuse_drift_resume(argv) -> None:
+    """train_drift.py's resume (WheeledLab's train_rl.py: train.load_run, a checkpoint of it)
+    would replay its first run's starts from row 0, and this fix does not reach WheeledLab's
+    trainer: refuse it by name (133, 2026-11-29)."""
+    for a in argv:
+        key, _, value = a.partition("=")
+        if key in ("train.load_run", "train.load_run_checkpoint") and \
+                value.strip().lower() not in ("", "null", "none", "0"):
+            raise ResumeError(f"{a}: a drift resume replays its first run's start sequence from "
+                              "row 0 (issue 212); not handled for drift yet")
 
 
 # --- the runner's hooks -----------------------------------------------------------------------
@@ -197,10 +211,10 @@ def patch_runner(cls) -> None:
         out = load(self, path, *a, **k)
         side = os.environ.get(ENV_VAR)
         if side:
-            restore_rng(read_side(side)["rng"])
-            print(f"scensim: resumed {path}: the start pool from row "
-                  f"{read_side(side)['pool']['next']}, the RNG states restored ({side})",
-                  file=sys.stderr)
+            doc = read_side(side)
+            restore_rng(doc["rng"])
+            print(f"scensim: resumed {path}: the start pool from row {doc['pool']['next']}, "
+                  f"the RNG states restored ({side})", file=sys.stderr)
         return out
 
     cls.save, cls.load = saving, loading

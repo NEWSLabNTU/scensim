@@ -79,5 +79,12 @@ def _idempotent_space_serialization():
 
 _idempotent_space_serialization()
 _startup_then_ours()
+from scensim_batch import resume_state  # noqa: E402 (stdlib only at import)
+try:
+    resume_state.refuse_drift_resume(sys.argv[2:])   # scensim issue 212
+except resume_state.ResumeError as _e:
+    print(f"problem: {_e}", file=sys.stderr)
+    sys.exit(2)
+
 script, sys.argv = sys.argv[1], sys.argv[1:]
 app_exit.run(runpy.run_path, script, run_name="__main__")
