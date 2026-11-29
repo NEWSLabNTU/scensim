@@ -51,8 +51,13 @@ ground plane, not on Town01.
    the bridge into `scensim_core`, which both the bridge and the checker depend on. The checker
    then sends `world`, `ground_paths` and `map_origin` from it, and the signal table at that
    origin. One rule, not a second one.
-   - With no world file, the checker keeps the empty world and skips the lamp check by name
-     ("no world file for <simulator>: the default world has no lamps").
+   - With no world file, the checker keeps the empty world (the server's default). It
+     reads the table's lamp first, and skips the lamp check only when the server refuses
+     that read. The server's own answer decides, not a simulator's name. A named world that
+     refuses fails the check.
+   - **A limit of that rule:** a server whose default world should have lamps, but refuses,
+     is skipped too. The skip is printed, naming the OpenDRIVE id and the refusal, so it
+     stays visible.
    - A test asserts the rule's result for Town01 on both simulators.
 2. **The Isaac world server warns when a load has signals but its world has 0 lamps:**
    "LoadWorld: N signal(s) but the world has 0 lamps (world: <usd or "the flat ground
