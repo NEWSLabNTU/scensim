@@ -381,6 +381,22 @@ E5's runs on 118 before landing.
 4. E5's p3 costs Isaac runs on 118 (about the W23 regression's length, twice). In this item, or
    after it?
 
+### W12: E5 and the separating run (2026-11-29)
+
+W12 cleared by the separating run (118, 2026-11-29): with and without W12 the results are the
+same. The bar on 6.2 is W10's method v1 (2026-11-23; p1 15 of 15, 135 of 142). Main since then
+misses p1's friction in the refinement (front -21 %), and the stage fit moved by issue 108's
+1.154 as intended; under investigation (241).
+
+- The records: NAS `2026 SSv2 on CARLA/2026-11-29 W12 E5 regression on Isaac 6.2 (118)`, `.../2026-11-29
+  W12 separating run, main 826451f5 on Isaac 6.2 (118)` and `.../2026-11-23 091 W10 method v1 (118)`.
+- The stage's p1 front friction was 0.7604 under v1 (truth 0.6796, x 1.119) and is 0.6638 at
+  826451f5 (x 0.977): a ratio of 1.146, issue 108's (aib ff5e72b) 1.154. The refinement then
+  takes it to 0.535 at a cost of 14.45, where v1's took 0.760 to 0.681 at 1.28; the worst bands
+  are M6b's braking in a turn and M6's lateral acceleration at the slide.
+- Next (133): probe A, the twin at p1's truth against the same real logs, to tell a twin that
+  differs from its generator from a refinement that trips on the stage's other misfits.
+
 ## Not in scope
 
 - Shipping a RoboRacer control model: the user owns it.
