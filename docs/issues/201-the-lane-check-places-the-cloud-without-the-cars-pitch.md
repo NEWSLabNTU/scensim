@@ -1,6 +1,8 @@
 # 201: the lane check places the lidar cloud without the car's pitch and roll
 
-**Status:** open; plan only (241, 2026-11-28, for 133). **Severity:** high for any road with a
+**Status:** fixed 2026-11-28 in asv dd389bc7 (the test 8fdbe7c first; "The fix"
+below); a residual, the EKF's pitch lag, is left to issue 180's clean lap. Before that: open;
+plan only (241, 2026-11-28, for 133). **Severity:** high for any road with a
 grade: the check marks the road itself as an obstacle, and obstacle_stop stops for it. On a flat
 road it shows only while the car pitches (a hard stop). **Found:** 2026-11-28, 241, writing issue
 180's clean-lap brief: reading `obstacle_points`, then the step B v2 records.
