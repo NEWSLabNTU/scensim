@@ -524,7 +524,10 @@ contended): every masked step is a kernel launch. Its case is a large N, which P
 
 `ScensimEnvCfg.start_pool` gives every training episode a sample record of its own: a pool
 (`start_pool.StartPool`) that the scenario's own Sampler fills on the host, a chunk at a time
-(chunk k drawn at seed + k, in the background when it runs low), each record compiled to its
+(chunk k drawn with the seed `SeedSequence([pool_seed, k])` gives, in the background when it
+runs low; the starts log's header names this `pool_seeding` 2, and version 1, the seed
+pool_seed + k of every run before [issue 213](../issues/213-adjacent-start-pool-seeds-share-chunks.md),
+is still drawn for an old run's records), each record compiled to its
 Init (the ego's pose and speed). Each reset takes the next unused records, writes their Init
 into the reset slots, and logs (slot, episode, record id, row, chunk), so any training episode
 replays on seats from its record unchanged. A record is never reused: a dry pool makes the

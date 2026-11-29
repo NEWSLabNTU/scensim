@@ -126,7 +126,9 @@ class StartPool:
         self.world, self.provides = world, tuple(provides)
         self.catalogs = dict(catalogs or {})       # compile_scenario's
         self.seed, self.chunk = int(seed), int(chunk)
-        if seeding not in POOL_SEEDINGS:
+        if isinstance(seeding, str) and seeding.strip().isdigit():
+            seeding = int(seeding)          # a hydra or JSON value given as text
+        if isinstance(seeding, bool) or seeding not in POOL_SEEDINGS:
             raise PoolError(_unknown_seeding(seeding))
         self.seeding = seeding       # chunk k's seed: chunk_seed(seed, k, seeding) (issue 213)
         self.low_water = int(low_water if low_water is not None else chunk // 2)

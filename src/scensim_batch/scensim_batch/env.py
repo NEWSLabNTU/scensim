@@ -208,7 +208,7 @@ class ScensimEnv(DirectRLEnv):
                                   chunk=int(sp.get("chunk", 10000)), device=dev,
                                   provides=cfg.provides, knobs=knobs,
                                   catalogs=cfg.catalogs, sampler=sampler,
-                                  seeding=int(sp.get("pool_seeding", SP_SEEDING)))
+                                  seeding=sp.get("pool_seeding", SP_SEEDING))
             n = cfg.scene.num_envs
             while len(self.pool.records) < n:
                 self.pool.refill()
