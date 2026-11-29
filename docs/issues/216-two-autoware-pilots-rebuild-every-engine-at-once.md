@@ -68,3 +68,28 @@ Options, for later:
 - check the cached engines against the runtime before the stack starts, and refuse or warn by
   name ("the engines in ~/autoware_data were built by TensorRT 10.9; the pilots run 10.8: warm
   them with one pilot first"), with the command that warms them.
+
+## The fix: a check, then a serial start (243, 2026-11-29; plan approved by 133)
+
+The cached engines' check runs first (step 1); the serial start comes later (step 2), once issue
+065's fix gives a pilot's pending composables (`timeline.composables_pending`). The live test is
+last: Tutorial 4 on 139 with its 10.9 engines left in place, and its memory minimum predicted
+before the run. Two options are out. Per-pilot engine directories fix the race only, since two
+pilots still build at once (about 76 GB). A lock or a build limit inside Autoware needs an
+overlay of `libautoware_tensorrt_common`; it is left to a later issue, as the only option that
+also cuts one pilot's peak.
+
+**Step 1, the check.** A TensorRT plan names the TensorRT that built it in its header:
+`ftrt` at byte 0, then major, minor, patch and build at bytes 24 to 27 (`0a 08 00 2b` is
+10.8.0.43, the wheel `just setup-tensorrt` fetches; `0a 09 00 22` is 10.9.0.34, CUDA 12.8's).
+The layout is not documented, so any other header reads as unknown and is named as such. The
+runtime's version comes from `autoware.tensorrt_lib`'s
+`libnvinfer_builder_resource.so.<x>.<y>.<z>` (the wheel's `libnvinfer.so.10` carries none). The
+check reads the engines Autoware 1.5.0 loads: `<model>/<stem>.engine` beside its `<stem>.onnx`,
+in each autoware pilot's `data_path` (its args', else `~/autoware_data`). Other names, such as
+an older Autoware's `*.fp16-batch6.engine`, are never loaded and never make a start stale.
+`scensim project check` and each stack start print a warning that names the stale engines, the
+two versions and the pilots that share the directory, with the host's available memory. On
+243, with two autoware pilots, it names the three 10.9 engines in `~/autoware_data` and passes
+over the four built by 10.8. The check warns and refuses nothing. With the runtime unknown
+(`autoware.tensorrt_lib` unset) it says nothing, and `tensorrt_note` covers that case.

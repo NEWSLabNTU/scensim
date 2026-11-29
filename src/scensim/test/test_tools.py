@@ -187,3 +187,115 @@ def test_rviz_without_a_display_is_warned_of():
     assert "DISPLAY is not set" in w and "ego opens RViz" in w
     assert tools.rviz_display_note(pilots, env={"DISPLAY": ":1"}) == []
     assert tools.rviz_display_note({"lead": {"kind": "carla_basic"}}, env={}) == []
+
+
+# --- issue 216: cached TensorRT engines against the pilots' runtime -------------------------
+
+def _plan(path, version, magic=b"ftrt"):
+    """A fake TensorRT plan: the 32 header bytes scensim reads (magic at 0, the builder's
+    major.minor.patch.build at 24), as TensorRT 10.8.0.43 and 10.9.0.34 write them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = bytearray(32)
+    head[0:4] = magic
+    head[24:28] = bytes(version)
+    path.write_bytes(bytes(head))
+    return path
+
+
+def _runtime(tmp_path, version="10.8.0"):
+    lib = tmp_path / "trt"
+    lib.mkdir(exist_ok=True)
+    (lib / "libnvinfer.so.10").write_text("")   # as NVIDIA's wheel ships it
+    (lib / f"libnvinfer_builder_resource.so.{version}").write_text("")
+    return {"autoware": {"tensorrt_lib": str(lib)}}
+
+
+def test_an_engines_tensorrt_version_is_read_from_its_plan_header(tmp_path):
+    assert tools.engine_trt_version(_plan(tmp_path / "a.engine", (10, 8, 0, 43))) == (10, 8, 0, 43)
+    assert tools.engine_trt_version(_plan(tmp_path / "b.engine", (10, 9, 0, 34))) == (10, 9, 0, 34)
+    # not a plan, or too short: unknown, never a version
+    assert tools.engine_trt_version(_plan(tmp_path / "c.engine", (10, 8, 0, 43), b"xxxx")) is None
+    (tmp_path / "d.engine").write_bytes(b"ftrt")
+    assert tools.engine_trt_version(tmp_path / "d.engine") is None
+    assert tools.engine_trt_version(tmp_path / "missing.engine") is None
+
+
+def test_the_runtimes_version_is_its_libnvinfer_file_name(tmp_path):
+    assert tools.runtime_trt_version(_runtime(tmp_path)["autoware"]["tensorrt_lib"]) == (10, 8, 0)
+    assert tools.runtime_trt_version(None) is None
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "libnvinfer.so.10").write_text("")   # no full version: unknown
+    assert tools.runtime_trt_version(empty) is None
+    (empty / "libnvinfer.so.10.9.0").write_text("")   # an install that names it
+    assert tools.runtime_trt_version(empty) == (10, 9, 0)
+
+
+def test_only_the_engines_autoware_15_names_are_checked(tmp_path):
+    """<stem>.engine beside <stem>.onnx; an older Autoware's names (139's 8.6.1.6
+    *.fp16-batch6.engine) are leftovers no pilot loads, so they never make a start stale."""
+    d = tmp_path / "data"
+    (d / "traffic_light_classifier").mkdir(parents=True)
+    (d / "traffic_light_classifier" / "tlc_batch_6.onnx").write_text("")
+    live = _plan(d / "traffic_light_classifier" / "tlc_batch_6.engine", (10, 9, 0, 34))
+    _plan(d / "traffic_light_classifier" / "tlc.fp16-batch6.engine", (8, 6, 1, 6))
+    _plan(d / "orphan" / "x.engine", (8, 6, 1, 6))   # no x.onnx beside it
+    assert tools.cached_engines(d) == [live]
+
+
+def test_stale_engines_are_named_with_both_versions(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = tmp_path / "autoware_data"
+    for stem, v in (("pts_voxel_encoder_centerpoint", (10, 8, 0, 43)),
+                    ("pts_backbone_neck_head_centerpoint", (10, 8, 0, 43))):
+        (d / "lidar_centerpoint").mkdir(parents=True, exist_ok=True)
+        (d / "lidar_centerpoint" / f"{stem}.onnx").write_text("")
+        _plan(d / "lidar_centerpoint" / f"{stem}.engine", v)
+    host = _runtime(tmp_path)
+    one = {"pilots": {"ego": {"kind": "autoware"}, "lead": {"kind": "carla_basic"}}}
+    assert tools.engine_note(one, host, mem_gb=lambda: 50.0) == ""   # all current
+    (d / "traffic_light_classifier").mkdir()
+    (d / "traffic_light_classifier" / "tlc_batch_6.onnx").write_text("")
+    _plan(d / "traffic_light_classifier" / "tlc_batch_6.engine", (10, 9, 0, 34))
+    note = tools.engine_note(one, host, mem_gb=lambda: 50.0)
+    assert "traffic_light_classifier/tlc_batch_6.engine (TensorRT 10.9.0)" in note
+    assert "the autoware pilot ego runs TensorRT 10.8.0" in note
+    assert "share" not in note   # one pilot: no 216 race
+    assert "about 38 GB" in note and "50 GB available" in note
+
+
+def test_two_pilots_on_one_data_path_are_told_they_rebuild_at_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = tmp_path / "autoware_data" / "m"
+    d.mkdir(parents=True)
+    (d / "a.onnx").write_text("")
+    _plan(d / "a.engine", (10, 9, 0, 34))
+    host = _runtime(tmp_path)
+    two = {"pilots": {"ego": {"kind": "autoware"}, "bg_av_1": {"kind": "autoware"}}}
+    note = tools.engine_note(two, host, mem_gb=lambda: 46.0)
+    assert "the autoware pilots bg_av_1 and ego share" in note and "at once" in note
+    assert "one pilot alone first" in note
+    # each on its own data_path: no shared rebuild, each named with its own directory
+    other = tmp_path / "other" / "m"
+    other.mkdir(parents=True)
+    (other / "a.onnx").write_text("")
+    _plan(other / "a.engine", (10, 8, 0, 43))
+    two["pilots"]["bg_av_1"]["args"] = {"data_path": str(tmp_path / "other")}
+    note = tools.engine_note(two, host, mem_gb=lambda: 46.0)
+    assert "share" not in note and "the autoware pilot ego runs" in note
+    assert str(tmp_path / "other") not in note   # its engines are current
+
+
+def test_an_unreadable_header_is_named_and_no_runtime_means_no_verdict(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = tmp_path / "autoware_data" / "m"
+    d.mkdir(parents=True)
+    (d / "a.onnx").write_text("")
+    _plan(d / "a.engine", (10, 8, 0, 43), b"zzzz")
+    one = {"pilots": {"ego": {"kind": "autoware"}}}
+    assert "m/a.engine (an unreadable header)" in tools.engine_note(
+        one, _runtime(tmp_path), mem_gb=lambda: None)
+    # the runtime unknown (autoware.tensorrt_lib unset): tensorrt_note says so; nothing here
+    assert tools.engine_note(one, {}, mem_gb=lambda: 50.0) == ""
+    lead = {"pilots": {"lead": {"kind": "carla_basic"}}}
+    assert tools.engine_note(lead, _runtime(tmp_path)) == ""

@@ -1584,10 +1584,13 @@ def main(argv=None):
         where = config.find_project(args.dir or args.project)
         note = toolsmod.tensorrt_note(where, config.project_settings(where),
                                       config.host_settings(where))
+        engines = toolsmod.engine_note(config.project_settings(where),
+                                       config.host_settings(where))
     except config.ConfigError:
-        note = ""
-    if note:
-        print(f"warning: {note}")
+        note = engines = ""
+    for w in (note, engines):
+        if w:
+            print(f"warning: {w}")
     for n in project_notes(args.dir or args.project):
         print(f"warning: {n}")
     try:

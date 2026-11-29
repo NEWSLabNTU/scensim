@@ -339,3 +339,115 @@ def tensorrt_note(project, settings: dict, host: dict) -> str:
     return (f"the pilot{'s' if len(users) > 1 else ''} {', '.join(users)} run CenterPoint and "
             f"{why}: its engines are rebuilt at every Autoware start (minutes; each run with "
             f"lifetime: run). Fix: {TENSORRT_FIX}")
+
+
+# Issue 216: Autoware rebuilds every cached engine whose plan another TensorRT built, and two
+# autoware pilots on one data_path rebuild the same files at once (about 38 GB of RAM per
+# default-profile pilot on a 60 GB host, 2026-11-29). A plan names its builder in its header:
+# b"ftrt" at 0, then major, minor, patch, build at bytes 24..27 (TensorRT 10.8.0.43 and
+# 10.9.0.34 seen). The layout is not documented, so anything else reads as unknown.
+TRT_MAGIC = b"ftrt"
+TRT_VERSION_AT = 24
+FIRST_BUILD_GB = 38   # one default-profile pilot's first start, 139, 2026-11-29 (issue 216)
+ENGINE_FIX = ("start one pilot alone first and keep it up until its console reads "
+              "'(0 pending)', so the others load its engines; delete stale engines no pilot uses")
+
+
+def engine_trt_version(path):
+    """The TensorRT version (major, minor, patch, build) that built the plan at ``path``, or
+    None when it is not a plan this reader knows."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(TRT_VERSION_AT + 4)
+    except OSError:
+        return None
+    if len(head) < TRT_VERSION_AT + 4 or head[:4] != TRT_MAGIC:
+        return None
+    return tuple(head[TRT_VERSION_AT:TRT_VERSION_AT + 4])
+
+
+def runtime_trt_version(lib):
+    """The runtime's (major, minor, patch) in ``lib`` (autoware.tensorrt_lib), from a file name
+    that carries it: NVIDIA's wheel ships libnvinfer.so.10 beside
+    libnvinfer_builder_resource.so.<x>.<y>.<z> (scripts/autoware_tensorrt.bash); an
+    install may name libnvinfer.so.<x>.<y>.<z> itself. None when neither is there."""
+    if not lib:
+        return None
+    for p in sorted(Path(os.path.expanduser(str(lib))).glob("libnvinfer*.so.*")):
+        m = re.fullmatch(r"libnvinfer(?:_builder_resource)?\.so\.(\d+)\.(\d+)\.(\d+)", p.name)
+        if m:
+            return tuple(int(x) for x in m.groups())
+    return None
+
+
+def cached_engines(data_path) -> list:
+    """The engines Autoware 1.5.0 caches under ``data_path``: <model>/<stem>.engine beside its
+    <stem>.onnx. Other names (an older Autoware's *.fp16-batch6.engine) are not loaded."""
+    root = Path(os.path.expanduser(str(data_path)))
+    return sorted(p for p in root.glob("*/*.engine") if p.with_suffix(".onnx").is_file())
+
+
+def autoware_data_paths(settings: dict) -> dict:
+    """Each autoware pilot's data_path (its args', else ~/autoware_data) -> its pilots."""
+    pilots = settings.get("pilots") if isinstance(settings.get("pilots"), dict) else {}
+    out = {}
+    for k, p in sorted(pilots.items()):
+        if not (isinstance(p, dict) and p.get("kind") == "autoware"):
+            continue
+        args = p.get("args") if isinstance(p.get("args"), dict) else {}
+        path = Path(os.path.expanduser(str(args.get("data_path") or "~/autoware_data")))
+        out.setdefault(path, []).append(k)
+    return out
+
+
+def mem_available_gb():
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
+def _and(names) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def engine_note(settings: dict, host: dict, mem_gb=None) -> str:
+    """A warning when the autoware pilots' cached engines were built by another TensorRT than
+    the one they run (issue 216): each pilot that loads them rebuilds them at its start, and
+    pilots sharing a data_path do it at once, into the same files. "" when the engines are
+    current, or when the runtime is unknown (tensorrt_note covers an unset tensorrt_lib)."""
+    runtime = runtime_trt_version((host.get("autoware") or {}).get("tensorrt_lib"))
+    if runtime is None:
+        return ""
+    v = ".".join(str(x) for x in runtime)
+    parts, shared = [], False
+    for path, users in autoware_data_paths(settings).items():
+        stale = []
+        for e in cached_engines(path):
+            built = engine_trt_version(e)
+            if built is None:
+                stale.append(f"{e.parent.name}/{e.name} (an unreadable header)")
+            elif tuple(built[:3]) != runtime:
+                stale.append(f"{e.parent.name}/{e.name} (TensorRT "
+                             f"{'.'.join(str(x) for x in built[:3])})")
+        if not stale:
+            continue
+        who = (f"the autoware pilot {users[0]} runs" if len(users) == 1 else
+               f"the autoware pilots {_and(users)} share it and run")
+        text = f"{path} holds engines {', '.join(stale)}, and {who} TensorRT {v}: "
+        if len(users) > 1:
+            shared = True
+            text += "they rebuild them at once, into the same files, at their start"
+        else:
+            text += "it rebuilds them at its start"
+        parts.append(text)
+    if not parts:
+        return ""
+    gb = (mem_gb or mem_available_gb)()
+    mem = f" ({gb:.0f} GB available)" if gb is not None else ""
+    note = "; ".join(parts) + (f". A first build took about {FIRST_BUILD_GB} GB of RAM per "
+                               f"default-profile pilot on a 60 GB host{mem}")
+    return note + (f". Fix: {ENGINE_FIX}" if shared else "")
