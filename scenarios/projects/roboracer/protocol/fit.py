@@ -434,7 +434,7 @@ def fit_axle(points, bin_width=0.01):
             return 1e6
         f = physx(*x)
         return float(sum((f(a) - m) ** 2 for a, m in mean))
-    grid = [(c, m) for c in np.geomspace(2.0, 40.0, 24) for m in np.linspace(0.3, 1.6, 27)]
+    grid = [(c, m) for c in np.geomspace(2.0, 40.0, 24) for m in np.linspace(*FRICTION_SPAN, 27)]
     x0 = min(grid, key=cost)
     r = minimize(cost, np.array(x0), method="Nelder-Mead",
                  options={"xatol": 1e-4, "fatol": 1e-10, "maxiter": 600})
@@ -448,6 +448,13 @@ def peak_reached(points, fitted, share=0.9):
     top = max(m for _, m in points) if points else 0.0
     return top >= share * fitted[1], top
 
+
+# The span every friction search here covers: the tyre stages' grids (fit_tyres, fit_axle_physx)
+# and the refinement's (refine_twin.GRID_RANGE). Neither the spec nor aib's rig bounds a
+# friction; this is W23's prior (af34e2a3, 2026-11-21, before any of W10's draws): the example
+# car's 1.05 (f1tenth_gym's mu, a lab floor) from below 0.3 to about 1.5 times it. A friction
+# outside it is reached only by the Nelder-Mead step after the grid.
+FRICTION_SPAN = (0.3, 1.6)
 
 # PhysX's curve on the example spec (W8): the slope 4.4 per rad at lat_stiff_value 5.0, the
 # peak 1.1 at tire_friction 1.05. An axle's (stiffness per rad, peak) in aib's terms:
@@ -571,7 +578,7 @@ def fit_axle_physx(segs, car, axle, d, lat_stiff_max_load=2.0):
     def cost(z):
         return float(np.sum(np.square(resid(z))))
     grid = [(math.log(k), math.log(m)) for k in np.geomspace(2.0, 40.0, 16)
-            for m in np.linspace(0.3, 1.6, 14)]
+            for m in np.linspace(*FRICTION_SPAN, 14)]
     z0 = min(grid, key=cost)
     r = minimize(cost, np.array(z0), method="Nelder-Mead",
                  options={"xatol": 1e-5, "fatol": 1e-12, "maxiter": 800})

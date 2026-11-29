@@ -20,8 +20,9 @@ the latency (the drive unit's replay) to well within that; the twin's own cost b
 latency apart and prefers one far from the stage's, making up for the tyres.
 
 The search first lays a coarse grid (`--grid`, points per axis) over the frictions among the
-refined parameters, over GRID_RANGE, the others at the fit, and runs Nelder-Mead from the best
-of the grid and the fit. From the fit alone it fell into a false valley (W12's probe A, main
+refined parameters, over GRID_RANGE (fit.FRICTION_SPAN, 0.3 to 1.6), the others at the fit,
+and runs Nelder-Mead from the best of the grid and the fit. A friction outside the span is
+reached only by that Nelder-Mead step. From the fit alone it fell into a false valley (W12's probe A, main
 826451f5's p1: front 0.535 and rear 0.638 at cost 14.45, where the truth costs 1.36): a rear
 friction the logs do not identify starts at its lower bound, and a low front made up for it.
 A start chosen for one draw would fall into another valley on the next; the grid costs its
@@ -61,6 +62,7 @@ from scipy.optimize import minimize
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "protocol"), str(HERE)]
 import protocol as protomod  # noqa: E402
+import fit  # noqa: E402
 import quantities as qmod  # noqa: E402
 from compare_runs import load_runs  # noqa: E402
 
@@ -169,9 +171,10 @@ def cost_of(twin, doc, tg, anchor=()):
     return total / max(n, 1), worst
 
 
-# the grid's span per kind of parameter (the last dotted name): the friction stage's own search
-# span (fit.fit_axle_physx: 0.3 to 1.6), from 0.4, below which no car of this class grips
-GRID_RANGE = {"tire_friction": (0.4, 1.6)}
+# the grid's span per kind of parameter (the last dotted name): the tyre stages' own,
+# fit.FRICTION_SPAN (0.3 to 1.6, W23's prior; neither the spec nor the rig bounds a friction).
+# A friction outside it is found, if at all, only by Nelder-Mead from the grid's best.
+GRID_RANGE = {"tire_friction": fit.FRICTION_SPAN}
 
 
 def grid_points(z0, names, n):
