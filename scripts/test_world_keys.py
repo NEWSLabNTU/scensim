@@ -11,7 +11,9 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIDGE = ROOT / "src/scenario_world_bridge/src/backend/remote/mod.rs"
+# The bridge's `WorldFile`, which it takes from scensim_core since issue 210 (shared with the
+# conformance checker)
+BRIDGE = ROOT / "src/scensim_world_protocol/scensim_core/src/world_file.rs"
 NAMES = ROOT / "src/scensim_isaac_world/scensim_isaac_world/names.py"
 
 

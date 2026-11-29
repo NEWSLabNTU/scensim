@@ -38,8 +38,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
-
 use crate::agent_link::{self, AgentLink, AgentPose, Command as AgentCommand};
 use crate::backend::{
     BackendError, BridgeBackend, Driver, EntityKind, EntityStatus, Environment, Episode, Goal,
@@ -53,7 +51,7 @@ use crate::coordinate_conversion::quaternion_to_euler;
 use crate::entity_manager::EntityType;
 use crate::environment::{Precipitation, PrecipitationType, ScenarioWeather, Sun, Wind};
 use crate::gap_trace::{self, GapTrace};
-use crate::map_resolver::{load_map_origin, map_dir_of};
+use crate::map_resolver::map_dir_of;
 use crate::npc_tracking::{self, TrackingStats};
 use crate::proto::geometry_msgs::{self, Pose};
 use crate::proto::scensim_world as wire;
@@ -61,6 +59,8 @@ use crate::proto::simulation_api_schema::TrafficSignal;
 use crate::proto::traffic_simulator_msgs::{ActionStatus, BoundingBox};
 use crate::weather::{wire_form, WeatherReply, WeatherRequest};
 use scensim_core::world_client::{self, CallError, Client};
+// The world a map names on a simulator, shared with the conformance checker (scensim issue 210)
+use scensim_core::world_file::WorldFile;
 
 pub(crate) mod profiles;
 mod signals;
@@ -74,140 +74,6 @@ pub use world_client::PROTOCOL_VERSION;
 /// How long the bridge waits, at its end, for the world server to undo what it did. CARLA's
 /// teardown of a scenario's actors takes well under a second.
 const RELEASE_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// `<map dir>/<simulator>/world.yaml`: the simulator's world for a Lanelet2 map. Absent: the
-/// server's default world (a flat ground plane; CARLA: the town the directory names) with
-/// the map frame as the world frame.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct WorldFile {
-    /// The world, as the server names it: a USD stage (relative to the map directory or
-    /// absolute, after `${VAR}`, `$VAR` and a leading `~` are expanded), a CARLA town. Empty:
-    /// the server's default. `usd` is its older name.
-    #[serde(alias = "usd")]
-    pub world: String,
-    /// Prims a body rests on (terrain, road surface): contacts with them are not reported.
-    pub ground_paths: Vec<String>,
-    /// Where the world's origin sits in the map frame, m.
-    pub map_origin: [f64; 3],
-    /// The world server's, not the bridge's (roadmap 091 W13, design roboracer-indoor-twin.md
-    /// 3.1): an authored stage, whose own ground attributes the world server reads. Accepted
-    /// here so the bridge does not refuse an authored map's world file; otherwise unused.
-    pub authored: bool,
-    /// The world server's, not the bridge's (roadmap 091 W14): the map's evidence files (the
-    /// raw scan), hashed into the run's record. Accepted, unused, as `authored`.
-    pub evidence: Vec<String>,
-}
-
-impl WorldFile {
-    /// Where a map's world file is for the simulator `name`, under its map directory.
-    pub fn subpath(name: &str) -> PathBuf {
-        Path::new(name).join("world.yaml")
-    }
-
-    /// The world for the map at `lanelet2_map_path` on simulator `name`, and where it was
-    /// read from (`None`: the default). A file that does not parse is an error, not a silent
-    /// default. CARLA's maps may instead carry only `carla/map_origin.yaml` (the older file).
-    pub fn for_map(name: &str, lanelet2_map_path: &str) -> eyre::Result<(Self, Option<PathBuf>)> {
-        Self::for_map_with(name, lanelet2_map_path, |v| std::env::var(v).ok())
-    }
-
-    /// `for_map`, with the world path's variables taken from `var` (tests).
-    fn for_map_with(
-        name: &str,
-        lanelet2_map_path: &str,
-        var: impl Fn(&str) -> Option<String>,
-    ) -> eyre::Result<(Self, Option<PathBuf>)> {
-        let map_dir = map_dir_of(Path::new(lanelet2_map_path));
-        let path = map_dir.join(Self::subpath(name));
-        if !path.exists() {
-            let mut world = Self::default();
-            let origin = map_dir.join(name).join("map_origin.yaml");
-            if origin.exists() {
-                let o = load_map_origin(&map_dir)?;
-                world.map_origin = [o.x, o.y, o.z];
-                return Ok((world, Some(origin)));
-            }
-            return Ok((world, None));
-        }
-        let text = std::fs::read_to_string(&path)
-            .map_err(|e| eyre::eyre!("read {}: {e}", path.display()))?;
-        let mut world: Self = serde_yaml::from_str(&text)
-            .map_err(|e| eyre::eyre!("parse {}: {e}", path.display()))?;
-        // Variables and `~` first (`${SCENSIM_CARLA_USD}/Town01/...`; a published file's
-        // `${SWB_CARLA_USD}` is a data-format token for it, `FILE_TOKENS`), so an expanded path is
-        // never taken for one beside the map.
-        world.world = expand_path(&world.world, var)
-            .map_err(|e| eyre::eyre!("{}: world: {e}", path.display()))?;
-        // A world named by a path beside the map is resolved against the map directory.
-        if !world.world.is_empty() && Path::new(&world.world).is_relative() {
-            let beside = map_dir.join(&world.world);
-            if beside.exists() || world.world.contains('/') {
-                world.world = beside.to_string_lossy().into_owned();
-            }
-        }
-        Ok((world, Some(path)))
-    }
-}
-
-/// The variable that names the CARLA USD set's root (the stack sets it).
-const CARLA_USD_ENV: &str = "SCENSIM_CARLA_USD";
-
-/// Tokens of published world files that are data-format names, not settings: each is
-/// expanded from the variable it maps to, and is never read from the environment itself
-/// (roadmap 080's data-format exceptions). The map datasets published before the rename
-/// write `${SWB_CARLA_USD}/<Town>/...`. Mirrors the Isaac world server's
-/// `scensim_isaac_world/names.py` (`CARLA_USD_FILE_TOKEN`, listed in `renamed.py`).
-const FILE_TOKENS: &[(&str, &str)] = &[("SWB_CARLA_USD", CARLA_USD_ENV)];
-
-/// A path with its `${VAR}` and `$VAR` replaced by `var(VAR)` and a leading `~` (alone or
-/// before `/`) by `HOME`. A data-format token (`FILE_TOKENS`) is replaced by the variable it
-/// maps to. A variable that is unset is an error naming it (for a token, the variable it
-/// maps to); a `$` not followed by a name stays as it is.
-fn expand_path(text: &str, var: impl Fn(&str) -> Option<String>) -> Result<String, String> {
-    let lookup = |name: &str| {
-        let name = FILE_TOKENS
-            .iter()
-            .find(|(token, _)| *token == name)
-            .map_or(name, |(_, to)| *to);
-        var(name).ok_or_else(|| format!("${{{name}}} is not set"))
-    };
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    if rest == "~" || rest.starts_with("~/") {
-        out.push_str(&lookup("HOME")?);
-        rest = &rest[1..];
-    }
-    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    while let Some(i) = rest.find('$') {
-        out.push_str(&rest[..i]);
-        let after = &rest[i + 1..];
-        if let Some(braced) = after.strip_prefix('{') {
-            let Some(end) = braced.find('}') else {
-                return Err(format!("unclosed ${{ in {text:?}"));
-            };
-            let name = &braced[..end];
-            if name.is_empty() || !name.chars().all(is_name) {
-                return Err(format!("${{{name}}} is not a variable name"));
-            }
-            out.push_str(&lookup(name)?);
-            rest = &braced[end + 1..];
-        } else {
-            let len = after
-                .char_indices()
-                .find(|&(j, c)| !(is_name(c) && !(j == 0 && c.is_ascii_digit())))
-                .map_or(after.len(), |(j, _)| j);
-            if len == 0 {
-                out.push('$');
-            } else {
-                out.push_str(&lookup(&after[..len])?);
-            }
-            rest = &after[len..];
-        }
-    }
-    out.push_str(rest);
-    Ok(out)
-}
 
 /// Physics substeps and their length for an SSv2 step: the fewest steps of at most
 /// `max_dt` that make up the step exactly; one step of the whole when `max_dt` is 0 (the
