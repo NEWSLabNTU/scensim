@@ -19,6 +19,9 @@ docs/design/, docs/roadmap/, docs/issues/, docs/proof/, docs/measurements/). In 
 In every markdown file under docs/ and README.md, each relative link resolves to a file, and
 a link into a user doc with an #anchor names one of its headings.
 
+The issue index, docs/issues/README.md, has exactly one row for each docs/issues/NNN-*.md,
+and each row names a file there under its own number.
+
 Exit 0 when clean, 1 with one line per problem: `<file>:<line>: <what>`.
 """
 import argparse
@@ -165,6 +168,41 @@ def check_links(root: Path, path: Path, text: str, out: list, cache: dict):
                     out.append(f"{rel}:{i}: no heading #{anchor} in {drel}")
 
 
+ISSUE_FILE = re.compile(r"^(\d{3})-.+\.md$")
+ISSUE_ROW = re.compile(r"^\|\s*\[(\d{3})\]\(([^)\s]+)\)")
+
+
+def check_issue_index(root: Path, out: list):
+    """Every docs/issues/NNN-*.md has one row in docs/issues/README.md; every row names a
+    file there, under its own number."""
+    d = root / "docs" / "issues"
+    index = d / "README.md"
+    if not index.is_file():
+        return
+    rel = index.relative_to(root).as_posix()
+    files = sorted(p.name for p in d.iterdir() if ISSUE_FILE.match(p.name))
+    rows = {}
+    for i, line in enumerate(index.read_text(encoding="utf-8").splitlines(), 1):
+        m = ISSUE_ROW.match(line)
+        if not m:
+            continue
+        num, target = m.groups()
+        name = target.partition("#")[0]
+        if name not in files:
+            out.append(f"{rel}:{i}: row {num} names {target}, which is not in docs/issues")
+            continue
+        if not name.startswith(num + "-"):
+            out.append(f"{rel}:{i}: row {num} names {name}, numbered {name[:3]}")
+        rows.setdefault(name, []).append(i)
+    for name in files:
+        lines = rows.get(name, [])
+        if not lines:
+            out.append(f"{rel}: no row for {name}")
+        elif len(lines) > 1:
+            out.append(f"{rel}: {len(lines)} rows for {name} (lines "
+                       + ", ".join(map(str, lines)) + ")")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
@@ -180,6 +218,7 @@ def main(argv=None) -> int:
             check_rules(rel, text, problems)
             if TUTORIAL.search(rel):
                 check_tutorial(rel, text, problems)
+    check_issue_index(root, problems)
     for p in problems:
         print(p)
     if problems:
