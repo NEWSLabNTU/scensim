@@ -1768,7 +1768,9 @@ value) goes to the user.
   filters before it.
 
 asv: 80e99f9 (tests), e86191d (a1, a2, b), 7cdf63b (min_on_duration documented inert), and
-the deps-only cascade acb 4ea4414, aib df62a5f, siw fbb6707; a3: 26cb8a2 (test), 7c4c721.
+the deps-only cascade acb 4ea4414, aib df62a5f, siw fbb6707 (landed at scensim d89ee935); a3:
+26cb8a2 (test), 7c4c721, with acb 8e278e9, aib 6e31144, siw f2b182a. 118's next live lap runs
+with both, against the "with a3" predictions (133).
 
 ## Predictions for the next live lap, from a real-time replay (241, 2026-11-29, before the run)
 
