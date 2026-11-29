@@ -210,3 +210,4 @@ what is still open.
 | [209](209-conformance-spawns-its-tracked-body-at-a-fixed-offset.md) | conformance's tracked-body case spawns at a fixed (61.4, 0, 0.3) in its frame, whatever the map; on Town03's slope frame it collides and fails a server that is not at fault | low | open |
 | [210](210-conformance-loads-no-world-on-isaac.md) | Conformance's LoadWorld names no world, so Isaac loads its flat plane and refuses Town01's lamps | low | open |
 | [211](211-asset-fetch-downloads-without-checking-free-space.md) | `scensim assets fetch` downloads a dataset (here 18.5 GB) without checking the cache disk's free space, and does not say that the host setting `datasets` can name a copy the host already has | medium | open |
+| [212](212-a-resumed-training-run-replays-its-first-runs-start-sequence.md) | A resumed training run re-seeds with its first run's seed and replays its start sequence from iteration 0 (the checkpoint holds no RNG or start-pool state) | medium | open |
