@@ -1754,3 +1754,52 @@ guess. That particle is a new NDT match, which needs the recorded scan against t
 is therefore checked by gtests for the selection and by live runs: at least 8 T runs on c170
 (the miss was 1 in 4), plus c6b. An offline NDT harness comes in only if the live runs
 surprise.
+
+## The guess particle (i): live results, and not landed (243, 2026-11-29; 118's runs at scensim 9bf4cdf7, overlay autoware_core aada52de)
+
+**The c6b runs of the previous set** (81a23cc9) failed "every c6b along error within 0.05 m" by
+3 mm (TB_T5, -0.053). With the T2 miss above, 81a23cc9 alone does not land.
+
+**(i), the code:** with tol > 0, the align runs one extra NDT match started at the initial pose,
+and its result joins the candidates (fork autoware_core, csb/ndt-step-reversal-1.5.0 at
+aada52de, with gtests for tol 0.02 and 0). At tol 0 nothing changes.
+
+**The runs:** 16, each with its live value read: on c170, 8 at tol 0.02 (T) and 4 at 0 (Z),
+interleaved; on c6b, 2 T and 2 Z. The predictions G1 to G6 were fixed before the runs, with
+G4's reader added before the first. Start errors are against the truth, recorded starts:
+
+| | c170 T (8) | c170 Z (4) | c6b T (2) | c6b Z (2) |
+|---|---|---|---|---|
+| start xy | 0.013 to 0.099 m | 0.164 to 0.310 m | 0.055, 0.034 m | 0.227, 0.263 m |
+| start yaw, abs | 0.0009 to 0.065 rad | 0.0026 to 0.0231 rad | 0.0060, 0.0075 rad | 0.0193, 0.0084 rad |
+| guess particle won | 5 of 8 | | 1 of 2 | |
+
+**Scored as written:**
+- G1, every T start within 0.12 m: holds (the worst is 0.099).
+- G2, every c6b T along error within 0.05 m: **fails** by 5 mm (-0.055). The guess particle won
+  that run, so the error is NDT's own convergence from the guess, the bound's e term.
+- G3, the Z starts as today: holds.
+- G4, the align at most 5 % longer, median span T against Z per map: holds on c170 (+1.5 %),
+  **fails** on c6b (+5.4 %, from 4 spans a side that vary by about 0.2 s run to run).
+- G5, start yaw no worse at 0.02 than at 0: **fails.** One c170 T run started 0.065 rad off,
+  about three times the worst Z. The guess particle lost that run.
+- G6, the guess particle wins at least 6 of the 8 c170 T runs: **fails** (5). Where it lost, its
+  NVTL was more than the tolerance below the best (0.025 to 0.062 on c170; at the edge on c6b),
+  so the rule chose among the other particles.
+
+**Reading:** every T start was within 0.1 m, against 0.16 to 0.31 m at tol 0. But (i) missed four
+of its six fixed predictions, and G5's miss is a start heading worse than any baseline. Two
+things remain:
+- e: NDT started at the guess can itself converge up to 0.1 m off;
+- the guess particle falls outside the tolerance in about 4 runs of 10.
+
+**Not landed, pending the user** (133, 2026-11-29). The options: (A) keep (i) in the fork and land
+nothing; (B) pin the overlay at aada52de with the profile's tolerance at 0.0, so the code is
+present but inert; (C) a new fixed plan, keeping the guess particle as a candidate whatever its
+NVTL or adding a heading term to the tie. The full table is on NAS, home/2026-11-29 issue 195
+tie-break (243)/PLAN.md; the runs are in logs, "2026 SSv2 on CARLA/2026-11-29 issue 195
+tie-break (i) (118)/".
+
+The reader tiebreak195.py estimates the guess as the mean of the first 100 particles' starts.
+That estimate is off by a fixed 0.025 m on c170 and 0.007 m on c6b, which shows in its
+initial_to_guess field. It affects no verdict above and will be fixed in a later change.
