@@ -1658,3 +1658,57 @@ guess's xy outright would do the same. That decision is still the user's.
 Data: NAS `home/2026-11-29 issue 207 cause (241)/` (ekflag207.out, ndtlag207.out,
 startpose207.out). The per-sample GNSS cut was sent by message. The bag is on 241,
 `/var/tmp/aeon/b180v2/B2_N1-2026-11-28T02-05-04_fixture_c6b_r181_r0`.
+
+## The start pose's NVTL tie-break: code, replay and its risk (243, 2026-11-29; the user approved the remedy, 133 the plan)
+
+**The code:** the autoware_core fork, csb/ndt-step-reversal-1.5.0, has two new commits:
+591b19fc (the tests) and 81a23cc9 (the change).
+- `initial_pose_estimation.nvtl_tie_break_tolerance` (default 0.0, so stock). Above 0, the
+  align returns the particle whose result xy is nearest the align's initial pose, among those
+  within the tolerance of the best NVTL.
+- The initial pose is the GNSS fix after the height fit. Both pose-free aligns take it, and
+  the truth never enters.
+- scensim does not use it yet: the overlay pin and the profile's value wait for the live runs.
+
+**The replay** (NAS `home/2026-11-29 issue 195 tie-break (243)/`, tiebreak195.py) covers 11
+recorded starts, the 8 YAB runs on c170 and 3 B2 runs on c6b. tol 0 reproduces every recorded
+winner.
+
+| tol | starts within 0.1 m of the truth | worst |
+|---|---|---|
+| 0 (today) | 1 of 11 | 0.426 m |
+| 0.01 | 8 of 11 | 0.233 m |
+| 0.015 | 10 of 11 | 0.119 m |
+| 0.02 | 10 of 11 | 0.112 m |
+| 0.03 | 11 of 11 | 0.083 m |
+
+B2_N1's standing along error (issue 207) goes from -0.242 m to -0.019 m at 0.02. The profile's
+value is 0.02, chosen on these 11 runs. The live runs that follow are its held-out test, with
+the predictions fixed before them in the plan: every start within 0.12 m, and c6b along within
+0.05 m.
+
+**The risk: the pick is anchored to GNSS.** Among the particles within the tolerance, the rule
+takes the one nearest the GNSS guess. So the start error is bounded as follows. Let:
+- e be GNSS's error at the align;
+- s be the gap from the guess to the nearest admissible particle (about 0.02 to 0.06 m here,
+  with 200 particles);
+- r_tol be the radius of the region whose NVTL is within tol of the best, the flat top: about
+  0.4 m on c170 at 0.01, and wider as tol grows.
+
+Then, roughly:
+- **while the GNSS fix lies inside the flat top (e < r_tol):** the start error is at most
+  about e + s;
+- **otherwise:** at most about r_tol.
+
+Today's best-NVTL pick can land anywhere in the flat top, up to r_tol for any GNSS. So the
+tie-break is never worse than today by more than the tolerance's widening of r_tol. It is
+better whenever e is well below r_tol.
+- **Here,** e is at most 0.045 m (241's 28 samples on B2_N1, sigma 0.02 m), so the first case
+  holds, and the start is about as good as GNSS.
+- **With a noisier GNSS,** as on a real car's single receiver (decimetres to metres), a wider
+  tolerance pulls the start toward the GNSS error, up to r_tol. 0.02 keeps r_tol to the flat
+  top seen here, a few tenths of a metre.
+- **Before the tolerance is raised, or used with noisier GNSS,** its r_tol has to be measured
+  on that map: the largest distance from the best particle among those within tol.
+- The replay shows the anchoring already. YAB_B2, whose guess is 0.053 m off, reads 0.072 m at
+  0.015 and 0.112 m at 0.02, nearer the guess than the truth.
