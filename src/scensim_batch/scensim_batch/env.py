@@ -187,7 +187,7 @@ class ScensimEnv(DirectRLEnv):
         world = cfg.world_factory()
         self.pool, self._episodes, self._start_log = None, None, None
         if cfg.start_pool:
-            from .start_pool import StartPool
+            from .start_pool import POOL_SEEDING as SP_SEEDING, StartPool
             sp = dict(cfg.start_pool)
             dev = cfg.sim.device if cfg.device_resident else "cpu"
             # a run-level draw (sp["run_knobs"], "module:function" of the run's seed): world
@@ -207,7 +207,8 @@ class ScensimEnv(DirectRLEnv):
             self.pool = StartPool(sp["distribution"], world, seed=seed,
                                   chunk=int(sp.get("chunk", 10000)), device=dev,
                                   provides=cfg.provides, knobs=knobs,
-                                  catalogs=cfg.catalogs, sampler=sampler)
+                                  catalogs=cfg.catalogs, sampler=sampler,
+                                  seeding=int(sp.get("pool_seeding", SP_SEEDING)))
             n = cfg.scene.num_envs
             while len(self.pool.records) < n:
                 self.pool.refill()
@@ -219,7 +220,7 @@ class ScensimEnv(DirectRLEnv):
             self._start_log = open(path, "a") if path else None
             self.start_log = []
             import json
-            run = {"run": {"seed": seed, "knobs": knobs,
+            run = {"run": {"seed": seed, "pool_seeding": self.pool.seeding, "knobs": knobs,
                            "distribution": str(sp["distribution"]),
                            "run_knobs": sp.get("run_knobs") or None,
                            "replayed": len(sp["records"]) if sp.get("records") else None}}

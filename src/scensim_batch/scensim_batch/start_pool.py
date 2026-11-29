@@ -14,16 +14,46 @@ a sampled parameter (a lane name, an execution count) is refused (check_storyboa
 never reuses a record: when it runs dry the reset waits for the refill, and the wait is counted
 (`stalls`, `stall_s`). `refill` and `take` are what 094's harness times as its `sample` stage
 (wheeledlab_bench `--sample-hook scensim_batch.start_pool:StartPool.refill` and
-`...:StartPool.take`)."""
+`...:StartPool.take`).
+
+Chunk k of a pool seeded S is drawn with `chunk_seed(S, k)`: numpy's SeedSequence([S, k]) since
+issue 213 (`pool_seeding` 2), so no two (seed, chunk) pairs share a stream. Before it, the seed
+was S + k (version 1), so chunk k + 1 of seed S was chunk k of seed S + 1; `seeding=1` draws that
+stream still, for an old run's records. The run's header in its starts log names the version."""
 import re
 import threading
 import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from . import compile as compilemod
+
+# how chunk k's seed comes from the pool's (issue 213); the run header's "pool_seeding"
+POOL_SEEDINGS = {1: "pool_seed + k", 2: "SeedSequence([pool_seed, k])"}
+POOL_SEEDING = 2
+
+
+def chunk_seed(seed, k, seeding=POOL_SEEDING) -> int:
+    """The sampler's run seed for chunk ``k`` of a pool seeded ``seed``: version 2, a 63-bit
+    integer from numpy's SeedSequence([seed, k]); version 1, seed + k (before issue 213)."""
+    seed, k = int(seed), int(k)
+    if seeding == 1:
+        return seed + k
+    if seeding != 2:
+        raise PoolError(_unknown_seeding(seeding))
+    if seed < 0:
+        raise PoolError(f"pool seed {seed}: an integer >= 0")
+    hi, lo = np.random.SeedSequence([seed, k]).generate_state(2, np.uint32)
+    return ((int(hi) << 32) | int(lo)) >> 1
+
+
+def _unknown_seeding(seeding) -> str:
+    known = ", ".join(f"{v} ({how})" for v, how in POOL_SEEDINGS.items())
+    return (f"pool_seeding {seeding!r}: not a version this scensim draws (known: {known}; "
+            "issue 213)")
 
 
 class PoolError(ValueError):
@@ -76,7 +106,8 @@ class StartPool:
     """Sample records of one distribution, compiled to the ego's Init, taken one per reset."""
 
     def __init__(self, distribution, world, seed, chunk=10000, low_water=None, device="cpu",
-                 provides=(), background=True, sampler=None, knobs=None, catalogs=None):
+                 provides=(), background=True, sampler=None, knobs=None, catalogs=None,
+                 seeding=POOL_SEEDING):
         from scensim_sampler.sampler import Sampler
         # `knobs`: the run's own draw (stock's 20 reference points of a drift run, say), the
         # distribution's world knobs for every record of this run; the run's log records them
@@ -87,6 +118,9 @@ class StartPool:
         self.world, self.provides = world, tuple(provides)
         self.catalogs = dict(catalogs or {})       # compile_scenario's
         self.seed, self.chunk = int(seed), int(chunk)
+        if seeding not in POOL_SEEDINGS:
+            raise PoolError(_unknown_seeding(seeding))
+        self.seeding = seeding       # chunk k's seed: chunk_seed(seed, k, seeding) (issue 213)
         self.low_water = int(low_water if low_water is not None else chunk // 2)
         self.device = torch.device(device)
         self.records = []            # every record drawn, in order (the pool's rows)
@@ -106,11 +140,11 @@ class StartPool:
     # --- the host side -------------------------------------------------------------------
 
     def refill(self):
-        """Draw one chunk (seed + its index: every chunk its own, reproducibly), compile its
-        Init, append it to the pool."""
+        """Draw one chunk (with chunk_seed(seed, its index): every chunk its own,
+        reproducibly), compile its Init, append it to the pool."""
         t0 = time.perf_counter()
         k = self.chunks
-        batch = self.sampler.draw(n=self.chunk, seed=self.seed + k)
+        batch = self.sampler.draw(n=self.chunk, seed=chunk_seed(self.seed, k, self.seeding))
         recs = [dict(r, pool_chunk=k) for r in batch.records]
         if not recs:
             raise PoolError(f"{self.scenario.name}: chunk {k} drew no records "
@@ -239,6 +273,7 @@ class StartPool:
 
     def stats(self):
         return {"records_drawn": len(self.records), "taken": self.next, "chunk": self.chunk,
+                "pool_seeding": self.seeding,
                 "chunks": self.chunks, "refill_s": self.refill_s,
                 "refill_s_per_record": self.refill_s / max(1, len(self.records)),
                 "stalls": self.stalls, "stall_s": self.stall_s}
