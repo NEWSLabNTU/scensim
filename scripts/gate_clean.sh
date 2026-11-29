@@ -56,7 +56,8 @@ for a in "$@"; do
         *) refuse "unknown argument '$a' (notag:=, unlanded:=, dir:=, dry_run:=)" ;;
     esac
 done
-echo "gate-clean ${commit}: notag:=${notag:+true}${notag:-false} unlanded:=${unlanded:+true}${unlanded:-false} dir:=${given}${dry:+ dry_run:=true}"
+tf() { [ -n "$1" ] && echo true || echo false; }   # a flag's value as given: true or false
+echo "gate-clean ${commit}: notag:=$(tf "$notag") unlanded:=$(tf "$unlanded") dir:=${given}${dry:+ dry_run:=true}"
 # remove_tree: the worktree goes (a dry run says so and keeps it)
 remove_tree() {
     if [ -n "$dry" ]; then echo "dry run: would remove $dir"; exit 0; fi
