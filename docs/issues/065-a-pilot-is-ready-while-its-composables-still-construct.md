@@ -43,7 +43,22 @@ and the camera traffic-light classifiers (camera6 pedestrian, camera7 car and pe
 So the run was judged against an ego that had no lidar object detection and no camera
 traffic-light recognition for its whole length. Its verdict says nothing about that Autoware.
 
-## Cause
+### Which past runs were judged that way: `scripts/audit_pending.py`
+
+`python3 scripts/audit_pending.py <log root> [...] [--all] [--json]` reads, without writing
+anything, every run under `<root>/<project>/runs/` and each of its `autoware` or `launch` pilots'
+consoles (a stack pilot's in `<root>/<project>/stacks/<stack id>/proc/`, a run pilot's in the
+run's `logs/`), from the launch instance that was running at the run's start. A run is flagged
+when its pilot had composables pending at `pilot.ready` or during the run: under play_launch
+from its stamped progress lines, with how long after ready the load finished (`Startup
+complete` or `STARTUP_SUMMARY`) and the names it reported still constructing; under ros2 launch
+from its instantiations against their replies, whose finish time is unknown. Runs and pilots it
+cannot read are listed with why. It exits 1 when something is flagged.
+
+On 139's log root (2026-11-29, 104 runs; 5 pilot launches with a composable load): two
+flagged, `2026-11-29T18-29-28_drive_to_goal_r0` (passed, 139/146 at ready, loading past the
+end: lidar_centerpoint and camera traffic-light classifiers) and the errored
+`2026-11-29T15-50-10_four_pilots_r0`; two killed runs listed as having no result.json.
 
 Readiness asks whether the pilot's topics are up (`ego_ready`) and, since 064, whether its
 launch reports a composable that did not load (`timeline.missing_composables`). Both can be
