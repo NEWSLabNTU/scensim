@@ -2,7 +2,7 @@
 
 (a 15 cm rock under the plate; the geometry is correct)
 
-**Status:** open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice", at the end), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
+**Status:** reopened 2026-11-29: the replay overstated the margin. On 118's live lap at 80000e03 with (e1) and (b2), one of three runs struck the rock and two stopped past its near face ("The live lap", at the end); the planner's delay is being diagnosed (133). Before that: open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice"), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
 the plan: on Isaac, Autoware drives into anything between the car's ground clearance (0.138 m)
 and its ground filter's threshold (0.20 m) that lies under the underbody, and the car stops dead
 on it. **Found:** 2026-11-25, scensim 118, 086 C6e3 run b1; confirmed on the repeat, b2 (numbered by 133).
@@ -1678,3 +1678,45 @@ and (b2), obstacle_stop's min_on_duration 0.1 s, not 0.3 s.
 - *To confirm.* 118's first live lap with the check after landing is the R180 15 cm rock run:
   the first publication and the stop against the near face at x 99.827, set against the
   estimate.
+
+## The live lap: the replay overstated the margin; reopened (118's runs, 241's reading, 2026-11-29)
+
+118 ran the R180 15 cm rock at scensim main 80000e03 (asv 3cf27b3, acb 6cf79f9, aib c6058b7,
+siw 0ea6517), both workspaces rebuilt clean, `lane_height_check:=true`: A1 and A2 as landed
+(min points 2, min_on_duration 0.1 s), and B1 with `lane_height_check_min_points:=3`. Records:
+NAS autoveh/logs/2026 SSv2 on CARLA/2026-11-29 issue 180 live (e1)+(b2) on the s 100 rock
+(118)/runs/; 241's reading: NAS home/2026-11-29 issue 180 live e1 b2 reading (241)/.
+Distances are the truth's bumper (base_link x + 3.72) to the near face at x 99.827.
+
+| | A1 | A2 | B1 (min points 3) |
+|---|---|---|---|
+| first published, bumper to face | 8.73 m (1015.00) | 7.82 m (1015.20) | 7.85 m (1015.30) |
+| first obstacle_stop factor after it | 0.90 s | 1.10 s | 1.00 s |
+| stop, bumper to face | 0.64 m short | 0.85 m over | 0.54 m over |
+| moves again | never (timeout) | 1.95 s after the stop | 1.85 s after the stop |
+| status messages held | 578 | 2 | 0 |
+| y at the rock (rock at 2.425) | 1.42 | 1.71 | 1.25 |
+| contact | none | s_6_0_1573, 315 N*s, from 1020.7 | none |
+| largest deceleration over 0.5 s | 4.01 | 4.36 | 4.15 m/s^2 |
+| pose_age p50, p99 | 0.10, 0.50 s | 0.10, 0.70 s | 0.10, 0.60 s |
+
+Against the predictions fixed before the run, only A5 held (nothing else published in the path,
+no other stop). The first publication came at 7.8 to 8.7 m, not 9.2 to 10.1. The first factor
+came 0.9 to 1.1 s after it, not within 0.25 s. Only A1 stopped short, by 0.64 m, not 2.6 to 4.2.
+The deceleration reached 4.0 to 4.4 m/s^2, not at most 3.0. pose_age was 0.10 s at the median,
+not 0.
+
+- *A2 and B1 stopped over the rock, then drove on.* Each stopped with the rock under the front
+  overhang. Nothing was published once it was there, obstacle_stop's last factor came at
+  1018.70 (A2) and 1018.50 (B1), and the car moved again about 1.9 s after the stop. The
+  ego-mask hold had nothing to hold. A2's contact came from that restart, with the left wheel
+  on the rock's line. B1's pass came from running 0.46 m further right, clear of the rock, and
+  says nothing for min points 3. The judge's `first_stop` is None for both: they did stop.
+- *The main loss is the planner's delay.* 0.9 to 1.1 s from the first publication to the first
+  factor is 3.7 to 4.6 m at 4.17 m/s. The replay's model took 0.5 s with (b2) (min_on_duration
+  0.1 s and 0.4 s of pipeline). The first factor's stop point was already at or behind the car
+  (0.03, -1.75 and -1.24 m). Its source is being diagnosed from the recordings (133, next).
+- *pose_age.* The replay had every pose to pair with; live, the newest pose a cloud can be
+  paired with is about 0.1 s older than the cloud. Why is part of the diagnosis.
+- *b2check failed on A2 and B1* from the check's own /proc read; the node logs show
+  "min points 2" (A2) and "min points 3" (B1). Void, as 118 said.
