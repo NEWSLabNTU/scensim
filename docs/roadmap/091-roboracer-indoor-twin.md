@@ -407,6 +407,44 @@ misses p1's friction in the refinement (front -21 %), and the stage fit moved by
   both speeds, the twin low (side 1 at 3.0 m/s: 0.0458 against [0.0761, 0.162]). The real
   logs are five noisy repetitions and the twin one, without noise, so the band's width or the
   quantity's estimator, not the twin, is to be checked.
+- W11's `sideslip_peak` studied (241, 2026-11-29; CPU, the existing logs; NAS home
+  `2026-11-29 091 W11 M6b sideslip_peak study (241)`): the estimator, not the band or the twin.
+  It took the largest angle of a 0.1 s chord of the reference's path from its heading, above
+  0.3 m/s. The reference's noise (p1: 2 mm, 3 mrad at 120 Hz) biases that peak upward, most
+  where the chord is short: every real run's peak came from the slow tail (0.33 to 1.06 m/s),
+  the twin's noise-free peak at 2.1 to 2.5 m/s. The twin at p1's truth with p1's noise added
+  read 0.04 to 0.06 rad higher and fell inside the real band in 62 to 83 % of 300 seeds.
+  - *The proposed estimator*: the velocity is the slope of a least-squares line through the
+    positions over +/- 0.1 s, the heading the mean yaw over the same window, and the peak is
+    taken only above `SIDESLIP_MIN_SPEED_FRACTION` (0.5) of the condition's speed. Its noise
+    bias is +0.001 to +0.002 rad on p1. Against real p1, the twin at the truth passes 4 of 4
+    bands, against 0 of 4 before; the unfitted twin, the stage fit, main's false valley and
+    issue 215's p1 (rear friction 2.44 against the truth's 1.19) each still fail 4 of 4.
+  - *p2 and p3* (before their truth twins): the noise bias falls from +0.057 to +0.127 rad
+    to -0.001 to +0.007 at p2's 5 mm, and from +0.016 to +0.047 to -0.002 to +0.002 on p3; the
+    real bands narrow (p2 0.23 to 0.49 rad before, 0.13 to 0.32 after). p2's refinements pass
+    at 2.5 m/s and read high at 3.0 m/s; the unfitted twin passes 3 of 4 on p2.
+  - *The truth twins* (118, scensim 826451f5 + b54e075c + 5496d617, M6b only, no noise; NAS
+    `2026 SSv2 on CARLA/2026-11-29 091 W11 truth twins p2 p3 (118)` and `.../2026-11-30 091
+    W11 p2 truth twins seeds 1-3 (118)`). p3's at seed 0 passes 4 of 4 with the estimator
+    (main's 0 of 4). p2's at seed 0 fails as written, 3 of 4: side -1 at 2.5 m/s reads
+    0.1498618 against a band from 0.1498846. Under the rule fixed before the next runs ("W11:
+    p2's truth twin, three more seeds"), seeds 1, 2 and 3 pass 12 of 12 with the estimator,
+    no condition out in all three (main's 0 of 12), so it lands with p2's first fail noted.
+    The tightest margin is that same cell: about 0.150 at every seed (0.1504, 0.1503, 0.1500;
+    sd 0.0002 to 0.0007 in each condition) against the 0.1499 edge, the real runs' mean
+    0.1643; the twin reads low there, not by its seed.
+  - *p2's `heading_change_braking`* (the estimator does not compute it): 0 of 4 at seed 0,
+    7 of 12 at seeds 1 to 3, every miss low; sd 0.024 to 0.028 and the mean 0.023 to 0.028
+    under the real mean in each condition, which fits neither a jitter draw nor a fixed gap as
+    predicted; reported, it decides nothing. Seed 2 reads about 0.04 under seeds 1 and 3 in
+    all four conditions at once, which independent per-run draws would not give; possibly
+    the kind of issue 213 (adjacent seeds sharing draws), unchecked, no new work.
+  - *Then*: the estimator lands alone, gated. The W10 and issue 215 judge results predate it:
+    the friction pass's cost reads this band, which now separates rear frictions, so W10 is
+    re-judged after the landing as its own step, with its predictions fixed first.
+  - *Open*: the real car's (W22) own reference noise. The window and the speed floor were set
+    on p1's 2 mm and checked at p2's 5 mm.
 
 ### W11: p2's truth twin, three more seeds (241, 2026-11-30; predictions before the runs)
 
