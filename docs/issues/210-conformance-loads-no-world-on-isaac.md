@@ -106,6 +106,11 @@ token is, and its comment says so.
 
 - **For the user:** `world` is the documented key, but no published world file writes it.
   Consider making `usd` the documented key, or migrating the datasets to `world`.
+- **For the user (a dataset re-export):** the published CARLA towns Autoware maps dataset
+  (2026-11-14) has a signal table (`carla/traffic_lights.yaml`) for Town01 and Town02 only;
+  Town03, Town05 and Town10 have none. So conformance's lamp checks run from published data on
+  Town01 and Town02 alone (CARLA Town02: lamp 479, 42 passed, 2026-11-29, 139), and so would
+  any scenario on the other towns that commands a lamp.
 
 ## Evidence
 
