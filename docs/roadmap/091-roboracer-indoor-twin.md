@@ -408,6 +408,63 @@ misses p1's friction in the refinement (front -21 %), and the stage fit moved by
   logs are five noisy repetitions and the twin one, without noise, so the band's width or the
   quantity's estimator, not the twin, is to be checked.
 
+### W11: p2's truth twin, three more seeds (241, 2026-11-30; predictions before the runs)
+
+The proposed `sideslip_peak` estimator (a least-squares line through the pose over +/-0.1 s,
+the peak above half the condition's speed) sits on the local branch `w11-sideslip` (tests
+4c40d1ba, fix 9d4037d4, note 21c75d42), unlanded. Its last check was the twin at p2's and
+p3's sealed truth against real_p2 and real_p3 (118, NAS `2026 SSv2 on CARLA/2026-11-29 091
+W11 truth twins p2 p3 (118)`: scensim 826451f5 + b54e075c + 5496d617, M6b only, one
+repetition, master seed 0, no noise). With the estimator, `sideslip_peak` is in band in 4 of
+4 for p3 and 3 of 4 for p2 (main's: 0 of 4 for both). p2 fails as written: side -1 at 2.5
+m/s gives 0.1498618 against a band from 0.1498846. And `heading_change_braking`, which the
+estimator does not touch, is out in 4 of 4 for p2 (in 4 of 4 for p3).
+
+*What is already known* (CPU, from those records):
+- In each of p2's four conditions the twin's `heading_change_braking` is 0.017 to 0.022 rad
+  below the real runs' mean (z -1.9, -1.9, -2.0, -4.1 against their spread). p3's twin is
+  within 0.004 of its real mean in all four.
+- The reference's noise cannot account for it: the yaw is read at the braking segment's two
+  ends, and p2's noise (5 mm, 5 mrad) added to the twin's own streams (200 draws) moves its
+  mean by under 0.001 and spreads it by 0.0074. `twin_runs.py` adds the noise to the logged
+  streams only (826451f5, lines 190 to 221), never to the control loop.
+- The twin and the real runs share the tree and the parameters; they differ in the master
+  seed (0 against the sealed 24), so in every jitter draw (`latency_jitter` 0.01 s, p2 only),
+  and in the noise, which the kit leaves out.
+
+*The runs.* Three more p2 truth twins, the same tree and Isaac host as the first (118, GPU0),
+the same kit with `twin_runs.py --seed` passed through, M6b only, one repetition each, master
+seeds 1, 2 and 3: 12 runs, 3 a condition. Each
+is scored against the real p2 bands with 9d4037d4's `quantities.py`, and with f758f220's for
+reference.
+
+*What each cause predicts.*
+- (J) The first twin's jitter draw. A run's seed sets its own draws, so the 0.02 rad offset
+  changes from seed to seed: per condition, the three new values spread by 0.006 or more (sd),
+  their mean lies within 0.010 of the real mean, and 6 or more of the 12 are in band, with
+  misses on either side.
+- (G) A gap between the twin and the real runs at p2's truth. The offset stays: per
+  condition the three values spread by 0.004 or less, every one of the 12 lies below its
+  band, and the mean offset is -0.015 to -0.025 rad in each condition.
+- (B) The band's width from five real runs. As (J) for the twin's values (near the real
+  mean, misses on either side); twin runs alone cannot tell (B) from (J), since both say the
+  first miss was not systematic. Telling them apart takes more real repetitions, which is a
+  separate ask.
+- `sideslip_peak`: under (J) or (B), 10 or more of 12 in band with 9d4037d4, and main's
+  0 of 12; under (G), the side -1, 2.5 m/s cell at or under its band's low edge in 2 or more
+  of 3.
+
+*The decision rule* (fixed before the runs):
+- Land the estimator, with p2's first fail noted as it stands: `sideslip_peak` with 9d4037d4
+  in band in 10 or more of the 12, and no condition out in all three. The
+  `heading_change_braking` result does not block it (the estimator does not compute it); it
+  is reported, and a (G) result opens its own issue.
+- Hold W11: `sideslip_peak` in band in 9 or fewer of the 12, or one condition out in all
+  three seeds.
+- Narrows the cause only: whether `heading_change_braking` reads (J or B) or (G). A result
+  that fits neither (for instance a spread over 0.004 with every value below its band) is
+  reported as such and decides nothing beyond the two rules above.
+
 ## Not in scope
 
 - Shipping a RoboRacer control model: the user owns it.
