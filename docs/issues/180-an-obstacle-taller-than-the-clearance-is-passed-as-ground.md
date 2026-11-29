@@ -2,7 +2,7 @@
 
 (a 15 cm rock under the plate; the geometry is correct)
 
-**Status:** reopened 2026-11-29: the replay overstated the margin. On 118's live lap at 80000e03 with (e1) and (b2), one of three runs struck the rock and two stopped past its near face ("The live lap", at the end); the planner's delay is being diagnosed (133). Before that: open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice"), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
+**Status:** reopened 2026-11-29: the replay overstated the margin. On 118's live lap at 80000e03 with (e1) and (b2), one of three runs struck the rock and two stopped past its near face ("The live lap", at the end); the delay was the check's own compute (0.3 s) and obstacle_stop's velocity gate (0.5 s), and min_on_duration is inert ("The live lap's latency, diagnosed"); the fix (a1, a2, b) and a3 are built, with predictions from a real-time replay, for 118's next lap. Before that: open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice"), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in
 the plan: on Isaac, Autoware drives into anything between the car's ground clearance (0.138 m)
 and its ground filter's threshold (0.20 m) that lies under the underbody, and the car stops dead
 on it. **Found:** 2026-11-25, scensim 118, 086 C6e3 run b1; confirmed on the repeat, b2 (numbered by 133).
@@ -1720,3 +1720,91 @@ not 0.
   paired with is about 0.1 s older than the cloud. Why is part of the diagnosis.
 - *b2check failed on A2 and B1* from the check's own /proc read; the node logs show
   "min points 2" (A2) and "min points 3" (B1). Void, as 118 said.
+
+## The live lap's latency, diagnosed (241, 2026-11-29; CPU, from the recordings)
+
+From a cloud's stamp to obstacle_stop's first factor took 1.00 to 1.10 s live (0.70 s on
+R180_NH1). Records: NAS home/2026-11-29 issue 180 live latency diagnosis (241)/.
+- *Upstream*, the lidar to the check's input: 0.156 s, as on NH1.
+- *The check*: 0.30 s more live, none on NH1. The route reach (asv 931a7c5) mapped every point
+  of a 74k-point frame and measured each against every route segment: 70 ms a frame live (p50,
+  4.8 ms on NH1) against a 50 ms input. The sensor-data queue (depth 5) backed up, so each cloud
+  was about 0.3 s old when taken and 40 % were dropped. The pose callbacks, served between the
+  slow cloud callbacks on one thread, fell behind too, so the newest pose was older than the
+  cloud: pose_age 0.1 s.
+- *obstacle_stop's gate*: the 6th planner cycle after the first cloud arrives (7th on A2), 0.52
+  to 0.66 s, as on NH1. A point-cloud stop candidate becomes a stop obstacle only once its
+  velocity filter has `required_velocity_count` (5) samples, though the velocity is unused
+  (`use_estimated_velocity: false`).
+- *min_on_duration is inert.* With `max_negative_velocity: -100` (autoware_launch's value, kept
+  in the copy), every stop obstacle's velocity is at least -100, so
+  `ObstacleStopModule::plan_stop` (autoware_core 1.5.0, obstacle_stop_module.cpp) returns the
+  stop point before the `PathLengthBuffer` that applies min_on_duration. NH1 at 0.3 s and the
+  live lap at 0.1 s took the same 6 cycles. Remedy (b2) changed nothing, and its effect on
+  predicted objects ("(b2) and predicted objects", above) does not arise. Whether to keep 0.1
+  or return to 0.3 is the user's (133).
+- *The replay's blind spot.* Every replay before this one fed the check each cloud with every
+  pose already in hand, as fast as it could compute. It could not see the check's own compute
+  latency, the queue behind it, or the starved poses, so it overstated the margin. The replay
+  below runs the check at this host's real speed.
+
+## The latency fix and the hold past the bumper (133's decisions, 2026-11-29)
+
+133 took a1, a2 and b as one landing and a3 as its own, each with its tests first; a4 (b2's
+value) goes to the user.
+- *a1*: the route reach runs last, on the points the lane and height tests leave, after the
+  route's box; every test is per point, so the same points come out in the same order (tests
+  l1, l2), and a live-sized frame takes well under 20 ms (l3: 95 ms before; skipped with
+  SCENSIM_SLOW_CI=1).
+- *a2*: the cloud subscription keeps only the newest cloud (depth 1), in its own callback group;
+  poses and the trajectory in another, on a two-thread executor (n1, n2).
+- *b*: MaskHold holds a published rock from the front axle to HOLD_REACH past the bumper and
+  releases it only once it falls behind the axle, not the bumper (h8, h9, h5). A2 and B1 stopped
+  with the rock's centre about 0.6 m behind the bumper and 0.15 m ahead of the axle; the hold
+  dropped it and the car drove on. **The cost**: a car stopped with a rock just ahead of its
+  front wheels stays stopped, until the timeout or an operator; it no longer drives into it.
+- *a3* (separate): in the copy, `required_velocity_count` 1, not 5, so a point-cloud stop
+  counts from its 2nd associated cloud, not its 6th. The check's 3-frame persistence still
+  filters before it.
+
+asv: 80e99f9 (tests), e86191d (a1, a2, b), 7cdf63b (min_on_duration documented inert), and
+the deps-only cascade acb 4ea4414, aib df62a5f, siw fbb6707; a3: 26cb8a2 (test), 7c4c721.
+
+## Predictions for the next live lap, from a real-time replay (241, 2026-11-29, before the run)
+
+*The replay.* `ros2 bag play --rate 1.0` of each recording's lidar cloud, kinematic state and
+trajectory into the fixed check (asv e86191d) on this host (241, shared and loaded), with the
+check's output recorded as it arrived. obstacle_stop's point-cloud gate is modelled from its
+source (candidates, associations 0.05 to 0.35 s apart, 1.0 s hold, the newest cloud per planner
+cycle at the recorded cycle times). The model gives the live lap's own first factors exactly on
+the live check's output (1015.90, 1016.30, 1016.30). Stopping is the live runs' own, 4.08 to
+4.34 m from the first factor to the stop at 4.17 m/s. Records: NAS home/2026-11-29 issue 180
+real-time replay (241)/.
+
+*The check at real speed*: 14 to 18 Hz out of a 20 Hz input, 8 to 12 ms a frame (p50; p95 35 to
+89 ms on this loaded host), out 0.16 to 0.17 s after the stamp (p50, the 0.156 s upstream
+included; p95 0.23 to 0.28 s), pose_age 0 (p50; the start-up gap's tail as before).
+
+| run | live: first factor, bumper to face | replay: first published | first factor, a1+a2+b | stop | with a3: first factor | stop |
+|---|---|---|---|---|---|---|
+| A1 | 4.97 m | 8.73 m | 5.81 m | 1.5 to 1.7 m short | 7.47 m | 3.1 to 3.4 m short |
+| A2 | 3.23 m | 7.19 m | 4.06 m | 0.3 m over to 0.0 | 5.73 m | 1.4 to 1.7 m short |
+| B1 | 3.68 m | 9.93 m | 5.76 m | 1.4 to 1.7 m short | 8.68 m | 4.3 to 4.6 m short |
+
+*False positives on the four N' clean laps* (CL_NpC1, C2, H1, H2; the final trajectory as the
+stand-in, path_optimizer's not recorded), through the same real-time replay: no planner cycle
+with a factor on any lap at `required_velocity_count` 1 or 5. c6b published 18 and 47 frames,
+none in the path; Haruna none. This check rests on 4 laps (two c6b, two Haruna, no other
+traffic); every live lap after the landing adds its clean stretches to it (133).
+
+*Predicted, for 118's next R180 lap with a1+a2+b* (the 15 cm rock, 4.17 m/s):
+- P1 the check's output 0.20 s or less after the stamp at p50 (0.156 s upstream), at least
+  14 Hz, and pose_age 0 at p50 once the poses flow;
+- P2 first published 7.2 to 9.9 m from the bumper to the near face;
+- P3 first factor 4.1 to 5.8 m;
+- P4 stopped between 0.3 m past the face and 1.7 m short; if past it, the rock under the
+  overhang is held (status held > 0) and the car never moves again: no contact with the rock;
+- P5 held to the timeout; nothing else published in the path, no other stop;
+- P6 the deceleration over 0.5 s as live, 4.0 to 4.4 m/s^2 (the decision is still inside the
+  5 m margin, so obstacle_stop brakes as hard as before).
+*With a3 as well*: P3 5.7 to 8.7 m, P4 1.4 to 4.6 m short, the rest as above.
