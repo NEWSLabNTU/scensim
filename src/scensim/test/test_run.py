@@ -1501,7 +1501,16 @@ def test_a_lost_goal_ends_the_run_error_with_the_relays_reason(live, where):
     "ERROR container:/pc: Composable node 'composable:/euclidean_cluster' crashed: killed by "
     "signal 11 (Segmentation fault)",
     "[ERROR] [component_container_mt-58]: process has died [pid 9, exit code -11, cmd "
-    "'component_container_mt --ros-args -r __node:=pointcloud_container -r __ns:=/']."])
+    "'component_container_mt --ros-args -r __node:=pointcloud_container -r __ns:=/'].",
+    # issue 065, point 3: a composable that goes pending again mid-run, as play_launch reloads
+    # it after its crash (bg_av_1's console, 139, 2026-11-29): the crash line ends the run, so
+    # the reload's pending composable is never judged
+    "2026-11-29T07:53:08.015344Z ERROR container:/pc: Composable node "
+    "'composable:/euclidean_cluster' crashed: killed by signal 6 (Aborted) (core dumped)\n"
+    "2026-11-29T07:53:08.015393Z  INFO container:/pc: 'composable:/euclidean_cluster' crashed; "
+    "reloading in 0.0s (restart 1)\n"
+    "2026-11-29T07:53:08.029901Z  INFO container:/pc: reloading 'composable:/euclidean_cluster' "
+    "after its crash (restart 1)"])
 def test_a_pilot_crash_during_the_run_ends_it_error_under_either_launcher(live, where, line):
     """079 step 5: part of the autopilot crashed, so the run did not test it as configured:
     `error`, naming the crash, whichever launcher's line says so; then the stack's pilots

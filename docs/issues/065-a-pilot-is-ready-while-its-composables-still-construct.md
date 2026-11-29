@@ -99,6 +99,9 @@ half-started Autoware.
 - During a run, a composable that crashes (and so would load again) already ends the run
   `error` (`RunCrashWatch`, "component ... crashed ... during the run"); play_launch reports no
   progress after its load completes, so that is the only way a composable becomes pending again.
+  Pinned by `test_a_pilot_crash_during_the_run_ends_it_error_under_either_launcher`, whose
+  third case is play_launch's crash-and-reload of a composable mid-run, as bg_av_1's console
+  had it (crashed, "reloading in 0.0s (restart 1)", "reloading ... after its crash").
 - `result.json`'s `pilots.<entity>.composables` records the load at the run's end.
 - Past runs: `scripts/audit_pending.py` (above).
 
