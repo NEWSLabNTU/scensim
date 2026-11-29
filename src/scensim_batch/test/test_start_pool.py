@@ -114,6 +114,13 @@ class StartPoolTest(unittest.TestCase):
                          background=False, seeding=3)
         self.assertIn("pool_seeding 3", str(e.exception))
         self.assertIn("1 (pool_seed + k), 2 (SeedSequence([pool_seed, k]))", str(e.exception))
+        with self.assertRaises(SP.PoolError) as e:                  # 139's nit: not int()'s
+            SP.StartPool(DRIFT, StraightWorld(), seed=4, chunk=20, catalogs=CATALOGS,
+                         background=False, seeding="two")
+        self.assertIn("pool_seeding 'two'", str(e.exception))
+        self.assertEqual(SP.StartPool(DRIFT, StraightWorld(), seed=4, chunk=20,
+                                      catalogs=CATALOGS, background=False,
+                                      seeding="1").seeding, 1)
 
     def test_a_background_refill_lands(self):
         p = self.pool(chunk=20, low_water=15, background=True)
