@@ -146,3 +146,52 @@ def test_a_parameter_is_constrained_only_if_the_cost_rises_on_both_sides():
     assert refine_twin.is_constrained(0.20, [0.30, 0.26])
     assert not refine_twin.is_constrained(0.20, [0.30, 0.205])  # flat on one side
     assert not refine_twin.is_constrained(0.001, [0.004, 0.005])  # below the search's resolution
+
+
+# --- the friction search: a coarse grid, then Nelder-Mead from its best (W12's probe A) -------
+
+FRONT = "vehicle.axle_tires.front.tire_friction"
+REAR = FRICTION
+START = (0.6638, 0.6532)   # main 826451f5's p1 stage: the rear at its lower bound
+TRUE = (0.6796, 1.1913)    # p1's truth, cost about 1
+FALSE = (0.535, 0.638)     # the valley main's refinement ended in, cost about 14
+
+
+def two_valleys(z):
+    """A friction cost with two valleys in log space, shaped as probe A found it: the false one
+    nearer the start and 14 deep, the true one 1 deep."""
+    import numpy as np
+
+    def bowl(at, depth):
+        return depth + float(np.sum(np.square((np.asarray(z) - np.log(at)) / 0.1)))
+    return min(bowl(FALSE, 14.0), bowl(TRUE, 1.0))
+
+
+def test_nelder_mead_alone_from_the_stage_ends_in_the_false_valley():
+    import numpy as np
+    best_z, best_c, evals = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
+                                               max_evals=30, grid=0)
+    assert best_c > 10.0
+    assert np.exp(best_z)[1] < 0.8
+    assert evals[0][1] == pytest.approx(np.log(START).tolist())   # the start is evaluated first
+
+
+def test_the_grid_then_nelder_mead_finds_the_true_valley():
+    import numpy as np
+    best_z, best_c, evals = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
+                                               max_evals=30, grid=4)
+    assert best_c == pytest.approx(1.0, abs=0.05)
+    assert np.exp(best_z) == pytest.approx(TRUE, rel=0.02)
+    assert evals[0][1] == pytest.approx(np.log(START).tolist())
+    assert len(evals) <= 1 + 16 + 30
+
+
+def test_the_grid_spans_only_the_frictions():
+    import numpy as np
+    pts = refine_twin.grid_points(np.log([0.6, 0.03]), [FRONT, "component.latency"], 4)
+    assert len(pts) == 4
+    assert {round(float(np.exp(p[1])), 6) for p in pts} == {0.03}   # the latency held
+    fr = sorted(float(np.exp(p[0])) for p in pts)
+    lo, hi = refine_twin.GRID_RANGE["tire_friction"]
+    assert fr[0] == pytest.approx(lo) and fr[-1] == pytest.approx(hi)
+    assert refine_twin.grid_points(np.log([0.03]), ["component.latency"], 4) == []
