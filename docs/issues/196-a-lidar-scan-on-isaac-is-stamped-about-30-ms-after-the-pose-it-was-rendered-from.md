@@ -821,3 +821,74 @@ per-point times (aib d2cc872, D3t). They wait for disk on 118. They decide betwe
 
 **L2b's drift.** Under L2b, NDT on c170 drifts again: its along slope is -0.09 to -0.12 % of x
 in all eight X runs, against B3's bar of 0.1 %. L2b stays off main.
+
+## Motion BVH: the c170 pair, the residual, and a confirm pair's predictions (243, 2026-11-30; predictions before any run, 133 asked for them)
+
+**The lead.** With more than one substep a render, Kit warns "Multi-tick is enabled but motion
+BVH is not active. This is not supported." and "MotionBVH for lidar model not enabled. This will
+result in an incorrect point cloud without motion effects!". Every Kit log of ours that reached
+the lidar at n > 1 carries both lines, and none at n = 1. SimulationApp's `enable_motion_bvh`
+adds three Kit args; for the stack they go through `ISAAC_KIT_ARGS`, with no code. Predictions
+M1 to M4 were fixed before the runs (NAS, home/2026-11-28 issue 196 diagnosis plan (243)/MBVH.md).
+
+**The pair** (118, 2026-11-29): scensim beb37548 on its own pins, fixture_c170 at 40 Hz (n = 2),
+the step 3 testbench as is. The two runs differed only in the three args, and in MB_ON Kit logged
+"Creating SceneRenderer 0 with raytracing motion 'ON'".
+
+| run | face tau target_a, target_b | the two warnings | RTF | frame wall p90 |
+|---|---|---|---|---|
+| MB_OFF | 25.9, 25.6 ms | 1, 1 | 1.000 | 53.8 ms |
+| MB_ON | 11.6, 10.1 ms | 0, 0 | 1.000 | 54.2 ms |
+
+As written: M1 ("face tau within 3 ms of 0") fails; M2 (the warnings gone) holds; M3 finds no
+cost. By the rule fixed with them, motion BVH is not the whole cause. It removes 55 to 60 % of
+the lag at no measured cost. M4, the stock repro, is still open: it has not shown the lag yet.
+
+**The residual, from the same two runs.** Each moving scan's face displacement s = X - (x_t + d)
+(face196's quantities: X the rear face's median x, x_t the target's x, d the face offset at
+rest) is fitted as s = L v + c. L is a constant time lag, c a spatial offset independent of
+speed, so tau = L + c / v (`fit196.py`, Huber, 90 % bootstrap intervals):
+
+| run | scans | L | c | rms, both terms | rms, lag only |
+|---|---|---|---|---|---|
+| MB_OFF, both targets | 231 | 24.9 ms [24.6, 25.1] | +6.8 mm [5.0, 8.6] | 5.9 mm | 6.6 mm |
+| MB_ON, both targets | 234 | 9.0 ms [8.4, 9.6] | +8.9 mm [6.4, 11.8] | 18.1 mm | 18.5 mm |
+| MB_ON, target_a (1 to 8.5 m/s) | 148 | 5.9 ms [4.7, 7.1] | +22.1 mm [17.4, 27.4] | 11.8 mm | 15.9 mm |
+| MB_ON, target_b (8 to 11 m/s) | 86 | 30.5 ms [29.3, 31.7] | -207 mm [-218, -194] | 6.4 mm | 22.1 mm |
+
+- **Off is a time lag.** One substep is 25 ms at 40 Hz, and L is 24.9 ms. The offset term adds
+  7 mm and barely improves the fit.
+- **On, target_a's falling tau is a lag plus an offset:** 5.9 ms and +22 mm, against lag
+  only's worse fit. Its tau falls with speed (13.5, 11.0 and 7.4 ms over 1 to 4, 4 to 7 and 7 to
+  10 m/s).
+- **But one model does not fit both targets.** target_b's tau rises with speed (8.0, then 11.3
+  ms). Over its narrow 8 to 11 m/s, L and c trade off into an implausible pair (30.5 ms, -207
+  mm). Pooled, the offset is about 0. Speed and acceleration both move with which target is in
+  view: the ego accelerates past target_a (+0.7 to +1.2 m/s2) and slows past target_b (-1.0 to
+  0). With an acceleration term (`fit196a.py`) the terms are not separable in these runs.
+- **On is noisier:** the residual rms is 18 against 6 mm off, as if motion BVH smears the face.
+
+So these two runs cannot say whether the residual is a lag or an offset. A confirm pair can,
+by changing the number of substeps while motion BVH stays on.
+
+**The confirm pair, predictions fixed before any run.** Two runs, both with motion BVH on,
+the same pins and the same scenario. MB_ON_20 runs proj196_hz20 (20 Hz, n = 1, no
+multi-tick; NAS, the diagnosis plan folder). MB_ON_60 runs proj196_hz60 (60 Hz, n = 3, where
+the lag off is two substeps, 33.3 ms; NAS, home/2026-11-27 issue 196 step 3 (243)/). Read by face196 (per-scan rows) and `fit196.py`, on target_a, the target
+with the widest speed span, with both targets also reported. Each model predicts:
+
+| model | MB_ON_20 (n = 1) | MB_ON_60 (n = 3) |
+|---|---|---|
+| T: a time lag, the same share of off's (n - 1) substeps as at 40 Hz (0.40) | L within 3 ms of 0, flat in v | L 13 ms (9 to 17), flat in v |
+| F: a fixed render lag, whatever n | L 10 ms (7 to 13) | L 10 ms (7 to 13) |
+| S: motion BVH's own spatial offset, whatever n, plus T's lag | c above +15 mm, tau falling as 1/v | c above +15 mm, L 13 ms (9 to 17) |
+
+- T and S are told apart by c at 20 Hz: T says c within 10 mm of 0, S says above +15 mm.
+- F is told apart by L at 20 Hz: F says 7 to 13 ms, T and S say within 3 ms of 0.
+- If none fits (for example L at 20 Hz outside both ranges), the residual is none of these, and
+  is reported as it stands.
+- RTF at 60 Hz is reported against the 40 Hz pair's; there is no prediction on its size.
+
+The runs wait for 118's GPU0 and 118's user. A model that fits lands nothing by itself: whether
+motion BVH goes into the stack's defaults is the user's call, with the lidar stopgap question.
+The readers and the rows are on NAS, home/2026-11-28 issue 196 diagnosis plan (243)/.
