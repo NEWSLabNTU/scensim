@@ -33,7 +33,7 @@ That seed 4's and seed 5's first runs share none of their first 300 rows holds f
 and does not mean their starts are independent. Each chunk k is drawn with seed pool_seed + k,
 so chunk k + 1 of one seed is chunk k of the next, record for record: batch T's five fixed-LR
 seeds share most of their starts at offsets of one chunk (seed 4's and seed 5's distinct records
-all occur in seeds 2 and 3). That is issue 213, filed by 241.
+all occur in seeds 2 and 3). That is [issue 213](213-adjacent-start-pool-seeds-share-chunks.md), filed by 241.
 
 After each resume the median KL is 2 to 4 times its value over the 5 updates before, for 2
 updates (seed 4: 0.035 and 0.033 against 0.007 to 0.015; seed 5: 0.058 and 0.053 against 0.007
