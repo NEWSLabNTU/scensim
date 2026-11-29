@@ -392,6 +392,39 @@ def test_a_docs_commit_over_several_files_counts_as_landed(tmp_path):
     assert d.exists()
 
 
+def test_one_of_two_docs_files_gaining_a_different_line_is_kept(tmp_path):
+    """The file-by-file comparison is no weaker (133): two docs files, the index row's context
+    moved, and the other file gains a line in the rebase; kept."""
+    r, root = landed_repo(tmp_path)
+    wfile(r, "docs/issues/README.md", INDEX)
+    wfile(r, "docs/issues/211-x.md", "# 211\n\n**Status:** open\n")
+    git(r, "commit", "-qm", "index")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "-b", "topic")
+    wfile(r, "docs/issues/211-x.md", "# 211\n\n**Status:** fixed\n")
+    wfile(r, "docs/issues/README.md", "r209\nr210\nr211 fixed\nr212\nr213\n")
+    git(r, "commit", "-qm", "docs: 211 fixed")
+    sha = git(r, "rev-parse", "HEAD")
+    d = gate_tree(r, root, sha)
+    git(r, "checkout", "-q", "main")
+    wfile(r, "docs/issues/README.md", "r209\nr210\nr211 open\nr212\nr213\nr214\n")
+    git(r, "commit", "-qm", "docs: 214 filed")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "topic")
+    git(r, "rebase", "-q", "main")
+    wfile(r, "docs/issues/211-x.md", "# 211\n\n**Status:** fixed\n\nA line the gate never saw.\n")
+    git(r, "commit", "-q", "--amend", "--no-edit")
+    git(r, "push", "-q", "origin", "topic:main")
+    git(r, "checkout", "-q", "main")
+    git(r, "pull", "-q", "--ff-only", "origin", "main")
+    git(r, "branch", "-q", "-D", "topic")
+    assert "A line the gate never saw." in git(r, "show", "origin/main:docs/issues/211-x.md")
+    p = clean(r, root, sha, "dry_run:=true")
+    assert p.returncode == 1 and "kept" in p.stdout, p.stdout + p.stderr
+    p = clean(r, root, sha)
+    assert p.returncode == 1 and d.exists() and git(r, "tag", "-l") == ""
+
+
 def test_a_docs_line_changed_in_the_rebase_is_kept(tmp_path):
     r, root, sha, d = docs_context_gate(
         tmp_path, amend=take_both_rows("r209\nr210\nr211 fixed, reworded\nr212\nr213\nr214\n"))
