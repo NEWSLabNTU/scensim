@@ -1712,3 +1712,45 @@ better whenever e is well below r_tol.
   on that map: the largest distance from the best particle among those within tol.
 - The replay shows the anchoring already. YAB_B2, whose guess is 0.053 m off, reads 0.072 m at
   0.015 and 0.112 m at 0.02, nearer the guess than the truth.
+
+## The tie-break's live runs on c170: T1 fails, and why (243, 2026-11-29; 118's runs at scensim 3a07329d, overlay autoware_core 81a23cc9)
+
+Eight runs of fixture_c170_down_hold120 alternated between tol 0.02 (T) and tol 0 (Z). Each
+run's live value was read from the node. The start is measured as the distance from the
+truth of the last /initialpose3d before motion, xy:
+
+| | T1 | T2 | T3 | T4 |
+|---|---|---|---|---|
+| tol 0.02 (TB_T) | 0.033 m | **0.202 m** | 0.055 m | 0.055 m |
+| tol 0 (TB_Z) | 0.085 m | 0.217 m | 0.348 m | 0.260 m |
+
+- **The prediction fixed before the runs, "every start within 0.12 m at 0.02", fails** on
+  TB_T2. Three of the four T starts are 2 to 6 times closer than the Z starts.
+- The other predictions hold:
+  - the Z starts are today's, and a tol-0 replay of each run's markers reproduces its
+    recorded start;
+  - the align still takes about 1.0 s;
+  - the start yaw is no worse (|err| 0.011 to 0.049 rad, against 0.003 to 0.050).
+
+**Why TB_T2 missed.** The rule did as specified; a replay on its own markers gives the same
+pick. Its guess was 0.053 m from the truth. Only 5 of 200 particles were within 0.02 of the
+best NVTL, and the nearest of them to the guess landed 0.20 m from the truth. That is the
+**s** term of the bound above, the gap from the guess to the nearest admissible particle. It
+was 0.02 to 0.06 m in the 11 replays and 0.2 m here: the particles the TPE draws need not
+include any result near the guess on the flat top.
+
+So the tie-break does not land as it stands, and the tolerance is not re-tuned on these runs.
+
+**Next (133's pick, 2026-11-29):** the align also scores one particle started exactly at the
+initial pose, and that result joins the candidates. On a flat top its NVTL is within the
+tolerance of the best, so s is about 0 by construction, and the start error is about GNSS's.
+Away from a flat top, the best NVTL still wins. It gets tests first, then live runs with
+predictions fixed before them. The c6b runs of this set are still running, and they are
+scored as written.
+
+**What the replays cannot test:** the recorded markers hold only the particles each align
+ran, so a replay checks the selection, given its candidates, but not (i)'s particle at the
+guess. That particle is a new NDT match, which needs the recorded scan against the map. (i)
+is therefore checked by gtests for the selection and by live runs: at least 8 T runs on c170
+(the miss was 1 in 4), plus c6b. An offline NDT harness comes in only if the live runs
+surprise.
