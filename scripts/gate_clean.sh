@@ -65,11 +65,18 @@ remove_tree() {
 }
 # same_outside_docs <commit> <counterpart>: the patch outside docs/ the same (context and all),
 # and inside docs/ the same added and removed lines (context ignored)
-pid() { git patch-id --stable | awk '{print $1}'; }
+# per file, then sorted: git 2.34's patch-id of a whole -U0 diff can differ between two diffs
+# whose every file's patch-id is the same (seen on 211's docs commit)
+pids() {   # pids <commit> <U> <pathspec...>: "<file> <patch-id>" per file, at <U> lines of context
+    local c=$1 u=$2 f; shift 2
+    git show --format= --name-only "$c" -- "$@" | sort -u | while read -r f; do
+        [ -n "$f" ] || continue
+        echo "$f $(git show --format= -U"$u" "$c" -- "$f" | git patch-id --stable | awk '{print $1}')"
+    done
+}
 same_outside_docs() {
-    [ "$(git show --format= "$1" -- . ':(exclude)docs' | pid)" = \
-      "$(git show --format= "$2" -- . ':(exclude)docs' | pid)" ] &&
-    [ "$(git show -U0 --format= "$1" -- docs | pid)" = "$(git show -U0 --format= "$2" -- docs | pid)" ]
+    [ "$(pids "$1" 3 . ':(exclude)docs')" = "$(pids "$2" 3 . ':(exclude)docs')" ] &&
+    [ "$(pids "$1" 0 docs)" = "$(pids "$2" 0 docs)" ]
 }
 # counterpart <commit> <base>: the one commit in <base>..origin/main with its subject, author
 # and author date; empty when none or several

@@ -357,6 +357,41 @@ def test_a_stack_whose_docs_context_moved_in_a_rebase_counts_as_landed(tmp_path)
     assert not d.exists()
 
 
+def test_a_docs_commit_over_several_files_counts_as_landed(tmp_path):
+    """211's own shape: the docs commit adds a section to its issue file, edits a design doc
+    and its index row. (On gate-3d2c60c5 git 2.34's patch-id of the whole -U0 diff differed
+    between the two commits while every file's agreed, so files are compared one by one; this
+    small shape does not reproduce that, the live dry run on gate-3d2c60c5 did.)"""
+    def more(r):
+        wfile(r, "docs/issues/211-x.md", "# 211\n\n**Status:** fixed\n\n## The fix\n\n- a\n- b\n")
+        wfile(r, "docs/design/assets.md", "# Assets\n\n1. fetch\n2. check the disk\n")
+    r, root = landed_repo(tmp_path)
+    wfile(r, "docs/issues/README.md", INDEX)
+    wfile(r, "docs/issues/211-x.md", "# 211\n\n**Status:** open\n")
+    wfile(r, "docs/design/assets.md", "# Assets\n\n1. fetch\n")
+    git(r, "commit", "-qm", "index")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "-b", "topic")
+    more(r)
+    wfile(r, "docs/issues/README.md", "r209\nr210\nr211 fixed\nr212\nr213\n")
+    git(r, "commit", "-qm", "docs: 211 fixed")
+    sha = git(r, "rev-parse", "HEAD")
+    d = gate_tree(r, root, sha)
+    git(r, "checkout", "-q", "main")
+    wfile(r, "docs/issues/README.md", "r209\nr210\nr211 open\nr212\nr213\nr214\n")
+    git(r, "commit", "-qm", "docs: 214 filed")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "topic")
+    git(r, "rebase", "-q", "main")
+    git(r, "push", "-q", "origin", "topic:main")
+    git(r, "checkout", "-q", "main")
+    git(r, "pull", "-q", "--ff-only", "origin", "main")
+    git(r, "branch", "-q", "-D", "topic")
+    p = clean(r, root, sha, "dry_run:=true")
+    assert p.returncode == 0 and "would remove" in p.stdout, p.stdout + p.stderr
+    assert d.exists()
+
+
 def test_a_docs_line_changed_in_the_rebase_is_kept(tmp_path):
     r, root, sha, d = docs_context_gate(
         tmp_path, amend=take_both_rows("r209\nr210\nr211 fixed, reworded\nr212\nr213\nr214\n"))
