@@ -9,6 +9,9 @@ docs/design/projects-and-pilots.md, "Assets". A dataset is a Hugging Face datase
 2. downloads only the ``take:`` subpaths into ``<cache>/datasets/<repo>/<commit>/``; each file
    lands complete (downloaded beside, verified, renamed in) and read-only, and is never written
    again; the directories are read-only between fetches;
+   before downloading, it compares what is still to download with the cache disk's free space
+   (the Hub's file sizes) and refuses when less than max(10 GiB, 5 % of it) would stay free
+   (issue 211);
 3. verifies each file against the dataset's ``MANIFEST.sha256`` (or ``SHA256SUMS``, both
    in sha256sum's format) when it has one;
 4. writes ``scensim.lock``;
@@ -108,6 +111,7 @@ class RevisionInfo:
     files: list = field(default_factory=list)
     last_modified: str = None
     ref: str = None
+    sizes: dict = field(default_factory=dict)   # {file: bytes}, as the Hub gives them (211)
 
 
 # --- the project file's assets: ------------------------------------------------------------
@@ -218,6 +222,11 @@ def _entry_matches(entry: dict, spec: DatasetSpec) -> bool:
 
 # --- the Hub: ------------------------------------------------------------------------------
 
+def _sizes(pairs) -> dict:
+    """``{file: bytes}`` of the files the Hub gave a size for."""
+    return {f: int(n) for f, n in pairs if isinstance(n, int) and n >= 0}
+
+
 class HttpHub:
     """The Hub's HTTP API, with urllib only."""
 
@@ -253,9 +262,12 @@ class HttpHub:
         return [t["name"] for t in refs.get("tags", [])]
 
     def revision(self, repo, rev):
-        d = self._json(f"/api/datasets/{repo}/revision/{urllib.parse.quote(rev, safe='')}")
-        return RevisionInfo(d["sha"], [s["rfilename"] for s in d.get("siblings", [])],
-                            d.get("lastModified"), rev)
+        d = self._json(f"/api/datasets/{repo}/revision/{urllib.parse.quote(rev, safe='')}"
+                       "?blobs=true")
+        sib = d.get("siblings", [])
+        return RevisionInfo(d["sha"], [s["rfilename"] for s in sib], d.get("lastModified"), rev,
+                            _sizes((s["rfilename"], (s.get("lfs") or {}).get("size", s.get("size")))
+                                   for s in sib))
 
     def download(self, repo, commit, rel, tmpd: Path) -> Path:
         url = f"{self.base}/datasets/{repo}/resolve/{commit}/{urllib.parse.quote(rel)}"
@@ -340,12 +352,14 @@ class HfHub:
 
     def revision(self, repo, rev):
         try:
-            i = self.api.dataset_info(repo, revision=rev)
+            i = self.api.dataset_info(repo, revision=rev, files_metadata=True)
         except Exception as e:  # noqa: BLE001
             self._note(f"{repo}@{rev}", e)
             return self.fallback.revision(repo, rev)
         lm = i.last_modified.isoformat() if getattr(i, "last_modified", None) else None
-        return RevisionInfo(i.sha, [s.rfilename for s in (i.siblings or [])], lm, rev)
+        sib = i.siblings or []
+        return RevisionInfo(i.sha, [s.rfilename for s in sib], lm, rev,
+                            _sizes((s.rfilename, getattr(s, "size", None)) for s in sib))
 
     def download(self, repo, commit, rel, tmpd: Path) -> Path:
         from huggingface_hub import hf_hub_download
@@ -632,17 +646,84 @@ class _Store:
             shutil.rmtree(tmpd, ignore_errors=True)
 
 
+# --- room on the cache's disk (issue 211) ---------------------------------------------------
+
+ROOM_KEEP = 10 * 2 ** 30   # bytes that must stay free after a download, at least
+ROOM_KEEP_SHARE = 0.05     # or this share of the download, if more
+LARGE_DOWNLOAD = 5 * 10 ** 9   # a download this large is announced before it starts
+
+
+class NoRoom(AssetError):
+    """A download the cache's disk has no room for (refused, before anything is written)."""
+
+
+def _existing(path: Path) -> Path:
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _free_bytes(path) -> int:
+    """Free bytes on the disk ``path`` is on (its nearest existing parent when it is not made
+    yet)."""
+    return shutil.disk_usage(_existing(Path(path))).free
+
+
+def _mount(path) -> str:
+    p = _existing(Path(path)).resolve()
+    while not os.path.ismount(p) and p != p.parent:
+        p = p.parent
+    return str(p)
+
+
+def _gb(n) -> str:
+    return f"{n / 1e9:.1f} GB"
+
+
+def check_room(cache, name, sizes: dict, todo, out=None, several=False):
+    """Refuse (NoRoom) when ``todo``'s files, sized by ``sizes``, would leave the cache's disk
+    with less than max(ROOM_KEEP, ROOM_KEEP_SHARE of them) free; announce a download over
+    LARGE_DOWNLOAD; say so when the Hub gave no size for some of them. ``several``: other
+    datasets download too, each checked on its own, not in total."""
+    todo = list(todo)
+    if not todo:
+        return
+    out = out or (lambda m: None)
+    unsized = [f for f in todo if f not in sizes]
+    if unsized:
+        out(f"{name}: size unknown for {len(unsized)} of {len(todo)} file(s) to download: "
+            "free space not checked" + (" for those" if len(unsized) < len(todo) else ""))
+    need = sum(sizes[f] for f in todo if f in sizes)
+    if not need:
+        return
+    keep = max(ROOM_KEEP, ROOM_KEEP_SHARE * need)
+    free = _free_bytes(cache)
+    per = "; checked per dataset, not in total" if several else ""
+    way = f"the host setting `datasets: {{{name}: <dir>}}`"
+    if need + keep > free:
+        raise NoRoom(f"{name}: {_gb(need)} to download into the cache {cache}, whose disk "
+                     f"({_mount(cache)}) has {_gb(free)} free, and {_gb(keep)} must stay free "
+                     f"after it{per} (fix: name a copy this host keeps in {way}, or point the "
+                     "host setting `cache` at a disk with room)")
+    if need > LARGE_DOWNLOAD:
+        out(f"{name}: downloading {_gb(need)} into the cache {cache} ({_gb(free)} free on "
+            f"{_mount(cache)}){per}; a copy this host keeps can be named in {way} instead")
+
+
 def _differs(path: Path, cdir: Path) -> AssetError:
     return AssetError(f"{path}: differs from the manifest (fix: delete {cdir} after chmod -R"
                       f" u+w, then {FETCH})")
 
 
 def fetch_dataset(hub, cache, spec: DatasetSpec, entry: dict, update=False, verify=False,
-                  lock_only=False, project=None, out=None, wait=None):
+                  lock_only=False, project=None, out=None, wait=None, several=False):
     """``(lock entry, what changed or None)`` for one dataset. ``verify``: hash every file
     already in the cache (otherwise only what its record says changed, G35). ``lock_only``:
     the entry only, for a dataset the host keeps a copy of (issue 076): a file the manifest
-    gives a hash for is not downloaded; the manifest and the files it does not cover are."""
+    gives a hash for is not downloaded; the manifest and the files it does not cover are.
+    Before downloading, the cache's disk is checked for room (``check_room``; ``several``: other
+    datasets download too)."""
     old_commit = entry.get("commit") if entry else None
     if entry and not update and _entry_matches(entry, spec):
         if lock_only:
@@ -661,6 +742,8 @@ def fetch_dataset(hub, cache, spec: DatasetSpec, entry: dict, update=False, veri
                 ver.save()
         if not missing:
             return entry, (f"{len(files)} file(s) hashed, as locked" if verify else None)
+        sizes = hub.revision(spec.repo, entry["commit"]).sizes
+        check_room(cache, spec.name, sizes, missing, out, several)
         with _Store(hub, cache, spec.repo, entry["commit"], project, out, wait) as store:
             for f in missing:
                 want = files[f].split(":", 1)[-1]
@@ -685,10 +768,18 @@ def fetch_dataset(hub, cache, spec: DatasetSpec, entry: dict, update=False, veri
     with _Store(hub, cache, spec.repo, info.commit, project, out, wait) as store:
         manifest = {}
         name = next((m for m in MANIFESTS if m in info.files), None)
+        if not lock_only:   # every file not in the cache is downloaded, the manifest too
+            check_room(cache, spec.name, info.sizes,
+                       [f for f in ([name] if name else []) + list(taken)
+                        if not (cdir / f).is_file()], out, several)
         if name:
             if not (cdir / name).is_file():
                 store.add(name)
             manifest = parse_manifest(cdir / name)
+        if lock_only:       # only what the manifest gives no hash for (its own size is small)
+            check_room(cache, spec.name, info.sizes,
+                       [f for f in taken if not (cdir / f).is_file()
+                        and (f in ROOT_DOCS or not manifest.get(f))], out, several)
         for f in taken:
             # a dataset's card and notices are edited on the Hub after its manifest is made
             want = None if f in ROOT_DOCS else manifest.get(f)
@@ -854,6 +945,7 @@ def fetch(project: Path, update=False, hub=None, out=print, verify=False) -> dic
     old = read_lock(project)
     lock = {"version": LOCK_VERSION, "datasets": {}, "paths": {}}
     mine, local = local_sources(settings), {}
+    several = sum(spec.name not in mine for spec in datasets) > 1   # each checked alone (211)
     for spec in datasets:
         if spec.name in mine:
             local[spec.name] = local_entry(spec, mine[spec.name])
@@ -883,7 +975,8 @@ def fetch(project: Path, update=False, hub=None, out=print, verify=False) -> dic
         if hub is None:
             hub = make_hub(settings)
         entry, what = fetch_dataset(hub, cache, spec, old.get("datasets", {}).get(spec.name),
-                                    update, verify, project=str(project), out=out)
+                                    update, verify, project=str(project), out=out,
+                                    several=several)
         lock["datasets"][spec.name] = entry
         out(f"{spec.name}: {what or 'unchanged'}")
     for spec in paths:
