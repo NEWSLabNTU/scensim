@@ -32,6 +32,9 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
     num_envs: int = 1024
     starts_log: str = ""                      # the start pool's records log (a jsonl), or none
     pool_seed: int = -1                       # the pool's seed; -1: the run's
+    pool_seeding: int = 2                     # how its chunks are seeded (issue 213)
+    pool_start_row: int = 0                   # a resume's first row (issue 212; resume_state)
+    resumed_from: str = ""                    # a resume's checkpoint (resume_state.resume_args)
     # the training headway (133): "record", every episode at its record's h (the default, what
     # seats replay); "stock", stock's training distribution: an episode reset inside a step starts
     # its lead one policy step further on (v dt; Isaac Lab steps stock's lead command after its
@@ -73,6 +76,15 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
                            "log": self.starts_log}
         if self.pool_seed >= 0:
             self.start_pool["seed"] = int(self.pool_seed)
+        self.start_pool["pool_seeding"] = int(self.pool_seeding)
+        if self.pool_start_row:
+            self.start_pool["start_row"] = int(self.pool_start_row)
+        if self.resumed_from:
+            import os
+            from scensim_batch import resume_state
+            self.start_pool["resume"] = {
+                "from": self.resumed_from,
+                "rng": "restored" if os.environ.get(resume_state.ENV_VAR) else "seeded"}
         if self.conditions_from:
             recs, _ = LB.records_from_samples(self.conditions_from)
             self.start_pool["records"] = recs

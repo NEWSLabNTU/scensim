@@ -208,12 +208,15 @@ class ScensimEnv(DirectRLEnv):
                                   chunk=int(sp.get("chunk", 10000)), device=dev,
                                   provides=cfg.provides, knobs=knobs,
                                   catalogs=cfg.catalogs, sampler=sampler,
-                                  seeding=sp.get("pool_seeding", SP_SEEDING))
+                                  seeding=sp.get("pool_seeding", SP_SEEDING),
+                                  start_row=int(sp.get("start_row", 0)))   # a resume's (212)
             n = cfg.scene.num_envs
-            while len(self.pool.records) < n:
+            while self.pool.available() < n:
                 self.pool.refill()
-            # the first reset takes rows 0..n-1: the scenario compiles on those records
-            cfg.records = [dict(r) for r in self.pool.records[:n]]
+            # the first reset takes the next n rows (0..n-1, or a resume's from its start row):
+            # the scenario compiles on those records
+            cfg.records = [dict(self.pool.record(r))
+                           for r in range(self.pool.next, self.pool.next + n)]
             self.cfg.scenario = str(self.pool.scenario)
             self._episodes = [0] * n
             path = sp.get("log") or ""
@@ -222,7 +225,8 @@ class ScensimEnv(DirectRLEnv):
             import json
             from .start_pool import run_header
             run = run_header(self.pool, seed, knobs, sp["distribution"], sp.get("run_knobs"),
-                             len(sp["records"]) if sp.get("records") else None)
+                             len(sp["records"]) if sp.get("records") else None,
+                             resumed=sp.get("resume"))
             self.start_log.append(run)
             if self._start_log is not None:
                 self._start_log.write(json.dumps(run) + "\n")

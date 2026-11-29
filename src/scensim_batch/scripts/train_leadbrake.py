@@ -9,6 +9,11 @@ settings are stock's (p4_leadbrake.agent, verbatim), then runs the script:
 The project settings are the env's hydra arguments: env.train_headway=record|stock,
 env.starts_log=<jsonl>, env.pool_seed=<n>.
 
+A resume (`--checkpoint .../model_N.pt`) continues its first run's draws (scensim issue 212):
+the start pool from the first row the run had not taken, the RNG states restored, both from
+the `model_N.scensim.json` saved beside the checkpoint (scensim_batch.resume_state); a
+checkpoint without one is refused by name.
+
 `--threads=N` (taken out before the script sees its arguments) caps the process's CPU threads:
 OMP (torch's intra-op threads too), MKL, OpenBLAS and USD's, as train_drift.py's; torch is not
 imported here, before Kit's app."""
@@ -33,6 +38,16 @@ __import__("scensim_batch.tasks")      # registers Scensim-LeadBrake-v0
 if os.environ.get("PPO_LOG"):          # per-update KL, clip fraction, learning rate (094 P4)
     from scensim_batch import ppo_log  # noqa: E402 (stdlib only until a PPO is built)
     ppo_log.install(os.environ["PPO_LOG"])
+
+from scensim_batch import resume_state  # noqa: E402 (stdlib only at import)
+try:
+    _args, _env = resume_state.resume_args(sys.argv[2:])
+except resume_state.ResumeError as _e:
+    print(f"problem: {_e}", file=sys.stderr)
+    sys.exit(2)
+os.environ.update(_env)
+resume_state.install()                 # model_N.scensim.json beside every checkpoint (212)
+sys.argv = sys.argv[:2] + _args
 
 script, sys.argv = sys.argv[1], sys.argv[1:]
 # Isaac Lab's train.py builds its app itself: an escaped exception ends with 1 without Kit's

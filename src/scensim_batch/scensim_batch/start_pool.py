@@ -102,12 +102,16 @@ class ReplaySampler:
                                summary=lambda: f"replayed {len(out)}")
 
 
-def run_header(pool, seed, knobs, distribution, run_knobs, replayed) -> dict:
+def run_header(pool, seed, knobs, distribution, run_knobs, replayed, resumed=None) -> dict:
     """The starts log's first line for a run drawing from ``pool``: its seed and the version
-    its chunks are drawn by (``pool_seeding``, issue 213), its knobs and distribution."""
-    return {"run": {"seed": seed, "pool_seeding": pool.seeding, "knobs": knobs,
-                    "distribution": str(distribution), "run_knobs": run_knobs or None,
-                    "replayed": replayed}}
+    its chunks are drawn by (``pool_seeding``, issue 213), its knobs and distribution; a resume's
+    ``resumed`` (its checkpoint, the row it continues at, how its RNGs were set; issue 212)."""
+    run = {"seed": seed, "pool_seeding": pool.seeding, "knobs": knobs,
+           "distribution": str(distribution), "run_knobs": run_knobs or None,
+           "replayed": replayed}
+    if resumed:
+        run["resumed"] = dict(resumed, start_row=pool.next)
+    return {"run": run}
 
 
 class StartPool:
@@ -115,7 +119,7 @@ class StartPool:
 
     def __init__(self, distribution, world, seed, chunk=10000, low_water=None, device="cpu",
                  provides=(), background=True, sampler=None, knobs=None, catalogs=None,
-                 seeding=POOL_SEEDING):
+                 seeding=POOL_SEEDING, start_row=0):
         from scensim_sampler.sampler import Sampler
         # `knobs`: the run's own draw (stock's 20 reference points of a drift run, say), the
         # distribution's world knobs for every record of this run; the run's log records them
@@ -133,9 +137,15 @@ class StartPool:
         self.seeding = seeding       # chunk k's seed: chunk_seed(seed, k, seeding) (issue 213)
         self.low_water = int(low_water if low_water is not None else chunk // 2)
         self.device = torch.device(device)
-        self.records = []            # every record drawn, in order (the pool's rows)
-        self.next = 0                # the first row not yet taken
-        self.chunks = 0
+        # a resume continues at a row (issue 212): the pool begins at that row's chunk and
+        # numbers its rows as the first run did; no chunk before it is drawn
+        start_row = int(start_row)
+        if start_row < 0:
+            raise PoolError(f"start_row {start_row}: a row >= 0")
+        self.chunks = start_row // self.chunk   # the next chunk to draw
+        self.offset = self.chunks * self.chunk  # the row number of records[0]
+        self.records = []            # every record drawn, in order (rows offset.. of the pool)
+        self.next = start_row        # the first row not yet taken
         self.stalls, self.stall_s = 0, 0.0
         self.refill_s, self.refills = 0.0, 0
         self._x = self._y = self._yaw = self._speed = None
@@ -190,8 +200,12 @@ class StartPool:
         self.refill_s += time.perf_counter() - t0
         self.refills += 1
 
+    def available(self):
+        """Rows drawn and not yet taken."""
+        return self.offset + len(self.records) - self.next
+
     def _maybe_refill(self):
-        if len(self.records) - self.next > self.low_water:
+        if self.available() > self.low_water:
             return
         if self._thread is not None and self._thread.is_alive():
             return
@@ -230,7 +244,7 @@ class StartPool:
         """`n` rows, each a record no episode has run; waits (and counts it) when the pool is
         dry. Returns the rows' indices [n] (a host list: the reset's own indices are host)."""
         n = int(n)
-        while len(self.records) - self.next < n:
+        while self.available() < n:
             t0 = time.perf_counter()
             self.stalls += 1
             if self._thread is not None and self._thread.is_alive():
@@ -251,7 +265,7 @@ class StartPool:
 
     def init_all(self, rows):
         """The rows' Init of every entity on the device: x, y, yaw, speed [len(rows), E]."""
-        idx = torch.as_tensor(rows, dtype=torch.int64, device=self.device)
+        idx = torch.as_tensor(rows, dtype=torch.int64, device=self.device) - self.offset
         with self._lock:
             return self._x[idx], self._y[idx], self._yaw[idx], self._speed[idx]
 
@@ -272,17 +286,18 @@ class StartPool:
             raise PoolError(f"{self.scenario.name}: the env's compile has "
                             f"{len(c.goal_waypoints or [])} route waypoints, the pool's "
                             f"{len(self._goal or [])}")
-        idx = torch.as_tensor(rows, dtype=torch.int64, device=self.device)
+        idx = torch.as_tensor(rows, dtype=torch.int64, device=self.device) - self.offset
         with self._lock:
             for w, src in zip(c.goal_waypoints or [], self._goal or []):
                 for t, s in zip(w, src):
                     t[it.to(t.device)] = s[idx].to(t.device, t.dtype)
 
     def record(self, row):
-        return self.records[row]
+        return self.records[row - self.offset]
 
     def stats(self):
         return {"records_drawn": len(self.records), "taken": self.next, "chunk": self.chunk,
+                "first_row": self.offset,
                 "pool_seeding": self.seeding,
                 "chunks": self.chunks, "refill_s": self.refill_s,
                 "refill_s_per_record": self.refill_s / max(1, len(self.records)),
