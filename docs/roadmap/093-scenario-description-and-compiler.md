@@ -64,7 +64,7 @@ Then generalise the cross-cutting designs from them.
 | D4 | Sampling in the description: base, constraints, proposal, search; the sample record's fields (feeds 092 S1) | 133 | done through 092 S1 and K1 (sample-record.md, `scensim-sample draw`): the base with its header and hash, constraints with the rejection count, a proposal with weights, knobs the constraints read. Remains: the search (purpose B), whose record field `search` is reserved and written null; latent variables (gap 2) |
 | D5 | The compilable subset, drafted from the case studies (feeds 092 S2) | 133 | done through 092 S2 (compilable-subset.md, `scensim-sample compilable`; section 6 is superseded), including gap 8 (SSv2's unimplemented constructs refused by name). Remains: the checker rules of gaps 4 to 6 (below) |
 | D6 | Coverage tagging: category ids and cells in the scenario | 133 | done through 092 K7 (`scensim.category`, `scensim.cell_attributes`, computed cells, `scensim-sample coverage`, `scensim runs coverage`); a derived cell attribute that reads a latent value is refused. 092 K7 keeps its open item (the weighted interval under heavy weights) |
-| D7 | Review: the drafts checked against two more case studies not used to write them | swb 243 | re-checked 2026-11-21 (below): every gap has a written rule, and CS6 and CS7 compile; 5 of the 7 proposed rules are not implemented, so both still carry workarounds. First pass: gaps found; exit not met (2026-11-21): CS6 (a cut-out reveals a stopped car, R1) and CS7 (a cyclist overtaken at an intersection exit under low sun, R2 × R4), scenario-description.md section 2a, `src/scensim_sampler/examples/cases/cs6_*`, `cs7_*`. Gaps: (1) sampled knobs did not reach the world (rule: sections 3 and 7, 139 builds it); (2) latent variables; (3) optional entities; (4) a static vehicle; (5) isBlind; (6) a per-sample entity class; (7) anchor geometry in derived values; each with a proposed rule in 2a; (8) the description needed a construct SSv2 does not implement (LaneOffsetAction; S2's checker now refuses the unimplemented, and CS7 swerves by a lane change); (9) small points |
+| D7 | Review: the drafts checked against two more case studies not used to write them | swb 243 | re-checked 2026-11-21 (below): every gap has a written rule, and CS6 and CS7 compile. Since then (092 K8) every proposed rule but gap 3's is built and CS6 and CS7 carry no workaround; confirmed 2026-11-30 (139, main 6567946c, below). First pass: gaps found; exit not met (2026-11-21): CS6 (a cut-out reveals a stopped car, R1) and CS7 (a cyclist overtaken at an intersection exit under low sun, R2 × R4), scenario-description.md section 2a, `src/scensim_sampler/examples/cases/cs6_*`, `cs7_*`. Gaps: (1) sampled knobs did not reach the world (rule: sections 3 and 7, 139 builds it); (2) latent variables; (3) optional entities; (4) a static vehicle; (5) isBlind; (6) a per-sample entity class; (7) anchor geometry in derived values; each with a proposed rule in 2a; (8) the description needed a construct SSv2 does not implement (LaneOffsetAction; S2's checker now refuses the unimplemented, and CS7 swerves by a lane change); (9) small points |
 
 ### D7's exit, re-checked (2026-11-21, main 1b9673fd)
 
@@ -115,3 +115,21 @@ is in 092:
 - K11: D4's search.
 
 Once each rule lands, its workaround comes out of CS6 and CS7.
+
+**Done (139, 2026-11-30, main 6567946c).** Rules 1, 2 and 4 to 7 have landed, and CS6 and CS7
+no longer carry their workarounds: no `exit_heading` anywhere, CS6's `time_headway` and
+`reveal_time` are latent model variables, not scenario parameters, its lead is `isBlind`, and
+its stopped car is `scensim.static` with `maxSpeed = 0` and no Init SpeedAction. Gap 3
+(`scensim.present`) stays unbuilt, since neither needs it. `scensim-sample compilable` on both
+distribution files exits 0:
+
+- CS6 compiles with the ego as the batch's policy, given four conditions: a slot camera for
+  `illumination`; a batched lane-following model for the blind lead; per-slot assets for
+  `$stopped_kind` (car, truck, motorbike); and scensim_batch's executor for `isBlind` and
+  `scensim.static` (pending).
+- CS7 compiles with the ego as the batch's policy, given SSv2's default traffic behaviour in
+  batched form, a slot camera for `TimeOfDay` and `Sun`, and scensim_batch's executor for
+  `RoadCondition` (pending), as on 2026-11-21.
+
+What remains is scensim_batch's executors for `isBlind`, `scensim.static` and `RoadCondition`
+(092 K2), not this phase's.
