@@ -138,7 +138,7 @@ clipped to [0, 1]: for a rare event its lower end can fall below 0, and `interva
 names the clipped bound.
 
 It has none of the self-normalised estimate's skew (it does not divide by the sample's own
-Σ w), and covered its nominal 95 % within 0.94 to 0.95 on every row of section 8's study. The
+Σ w), and covered its nominal 95 % within 0.94 to 0.95 on section 8's three heaviest rows. The
 rules:
 
 - **The sampler writes `normaliser`, never the study.** It is 1 only when the sampler itself drew
@@ -409,8 +409,9 @@ this study's N(2.5, 1) and N(2, 0.7) rows on the plain path, and the three below
 | defensive mixture, N(3, 1), α 0.1 (0.13) | 0.940, 0.949 | 0.943, 0.946 |
 | defensive mixture, N(3, 1), α 0.3 (0.35) | 0.943, 0.951 | 0.949, 0.960 |
 | 5 % errors at random, N(2.5, 1), N(3, 1), N(2, 0.7) | 0.932 to 0.953 | 0.63 to 0.83 |
-| 5 % errors at the largest x (failures, small weights), N(2.5, 1) | 0.931 (n 200), 0.838 (n 1000) | |
-| the same, N(3, 1) | 0.878 at n 1000 | |
+| 5 % errors at the largest x (failures, small weights), N(2.5, 1) | 0.935 (n 200), 0.838 (n 1000) | |
+| the same, N(3, 1) | 0.931 (n 200), 0.878 (n 1000) | |
+| the same, N(2, 0.7) | 0.957 (n 200), 0.937 (n 1000) | |
 | n = 50: N(2.5, 1), N(3, 1), N(2, 0.7) | 0.932, 0.914, 0.940 | 0.873, 0.881, 0.765 |
 
 - **The mixture** repairs the delta interval by itself (0.94 to 0.96, against 0.64 to 0.76
