@@ -1,4 +1,4 @@
-# 210: Isaac's Town01 has no lamp for OpenDRIVE id 362, which conformance sets
+# 210: Isaac's world server finds no lamp in Town01, so conformance's lamp (OpenDRIVE id 362) is refused
 
 **Status:** open, unowned (filed by 139 with issue 204's Isaac landing; number from 133,
 2026-11-29). **Severity:** low. Conformance on Isaac's Town01 fails one check that is not
@@ -20,8 +20,18 @@ autoware_isaac_bridge ecdc8cb (no INITIAL_SPEED), the same run fails the same ch
 passed and 1 failed. With issue 204's change the run is 40 passed, and this is the one
 failure. The other lamp check, "a lamp the server does not have is refused", passes.
 
-## Not known yet
+## What is known (243 and 139, 2026-11-29)
 
-- whether the Isaac world's signal table (Town01's `isaac/world.yaml` and its lamps) lacks id
-  362, or the check picks a signal that Town01's lanelet map has and the world does not;
-- whether CARLA's Town01 has id 362 (its conformance passes every lamp check).
+- **The asset has the lamp.** The world loaded was `Town01_physics.usda` (from
+  `SCENSIM_CARLA_USD`, the host's copy), which sublayers `./Town01.usd`. Both files match the
+  carla-0.9.16-isaac-usd dataset's MANIFEST by SHA-256. Opened with pxr, the stage has
+  defaultPrim `/Root` and 36 lamps carrying `omni:simready:signalID` 360 to 395, among them 362
+  at `/Root/Intersections/TrafficLight3`.
+- **The server finds none.** At each LoadWorld, the world server logs `traffic signals: 0 of 29
+  matched to the world's 0 lamp(s) (0 by signal id, 0 by position; 0 lens(es))`, then `no lens
+  found to make the lamp materials from`, with the town referenced under `/World/env`. It does
+  so on the base and with issue 204's change alike.
+
+So the lamps are lost between the asset and the server's lamp discovery: in the reference to
+`/World/env` (the defaultPrim `/Root` remapped) or in what the discovery traverses. 243 is
+investigating.
