@@ -142,10 +142,20 @@ class SideFileTest(unittest.TestCase):
         self.assertIn("env.pool_start_row=", msg)
 
     def test_a_start_row_given_by_hand_resumes_without_a_side_file(self):
-        argv, env = RS.resume_args(["--checkpoint", str(self.ckpt), "env.pool_start_row=12"])
+        argv, env = RS.resume_args(["--checkpoint", str(self.ckpt), "env.pool_start_row=12",
+                                    "env.pool_seeding=1"])
         self.assertEqual(argv, ["--checkpoint", str(self.ckpt), "env.pool_start_row=12",
-                                f"env.resumed_from={self.ckpt}"])
+                                "env.pool_seeding=1", f"env.resumed_from={self.ckpt}"])
         self.assertEqual(env, {})
+
+    def test_a_start_row_by_hand_must_name_its_runs_pool_seeding(self):
+        """139: a run before issue 213 drew version 1; resumed by new code without saying so
+        it would draw version 2 from the resume on."""
+        with self.assertRaises(RS.ResumeError) as e:
+            RS.resume_args(["--checkpoint", str(self.ckpt), "env.pool_start_row=12"])
+        msg = str(e.exception)
+        self.assertIn("env.pool_seeding=", msg)
+        self.assertIn("issue 213", msg)
 
     def test_a_checkpoint_not_a_model_file_is_refused(self):
         with self.assertRaises(RS.ResumeError) as e:
