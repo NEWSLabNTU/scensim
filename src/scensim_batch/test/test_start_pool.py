@@ -97,6 +97,17 @@ class StartPoolTest(unittest.TestCase):
         self.assertEqual(p4.seeding, 1)
         self.assertEqual(a[1], b[0])
 
+    def test_the_starts_log_header_names_the_pool_seeding(self):
+        """The field that tells a run after issue 213 from one before (the env writes this)."""
+        p = self.pool(seeding=2)
+        h = SP.run_header(p, seed=7, knobs={}, distribution=str(DRIFT), run_knobs=None,
+                          replayed=None)
+        self.assertEqual(h["run"]["pool_seeding"], 2)
+        self.assertEqual(h["run"]["seed"], 7)
+        h1 = SP.run_header(self.pool(seeding=1), seed=7, knobs={}, distribution=str(DRIFT),
+                           run_knobs=None, replayed=None)
+        self.assertEqual(h1["run"]["pool_seeding"], 1)
+
     def test_an_unknown_pool_seeding_is_refused_by_name(self):
         with self.assertRaises(SP.PoolError) as e:
             SP.StartPool(DRIFT, StraightWorld(), seed=4, chunk=20, catalogs=CATALOGS,
