@@ -2,6 +2,7 @@
 # Remove a gate's worktree (issue 191) once its commit has landed. `just gate-clean` runs it:
 #
 #     scripts/gate_clean.sh <commit> [notag:=true|false] [unlanded:=true|false] [dir:=<path>]
+#                           [dry_run:=true|false]
 #
 # Arguments are name:=value, as the other recipes take them (issue 191's seventh follow-up: the
 # recipe used to bind `notag=true` by position, so no flag ever arrived). A bare name=value, an
@@ -15,20 +16,26 @@
 # - it was gated before a rebase: every commit from its merge base with origin/main is
 #   patch-equivalent to one on origin/main (`git cherry`: all "-"). Then the local tag
 #   gate/<dir name> is set to it first, so the SHA a gate record cites stays reachable, and
-#   printed. A tag of that name on another commit is refused. With `notag:=true` (`just gate-clean
+#   printed. A tag of that name on another commit is refused. A commit whose patch-id changed
+#   in the rebase only because docs/ context moved (another issue's index row beside its own)
+#   counts as patch-equivalent: its one counterpart on origin/main (same subject, author and
+#   author date) has the same patch outside docs/, context and all, and the same added and
+#   removed lines inside docs/, context ignored (211's gate, 243's 9574e315). With `notag:=true` (`just gate-clean
 #   <commit> notag:=true`, for a user whose own go every tag needs) it tags nothing: the
 #   worktree is kept, and the `git tag` command the user could run is printed.
 # - with `unlanded:=true`, a commit on no origin branch: removed when a local
 #   branch or tag other than gate/* holds it (named), so nothing is orphaned; no tag.
 # "Nothing tracked changed" allows a gate stopped during its submodule checkout (see sub_ok):
 # named and removed with the rest, with the ref that made it safe; nothing in it is anyone's
-# edit. Otherwise the worktree is kept, saying why.
+# edit. Otherwise the worktree is kept, saying why. With `dry_run:=true` it says what it would tag
+# and remove, and changes nothing.
 set -euo pipefail
-usage="usage: scripts/gate_clean.sh <commit> [notag:=true|false] [unlanded:=true|false] [dir:=<path>]"
+usage="usage: scripts/gate_clean.sh <commit> [notag:=true|false] [unlanded:=true|false] [dir:=<path>] [dry_run:=true|false]"
 commit=${1:?$usage}
 shift
 notag=""
 unlanded=""
+dry=""
 given=""
 refuse() { echo "gate-clean: $*"; echo "$usage"; exit 2; }
 for a in "$@"; do
@@ -37,17 +44,41 @@ for a in "$@"; do
         notag:=false) notag="" ;;
         unlanded:=true) unlanded=1 ;;
         unlanded:=false) unlanded="" ;;
-        notag:=*|unlanded:=*) refuse "'$a': ${a%%:=*}:=true or ${a%%:=*}:=false" ;;
+        dry_run:=true) dry=1 ;;
+        dry_run:=false) dry="" ;;
+        notag:=*|unlanded:=*|dry_run:=*) refuse "'$a': ${a%%:=*}:=true or ${a%%:=*}:=false" ;;
         dir:=) refuse "dir:= needs a path" ;;
         dir:=*) given=${a#dir:=} ;;
         --notag|--unlanded) refuse "'$a' is now ${a#--}:=true" ;;
         --dir|--dir=*) refuse "'$a' is now dir:=<path>" ;;
-        *:=*) refuse "unknown argument '$a' (notag:=, unlanded:=, dir:=)" ;;
+        *:=*) refuse "unknown argument '$a' (notag:=, unlanded:=, dir:=, dry_run:=)" ;;
         *=*) refuse "'$a': arguments are name:=value (${a%%=*}:=${a#*=})" ;;
-        *) refuse "unknown argument '$a' (notag:=, unlanded:=, dir:=)" ;;
+        *) refuse "unknown argument '$a' (notag:=, unlanded:=, dir:=, dry_run:=)" ;;
     esac
 done
-echo "gate-clean ${commit}: notag:=${notag:+true}${notag:-false} unlanded:=${unlanded:+true}${unlanded:-false} dir:=${given}"
+echo "gate-clean ${commit}: notag:=${notag:+true}${notag:-false} unlanded:=${unlanded:+true}${unlanded:-false} dir:=${given}${dry:+ dry_run:=true}"
+# remove_tree: the worktree goes (a dry run says so and keeps it)
+remove_tree() {
+    if [ -n "$dry" ]; then echo "dry run: would remove $dir"; exit 0; fi
+    git worktree remove --force "$dir"
+    git worktree prune
+}
+# same_outside_docs <commit> <counterpart>: the patch outside docs/ the same (context and all),
+# and inside docs/ the same added and removed lines (context ignored)
+pid() { git patch-id --stable | awk '{print $1}'; }
+same_outside_docs() {
+    [ "$(git show --format= "$1" -- . ':(exclude)docs' | pid)" = \
+      "$(git show --format= "$2" -- . ':(exclude)docs' | pid)" ] &&
+    [ "$(git show -U0 --format= "$1" -- docs | pid)" = "$(git show -U0 --format= "$2" -- docs | pid)" ]
+}
+# counterpart <commit> <base>: the one commit in <base>..origin/main with its subject, author
+# and author date; empty when none or several
+counterpart() {
+    local key
+    key=$(git log -1 --format='%s%x1f%an%x1f%ae%x1f%ad' --date=raw "$1")
+    git log --format='%H %s%x1f%an%x1f%ae%x1f%ad' --date=raw "$2..origin/main" |
+        awk -v k="$key" 'substr($0, 42) == k {print $1}' | { mapfile -t m; [ "${#m[@]}" = 1 ] && echo "${m[0]}" || true; }
+}
 sha=$(git rev-parse --verify --quiet "$commit^{commit}") || { echo "$commit: not a commit here"; exit 1; }
 if [ -n "$given" ]; then
     [ -d "$given" ] || { echo "no directory $given"; exit 1; }
@@ -130,6 +161,23 @@ git fetch -q origin
 if [ -z "$(git branch -r --contains "$sha")" ]; then
     base=$(git merge-base "$sha" origin/main) || { echo "$sha shares no history with origin/main: kept"; exit 1; }
     cherry=$(git cherry origin/main "$sha" "$base")
+    docs_rule=""
+    if [ -n "$cherry" ] && echo "$cherry" | grep -q '^+'; then
+        # the second check: each "+" commit's counterpart differs only in docs/ context
+        docs_rule=1
+        while read -r mark c; do
+            [ "$mark" = "+" ] || continue
+            twin=$(counterpart "$c" "$base")
+            if [ -n "$twin" ] && same_outside_docs "$c" "$twin"; then
+                echo "landed rebased: ${c:0:8} equals ${twin:0:8} outside docs/, its docs/ lines" \
+                     "identical with context ignored"
+            else
+                docs_rule=""
+                break
+            fi
+        done <<< "$cherry"
+        [ -z "$docs_rule" ] || cherry=$(echo "$cherry" | sed 's/^+ /- /')
+    fi
     if [ -z "$cherry" ] || echo "$cherry" | grep -q '^+'; then
         if [ -z "$unlanded" ]; then
             echo "$sha is on no origin branch, nor all patch-equivalent on origin/main: kept" \
@@ -144,8 +192,7 @@ if [ -z "$(git branch -r --contains "$sha")" ]; then
                  "count): kept"
             exit 1
         fi
-        git worktree remove --force "$dir"
-        git worktree prune
+        remove_tree
         echo "removed $dir: $sha unlanded, kept by $keeper"
         exit 0
     fi
@@ -158,11 +205,12 @@ if [ -z "$(git branch -r --contains "$sha")" ]; then
     fi
     if have=$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}"); then
         [ "$have" = "$sha" ] || { echo "tag $tag is on $have, not $sha: kept"; exit 1; }
+    elif [ -n "$dry" ]; then
+        echo "dry run: would tag $tag -> $sha"
     else
         git tag "$tag" "$sha"
     fi
-    echo "$sha landed rebased (every commit patch-equivalent on origin/main): tag $tag -> $sha"
+    [ -n "$dry" ] || echo "$sha landed rebased (every commit patch-equivalent on origin/main): tag $tag -> $sha"
 fi
-git worktree remove --force "$dir"
-git worktree prune
+remove_tree
 echo "removed $dir"
