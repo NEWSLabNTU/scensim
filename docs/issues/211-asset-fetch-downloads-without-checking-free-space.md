@@ -1,7 +1,7 @@
 # 211: the asset fetch downloads a dataset without checking the cache disk's free space
 
-**Status:** open, unowned (filed by 139; number from 133, 2026-11-29). The fix comes later, asked
-of 133 first. **Severity:** medium. A fetch can fill a shared disk, and the first a user hears of
+**Status:** fixed 2026-11-29 (241; planned with 133, "The fix, as built" below). Filed by 139;
+number from 133. **Severity:** medium. A fetch can fill a shared disk, and the first a user hears of
 it is the disk being full, for them and for everyone else on it.
 
 ## What happened
@@ -27,3 +27,30 @@ MANIFEST). Named in the host setting `datasets` (here in the project's `.scensim
   already has, or the host setting `cache` for another disk.
 - Say the same, as a note, whenever a set larger than a few GB is about to be downloaded.
 - A test with a stub disk that is too small: refused, nothing written.
+
+## The fix, as built
+
+- **The sizes.** The Hub's revision API gives each file's size with `?blobs=true`
+  (huggingface_hub: `dataset_info(files_metadata=True)`); `RevisionInfo.sizes` carries them.
+  The manifest has none.
+- **The check.** Before a dataset's files are downloaded, `assets.check_room` sums the sizes
+  of the files still to download (not those in the cache; for a host's own copy, only those
+  its manifest does not cover) and compares them with the free space of the cache's disk (the
+  nearest existing parent when the cache is not made yet). A locked set with missing files is
+  checked too, sized at its locked commit. Downloads land in `<cache>/tmp` and are renamed in,
+  on the same disk, so the peak is the download's size.
+- **The margin** (133): after the download, max(10 GiB, 5 % of it) must stay free. It is
+  fixed, with no setting, and the refusal names it. 139's case passes: 18.5 GB against 50 GB
+  free leaves 31.5 GB.
+- **The refusal.** `NoRoom`, an `AssetError` (exit 3), before anything is written: the set,
+  the bytes to download, the cache and its disk, the free space, the margin, and the two ways
+  out, the host setting `datasets: {<name>: <dir>}` and the host setting `cache`.
+- **The notes.** A download over 5 GB is announced with the free space and the `datasets`
+  way; with more than one dataset to download it says "checked per dataset, not in total"
+  (each is checked just before its own download, 133). A file the Hub gives no size for is
+  fetched, with "size unknown ... free space not checked".
+- **The tests** (`test_assets.py`, the disk stubbed through `assets._free_bytes`, the fake Hub
+  giving sizes with `?blobs=true`): refused with nothing written, and the CLI's exit 3; a set
+  that fits, announced; a small one silent; only what is still to download counts; a host
+  copy counts only what it downloads; a locked set with missing files; a Hub without sizes;
+  several datasets; a cache not made yet.

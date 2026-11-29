@@ -107,7 +107,12 @@ Datasets are Hugging Face datasets (the default namespace `jerry73204`, `repo:` 
 
 1. resolves each dataset to its commit (`revision:` a tag or commit; default the newest tag),
 2. downloads only the `take:` subpaths (globs relative to the dataset root) into the cache,
-   `<cache>/datasets/<repo>/<commit>/`, read-only once complete,
+   `<cache>/datasets/<repo>/<commit>/`, read-only once complete; before it does, it compares
+   what is still to download (the Hub's file sizes) with the cache disk's free space and
+   refuses by name when less than max(10 GiB, 5 % of the download) would stay free, naming
+   the host settings `datasets` (a copy this host keeps) and `cache` (another disk); a
+   download over 5 GB is announced, and files the Hub gives no size for are fetched with a
+   note that the space was not checked (issue 211),
 3. verifies each file against the dataset's `MANIFEST.sha256` when it has one,
 4. writes `scensim.lock`,
 5. links `assets/` from the cache: maps under `assets/maps/<map>/` (a map directory is one
