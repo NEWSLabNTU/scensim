@@ -25,6 +25,24 @@ every start rebuilds them; see CLAUDE.md, "Autoware's TensorRT is 10.8.0"). The 
 already under way: SSv2 had spawned the ego and was driving the scenario against an Autoware
 that was still starting.
 
+### Seen again: a run passed against a half-loaded Autoware (139, 2026-11-29)
+
+On main e4863ea9 (CARLA 0.9.16, host 139), `scensim run first_drive/scenarios/drive_to_goal.xosc`
+with first_drive's ego given multi_pilot's pilot (`{kind: autoware, vehicle: tesla_model3}`,
+`lifetime: stack`) on a first start whose TensorRT engines were being rebuilt (issue
+[216](216-two-autoware-pilots-rebuild-every-engine-at-once.md)). Run
+`2026-11-29T18-29-28_drive_to_goal_r0` ran from 10:29:28Z to 10:30:41Z and ended `passed`
+(physical_verdict passed). The ego's play_launch, two seconds before the run's end:
+
+```
+2026-11-29T10:30:39.657420Z  INFO ... Startup: nodes 68/68 running, containers 21/21 running, composable 140/146 loaded (6 pending)
+```
+
+Among the six still constructing: `/perception/object_recognition/detection/centerpoint/lidar_centerpoint`
+and the camera traffic-light classifiers (camera6 pedestrian, camera7 car and pedestrian).
+So the run was judged against an ego that had no lidar object detection and no camera
+traffic-light recognition for its whole length. Its verdict says nothing about that Autoware.
+
 ## Cause
 
 Readiness asks whether the pilot's topics are up (`ego_ready`) and, since 064, whether its

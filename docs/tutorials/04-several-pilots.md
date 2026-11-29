@@ -27,6 +27,16 @@ passed   2026-11-18T14-40-02_four_pilots_r0  .../multi_pilot/runs/2026-11-15T14-
 - `carla.root` in the host settings
   ([Getting started on CARLA](../getting-started/carla.md#let-the-stack-start-it-recommended)):
   the BasicAgent and the cut-in pilot need CARLA's Python `agents` package.
+- `autoware.tensorrt_lib` and Autoware's overlay in the host settings
+  ([host settings](../reference/host-settings.md); `scensim autoware tensorrt` and `scensim
+  autoware overlay` fetch and build them). Without the TensorRT 10.8.0 runtime a pilot builds
+  its engines with the host's TensorRT, and the next start fails at `Failed to setup TRT
+  engine`.
+- On a first start, or after the TensorRT runtime changed, both Autowares build every
+  TensorRT engine at once, into the same `~/autoware_data`: on a 60 GB host, one Autoware's
+  builds alone peaked at about 38 GB, and two did not fit
+  ([issue 216](../issues/216-two-autoware-pilots-rebuild-every-engine-at-once.md)). Once the
+  engines match the runtime, a start loads them instead.
 
 - About 45 minutes.
 
@@ -205,6 +215,7 @@ shows `launch` and `command` for a driver of one's own; the
 | Symptom | Fix |
 |---|---|
 | `pilot lead` restarts again and again; its log says `No module named 'agents'` | `carla.root` is missing from `~/.config/scensim/host.yaml`; restart the stack (`scensim stack multi_pilot --stop`) |
+| `pilot bg_av_1 is not ready: ... lidar_centerpoint ... Failed to setup TRT engine` | no `autoware.tensorrt_lib`, or both Autowares building the same engines at once (Before you start, issue 216): set it, restart the stack |
 | One Autoware never becomes ready | two Autowares need GPU memory and RAM: close other GPU work; read `runs why` and the pilot's log under the stack's `proc/pilot-<entity>/` |
 | `refused: entity bg_av_1 ... has no pilot in the stack` | the stack started before the pilot was added: restart it |
 
