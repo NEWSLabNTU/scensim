@@ -1533,3 +1533,30 @@ magnitude. A double lane change swings the car both ways with near-equal sidesli
 wins is a near tie: the magnitudes are 2.407 and 2.380 degrees, 0.03 apart. The prediction named
 the signed peak, which cannot tell a sign flip of a near tie from a different car. As written E3
 fails; the decision on the revert the plan names for a failed check is the user's.
+
+## V1 scored: it fails at 40 Hz (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 vehicle_check
+(118)/, 60 files, SHA256SUMS checked). One aib workspace at 87f63206 (deps autoware_sim_vehicle
+7c4c721c, sim_vehicle_ecu 99505b05, sim_vehicle_spec 9ceb8cbc), `just vehicle-check` with the stock
+ego and only `physics_dt:=` changed: V1_60 at 1/60 s (3 substeps, frame_end_pose off) and V1_40b at
+0.025 s (2 substeps, frame_end_pose on). The planned V1_40 on scensim's tree was dropped for this
+like-for-like pair.
+
+| step | 60 Hz: measured (error) | 40 Hz: measured (error) |
+|---|---|---|
+| accel +2.0 m/s2 | 1.996 (-0.004), pass | 1.054 (-0.946), **fail** |
+| brake -2.5 m/s2 | -2.377 (+0.123), pass | -0.582 (+1.918), **fail** |
+| brake -4.0 m/s2 | -3.673 (+0.327), pass | -3.627 (+0.373), **fail** |
+
+Every other step passes at both rates: the contract, the start, accel +1.0 and +3.0, brake -1.0,
+and all six steering steps (yaw_share_off at most 0.040 in size).
+
+**Scored as written: V1 fails.** Three steps that pass at 60 Hz fail at 40 Hz.
+
+**What the failures are.** Brake -4.0 is the same error at both rates, 0.327 against 0.373, on
+either side of the check's 0.35 m/s2 bound. Accel +2.0 and brake -2.5 are not: the car reached about
+half of the +2.0 step and a quarter of the -2.5 step at 40 Hz, while the steps either side of them
+(+1.0, +3.0, -1.0) track within 0.005. That is one run per rate; whether it repeats, and where in
+the drive unit or the brake path it comes from, is not yet known. The decision on the revert the
+plan names for a failed check is the user's.
