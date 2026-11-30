@@ -262,6 +262,26 @@ class SeatsSide(unittest.TestCase):
 
 @unittest.skipIf(torch is None, "no torch, sim_vehicle_ecu or the trace reader")
 class FromTruth(unittest.TestCase):
+    def test_agreement_run_names_the_code_it_runs(self):
+        """agreement_run puts its own package first on sys.path, so a PYTHONPATH meant to
+        select other code is silently overridden (092 K2.4, 2026-11-30: a "main" replay ran the
+        branch). It names the scensim_batch it imported, resolved, before any replay."""
+        import io
+        import scensim_batch
+        sys.path.insert(0, str(HERE.parents[1] / "autoware_isaac_bridge" / "src" / "aib"))
+        _s = importlib.util.spec_from_file_location("agreement_run",
+                                                    HERE.parent / "scripts" / "agreement_run.py")
+        ar = importlib.util.module_from_spec(_s)
+        try:
+            _s.loader.exec_module(ar)
+        except ImportError as e:
+            self.skipTest(f"agreement_run does not import here: {e}")
+        where = Path(scensim_batch.__file__).resolve().parent
+        self.assertEqual(ar.code_under_test(), {"scensim_batch": str(where)})
+        out = io.StringIO()
+        ar.announce(out)
+        self.assertEqual(out.getvalue(), f"agreement_run: scensim_batch from {where}\n")
+
     def test_a_seats_run_made_from_a_batch_run_agrees_with_lag_one(self):
         """A seats run written from a point-mass batch run as the seats side records one: the
         ego's and the walker's truth at frame first + S + k are the batch's step k (the batch

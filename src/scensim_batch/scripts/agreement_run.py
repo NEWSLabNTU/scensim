@@ -44,6 +44,21 @@ def _gap_trace():
     return mod
 
 
+def code_under_test():
+    """The scensim_batch this process imported, resolved: main() puts this script's own package
+    first on sys.path (HERE.parent), so a PYTHONPATH meant to choose the code compared is
+    overridden without a word (092 K2.4, 2026-11-30)."""
+    import scensim_batch
+    return {"scensim_batch": str(Path(scensim_batch.__file__).resolve().parent)}
+
+
+def announce(stream=None):
+    """Name the code under test before any replay (on stderr by default)."""
+    stream = sys.stderr if stream is None else stream
+    print(f"agreement_run: scensim_batch from {code_under_test()['scensim_batch']}",
+          file=stream, flush=True)
+
+
 def start_frames(trace):
     """scensim.truth.start_frames, here without the scensim package (Isaac's Python)."""
     sys.path.insert(0, str(HERE.parents[1] / "scensim"))
@@ -187,6 +202,7 @@ def main(argv=None):
                          "before it dropped)")
     sys.path.insert(0, str(HERE.parent))
     from scensim_batch import agreement as A
+    announce()
     if a.ego_from_truth:
         return from_truth(a, run_dir, trace, S, A)
     if not a.ego or not a.commands or not a.map:
