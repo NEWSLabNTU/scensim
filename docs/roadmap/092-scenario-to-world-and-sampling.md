@@ -3239,6 +3239,45 @@ entry (5 m/s down at 7/6 m/s^2) reached -1.9999999999999978 at calls 153 and 154
 A scenario author would read it as a bug; whether to raise it on our SSv2 fork is the user's
 decision, with issue 219.
 
+## K2.4: the Town01 scenarios the batch does not run, the porting priority (2026-11-30, 139)
+
+Every Town01 `.xosc` in the tree on main d6f61d7a (run copies and colcon's test fixtures left
+out): 71. 21 compile (`compile_scenario`, no seeds); 50 do not. The "30 of 57" above is
+2026-11-21's count. Of the 21, eight distinct scenarios are K2.4's remaining rows (the rest are
+k23, k219 and k24 with their own seats tests, copies of `drive_to_goal`, and
+`town02_episode_change`). NAS `092-k24-rows/139` (REFUSALS.md, the scripts, every verdict).
+
+Refused by the checker (`subset.check`, every refusal of a scenario counted; "alone": its only
+refusal), 23 scenarios:
+
+| construct | scenarios | alone |
+|---|---|---|
+| ParameterAction (sets a parameter mid-run) | 15 | 1 |
+| AddEntityAction | 12 | 0 |
+| DeleteEntityAction | 12 | 0 |
+| CustomCommandAction (a process command) | 10 | 0 |
+| an external pilot on a non-ego entity | 4 | 1 |
+| the pilot's map variant (`scensim.pilot_map`) | 4 | 4 |
+| UserDefinedValueCondition `ego.currentState` | 1 | 0 |
+
+The demo incidents (i1 to i8) and the tour need AddEntity, DeleteEntity, ParameterAction and
+CustomCommand together: no single port unblocks them.
+
+Passed by the checker, stopped at compile, 27 scenarios:
+
+| blocker | scenarios |
+|---|---|
+| RoadCondition: executor pending (per-slot friction, engine B) | 10 |
+| no seed given (K10, K12, K13: they compile with seeds, their agreement done) | 7 |
+| isBlind: executor pending (SSv2's lane following without perception) | 4 |
+| RelativeDistanceCondition `freespace="true"`: executor pending | 2 |
+| TrafficSignalStateAction: executor pending | 2 |
+| the environment per slot (TimeOfDay, Fog, Precipitation: a slot camera) | 1 |
+| AcquirePositionAction: executor pending | 1 |
+
+**The porting order** (133, 2026-11-30), after K2.4's rows: RoadCondition (10 scenarios on its
+own), then isBlind (4). The pilot's map variant (4) is a pilot question, proposed separately.
+
 ## K2.4 follow-up: the route across a lanelet joint (filed 2026-11-26, 241; from issue 194, not fixed)
 
 Issue 194 moved the batch onto SSv2's own centreline (2 m points). K2.4's follow_to_goal lead
