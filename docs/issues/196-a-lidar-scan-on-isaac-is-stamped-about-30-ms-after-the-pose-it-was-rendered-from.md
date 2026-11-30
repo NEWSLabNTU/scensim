@@ -918,9 +918,15 @@ install, the same app, driver 580.105.08 and Vulkan library each time):
 - the renderer initialized in the two runs at 16:26 local on 2026-11-29, and failed with
   "Timeout waiting for viewport" in all four since 20:10, run 5's two among them;
 - in the 20:10 run Vulkan's init came 13.1 s into the start, against 0.23 s at 16:26;
-- 139's /home was found at 100 %, 0 bytes free. It holds ~/.cache/nvidia/GLCache, the driver's
-  shader cache. When it filled is not known.
-A full disk under the shader cache fits, but is not shown; the disk is the user's to clear.
+- 139's /home was found at 100 %, 0 bytes free, on 2026-11-30. It holds ~/.cache/nvidia/GLCache,
+  the driver's shader cache.
+When it filled (139, 2026-11-30, from the system journal of 2026-11-28 00:00 to 2026-11-30 06:00
+and the cache's mtime): the journal's first "No space left on device" is at 02:59 on 2026-11-30,
+then 03:24 to 03:28, and there is none on 2026-11-29; GLCache was last written at 00:32 on
+2026-11-29, before both the run that rendered (16:26) and the first that failed (20:10). So /home
+was most likely not full at 20:10, and the full disk does not explain the no-render. The journal
+holds only the processes that log a failed write, and there is no history of free space, so
+this is likely, not proven. Later on 2026-11-30 /home had 50 GB free again.
 
 **Check 1, fixed before it runs.** The same v5 scripts (repro196.py 6db27cb4, run_repro196.sh
 22512d37), one run at n = 1 with the mesh wall, on a host whose Isaac stack renders (118's GPU0,
