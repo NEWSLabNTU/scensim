@@ -1,6 +1,6 @@
 # 217: W10's friction search misses p1's valley and calls the wrong rear constrained
 
-**Status:** fixed in code and tests, its judge on p1 to come (241, 2026-11-30; number from
+**Status:** open: the fix's judge blocks its landing on p3 (241, 2026-12-01; number from
 133). **Severity:** medium: a twin fitted to a car's logs reports a rear friction 93 % off as
 identified.
 **Found:** 2026-11-30, 241, the W10 re-judge with W11's estimator (roadmap 091, "W10
@@ -76,9 +76,9 @@ Q5 decide nothing alone; Q4 failing (more evaluations) is a bug in the budget, f
 *The result* (241, 2026-11-30, 16:51 to 19:53 CST; NAS home `2026-11-30 issue 217 judge p1
 (241)`, SHA256SUMS). The tree e861a8c2 with its gate tree's install (gate ok, 16:51:37),
 read-only; no retries, no time-outs. One start: no other grid local minimum lay within 10
-times the best cell. From the 6-point grid's best cell (0.819, 1.6) at 6.82, Nelder-Mead went to front
-0.6878 and rear 1.218 at 0.190 in 20 evaluations; one basin; the probe constrains both
-(front 5.158 and 2.897 at -/+10 %, rear 3.531 and 0.661).
+times the best cell. From the 6-point grid's best cell (0.819, 1.6) at 6.82, Nelder-Mead went
+to front 0.6878 and rear 1.218 at 0.190 in 20 evaluations; one basin; the probe constrains
+both (front 5.158 and 2.897 at -/+10 %, rear 3.531 and 0.661).
 
 | | front friction | rear friction | best cost | evaluations | bands of 142 |
 |---|---|---|---|---|---|
@@ -126,3 +126,40 @@ R2 fails on either (a regression on a draw the old search handled): the landing 
 and the cause is reported. R1 fails on p3's front alone with R2 holding (the re-judge's own
 compensation, not this fix): reported, and 133 decides. R3 failing is a budget bug, fixed
 first.
+
+*The results* (241, 2026-11-30 19:55 to 12-01 01:08 CST; NAS home `2026-12-01 issue 217 judge
+p2 p3 (241)`, SHA256SUMS). The same tree and install; no retries, no time-outs. Three starts
+ran on each draw.
+
+| | front | rear | best cost (re-judge) | recovered (re-judge) | bands (re-judge) | evals |
+|---|---|---|---|---|---|---|
+| p2 | 0.9504, +0.05 % | 0.9836, -1.6 % | 1.897 (1.126) | 14 of 15 (14) | 134 (133) | 101 |
+| p3 | 0.8365, n/a | 0.9271, +2.3 % | 2.330 (0.362) | 13 of 14, 1 n/a (14 of 15) | 129 (132) | 101 |
+
+p2's starts ended at 1.897, 39.78 and 86.80; p3's at 2.330, 30.39 and 102.45. On p3 the probe
+found the front at -10 % costing 1.030, under the reported best: start 0 had stopped at its 20
+evaluations short of its minimum, so the front is not constrained and check_recovery marks it
+n/a. The out-of-tolerance parameters from the stages are as in the re-judge (p2's latency, p3's
+mass).
+
+Judged as written:
+- p2: R1 holds (both within 5 %, both identified); R2 holds (14 of 15, 134 bands); R3 holds
+  (101).
+- p3: R1 fails (the front not identified); R2 fails (13 of 14 recovered with 1 n/a, against
+  14 of 15; 129 bands against 132): a regression on a draw the old search handled; R3 holds.
+- The unknowns: a second and third start ran on both draws, and the margin named one basin
+  each time (by 21 and 13 times).
+
+So, by the rule fixed before the runs: the landing is blocked.
+
+*Findings* (133, 2026-12-01; recorded, not re-scored):
+- The basin margin's test is weak. On both draws starts 1 and 2 ended at their 20 evaluations,
+  still descending; their "basins" are budget ends, not minima.
+- The even split of the budget costs depth in the winning basin. Start 0 stopped at 1.897 on
+  p2 and 2.330 on p3, against the re-judge's one start with 30 evaluations at 1.126 and 0.362.
+  On p3 that left the front short of its minimum, which is the regression: the search reached
+  the right basin and was stopped in it.
+
+*Next* (to propose, with its own tests and predictions): give the remaining budget to the
+leading start once the others are clearly worse (successive halving or similar), so the
+winning basin is searched as deep as one start was before. The code under test is unchanged.
