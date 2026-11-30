@@ -1146,3 +1146,18 @@ cast happens is checked first, and a moving-target step (a target driven at a kn
 ego parked) comes later with its own predictions. The 1-in-8 no-lag mode on a large scene would
 be over-corrected by this change; a guard for it also comes later, with its own predictions. The
 azimuth-dependent part on that scene stays.
+
+**The setup, corrected before the runs** (243, 2026-11-30). The off pair ran at scensim beb37548,
+whose aib (c6058b7e) has no `frame_end_pose`; the key came with aib 51515a07, pinned on main at
+c16121ff. So the runs are at c16121ff, not at the off pair's pins, and each rate gets a control
+at the same pins with the key off. Everything else is the off pair's: 118's mbvhoff.sh and
+mbvhoff196.sh, GPU 0, CUDA_VISIBLE_DEVICES=0, no ISAAC_KIT_ARGS, `--stop-stack`, nice 10, the
+readers at the same sums. The key is set through the testbench's `isaac.ego`, an ego config that
+is aib's config/ego.yaml with the rig's path made absolute and `sensors: {top: {isaac:
+{frame_end_pose: true}}}`; the control's has `sensors: {}`. 40 Hz uses the motion BVH pair's 40 Hz
+testbench copy. Added:
+- W0: the controls (key off) read L within 3 ms of (n - 1) substeps on target_a: 0 at 20 Hz, 25 ms
+  at 40 Hz, 33.3 ms at 60 Hz. If a control fails W0, the pins changed the lag, and its rate's W1
+  to W3 are reported but not scored.
+- W4 compares each run's RTF and frame wall p90 with its own control, not with the off pair.
+W1 to W3 are unchanged.
