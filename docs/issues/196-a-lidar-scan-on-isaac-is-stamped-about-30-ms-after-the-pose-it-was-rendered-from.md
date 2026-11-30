@@ -1446,3 +1446,61 @@ pose per write. That is a reading, not a result.
 4. **Live with it, named in every result.** No code; each Isaac result carries its measured lag,
    and comparisons stay within a rate and mode.
 5. **Send the NVIDIA report** (kept internal now), with the stack's numbers only.
+
+## The fix chosen: physics at 40 Hz with `frame_end_pose` on; the plan and its predictions (243, 2026-11-30; before any code)
+
+The user chose option 1 (2026-11-30, in 243's session and in 133's). Nothing below changes until
+this section is on main; then the code lands in order (aib, scensim_isaac_world, scensim's pins),
+each with tests, the gate and 133's OK at each push.
+
+**The defaults that change.**
+- aib: `Lidar`'s `frame_end_pose` defaults to `auto`: on only when a frame has exactly 2
+  substeps, the one case measured to work, and off otherwise (it did nothing at 3, and 6 or 12
+  are unmeasured). An explicit true or false in a rig wins. The value chosen is logged once, when
+  the frame's substeps are first counted. Tests for 1, 2, 3 and 6 substeps a frame, and for an
+  explicit true and false. `aib.runner`'s `--physics-dt` defaults to 1/40 (the runner under
+  `just isaac-ego` and `just vehicle-check`).
+- scensim_isaac_world: `world_server.py`'s `--physics-hz` and `launch/world_server.launch.py`'s
+  `physics_hz` default to 40; world.py's comment.
+- scensim: the pins; `component.py`'s fallback for a component's per-call budget (60.0) to 40.0;
+  the justfile's usage line for `just isaac-world`; the defaults named in
+  docs/how-to/configure.md and docs/reference/project-file.md.
+- A testbench that sets `isaac.physics_hz` keeps it: in this repository drift_lap (240) and the
+  RoboRacer car's testbenches (240, its README). 241's W-series and issue 217 build their own
+  World at 240 Hz and read neither default (241, 2026-11-30). W20 runs aib.runner at an explicit
+  1/240 s, 6 or 12 substeps a frame, where `auto` is off. So none of them changes in this step.
+
+**Continuity.** Every Isaac number before this change that ran at the default rate was made at
+60 Hz: 180's lap, the issue 196 measurements, the T3 Isaac references, 054's manoeuvres and the
+Isaac studies on default testbenches. A testbench or tool that sets its own rate is unchanged. A
+study comparing across the switch re-runs its reference at 40 Hz or names the rate of each side.
+No reference is re-recorded without 133's OK.
+
+**The re-validation, fixed before the runs.** Each check runs at 60 and at 40 Hz on the same pins
+(the change's own, with `isaac.physics_hz` set for the 60 Hz side), on a GPU no other user is on.
+- V1, vehicle_check (`just vehicle-check`, autoware_sim_check's steps: the start, accelerations
+  +1, +2, +3 and brakings -1, -2.5, -4 m/s2 against the 0.35 m/s2 tracking limit, the steering
+  sweep against 0.02 rad and the yaw share 0.15): every step that passes at 60 Hz passes at 40.
+- E1, an emergency stop: manoeuvres.py `brake` on the dry pad (8 m/s2 asked from 40 km/h, the
+  ECU's default calibration): at both rates `mean_decel` at least 4.0 m/s2 (EV8's car bound,
+  params.yaml `b_bound`), `distance_m` at 40 Hz within 5 % of 60 Hz's, and `heading_change_deg`
+  within 1 degree of 0.
+- E2, split-mu braking: `brake` on the split pad (left wheels in mud): at 40 Hz
+  `heading_change_deg` within 2 degrees of 60 Hz's, `sideways_m` within 0.3 m of it, and
+  `distance_m` within 10 %.
+- E3, an ESC lane change: `dlc` on the dry pad at 80 km/h with `ECU='{"esc_enabled": true}'`:
+  it completes at both rates, and at 40 Hz `max_path_error_m` is within 0.2 m of 60 Hz's and
+  `peak_sideslip` within 1 degree of it.
+- T1, the T3 Isaac references (isaac_basic, isaac_road_physics, isaac_rough_road; 243's): each
+  passes at 40 Hz against its 60 Hz reference by its own compare rules. isaac_rough_road at speed
+  is the stability case. A failed band is reported; the reference is not re-recorded without
+  133's OK.
+- D1, the lag at the new defaults: fixture_c170 with no ego config and no `physics_hz` in the
+  testbench: L on target_a within 3 ms of 0 and c within 10 mm (fit196); RTF and frame wall p90
+  reported.
+
+**Not covered.** The ECU's controllers (ABS, ESC, traction control) run once a substep, so at 40
+Hz their step is 25 ms, not 16.7. E1 to E3 cover braking, split-mu and a lane change on flat
+pads; mud, ice, rough ground under braking and the drift sequence (roadmap 057) are not re-run
+here. The large scene's lag (its azimuth part and its no-lag mode) and the lag of moving bodies
+stay unmeasured.
