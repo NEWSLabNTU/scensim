@@ -1,6 +1,6 @@
 # 217: W10's friction search misses p1's valley and calls the wrong rear constrained
 
-**Status:** open; tests first (241, 2026-11-30; number from 133). **Severity:** medium: a
+**Status:** fixed in code and tests, its judge on p1 to come (241, 2026-11-30; number from 133). **Severity:** medium: a
 twin fitted to a car's logs reports a rear friction 93 % off as identified.
 **Found:** 2026-11-30, 241, the W10 re-judge with W11's estimator (roadmap 091, "W10
 re-judged with the W11 estimator" and "W10: p1's frictions at the truth").
@@ -25,7 +25,7 @@ check_recovery marked the rear a miss where 215's run had reported it n/a.
 - The probe tests a local minimum only: at 2.294 the cost rises on both sides (2.2516 and
   2.1124), so it certifies the shallow basin.
 
-## The fix (proposed; 133 accepted the design, 2026-11-30)
+## The fix (133 accepted the design, 2026-11-30)
 
 - The grid's span stays `fit.FRICTION_SPAN`, W23's prior; nothing of any draw's truth enters
   the grid or the starts. Only the count changes: 6 log-spaced points per axis (0.3, 0.419,
