@@ -1,0 +1,176 @@
+<?xml version="1.0"?>
+<!--
+	K2.3 (roadmap 092): SSv2's FollowTrajectoryAction, the reference for the batch's port. On
+	Town01's westbound lane by follow_to_goal's start:
+	- `tracker`, a car at rest at x = 285, follows a timed polyline from t = 1 s (relative timing). SSv2 restarts relative time
+	  at each timed vertex reached (follow_trajectory.cpp), so each time is its leg's duration: its
+	  first vertex (its own start) after 1 s, then 20 m in 6 s, a 0.9 m shift to the left over the
+	  next 15 m in 3.5 s, 15 m more in 5 s,
+	  where it stops (the final waypoint);
+	- `walker`, a pedestrian on the south kerb at x = 245, follows an untimed polyline across the
+	  road and on at its target speed of 1.4 m/s, from t = 1 s.
+	Both are held at rest (a speed of 0 in Init) until their actions start: without it SSv2's
+	default lane following moves the tracker off its start vertex in the first second.
+	The ego (CARLA's BasicAgent) drives 25 m to x = 305 and stops, behind both.
+	Success: 20 s pass. Failure: the ego touches either.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-11-30T00:00:00+00:00" description="K2.3: SSv2's FollowTrajectoryAction, timed and untimed" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<CatalogLocations>
+		<VehicleCatalog>
+			<Directory path="$(env SCENSIM_VEHICLES)" />
+		</VehicleCatalog>
+	</CatalogLocations>
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<CatalogReference catalogName="vehicles" entryName="tesla_model3">
+				<ParameterAssignments>
+					<ParameterAssignment parameterRef="maxSpeed" value="50" />
+					<ParameterAssignment parameterRef="maxAcceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxDeceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxSteering" value="0.5" />
+				</ParameterAssignments>
+			</CatalogReference>
+			<ObjectController><Controller name="Autoware"><Properties>
+				<Property name="maxJerk" value="1.5" /><Property name="minJerk" value="-1.5" />
+			</Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="tracker">
+			<Vehicle name="tracker" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="walker">
+			<Pedestrian model="unspecified" mass="70.0" name="walker.pedestrian.0001" pedestrianCategory="pedestrian">
+				<BoundingBox><Center x="0.0" y="0.0" z="0.9" /><Dimensions width="0.6" length="0.6" height="1.8" /></BoundingBox>
+				<Properties />
+			</Pedestrian>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="ego">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="330.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><RoutingAction><AcquirePositionAction><Position>
+						<WorldPosition x="305.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" />
+					</Position></AcquirePositionAction></RoutingAction></PrivateAction>
+				</Private>
+				<Private entityRef="tracker">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="285.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+				<Private entityRef="walker">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="245.00" y="-134.00" z="0.00" h="1.5708" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="k23_follow_trajectory">
+			<Act name="k23_act">
+				<ManeuverGroup maximumExecutionCount="1" name="tracker_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="tracker" /></Actors>
+					<Maneuver name="tracker_maneuver">
+						<Event name="tracker_timed" priority="parallel">
+							<Action name="tracker_path"><PrivateAction><RoutingAction><FollowTrajectoryAction initialDistanceOffset="0">
+								<TimeReference><Timing domainAbsoluteRelative="relative" offset="0" scale="1" /></TimeReference>
+								<TrajectoryFollowingMode followingMode="position" />
+								<TrajectoryRef><Trajectory name="tracker_line" closed="false"><ParameterDeclarations />
+									<Shape><Polyline>
+										<Vertex time="1.0"><Position><WorldPosition x="285.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" /></Position></Vertex>
+										<Vertex time="6.0"><Position><WorldPosition x="265.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" /></Position></Vertex>
+										<Vertex time="3.5"><Position><WorldPosition x="250.00" y="-128.60" z="0.00" h="3.14115" p="0" r="0" /></Position></Vertex>
+										<Vertex time="5.0"><Position><WorldPosition x="235.00" y="-128.60" z="0.00" h="3.14115" p="0" r="0" /></Position></Vertex>
+									</Polyline></Shape>
+								</Trajectory></TrajectoryRef>
+							</FollowTrajectoryAction></RoutingAction></PrivateAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="t1" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="walker_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="walker" /></Actors>
+					<Maneuver name="walker_maneuver">
+						<Event name="walker_untimed" priority="parallel">
+							<Action name="walker_speed"><PrivateAction><LongitudinalAction><SpeedAction>
+								<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+								<SpeedActionTarget><AbsoluteTargetSpeed value="1.4" /></SpeedActionTarget>
+							</SpeedAction></LongitudinalAction></PrivateAction></Action>
+							<Action name="walker_path"><PrivateAction><RoutingAction><FollowTrajectoryAction initialDistanceOffset="0">
+								<TimeReference><Timing domainAbsoluteRelative="relative" offset="0" scale="1" /></TimeReference>
+								<TrajectoryFollowingMode followingMode="position" />
+								<TrajectoryRef><Trajectory name="walker_line" closed="false"><ParameterDeclarations />
+									<Shape><Polyline>
+										<Vertex><Position><WorldPosition x="245.00" y="-134.00" z="0.00" h="1.5708" p="0" r="0" /></Position></Vertex>
+										<Vertex><Position><WorldPosition x="245.00" y="-127.00" z="0.00" h="1.5708" p="0" r="0" /></Position></Vertex>
+										<Vertex><Position><WorldPosition x="247.50" y="-123.50" z="0.00" h="0.9505" p="0" r="0" /></Position></Vertex>
+									</Polyline></Shape>
+								</Trajectory></TrajectoryRef>
+							</FollowTrajectoryAction></RoutingAction></PrivateAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="t1" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="end_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="end_conditions">
+						<Event name="time_up" priority="parallel">
+							<Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="20" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="touched" priority="parallel">
+							<Action name="touched_exit"><UserDefinedAction><CustomCommandAction type="exitFailure" /></UserDefinedAction></Action>
+							<StartTrigger>
+								<ConditionGroup><Condition name="c_tracker" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="tracker" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+								<ConditionGroup><Condition name="c_walker" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="walker" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+							</StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger><ConditionGroup><Condition name="start" delay="0" conditionEdge="none"><ByValueCondition>
+					<SimulationTimeCondition value="0" rule="greaterThan" />
+				</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>

@@ -1,0 +1,15 @@
+# k23_follow_trajectory (roadmap 092 K2.3, FollowTrajectoryAction): SSv2's polyline follower on
+# Town01, the reference the batch's port is tested against (scensim_batch's
+# test/data/seats_k23_follow_trajectory.json, from one run's gap trace). A timed vehicle
+# trajectory and an untimed pedestrian one, followingMode="position" (the only mode SSv2 has).
+# The ego is CARLA's BasicAgent; FollowTrajectoryAction ignores other entities, so it only has to
+# stay clear.
+simulator: carla
+assets:
+  - dataset: carla-town-autoware-maps
+    take: [Town01]
+pilots:
+  ego: {kind: carla_basic, vehicle: tesla_model3}
+judges:
+  - {name: context_log, run: ["true"], needs: [context]}
+logging: {capture: standard, gap_trace: true, keep: {passed: full, failed: full, error: full}}
