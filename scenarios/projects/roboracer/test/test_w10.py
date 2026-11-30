@@ -169,8 +169,8 @@ def two_valleys(z):
 
 def test_nelder_mead_alone_from_the_stage_ends_in_the_false_valley():
     import numpy as np
-    best_z, best_c, evals = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
-                                               max_evals=30, grid=0)
+    best_z, best_c, evals, _ = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
+                                                  max_evals=30, grid=0)
     assert best_c > 10.0
     assert np.exp(best_z)[1] < 0.8
     assert evals[0][1] == pytest.approx(np.log(START).tolist())   # the start is evaluated first
@@ -178,8 +178,8 @@ def test_nelder_mead_alone_from_the_stage_ends_in_the_false_valley():
 
 def test_the_grid_then_nelder_mead_finds_the_true_valley():
     import numpy as np
-    best_z, best_c, evals = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
-                                               max_evals=30, grid=4)
+    best_z, best_c, evals, _ = refine_twin.search(two_valleys, np.log(START), [FRONT, REAR],
+                                                  max_evals=30, grid=4, starts=1)
     assert best_c == pytest.approx(1.0, abs=0.05)
     assert np.exp(best_z) == pytest.approx(TRUE, rel=0.02)
     assert evals[0][1] == pytest.approx(np.log(START).tolist())
@@ -195,3 +195,111 @@ def test_the_grid_spans_only_the_frictions():
     lo, hi = refine_twin.GRID_RANGE["tire_friction"]
     assert fr[0] == pytest.approx(lo) and fr[-1] == pytest.approx(hi)
     assert refine_twin.grid_points(np.log([0.03]), ["component.latency"], 4) == []
+
+
+# --- issue 217: the deep basin between the coarse grid's cells (the W10 re-judge's p1) --------
+#
+# On main 881d4058 p1's pass ended at rear 2.294, cost 2.0065, and the probe called it
+# constrained; p1's truth with the stage's other values costs 0.145. At 4 points per axis the
+# cells around the truth cost 168 to 298 on three sides: the deep basin lies between cells and
+# is no grid minimum, so no start reaches it. These costs are shaped so: a narrow deep basin,
+# and a shallower one up the rear that the 4-point grid's best cell leads into.
+
+P1_STAGE = (0.6638, 0.6532)       # main's p1 stage: the rear at its lower bound
+DEEP = (0.6796, 1.1913)           # cost 0.15 (p1's truth point: 0.145)
+SHALLOW = (0.70, 2.30)            # cost 2.0 (the pass's end: rear 2.294, cost 2.0065)
+
+
+def p1_shaped(z):
+    import numpy as np
+    z = np.asarray(z, dtype=float)
+    deep = 0.15 + float(np.sum(np.square((z - np.log(DEEP)) / 0.08)))
+    shallow = 2.0 + float(np.sum(np.square((z - np.log(SHALLOW)) / np.array([0.15, 0.35]))))
+    return min(deep, shallow)
+
+
+def test_the_coarse_grid_and_one_start_end_in_the_shallow_basin():
+    import numpy as np
+    best_z, best_c, _, starts = refine_twin.search(p1_shaped, np.log(P1_STAGE), [FRONT, REAR],
+                                                   max_evals=30, grid=4, starts=1)
+    assert best_c > 1.5
+    assert np.exp(best_z)[1] > 1.8                     # up the rear, as the pass went
+    assert len(starts) == 1
+
+
+def test_the_finer_grid_with_several_starts_finds_the_deep_basin_and_names_both():
+    import numpy as np
+    best_z, best_c, evals, starts = refine_twin.search(p1_shaped, np.log(P1_STAGE),
+                                                       [FRONT, REAR], max_evals=20)
+    assert refine_twin.GRID_POINTS == 6 and refine_twin.STARTS == 3
+    assert best_c == pytest.approx(0.15, abs=0.05)
+    assert np.exp(best_z) == pytest.approx(DEEP, rel=0.03)
+    assert len(evals) <= 1 + 36 + 3 * 20
+    found = refine_twin.basins(starts)
+    assert len(found) == 2                              # the shallow one is reported too
+    assert found[0]["cost"] == pytest.approx(0.15, abs=0.05)
+    assert found[1]["cost"] == pytest.approx(2.0, abs=0.1)
+    ident = refine_twin.identified(found, [FRONT, REAR])
+    assert ident == {FRONT: True, REAR: True}           # 2.0 is over 1.5 x 0.15
+
+
+def test_each_start_is_reported_with_its_own_end():
+    """The first start is the grid's best cell: its end is what the finer grid alone, with one
+    start, would give from the same evaluations."""
+    import numpy as np
+    _, _, evals, starts = refine_twin.search(p1_shaped, np.log(P1_STAGE), [FRONT, REAR],
+                                             max_evals=20)
+    first = min(evals[:1 + 36], key=lambda e: e[0])
+    assert starts[0]["start"] == pytest.approx(first[1])
+    assert starts[0]["start_cost"] == pytest.approx(first[0])
+    for s in starts:
+        assert s["end_cost"] <= s["start_cost"]
+        assert 0 < s["evals"] <= 20
+    assert sorted(s["start_cost"] for s in starts) == [s["start_cost"] for s in starts]
+
+
+def equal_basins(z):
+    import numpy as np
+    z = np.asarray(z, dtype=float)
+    a = 1.0 + float(np.sum(np.square((z - np.log((0.50, 0.80))) / 0.15)))
+    b = 1.05 + float(np.sum(np.square((z - np.log((1.00, 1.30))) / 0.15)))
+    return min(a, b)
+
+
+def test_two_basins_of_about_equal_depth_identify_neither_friction():
+    import numpy as np
+    best_z, best_c, _, starts = refine_twin.search(equal_basins, np.log(P1_STAGE),
+                                                   [FRONT, REAR], max_evals=20)
+    found = refine_twin.basins(starts)
+    assert len(found) == 2
+    assert found[1]["cost"] < 1.5 * found[0]["cost"]
+    assert refine_twin.identified(found, [FRONT, REAR]) == {FRONT: False, REAR: False}
+
+
+def test_basins_that_agree_on_a_friction_identify_it():
+    one = {"z": list(map(float, __import__("numpy").log([0.70, 1.20]))), "cost": 1.0}
+    two = {"z": list(map(float, __import__("numpy").log([0.71, 2.30]))), "cost": 1.1}
+    assert refine_twin.identified([one, two], [FRONT, REAR]) == {FRONT: True, REAR: False}
+    assert refine_twin.identified([one], [FRONT, REAR]) == {FRONT: True, REAR: True}
+
+
+def test_ends_within_five_percent_are_one_basin():
+    import numpy as np
+    starts = [{"end": np.log([0.70, 1.20]).tolist(), "end_cost": 1.0},
+              {"end": np.log([0.72, 1.25]).tolist(), "end_cost": 1.02},
+              {"end": np.log([0.70, 1.40]).tolist(), "end_cost": 1.5}]
+    found = refine_twin.basins(starts)
+    assert [b["starts"] for b in found] == [[0, 1], [2]]
+    assert found[0]["cost"] == pytest.approx(1.0)
+
+
+def test_the_grid_depends_only_on_the_span_and_the_count():
+    import numpy as np
+    a = refine_twin.grid_points(np.log([0.66, 0.65]), [FRONT, REAR], 6)
+    b = refine_twin.grid_points(np.log([1.30, 0.40]), [FRONT, REAR], 6)
+    assert len(a) == 36
+    assert [p.tolist() for p in a] == [p.tolist() for p in b]
+    vals = sorted({round(float(np.exp(p[1])), 4) for p in a})
+    lo, hi = refine_twin.GRID_RANGE["tire_friction"]
+    assert vals[0] == pytest.approx(lo) and vals[-1] == pytest.approx(hi)
+    assert np.diff(np.log(vals)) == pytest.approx([np.log(hi / lo) / 5] * 5, rel=1e-3)
