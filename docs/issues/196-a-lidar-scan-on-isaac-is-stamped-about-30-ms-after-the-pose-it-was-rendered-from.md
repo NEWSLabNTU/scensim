@@ -1393,3 +1393,56 @@ least 80 % of the estimates within 0.2 m of it:
 The face's x shift is reported beside it with no prediction (the marker test put the placement
 at the last write). Timebox (133): if this does not localise the cast at 60 Hz, 196's state goes
 to the user for a decision, with no further probe.
+
+## The ring test scored: no estimate, so the cast is not localised (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 ring
+(118)/, 166 files, SHA256SUMS checked). MK's setup and hygiene with aib-196-debug-ring.patch
+(f2c8539b); gate-c5c and its aib clean at c16121ff and 51515a07 before and after; the key off.
+Marked frames: 427 at 40 Hz, 426 at 60 Hz. ring196.py (5d2551c0) as written.
+
+| run | standing scans | rings in 80 % of unmarked scans | o_cast estimates | o_cast median | face x shift median |
+|---|---|---|---|---|---|
+| RG_40 | 852 | 2 (66, 67) | 1 | +5.101 m | +0.064 m |
+| RG_60 | 848 | 3 (65 to 67) | 0 | none | +0.157 m |
+
+**Scored as written:** no hypothesis holds at either rate. At 40 Hz the one estimate (+5.1 m) is
+in no window and is not 80 % of anything; at 60 Hz there is none. By the timebox, there is no
+further probe.
+
+**Why there is no estimate** (a look at RG_60's first standing scans, after scoring). A marked
+scan holds about half of target_b's points (40 to 46 in its box, against 87 to 97 unmarked), and
+its face points fall on other rings (67 to 69, one to seven each, against 64 to 66 with five to
+eight each), so no ring is on the face in both. Moving the lidar 0.5 to 1.5 m within one frame is
+also a sensor moving at 30 to 90 m/s, which the RTX lidar may render as such; the test assumed a
+pose per write. That is a reading, not a result.
+
+## Issue 196's state, for the user's decision (243, 2026-11-30)
+
+**Measured.**
+- The lag is (n - 1) physics substeps a render, exactly, with motion BVH off: 0.4, 24.9 and 33.8
+  ms on target_a at 20, 40 and 60 Hz, and again at main's pins (0.3, 24.7, 33.6). On fixture_c170
+  it is flat in speed and all of it is the ego's pose (the targets are parked).
+- Motion BVH is no remedy: it adds a lead of about 19 ms whatever n and leaves the lag.
+- aib's `isaac.frame_end_pose` (on main, off by default) removes it at 40 Hz (24.7 to 1.0 ms) and
+  not at 60 Hz (33.6 to 33.9 ms), though its writes were right in every frame. Why is not known:
+  the marker test measured the points' placement (the last write, at both rates), and the ring
+  test could not read the cast's origin.
+- The stock NVIDIA repro does not show it; the report is drafted and kept internal.
+- Not measured here: the large scene's azimuth-dependent part and its 1-in-8 no-lag mode, and the
+  lag of moving bodies (SSv2's NPCs).
+
+**The options,** each with its cost:
+1. **Physics at 40 Hz with `frame_end_pose` on.** Measured lag about 1 ms on c170. Cost: the
+   vehicle's dynamics, the ECU's controllers and the tyre contact are tuned and checked at 60 Hz,
+   so vehicle_check, the physical verdicts and the T3 references are redone at 40 Hz; and the
+   large scene's modes are unmeasured under it.
+2. **Physics at 20 Hz.** Lag about 0, no key needed. The same re-validation at a 50 ms step, which
+   may be unstable at speed or on rough ground.
+3. **A correction in aib by the known lag.** Since the lag is exactly (n - 1) substeps with
+   motion BVH off, aib could correct each scan by the ego's motion over that time (the stamp
+   unchanged, unlike L2). Cost: aib code with tests and a gate; on the large scene the azimuth
+   part stays and the no-lag mode would be over-corrected unless it is detected.
+4. **Live with it, named in every result.** No code; each Isaac result carries its measured lag,
+   and comparisons stay within a rate and mode.
+5. **Send the NVIDIA report** (kept internal now), with the stack's numbers only.
