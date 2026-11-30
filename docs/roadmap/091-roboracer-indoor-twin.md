@@ -546,6 +546,67 @@ main's quantities, the real bands recomputed from the same real logs:
   front recovered): reported as such; p3 stays the held-out test of v1 and v2 is still due.
 - No code changes in this step whatever the result. A miss is reported as a miss.
 
+*The results* (241, 2026-11-30, 12:19 to 15:07 CST; NAS home `2026-11-30 W10 re-judge with
+the W11 estimator (241)`, SHA256SUMS). The tree was scensim ebb21932 (881d4058's code), with
+the install of the gate tree of 1177b8ab (its code equal to 881d4058's: range-diff "=" for
+every commit) sourced read-only. `rejudge.sh` is 215's `gridjudge.sh` with the tree, the
+install and the output moved, and one check changed: GPU 1 carried other users' jobs, so
+the run needed 12 GB free on it instead of no other process. No retries, no time-outs.
+
+| | front friction | rear friction | best cost (215) | bands of 142 (215) |
+|---|---|---|---|---|
+| p1 | 0.7019, +3.3 %, ok | 2.294, +93 %, miss | 2.007 (1.98) | 131 (132) |
+| p2 | 0.9523, +0.2 %, ok | 0.9933, -0.7 %, ok | 1.126 (1.25) | 133 (135) |
+| p3 | 0.8371, +4.4 %, ok | 0.9337, +3.0 %, ok | 0.362 (2.16) | 132 (121) |
+
+The probe constrained every friction, p1's rear included (best 2.0065; 2.2516 at -10 %,
+2.1124 at +10 %), so check_recovery marks p1's rear a miss where 215 had it n/a. Out of
+tolerance from the stages, which this pass does not refit: p2's latency (-10 ms), p3's mass
+(-3.5 %).
+
+Judged as written:
+- P1 fails: p1's rear is constrained but at 2.294, not within 5 % of 1.1913.
+- P2 fails on the cost (2.007, not under 1.98); p1's front is within 5 %.
+- P3 holds: 0.9523 and 0.9933, the rear above 0.9839.
+- P4 fails: p3's front is within 5 % (+4.4 %). Its cost fell from 2.16 to 0.362.
+- P5 fails: p1 131 and p2 133 are under 136 and 135; p3's 132 is over 124.
+
+So, by the rule above: issue 215's first limit stands, now worse, since the probe calls
+the wrong rear constrained; and p3's front is reported recovered, p3 stays the held-out test
+of v1, and v2 is still due. Nothing is changed.
+
+p1's search never evaluated a point near the truth: the grid's rear values are 0.3, 0.524,
+0.916 and 1.6; its best cell was (0.916, 1.6) at 16.3, from which Nelder-Mead climbed to a
+rear of about 2.3. At the result `sideslip_peak` is out low in 4 of 4, as at 215's 2.439.
+
+### W10: p1's frictions at the truth (241, 2026-11-30; prediction before the run)
+
+*The question.* Did p1's friction pass miss a deeper minimum near the truth, or does its
+cost, at the stage's other values, prefer a high rear?
+
+*The run.* One twin evaluation, on the re-judge's tree and install: p1's
+`fit_p1_stiffness.yaml` with the two frictions set to the truth (0.6796, 1.1913) and
+everything else left at the stage's values, M6 and M6b only, one repetition, costed as the
+pass costs it (`refine_twin.py --only M6,M6b --anchor 0 --grid 0 --max-evals 1 --probe 0`,
+against the same real p1 logs).
+
+*What each answer predicts.* The pass's best is C = 2.0065, and its resolution is
+max(0.05 C, 0.005) = 0.100 (`is_constrained`). Let T be the cost at the truth (the run's
+`eval 1`, its start point).
+- (M) The search missed a deeper minimum: T under 1.906.
+- (H) The cost prefers a high rear at the stage's other values: T over 2.107.
+- Between 1.906 and 2.107: the two cannot be told apart at the search's resolution, and the
+  result decides nothing.
+
+*Expectation, not a rule.* (M) is more likely: p1's stage values are close to its truth
+(mass -1.0 %, latency +4 ms, `speed_kp` -3.6 %), and the twin at p1's full truth passes all
+four `sideslip_peak` bands (W11).
+
+*What follows.* (M): the grid's spacing misses p1's valley, and a finer grid or a start at
+the truth's region is proposed as a code change, with its own tests, predictions and gate.
+(H): the friction pass makes up for the stage, as on p3 in 215, and the next step is the
+stage's, not the search's. Neither changes code in this step.
+
 ## Not in scope
 
 - Shipping a RoboRacer control model: the user owns it.
