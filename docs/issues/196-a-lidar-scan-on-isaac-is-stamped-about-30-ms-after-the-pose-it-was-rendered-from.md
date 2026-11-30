@@ -1506,3 +1506,30 @@ Hz their step is 25 ms, not 16.7. E1 to E3 cover braking, split-mu and a lane ch
 pads; mud, ice, rough ground under braking and the drift sequence (roadmap 057) are not re-run
 here. The large scene's lag (its azimuth part and its no-lag mode) and the lag of moving bodies
 stay unmeasured.
+
+## The 40 Hz ECU checks scored: E1 and E2 hold, E3 fails as written (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 40 Hz ECU
+checks (118)/, 28 files, SHA256SUMS checked). scensim c2b55cf4 (aib ee539fb3, scensim_isaac_world
+ca02386a), rebuilt clean; scensim_isaac_world's spikes/manoeuvres.py through run_spike.sh, with only
+PHYSICS_HZ (60 or 40), PADS, MANOEUVRES and, for E3, ECU='{"esc_enabled": true}' set.
+
+| case | 60 Hz | 40 Hz |
+|---|---|---|
+| dry brake: distance_m, mean_decel, heading_change_deg | 8.31, 7.71, 0.0 | 8.36, 7.53, 0.0 |
+| split brake: heading_change_deg, sideways_m, distance_m | -4.37, -0.148, 10.95 | -4.19, -0.142, 11.10 |
+| ESC lane change: max_path_error_m, peak_sideslip, error | 0.70, +2.407, none | 0.67, -2.380, none |
+
+**Scored as written:**
+- E1 holds: mean_decel 7.71 and 7.53 m/s2 (at least 4.0), distance_m +0.6 % (within 5 %),
+  heading_change_deg 0.0 at both rates (within 1 degree of 0).
+- E2 holds: heading_change_deg 0.18 degrees apart (within 2), sideways_m 0.006 m apart (within
+  0.3), distance_m +1.4 % (within 10 %).
+- E3 fails: it completes at both rates and max_path_error_m is 0.03 m apart (within 0.2), but
+  peak_sideslip is +2.407 at 60 Hz and -2.380 at 40 Hz, 4.79 degrees apart, not within 1.
+
+**What the failing number is.** manoeuvres.py's `peak` returns the signed value of the largest
+magnitude. A double lane change swings the car both ways with near-equal sideslip, so which side
+wins is a near tie: the magnitudes are 2.407 and 2.380 degrees, 0.03 apart. The prediction named
+the signed peak, which cannot tell a sign flip of a near tie from a different car. As written E3
+fails; the decision on the revert the plan names for a failed check is the user's.
