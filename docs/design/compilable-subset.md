@@ -232,7 +232,6 @@ running a row means moving it from one set to the other.
 | Pending | What it waits for |
 |---|---|
 | `AcquirePositionAction`, `AssignRouteAction` | routes on the world adapter's map, per slot |
-| `SpeedProfileAction` | a speed profile per slot |
 | `RelativeClearanceCondition` | clearance along the route |
 | `TrafficSignalStateAction`, `TrafficSignalControllerAction` | signal phases per slot |
 | `RoadCondition` | friction as a per-slot material on the engine |
@@ -247,6 +246,17 @@ and the reason in `Storyboard.errors`: a lanelet route that needs a lane change,
 would drive on after its trajectory (a target speed other than 0 then), a pedestrian on a
 lanelet outside its trajectory, and the errors SSv2 itself raises in the action. A pedestrian's
 SpeedAction is a step to an absolute speed or refused.
+
+`SpeedProfileAction` runs on default vehicles (`scensim_batch.storyboard.SpeedProfileAction`,
+float64, held to a seats run of `k23_speed_profile`: every frame within 5 cm and 0.01 rad, each
+entry's switch and the completion on SSv2's tick, pos's speed SSv2's to the bit through its
+stall): followingMode `position` (each entry LINEAR at the default acceleration, or in its
+`time`), `follow` without a time, absolute entries, entityRef entries in `follow`, the
+profile's DynamicConstraints, negative entries (reversing). An entry advances only when the
+speed equals its target to DBL_EPSILON, as in SSv2, so a timed ramp that lands within 0.01 but
+not exactly never advances, and the vehicle then runs to the route's speed limit (092's K2.3
+records it). At compile time it refuses by name a `follow` entry with a `time`, an entityRef
+profile in `position` mode, and an actor that is not a default vehicle.
 
 Inside an implemented row, some attribute forms are refused by name too, as "... (batch
 executor pending)" from `scensim_batch.compile`: a freespace distance, a routing algorithm, a

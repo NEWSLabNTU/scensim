@@ -299,7 +299,20 @@ each point):
   sets target and speed; linear (cubic and sinusoidal map to linear in SSv2) sets the
   acceleration and the acceleration or deceleration limit to the rate until the speed passes
   the target, then resets the limits; a time dimension takes the rate (target - v) / T; a
-  distance dimension sets only the target.
+  distance dimension sets only the target. (Issue 219: SSv2 may read a time or distance
+  dimension as an acceleration; unverified on seats.)
+- SpeedProfileAction on SSv2's default vehicles (`storyboard.SpeedProfileAction`, float64 op
+  for op): each entry a speed change as the interpreter builds it (position: LINEAR at the
+  default 10 m/s^2, or (target - v) / time with a time; follow: the target alone; entityRef:
+  a continuous relative target), the profile's finite DynamicConstraints written first; the
+  next entry when the speed equals the target to DBL_EPSILON, completion after the last.
+  SSv2's job slots carry it (`BatchRun.velocity_job`, `accel_job`): per vehicle a
+  LINEAR_VELOCITY job (none, continuous, until reached within 0.01 with its cleanup releasing
+  the target, continuous relative from the reference's start-of-frame speed) and a
+  LINEAR_ACCELERATION one, appending inactivating the active job of its type with its cleanup
+  at once, as `JobList::append` does. A timed ramp landing within 0.01 but not exactly never
+  advances and the vehicle runs to the route's speed limit: k23_speed_profile's pos, held to
+  seats (092's K2.3 records the quirk).
 - The end: exitSuccess and exitFailure end their slot (Isaac Lab's `terminated`). A storyboard
   that completes or is stopped ends nothing, as in SSv2, where only the test runner's timeout
   ends such a run; the environment's episode length plays that role (`truncated`).

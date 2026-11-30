@@ -42,7 +42,7 @@ import torch
 from . import npc
 
 IMPLEMENTED = frozenset("""
-AbsoluteTargetSpeed RelativeTargetSpeed SpeedAction TeleportAction
+AbsoluteTargetSpeed RelativeTargetSpeed SpeedAction SpeedProfileAction TeleportAction
 LaneChangeAction AbsoluteTargetLane RelativeTargetLane FollowTrajectoryAction
 AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
 ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHeadwayCondition
@@ -722,6 +722,111 @@ class SpeedAction(Action):
         self.done = self.done | (mask & self.reached.all(-1))
 
 
+class SpeedProfileAction(Action):
+    """SSv2's SpeedProfileAction on default vehicles (`actors`: their columns in
+    BatchRun.vehicles), op for op in float64. start applies the first entry; each tick run
+    compares each actor's speed (getCurrentTwist().linear.x, signed) with its entry's target,
+    the absolute speed or the reference's speed plus the entry's (speed_profile_action.cpp
+    120-140), equal only within DBL_EPSILON (functional/equal_to.hpp 42-54), and then applies
+    the next entry in the same call; done when every actor passed its last.
+
+    An entry (apply, 52-107): the profile's finite DynamicConstraints into the vehicle's
+    (applyProfileAction, simulator_core.hpp 329-343), then the speed change:
+    - position, no time: requestSpeedChangeWithConstantAcceleration(target, LINEAR,
+      max_acceleration's default 10, continuous): the acceleration set to 10, the AUTO limit
+      job, a continuous target;
+    - position, a time: requestSpeedChangeWithTimeConstraint(target, LINEAR, time): nothing
+      when the speed is within 0.01 of the target; else the acceleration (target - v) / time,
+      the limit job, a target released once reached within 0.01 (entity_base.cpp 270-292);
+    - follow, no time (NONE): requestSpeedChange(target, continuous) only; with an entityRef
+      a continuous relative job, its target set at each POST_UPDATE.
+    The vehicle's constraints are clamped to its Performance as SSv2's tree does
+    (npc.DefaultVehicles.limits). A timed ramp can land within 0.01 but not to DBL_EPSILON:
+    the target is released, the vehicle runs to the route's speed limit, and the profile never
+    leaves that entry (SSv2's own behaviour, kept: k23_speed_profile's pos)."""
+    host = True
+    LINEAR_ACCELERATION = 10.0     # BehaviorParameter().dynamic_constraints.max_acceleration
+
+    def __init__(self, n, actors, mode, ref, constraints, entries):
+        super().__init__(n)
+        self.actors, self.mode, self.ref = actors, mode, ref
+        self.constraints, self.entries = constraints, entries
+        self.entry = torch.zeros(n, len(actors), dtype=torch.int64)
+
+    def reset(self, mask):
+        super().reset(mask)
+        self.entry = torch.where(mask[:, None], torch.zeros_like(self.entry), self.entry)
+
+    def _target(self, ctx, j):
+        speed = self.entries[j][0]
+        if self.ref is None:
+            return speed
+        return speed + ctx.col("v", self.ref).to(torch.float64)
+
+    def _apply(self, sb, k, a, j):
+        """Entry j for slot k, actor a (a column of BatchRun.vehicles)."""
+        run = sb.ctx.run
+        veh = run.vehicles
+        n, d = veh.v.shape
+        m = torch.zeros(n, d, dtype=torch.bool)
+        m[k, a] = True
+        for key, val in self.constraints.items():          # applyProfileAction
+            if math.isfinite(float(val[k])):
+                field = getattr(veh.c, key)
+                field[k, a] = val[k]
+        speed, time = self.entries[j]
+        v = veh.v[k, a]
+        if self.ref is not None:                             # follow, continuous, relative
+            ref = torch.full((n, d), self.ref, dtype=torch.int64)
+            run.velocity_job(m, 3, ref=ref, delta=speed[:, None].expand(n, d).clone())
+            return
+        tgt = float(speed[k])
+        if self.mode == "follow":                            # NONE: the target, continuous
+            run.velocity_job(m, 1, target=torch.full((n, d), tgt, dtype=torch.float64))
+            return
+        full = lambda x: torch.full((n, d), x, dtype=torch.float64)   # noqa: E731
+        if time is None:
+            acc, kind = self.LINEAR_ACCELERATION, 1
+        else:
+            t = float(time[k])
+            if abs(tgt - float(v)) <= REACHED:              # requestSpeedChangeWithTimeConstraint
+                return
+            if abs(t) <= EPS:                                # STEP
+                run.velocity_job(m, 2, target=full(tgt))
+                veh.v[k, a] = tgt
+                return
+            acc, kind = (tgt - float(v)) / t, 2
+        veh.a[k, a] = acc                                    # setLinearAcceleration
+        up = full(float(v)) <= tgt
+        down = ~up & (full(float(v)) >= tgt)
+        run.accel_job(m, up, down, full(acc), full(tgt))
+        run.velocity_job(m, kind, target=full(tgt))
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        self.entry = torch.where(go[:, None], torch.zeros_like(self.entry), self.entry)
+        for k in torch.nonzero(go).flatten().tolist():
+            for a in self.actors:
+                self._apply(sb, k, a, 0)
+
+    def run(self, sb, mask):
+        veh = sb.ctx.run.vehicles
+        last = len(self.entries)
+        for k in torch.nonzero(mask).flatten().tolist():
+            for c, a in enumerate(self.actors):
+                j = int(self.entry[k, c])
+                if j >= last:
+                    continue
+                tgt = self._target(sb.ctx, j)
+                tgt = float(tgt[k]) if torch.is_tensor(tgt) else float(tgt)
+                if abs(float(veh.v[k, a]) - tgt) < EPS:
+                    self.entry[k, c] = j + 1
+                    if j + 1 < last:
+                        self._apply(sb, k, a, j + 1)
+            if bool((self.entry[k] >= last).all()):
+                self.done[k] = True
+
+
 class PedestrianSpeed(Instant):
     """A step SpeedAction on default pedestrians: their speed and target at once."""
 
@@ -913,6 +1018,10 @@ class _Compiler:
         if sp is not None:
             return self.speed_action(sp, here + "/PrivateAction/LongitudinalAction/SpeedAction",
                                      actors)
+        spp = p.find("LongitudinalAction/SpeedProfileAction")
+        if spp is not None:
+            return self.speed_profile_action(
+                spp, here + "/PrivateAction/LongitudinalAction/SpeedProfileAction", actors)
         first = next(iter(p), None)
         inner = next(iter(first), None) if first is not None else None
         raise _pending(here, "/".join(x.tag for x in (first, inner) if x is not None)
@@ -968,6 +1077,56 @@ class _Compiler:
                                      "lanelet map)")
         names = [i.entities[i.defaults[c]].name for c in cols]
         return LaneChangeAction(self.n, cols, names, shape, dim, value, target)
+
+    def speed_profile_action(self, el, here, actors):
+        """SpeedProfileAction on SSv2's default vehicles (openscenario_interpreter
+        syntax/speed_profile_action.cpp). Ported: followingMode position (each entry LINEAR at
+        the default max_acceleration, or in its time) and follow (each entry a target, the
+        behaviour's planner reaching it), absolute entries, entityRef entries in follow mode
+        without a time; the DynamicConstraints. Refused by name: a follow-mode entry with a
+        time (AUTO under TIME: planConstraintsFromJerkAndTimeConstraint, not ported), an
+        entityRef profile in position mode (the relative LINEAR job, not ported)."""
+        i, P = self.i, self.i.P
+        cols = []
+        for a in actors:
+            idx = i.index(a, here)
+            role = i.entities[idx].role
+            if role != "default":
+                raise _pending(here, f"a SpeedProfileAction on {a!r}, a {role} entity (it acts "
+                                     "on SSv2's default vehicles)")
+            cols.append(i.defaults.index(idx))
+        mode = el.get("followingMode")
+        if mode not in ("position", "follow"):
+            raise StoryboardError(f"{here}: followingMode {mode!r}")
+        ref = el.get("entityRef")
+        ref_i = i.index(ref, here) if ref else None
+        if ref_i is not None and mode == "position":
+            raise _pending(here, "an entityRef SpeedProfileAction in followingMode position "
+                                 "(SSv2's relative LINEAR job)")
+        dc = el.find("DynamicConstraints")
+        constraints = {}
+        if dc is not None:
+            for attr, key in (("maxAcceleration", "max_acceleration"),
+                              ("maxAccelerationRate", "max_acceleration_rate"),
+                              ("maxDeceleration", "max_deceleration"),
+                              ("maxDecelerationRate", "max_deceleration_rate"),
+                              ("maxSpeed", "max_speed")):
+                if dc.get(attr) is not None:
+                    constraints[key] = P.floats(dc.get(attr), f"{here}/DynamicConstraints@{attr}")
+        entries = []
+        for j, e in enumerate(el.findall("SpeedProfileEntry")):
+            speed = P.floats(e.get("speed"), f"{here}/SpeedProfileEntry[{j}]@speed")
+            time = (P.floats(e.get("time"), f"{here}/SpeedProfileEntry[{j}]@time")
+                    if e.get("time") is not None else None)
+            if time is not None and mode == "follow":
+                raise _pending(here, "a followingMode follow SpeedProfileEntry with a time "
+                                     "(SSv2's AUTO speed change under TIME)")
+            if time is not None and ref_i is not None:
+                raise _pending(here, "an entityRef SpeedProfileEntry with a time")
+            entries.append((speed, time))
+        if not entries:
+            raise StoryboardError(f"{here}: no SpeedProfileEntry")
+        return SpeedProfileAction(self.n, cols, mode, ref_i, constraints, entries)
 
     def speed_action(self, el, here, actors):
         i, P = self.i, self.i.P

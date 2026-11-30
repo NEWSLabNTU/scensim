@@ -90,6 +90,9 @@ def request_motion(kind, commands):
     return np.zeros(n), np.full(n, GEAR_DRIVE, dtype=np.int64)
 
 
+REACHED = 0.01      # LongitudinalSpeedPlanner::isTargetSpeedReached's tolerance
+
+
 class BatchRun:
     def __init__(self, compiled, world, backend, component, route_length=300.0,
                  points=121, speed_limit=None, allow_loop=False, start_frames=0,
@@ -149,6 +152,17 @@ class BatchRun:
         nd = len(self.defaults)
         self.job = torch.zeros(compiled.n, nd, dtype=torch.int8)    # SSv2's LINEAR_ACCELERATION
         self.job_target = torch.zeros(compiled.n, nd, dtype=torch.float64)
+        # SSv2's LINEAR_VELOCITY job per default vehicle (traffic_simulator entity_base.cpp
+        # 459-536): 0 none; 1 an absolute target, continuous (it keeps target_speed_); 2 an
+        # absolute target until reached within 0.01, its cleanup releasing target_speed_ (the
+        # route's speed limit again); 3 a relative target, continuous, target_speed_ set at
+        # each POST_UPDATE to the reference's start-of-frame speed plus `vjob_delta`
+        self.vjob = torch.zeros(compiled.n, nd, dtype=torch.int8)
+        self.vjob_target = torch.zeros(compiled.n, nd, dtype=torch.float64)
+        self.vjob_delta = torch.zeros(compiled.n, nd, dtype=torch.float64)
+        self.vjob_ref = torch.zeros(compiled.n, nd, dtype=torch.int64)    # an entity column
+        self.vjobs = False          # a velocity job was ever appended (the host knows it): a
+                                    # run without one makes no host check for them
         self.obs = None
         # the ego as SSv2's storyboard sees it (092 K2.4, API::updateFrame's order). Seats
         # tick k evaluates the storyboard at k * dt before anything else, on the ego the
@@ -206,6 +220,7 @@ class BatchRun:
         if self.defaults:
             self._reset_vehicles(mask)
             self.job = torch.where(mask[:, None], torch.zeros_like(self.job), self.job)
+            self.vjob = torch.where(mask[:, None], torch.zeros_like(self.vjob), self.vjob)
         self.clock = torch.where(mask, torch.full_like(self.clock, self.a0), self.clock)
         self.clock0 = torch.where(mask, torch.full_like(self.clock0, self.a0), self.clock0)
         self.ctx.t = torch.where(mask, torch.zeros_like(self.ctx.t), self.ctx.t)
@@ -275,9 +290,42 @@ class BatchRun:
             down, torch.full_like(self.job, 2), self.job))
         self.job_target = torch.where(up | down, target, self.job_target)
 
-    def _post_update(self):
+    def velocity_job(self, m, kind, target=None, ref=None, delta=None):
+        """Append SSv2's LINEAR_VELOCITY job where `m` [N, D]: an absolute request sets
+        target_speed_ first (requestSpeedChange), a relative one does not; JobList::append then
+        inactivates the active job, whose cleanup runs at once (job_list.cpp 22-32, job.cpp
+        34-38): a non-continuous one's releases target_speed_, after the set."""
+        veh = self.vehicles
+        self.vjobs = True
+        if target is not None:
+            veh.target = torch.where(m, target, veh.target)
+        released = m & (self.vjob == 2)
+        veh.target = torch.where(released, torch.full_like(veh.target, math.nan), veh.target)
+        self.vjob = torch.where(m, torch.full_like(self.vjob, kind), self.vjob)
+        if target is not None:
+            self.vjob_target = torch.where(m, target, self.vjob_target)
+        if ref is not None:
+            self.vjob_ref = torch.where(m, ref, self.vjob_ref)
+            self.vjob_delta = torch.where(m, delta, self.vjob_delta)
+
+    def accel_job(self, m, up, down, limit, target):
+        """SSv2's AUTO LINEAR_ACCELERATION job where `m`: the limit set first
+        (setAccelerationLimit or setDecelerationLimit), then JobList::append inactivates the
+        active one, whose cleanup resets every constraint to the defaults
+        (resetDynamicConstraints: getDefaultDynamicConstraints, vehicle_entity.cpp 64-69),
+        after the set; `up` where v <= target (isAccelerating), else `down` where v >= target."""
+        veh = self.vehicles
+        up, down = m & up, m & down
+        veh.c.max_acceleration = torch.where(up, limit.abs(), veh.c.max_acceleration)
+        veh.c.max_deceleration = torch.where(down, limit.abs(), veh.c.max_deceleration)
+        self._reset_constraints((up | down) & (self.job != 0))
+        self.limit_jobs(up, down, target)
+
+    def _post_update(self, prev=None):
         veh = self.vehicles
         lazy = self._lazy()
+        if self.vjobs and veh is not None:
+            self._velocity_jobs(prev)
         if veh is None or (not lazy and not bool((self.job != 0).any())):
             return
         done = (((self.job == 1) & (veh.v >= self.job_target))
@@ -285,6 +333,22 @@ class BatchRun:
         if lazy or bool(done.any()):
             self._reset_constraints(done)
             self.job = torch.where(done, torch.zeros_like(self.job), self.job)
+
+    def _velocity_jobs(self, prev):
+        """The LINEAR_VELOCITY jobs' POST_UPDATE, in each vehicle's update (onPostUpdate, the
+        end of VehicleEntity::onUpdate), so other_status_ is still the frame's start."""
+        veh = self.vehicles
+        k2 = self.vjob == 2
+        reached = k2 & ((veh.v - self.vjob_target).abs() <= REACHED)
+        veh.target = torch.where(k2 & ~reached, self.vjob_target, veh.target)
+        veh.target = torch.where(reached, torch.full_like(veh.target, math.nan), veh.target)
+        self.vjob = torch.where(reached, torch.zeros_like(self.vjob), self.vjob)
+        k1 = self.vjob == 1
+        veh.target = torch.where(k1, self.vjob_target, veh.target)
+        k3 = self.vjob == 3
+        if bool(k3.any()):
+            ref_v = (prev or self.obs)["v"].to(veh.v.dtype).gather(1, self.vjob_ref)
+            veh.target = torch.where(k3, ref_v + self.vjob_delta, veh.target)
 
     def _reset_constraints(self, m):
         veh = self.vehicles
@@ -423,12 +487,13 @@ class BatchRun:
         self.seen_before = self.seen
         st = self.backend.state()
         self.models.step(st, dt)     # behaviour models, on this step's ego (092 K10)
+        prev_obs = self.obs          # the start-of-frame statuses (SSv2's other_status_)
         self.obs = self._observe(st, dt, npc_ego=before)
         # car-followers read their leaders where this step left every entity (092 K13)
         self.models.step_followers(self.obs, dt)
         self.seen = self._ego_view(self.obs)
         view = self._as_ssv2_sees(self.obs, before)
-        self._post_update()
+        self._post_update(prev_obs)
         live = (self.storyboard.outcome == 0 if self.storyboard is not None
                 else torch.ones(self.c.n, dtype=torch.bool))
         self.clock = torch.where(live, self.clock + dt, self.clock)

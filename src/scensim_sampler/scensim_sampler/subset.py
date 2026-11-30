@@ -128,7 +128,7 @@ EXECUTOR_PENDING_REASON = "batch executor pending (scensim_batch does not run it
 EXECUTOR_PENDING = frozenset("""
 AcquirePositionAction AssignRouteAction RelativeClearanceCondition
 RoadCondition
-SpeedProfileAction TrafficSignalControllerAction
+TrafficSignalControllerAction
 TrafficSignalStateAction scensim.fault
 """.split())
 
