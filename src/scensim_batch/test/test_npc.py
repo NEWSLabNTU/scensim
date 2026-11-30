@@ -202,6 +202,31 @@ class Reversing(unittest.TestCase):
         self.assertEqual(int(car.mode), 2)
 
 
+@unittest.skipIf(torch is None, "no torch")
+class FrontCandidates(unittest.TestCase):
+    """SSv2 takes a front entity's candidates by the map poses' Euclidean distance below the
+    horizon, max(the trajectory's length, the stop distance) (action_node.cpp 209-215;
+    EntityManager::calculateEuclideanDistances, entity_manager.cpp 383-391), nothing added for
+    the other's length. At 8 m/s the horizon is 40 m (getHorizon: 5 v within [20, 50], the stop
+    distance shorter)."""
+
+    def front_at(self, centre):
+        car = npc.DefaultVehicles(straight(1, 1), t([[0.0]]), t([[8.0]]), t([[4.0]]), t([[1.8]]),
+                                  t([[8.0]]))
+        car.dt = DT
+        lead = {"x": t([[centre]]), "y": t([[0.0]]), "yaw": t([[0.0]]), "length": t([[4.0]]),
+                "width": t([[1.8]]), "v": t([[0.0]])}
+        d, _, stop = car.front(lead)
+        self.assertLess(stop.item(), 40.0)
+        return d.item()
+
+    def test_a_lead_within_the_horizon_is_a_candidate(self):
+        self.assertEqual(self.front_at(39.0), 39.0 - 4.0 + 2.0)
+
+    def test_a_lead_past_the_horizon_by_less_than_its_length_is_not(self):
+        self.assertEqual(self.front_at(42.0), math.inf)
+
+
 def scalar_follow(s, v, target, s_lead, v_lead, steps, L=4.0, L_lead=4.0):
     """One follower behind a lead at constant speed, the tree's speed logic per step."""
     a = j = 0.0
@@ -228,7 +253,9 @@ def scalar_follow(s, v, target, s_lead, v_lead, steps, L=4.0, L_lead=4.0):
         horizon = max(min(max(v * 5.0, 20.0), 50.0), ref.running_distance(0.0, ref.C, v, a, j, DT))
         ds = s_lead - s
         gap = ds - L / 2 - L_lead / 2
-        d = gap + L / 2 if (ds > 0 and gap >= 0 and ds <= horizon + L_lead) else None
+        # candidates by the poses' Euclidean distance below the horizon (on this straight road
+        # the along distance; action_node.cpp 209-215)
+        d = gap + L / 2 if (ds > 0 and gap >= 0 and ds < horizon) else None
         local, following = ref.local_target(target, v, a, j, L, d, v_lead, DT,
                                             running=following)
         v1, a1, j1 = ref.dynamic_states(local, ref.C, v, a, DT)

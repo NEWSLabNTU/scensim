@@ -382,7 +382,13 @@ class DefaultVehicles:
               # a negative gap (already overlapping) is no front entity in SSv2 either
               # (splineDistanceToBoundingBox returns none): contact is the collision's
               & (gap >= 0) & ((lateral <= self.width[:, :, None] / 2) | straddles)
-              & (ds <= horizon[:, :, None] + LEN[:, None, :]))
+              # the candidates: the map poses' Euclidean distance (EntityManager::
+              # calculateEuclideanDistances, entity_manager.cpp 383-391) below the horizon,
+              # max(the trajectory's length, the stop distance) (action_node.cpp 209-215); no
+              # length added (until 2026-11-30 the along distance plus the other's length,
+              # which found a front entity up to its length early: k23_speed_profile's pos,
+              # 0.55 s before SSv2)
+              & (torch.hypot(dx, dy) < horizon[:, :, None]))
         dist = torch.where(ok, dist, torch.full_like(dist, math.inf))
         best, idx = dist.min(-1)
         V = torch.cat([self.v] + ([others["v"]] if others is not None else []), 1)
