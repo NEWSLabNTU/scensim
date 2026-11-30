@@ -138,6 +138,39 @@ class LateralOffset(unittest.TestCase):
         self.assertEqual([float(q) for q in a.poses()], [3.0, 0.0, 0.0])
 
 
+@unittest.skipIf(torch is None, "no torch")
+class PerformanceClamp(unittest.TestCase):
+    """SSv2's vehicle tree clamps every DynamicConstraint it is given to [0, Performance]
+    (behavior_tree_plugin vehicle/behavior_tree.cpp 106-137, setBehaviorParameter): a car whose
+    Performance allows 3 m/s^2 ramps at 3 under the default 10 (k23_speed_profile's pos)."""
+
+    def perf(self, **kw):
+        vals = dict(max_acceleration=math.inf, max_acceleration_rate=math.inf,
+                    max_deceleration=math.inf, max_deceleration_rate=math.inf, max_speed=math.inf)
+        vals.update(kw)
+        return npc.Constraints(**{k: t([[v]]) for k, v in vals.items()})
+
+    def test_the_planner_holds_the_performance_acceleration(self):
+        car = npc.DefaultVehicles(straight(1, 1), t([[0.0]]), t([[0.0]]), t([[4.0]]),
+                                  t([[1.8]]), t([[20.0]]))
+        car.performance = self.perf(max_acceleration=3.0)
+        peak = 0.0
+        for _ in range(100):
+            car.step(DT)
+            peak = max(peak, car.a.item())
+        self.assertAlmostEqual(peak, 3.0, delta=1e-9)     # 10 before the clamp
+
+    def test_limits_clamp_each_constraint_to_zero_and_the_performance(self):
+        car = npc.DefaultVehicles(straight(1, 1), t([[0.0]]), t([[0.0]]), t([[4.0]]),
+                                  t([[1.8]]), t([[20.0]]))
+        car.c.max_deceleration_rate = t([[-1.0]])
+        car.performance = self.perf(max_acceleration=3.0, max_speed=20.0)
+        lim = car.limits()
+        self.assertEqual([lim.max_acceleration.item(), lim.max_acceleration_rate.item(),
+                          lim.max_deceleration.item(), lim.max_deceleration_rate.item(),
+                          lim.max_speed.item()], [3.0, 3.0, 10.0, 0.0, 20.0])
+
+
 def scalar_follow(s, v, target, s_lead, v_lead, steps, L=4.0, L_lead=4.0):
     """One follower behind a lead at constant speed, the tree's speed logic per step."""
     a = j = 0.0

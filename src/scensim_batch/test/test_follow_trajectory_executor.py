@@ -205,6 +205,22 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class BatchRunTakesEachVehiclesPerformance(unittest.TestCase):
+    def test_the_trackers_limits_are_its_performance_clamp(self):
+        """k23's tracker: Performance maxSpeed 20, maxAcceleration 3, maxDeceleration 8 (no
+        rates: infinity), clamping the defaults 10 / 3 / 10 / 3 / 50 (behavior_tree.cpp 106-137)."""
+        world, why = town01_world()
+        if world is None:
+            self.skipTest(why)
+        c, run, _ = run_k23(world, steps=1)
+        d = run.defaults.index(c.index("tracker"))
+        lim = run.vehicles.limits()
+        self.assertEqual([float(getattr(lim, k)[0, d]) for k in (
+            "max_acceleration", "max_acceleration_rate", "max_deceleration",
+            "max_deceleration_rate", "max_speed")], [3.0, 3.0, 8.0, 3.0, 20.0])
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class TheEgosTrajectoryStaysRefused(unittest.TestCase):
     def test_the_checker_still_refuses_an_ego_follow_trajectory(self):
         from scensim_sampler import subset

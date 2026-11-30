@@ -318,6 +318,12 @@ class BatchRun:
         # at the route's speed limit
         fresh.set_target_speed(c.speed[:, d], c.speed_set[:, d])
         fresh.world, fresh.route_length = self.world, self.route_length
+        # each vehicle's Performance (compile's, inf where absent or with no Vehicle): SSv2
+        # clamps its constraints to it (npc.DefaultVehicles.limits)
+        perf = [c.entities[i].performance or {} for i in d]
+        fresh.performance = npc.Constraints(**{
+            k: torch.tensor([p.get(k, math.inf) for p in perf], dtype=torch.float64)
+            .expand(c.n, len(d)).clone() for k in npc.DEFAULT_CONSTRAINTS})
         if self.vehicles is None:
             self.vehicles = fresh
             return

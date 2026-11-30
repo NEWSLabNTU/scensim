@@ -258,6 +258,10 @@ class DefaultVehicles:
         self.length, self.width, self.speed_limit = length, width, speed_limit
         self.active = torch.ones_like(s0, dtype=torch.bool) if active is None else active
         self.c = constraints or Constraints.default(s0.shape, s0.device)
+        # the vehicle's Performance (inf where absent): SSv2's vehicle tree clamps every
+        # constraint it is given to [0, performance] (behavior_tree_plugin vehicle/
+        # behavior_tree.cpp 106-137, setBehaviorParameter); the planner reads limits()
+        self.performance = None
         self.see_around = (torch.ones_like(self.active) if see_around is None else see_around)
         self.target = torch.full_like(s0, math.nan)   # NaN: no SpeedAction yet
         self.mode = torch.zeros_like(s0, dtype=torch.int8)   # 0 follow lane, 1 follow front
@@ -273,6 +277,16 @@ class DefaultVehicles:
         self.lc_len, self.lc_s, self.lc_v, self.lc_to_s = z.clone(), z.clone(), z.clone(), z.clone()
         self.lc_to_lane = [[None] * s0.shape[1] for _ in range(s0.shape[0])]
         self.world, self.route_length, self.route_points = None, 300.0, 61
+
+    def limits(self):
+        """The constraints the planner uses: `c` clamped to [0, performance], as SSv2 stores
+        them (std::clamp(x, 0, performance), in that order)."""
+        if self.performance is None:
+            return self.c
+        z = torch.zeros_like(self.c.max_acceleration)
+        return Constraints(**{k: torch.minimum(torch.maximum(getattr(self.c, k), z),
+                                               getattr(self.performance, k))
+                              for k in DEFAULT_CONSTRAINTS})
 
     def set_target_speed(self, speed, mask):
         """A SpeedAction with a step to its target: mask [N, E]."""
@@ -355,7 +369,7 @@ class DefaultVehicles:
         lateral = cd.abs().min(-1).values
         straddles = (cd.max(-1).values >= 0) & (cd.min(-1).values <= 0)
         horizon = torch.clamp(self.v * 5.0, 20.0, 50.0)
-        stop = running_distance(torch.zeros_like(self.v), self.c, self.v, self.a, self.jerk,
+        stop = running_distance(torch.zeros_like(self.v), self.limits(), self.v, self.a, self.jerk,
                                 self.dt, active=self.active)
         horizon = torch.maximum(horizon, stop)
         ds = s_other - self.s[:, :, None]
@@ -397,7 +411,7 @@ class DefaultVehicles:
         requested = torch.minimum(torch.maximum(requested, torch.zeros_like(d)), target)
         requested = torch.where(target <= v_front, target, requested)
         local = torch.where(follow, requested, target)
-        v1, a1, j1 = dynamic_states(local, self.c, self.v, self.a, dt)
+        v1, a1, j1 = dynamic_states(local, self.limits(), self.v, self.a, dt)
         ds = (v1 + self.v) / 2.0 * dt
         on = self.active & ~self.lc      # a lane-changing vehicle runs LaneChange instead
         self._lane_change_step(dt)
