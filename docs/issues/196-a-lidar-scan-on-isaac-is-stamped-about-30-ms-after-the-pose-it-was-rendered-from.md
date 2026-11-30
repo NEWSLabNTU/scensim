@@ -1,5 +1,7 @@
 # 196: a lidar scan on Isaac is stamped about 30 ms after the pose it was rendered from
 
+**40 Hz default landed; re-validation pending** (2026-11-30, scensim c2b55cf4, aib ee539fb3, scensim_isaac_world ca02386a): Isaac's default physics is 40 Hz and the lidar's `frame_end_pose` is auto (on at 2 substeps a frame). V1, E1 to E3, D1 and T1 (the last sections) are not yet run; if one fails, a revert goes to the user.
+
 **Status:** open, in diagnosis (2026-11-28): the stamp and the reported sensor pose are right and the lag is in the points; it is (n - 1) substeps at c170's targets and depends on azimuth on full scans (the diagnosis section, last). L2 (aib dda18ad, the stamp back-dated (n - 1) substeps) made NDT drift +1.7 % of the distance and was reverted (L2r, aib 757fb53); L2b failed B1 and stays off main. **Severity:** medium. Localization sits behind the car by
 the lag times the speed: -0.29 to -0.35 m at 11 m/s on fixture_c170, -0.05 to -0.15 m at
 Haruna's 1 to 5 m/s, in NDT and the EKF alike. **Found:** issue 170 step 4's speed split
