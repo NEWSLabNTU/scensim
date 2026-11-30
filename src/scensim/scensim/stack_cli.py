@@ -75,10 +75,17 @@ def foreground_argv(tb, project: Path, host: dict, seat, log_dir: Path) -> list:
 def run_foreground(argv, env, out, popen=None, grace=STOP_GRACE) -> int:
     """The stack in this terminal, in a process group of its own; Ctrl-C (or SIGTERM) stops
     that group: SIGINT (the keeper stops the pilots and CARLA in order), then SIGTERM, then
-    SIGKILL, ``grace`` s apart."""
+    SIGKILL, ``grace`` s apart. Started by a script (`cmd &`), this process and its children
+    inherit SIGINT ignored (issue 218): the handlers are set here whatever was inherited, the
+    launch starts with SIGINT, SIGTERM and SIGQUIT at their defaults, and it gets SIGTERM
+    if this process dies first, so a SIGKILL here leaves no launch behind."""
     import subprocess
-    proc = (popen or subprocess.Popen)(argv, env=env, start_new_session=True)
-    previous = signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
+
+    def interrupted(*_):
+        raise KeyboardInterrupt()
+    proc = (popen or subprocess.Popen)(argv, env=env, start_new_session=True,
+                                       preexec_fn=stackmod._child_with_death_signal)
+    previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         return proc.wait()
     except KeyboardInterrupt:
@@ -96,7 +103,8 @@ def run_foreground(argv, env, out, popen=None, grace=STOP_GRACE) -> int:
                 continue
         return 130
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def _line(name, rec) -> str:
