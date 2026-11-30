@@ -243,8 +243,13 @@ class DefaultVehicles:
     `active` [N, E] bool (padding off). `constraints`: Constraints, default SSv2's."""
 
     def __init__(self, routes, s0, v0, length, width, speed_limit, active=None,
-                 constraints=None, see_around=None, cx=None):
+                 constraints=None, see_around=None, cx=None, offset=None):
         self.routes = routes
+        # the lanelet pose's offset (left of the route, m): SSv2 keeps the Init pose's x and y
+        # as a lanelet pose with an offset (traffic_simulator data_type/entity_status.cpp 28-41)
+        # and FollowLane carries it (behavior_tree_plugin action_node.cpp 436-440,
+        # lanelet_wrapper pose.cpp 302-319); its yaw is the lanelet's
+        self.offset = torch.zeros_like(s0) if offset is None else offset.clone()
         # the box's centre ahead of the pose (BoundingBox/Center.x): SSv2 measures the gap
         # between box edges, the pose its lanelet position
         self.cx = torch.zeros_like(s0) if cx is None else cx
@@ -275,6 +280,7 @@ class DefaultVehicles:
 
     def poses(self):
         x, y, yaw = self.routes.pose(self.s)
+        x, y = x - self.offset * torch.sin(yaw), y + self.offset * torch.cos(yaw)
         if self.lc_started and (self.lazy or bool(self.lc.any())):
             cx, cy, cyaw = hermite_pose(self.lc_coef, self.lc_s / torch.where(
                 self.lc_len > 0, self.lc_len, torch.ones_like(self.lc_len)))
@@ -308,6 +314,7 @@ class DefaultVehicles:
             route = self.world.route(px, py, ph, self.route_length, pts.shape[-2])   # [1, P, 2]
             pts[k, d] = torch.as_tensor(route, dtype=pts.dtype).reshape(pts.shape[-2], 2)
             self.s[k, d] = 0.0
+            self.offset[k, d] = 0.0      # SSv2 puts it on the target lanelet at offset 0
         self.routes = Routes(pts, spacing=self.routes.spacing)   # world.route's samples again
         self.lc = self.lc & ~done
 

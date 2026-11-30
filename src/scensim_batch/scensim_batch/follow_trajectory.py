@@ -35,9 +35,11 @@ What SSv2 does that a reader might not expect, kept here on purpose:
 - the entity faces the direction from the previous vertex to the target vertex, not its
   velocity, and keeps its old orientation when that vector is no longer than the double epsilon
   (follow_trajectory.cpp 471-480). From an exact xosc start the start vertex equals the first
-  vertex, so a waiting entity keeps its xosc yaw here; SSv2 on CARLA turns on the 1e-8 m of
-  spawn noise its entity carries (to atan2 of that offset). A known divergence of up to pi in yaw,
-  on wait frames only, simulator-dependent, with no fix;
+  vertex, so a waiting entity keeps its xosc yaw here; SSv2 turns on the 1e-8 m its spawn leaves
+  (its lanelet pose taken back to a map pose; to atan2 of that offset): up to pi in yaw, on wait
+  frames only. In the batch a default vehicle spawns on its lanelet pose with its offset as
+  SSv2's does (npc.DefaultVehicles(offset=)), so it carries the same 1e-8 m and waits facing as
+  SSv2's (k23's tracker: -0.000447 against -0.000444 rad);
 - the dynamic constraints: a vehicle's are its controller's properties (defaults 10/3/10/3/50,
   simulator_core.hpp 371-380) clamped to its Performance (behavior_tree_plugin
   vehicle/behavior_tree.cpp 107-138); a pedestrian's are the properties unclamped

@@ -307,8 +307,13 @@ class BatchRun:
                  else self.world.speed_limit(x, y)) * torch.ones_like(x)
         cx = torch.tensor([c.entities[i].cx for i in d],
                           dtype=torch.float64).expand(c.n, len(d)).clone()
+        # the route starts at the Init pose's projection on its lane; the pose's distance from
+        # it, to the left, is the vehicle's lanelet offset: SSv2 keeps the Init x and y
+        # (entity_status.cpp 28-41), the batch drives the route that far beside it
+        rx, ry, ryaw = routes.pose(torch.zeros_like(x))
+        offset = (y - ry) * torch.cos(ryaw) - (x - rx) * torch.sin(ryaw)
         fresh = npc.DefaultVehicles(routes, torch.zeros_like(x), c.speed[:, d].clone(), length,
-                                    width, limit, cx=cx)
+                                    width, limit, cx=cx, offset=offset)
         # an Init SpeedAction is the target too (a step to it, held); without one SSv2 drives
         # at the route's speed limit
         fresh.set_target_speed(c.speed[:, d], c.speed_set[:, d])
@@ -318,7 +323,8 @@ class BatchRun:
             return
         m = mask[:, None].expand_as(x)
         old = self.vehicles
-        for name in ("s", "v", "a", "jerk", "target", "length", "width", "speed_limit", "mode"):
+        for name in ("s", "v", "a", "jerk", "target", "length", "width", "speed_limit", "mode",
+                     "offset"):
             setattr(old, name, torch.where(m, getattr(fresh, name), getattr(old, name)))
         self._reset_constraints(m)
         old.routes.points = torch.where(m[..., None, None], fresh.routes.points, old.routes.points)

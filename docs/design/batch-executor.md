@@ -54,6 +54,7 @@ FollowFrontEntity, on SSv2's jerk-limited speed planner.
 | `getRunningDistance` (the stop distance) | `running_distance`: the same loop, masked per vehicle until every one reaches its target |
 | FollowLane: follow the front entity when it is within the stop distance + own length + 5 m | the same test, `front_entity_stop_margin` 5 m |
 | Once following, keep following while a front entity is found: BehaviorTree.CPP's Fallback is not reactive, it resumes its RUNNING child (FollowFrontEntity) without ticking FollowLane, so the hand-off is not re-tested while braking shrinks the stop distance | `DefaultVehicles.mode` carried from step to step; `ssv2_ref.local_target(running=)`; seats' k24_npc_stops_for_ego follower reproduced to 1 mm/s over 300 steps (`test_npc`) |
+| Where it starts: the Init pose's x and y are kept, as a lanelet pose with an offset (traffic_simulator `data_type/entity_status.cpp` 28-41: only z and the orientation come from the lanelet), and FollowLane moves that lanelet pose with its offset (`action_node.cpp` 436-440, `lanelet_wrapper/pose.cpp` 302-319); the yaw is the lanelet's | `DefaultVehicles(offset=)`: the Init pose's distance left of its route's start, kept along the route's normal in `poses()`; 0 again where a lane change ends (SSv2 puts it on the target lanelet at offset 0). Until 2026-11-30 the batch started every default vehicle on the centreline |
 | The front distance from box edges: the own box's front edge and the other's rear edge, each `centre.x` -+ length / 2 from the pose (`boundingBoxLaneLongitudinalDistance`, `getDistancesFromCenterToEdge`), plus half the own length | `DefaultVehicles(cx=)` and the others' `cx` from each entity's BoundingBox/Center; corners shifted by it (k24: pose distance less 2.48 m, where centred boxes gave 2.396) |
 | The ego as the default vehicles see it: read back in the tick, so per world frame two frames old | after_physics hands `_observe` the ego of two steps before for the vehicles; the observation's stays current |
 | FollowFrontEntity: 0 inside the stop distance, the front's speed + 2 m/s beyond stop + length + 5 m, the front's speed between, clamped to [0, target]; the target when it is not above the front's speed | the same rule (`front_entity_margin` 5 m, `speed_step` 2 m/s) |
@@ -454,6 +455,20 @@ The follower, as each fix came in (k24_npc_stops_for_ego, max / RMS): the port a
 the ego one step back, 0.159 / 0.101 m; two steps back, 0.072 / 0.050 m; and the boxes'
 centres, 0.026 / 0.023 m (the step counts as 139 measured them on 2026-11-22, before the box
 centres but the last).
+
+Since 2026-11-30 a default vehicle starts at its Init pose, on its lanelet offset (section 2),
+where it started on the route's centreline: the lead 4.4 mm and the follower 22.2 mm from where
+SSv2 put them. Replayed with `agreement_run.py --ego-from-truth` on the rows' seats runs (issue
+194 step 8's inputs, 121 route points, dataset df499322's Town01), main a50b9fc6 against the
+change (main reproduces step 8's v3 row to the digit; NAS `092-k24-spawn/139`):
+
+| row | NPC max / RMS, main | with the offset | over 2 cm | outcome, element offsets |
+|---|---|---|---|---|
+| follow_to_goal | lead 3.957 / 0.991 cm | 3.932 / 0.886 cm | 20 / 20 steps | passed/passed, 0 |
+| k24_npc_stops_for_ego | follower 2.460 / 2.275 cm | 1.049 / 0.479 cm | 600 / 0 steps | passed/passed, 0 |
+
+The follower's error was mostly its start; the lead's maximum is the lanelet joint's transient
+(092's K2.4 follow-up), unchanged.
 
 Open: k24_distance, whose 8 m never fired on seats (the follower stops 11.55 m off: its
 threshold moves to 12 m); engine B's column; the Hermite case on Town10HD (CARLA).

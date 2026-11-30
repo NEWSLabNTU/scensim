@@ -97,6 +97,47 @@ def straight(n, e, length=600.0):
     return npc.Routes(pts.expand(n, e, 61, 2).clone())
 
 
+@unittest.skipIf(torch is None, "no torch")
+class LateralOffset(unittest.TestCase):
+    """SSv2 keeps a default vehicle where its Init put it, off its lane's centreline: the
+    canonicalized status keeps the map pose's x and y (traffic_simulator data_type/
+    entity_status.cpp 28-41), as a lanelet pose with an offset, and FollowLane moves that pose
+    along the lane with its offset (action_node.cpp 436-440: moveAlongLaneletPose, then
+    toMapPose; lanelet_wrapper pose.cpp 302-319 keeps `offset`). Its yaw is the lanelet's."""
+
+    def test_an_offset_vehicle_drives_its_offset_line_on_a_straight(self):
+        car = npc.DefaultVehicles(straight(1, 1), t([[0.0]]), t([[10.0]]), t([[4.0]]),
+                                  t([[1.8]]), t([[10.0]]), offset=t([[0.31]]))
+        for _ in range(100):
+            car.step(DT)
+            x, y, yaw = car.poses()
+            self.assertAlmostEqual(y.item(), 0.31, places=12)
+            self.assertAlmostEqual(yaw.item(), 0.0, places=12)
+        self.assertGreater(x.item(), 40.0)
+
+    def test_on_a_left_turn_the_offset_is_along_the_lanes_normal(self):
+        # a circle of radius R about (0, R), from (0, 0) heading +x, sampled at equal arc
+        R, n = 30.0, 61
+        ds = 0.5 * math.pi * R / (n - 1)
+        th = torch.arange(n, **F64) * ds / R
+        pts = torch.stack([R * torch.sin(th), R - R * torch.cos(th)], -1)
+        routes = npc.Routes(pts.expand(1, 1, n, 2).clone(), spacing=ds)
+        car = npc.DefaultVehicles(routes, t([[0.0]]), t([[8.0]]), t([[4.0]]), t([[1.8]]),
+                                  t([[8.0]]), offset=t([[0.4]]))      # to the left: inside
+        for _ in range(80):
+            car.step(DT)
+            x, y, yaw = car.poses()
+            self.assertAlmostEqual(math.hypot(x.item(), y.item() - R), R - 0.4, places=4)
+            cx, cy, cyaw = routes.pose(car.s)
+            self.assertAlmostEqual(yaw.item(), cyaw.item(), places=12)
+
+    def test_no_offset_is_the_centreline(self):
+        routes = straight(1, 1)
+        a = npc.DefaultVehicles(routes, t([[3.0]]), t([[5.0]]), t([[4.0]]), t([[1.8]]),
+                                t([[5.0]]))
+        self.assertEqual([float(q) for q in a.poses()], [3.0, 0.0, 0.0])
+
+
 def scalar_follow(s, v, target, s_lead, v_lead, steps, L=4.0, L_lead=4.0):
     """One follower behind a lead at constant speed, the tree's speed logic per step."""
     a = j = 0.0

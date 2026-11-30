@@ -76,13 +76,13 @@ class K23InTheBatch(unittest.TestCase):
         after_physics: the entities move, then the storyboard ticks), the frame the fixture
         names t0 = 1.05 (its times are the context log's, a tick after the evaluation).
 
-        The yaw is not compared on the frames an entity waits on its first vertex: there it
-        faces its start-to-vertex vector, a few mm long, whose direction is start noise (the
-        known divergence, follow_trajectory.cpp 475): SSv2's spawn left the tracker 1.4e-8 m off
-        the vertex, the batch's default vehicle starts on its route's centreline, 3.1 mm off.
-        Those frames are the ones before the first vertex's arrival time (the action's start
-        plus its time; an untimed first vertex has none): the tracker's 20 (1.05 to 2.00 s),
-        the walker's none. The position is compared on every frame."""
+        Every frame compares the position and the yaw, the frames an entity waits on its first
+        vertex too (before its arrival time: the tracker's 20, 1.05 to 2.00 s; the walker's
+        none), where it faces its start-to-vertex vector, 1.4e-8 m long on both sides: the batch
+        spawns its default vehicle where SSv2 does (the Init x and y, a lanelet offset;
+        entity_status.cpp 28-41), checked in test_the_tracker_spawns_where_ssv2_did. While it
+        waits SSv2 steps it +-0.19 mm about the vertex and the port holds it there, inside the
+        tolerance."""
         fx = self.fx
         c, run, frames = run_k23(self.world)
         at = {round(float(t[0]) / DT): obs for t, obs in frames}
@@ -99,9 +99,26 @@ class K23InTheBatch(unittest.TestCase):
                 self.assertLessEqual(pos, POSITION_TOL, f"{name} at t={t}: {pos:.3f} m off")
                 if t < release - DT / 2:
                     waits[name] += 1
-                    continue
                 self.assertLessEqual(yaw_error(yaw, want[3]), YAW_TOL, f"{name} yaw at t={t}")
         self.assertEqual(waits, {"tracker": 20, "walker": 0})
+
+    def test_the_tracker_spawns_where_ssv2_did(self):
+        """SSv2 keeps an Init WorldPosition's x and y (entity_status.cpp 28-41: only z and the
+        orientation come from the lanelet) and FollowLane holds a vehicle at rest there with its
+        offset: the seats run's tracker stood 1.4e-8 m from the xosc pose (the fixture's start),
+        3.1 mm off its lane's centreline. The batch's tracker at rest, before its action starts
+        at 1.00 s, is there to 1e-6 m, its yaw the lanelet's."""
+        c, run, frames = run_k23(self.world, steps=20)
+        i = c.index("tracker")
+        want = self.fx["tracker"]["start"]
+        at_rest = [(t, o) for t, o in frames if float(t[0]) < self.fx["action_start"] - DT / 2]
+        self.assertEqual(len(at_rest), 20)          # 0.05 to 1.00 s
+        for t, o in at_rest:
+            x, y, yaw = (float(o[k][0, i]) for k in ("x", "y", "yaw"))
+            self.assertLessEqual(math.hypot(x - want[0], y - want[1]), 1e-6, float(t[0]))
+            self.assertLessEqual(yaw_error(yaw, want[3]), YAW_TOL, float(t[0]))
+        d = run.defaults.index(i)
+        self.assertAlmostEqual(float(run.vehicles.offset[0, d]), 3.13e-3, delta=1e-4)
 
     def test_each_action_completes_on_seats_tick(self):
         """completeState on the tick SSv2's context log records it (9.95 and 16.65 s)."""
