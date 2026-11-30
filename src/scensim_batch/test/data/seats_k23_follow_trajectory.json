@@ -1,6 +1,6 @@
 {
  "source": "seats k23_follow_trajectory, 2026-11-30T10-31-40_k23_follow_trajectory_r0 (scensim 139, CARLA 0.9.16, SSv2 bacd9865), gap trace 20261130T023147.676Z_1.jsonl",
- "note": "t is SSv2's simulation time (the trace's sim_time less its time at npc_logic_started, 0.95 s). Pose k is the entity's pose SSv2 sent at t[k], after its update at t[k]; t[0] is the frame both actions entered runningState. pose = [x, y, z, yaw] in SSv2's (ROS) frame. done = the time each action entered completeState.",
+ "note": "start = SSv2's pose at the frame before t[0] (vertices[0], simulator_core.hpp 520-525; at the xosc pose vertices[0] -> vertices[1] is a zero vector, for which SSv2 keeps the old yaw, follow_trajectory.cpp 475, where the recorded 1e-8 m vector turned it). t is SSv2's simulation time (the trace's sim_time less its time at npc_logic_started, 0.95 s). Pose k is the entity's pose SSv2 sent at t[k], after its update at t[k]; t[0] is the frame both actions entered runningState. pose = [x, y, z, yaw] in SSv2's (ROS) frame. done = the time each action entered completeState.",
  "step_time": 0.05,
  "t": [
   1.05,
@@ -335,9 +335,9 @@
  "tracker": {
   "kind": "vehicle",
   "start": [
-   285.0,
-   -129.5,
-   0.3,
+   284.99999998644233,
+   -129.49999999999397,
+   0.0,
    3.14115
   ],
   "speed": 0.0,
@@ -2324,9 +2324,10 @@
    245.0,
    -134.0,
    0.0,
-   1.5708
+   1.5707999999999998
   ],
-  "speed": 0.0,
+  "speed": 1.4,
+  "speed_note": "its step SpeedAction to 1.4 m/s completed on the action's first tick (walker_speed standby -> complete at t0), before the first update: the first frame moves 1.4 * step_time",
   "timing": "relative",
   "vertices": [
    [
