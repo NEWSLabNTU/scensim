@@ -303,3 +303,87 @@ def test_the_grid_depends_only_on_the_span_and_the_count():
     lo, hi = refine_twin.GRID_RANGE["tire_friction"]
     assert vals[0] == pytest.approx(lo) and vals[-1] == pytest.approx(hi)
     assert np.diff(np.log(vals)) == pytest.approx([np.log(hi / lo) / 5] * 5, rel=1e-3)
+
+
+# --- issue 217: budget to the leader (the plan, 48b8ca70) ----------------------------------------
+#
+# Every start runs FIRST_ROUND evaluations; a start whose best is over DROP_RATIO times the
+# leader's is dropped; each other survivor gets one more round and the leader the rest of
+# NM_BUDGET (a total for all starts), so the winning basin is searched at least LEADER_MIN deep.
+
+def test_the_plans_constants():
+    assert refine_twin.FIRST_ROUND == 10
+    assert refine_twin.DROP_RATIO == 3.0
+    assert refine_twin.NM_BUDGET == 70
+    assert refine_twin.LEADER_MIN == 30
+
+
+def counted(cost):
+    calls = []
+
+    def f(z):
+        calls.append(1)
+        return cost(z)
+    return f, calls
+
+
+def test_a_near_tie_keeps_both_starts_alive_and_identifies_neither():
+    import numpy as np
+    f, calls = counted(equal_basins)
+    _, _, evals, starts = refine_twin.search(f, np.log(P1_STAGE), [FRONT, REAR])
+    alive = [s for s in starts if not s["dropped"]]
+    assert len(alive) >= 2                                  # both basins survive round 1
+    assert all(len(s["rounds"]) == 2 for s in alive)        # and both get a second round
+    found = refine_twin.basins(starts)
+    assert refine_twin.identified(found, [FRONT, REAR]) == {FRONT: False, REAR: False}
+    assert len(calls) == len(evals) <= 1 + 36 + refine_twin.NM_BUDGET
+
+
+def clear_leader(z):
+    """p3-shaped: one deep basin that a 20-evaluation start leaves short of its bottom, and two
+    far worse grid minima."""
+    import numpy as np
+    z = np.asarray(z, dtype=float)
+    deep = 0.36 + float(np.sum(np.square((z - np.log((0.8022, 0.9066))) / np.array([0.04, 0.3]))))
+    b = 60.0 + float(np.sum(np.square((z - np.log((0.45, 0.45))) / 0.3)))
+    c = 90.0 + float(np.sum(np.square((z - np.log((0.32, 1.5))) / 0.3)))
+    return min(deep, b, c)
+
+
+def test_a_clear_leader_drops_the_others_and_takes_the_rest_of_the_budget():
+    import numpy as np
+    f, calls = counted(clear_leader)
+    best_z, best_c, evals, starts = refine_twin.search(f, np.log(P1_STAGE), [FRONT, REAR])
+    assert len(starts) >= 2
+    lead = starts[0]
+    assert not lead["dropped"] and lead["rounds"][0] == refine_twin.FIRST_ROUND
+    assert all(s["dropped"] and s["rounds"] == [refine_twin.FIRST_ROUND] for s in starts[1:])
+    assert lead["evals"] >= refine_twin.LEADER_MIN
+    assert sum(s["evals"] for s in starts) == refine_twin.NM_BUDGET   # the leader ran to the end
+    assert np.exp(best_z)[0] == pytest.approx(0.8022, rel=0.05)
+
+
+def test_the_total_never_exceeds_the_budget():
+    import numpy as np
+    for cost in (p1_shaped, equal_basins, clear_leader, two_valleys):
+        for budget in (5, 20, 33, 70):
+            for starts in (1, 2, 3):
+                f, calls = counted(cost)
+                _, _, evals, st = refine_twin.search(f, np.log(P1_STAGE), [FRONT, REAR],
+                                                     max_evals=budget, grid=6, starts=starts)
+                assert len(calls) == len(evals) <= 1 + 36 + budget, (cost, budget, starts)
+                assert sum(s["evals"] for s in st) <= budget
+
+
+def test_round_two_restarts_from_each_survivors_best_with_the_small_simplex():
+    import numpy as np
+    for cost in (equal_basins, clear_leader):
+        _, _, evals, starts = refine_twin.search(cost, np.log(P1_STAGE), [FRONT, REAR])
+        two = [s for s in starts if len(s["rounds"]) == 2]
+        assert two
+        for s in two:
+            assert s["round2_from"] == pytest.approx(s["round1_end"])
+            assert s["round2_step"] == 0.05
+            assert not np.allclose(s["round2_from"], s["start"])     # never the original start
+            # round 1's end is the best of its own evaluations
+            assert s["round1_cost"] <= s["start_cost"]
