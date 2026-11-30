@@ -1161,3 +1161,43 @@ testbench copy. Added:
   to W3 are reported but not scored.
 - W4 compares each run's RTF and frame wall p90 with its own control, not with the off pair.
 W1 to W3 are unchanged.
+
+## The frame-end lidar runs scored: 40 Hz fixed, 60 Hz unchanged (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196
+frame-end lidar (118)/, 447 files, SHA256SUMS checked). scensim c16121ff exactly, aib 51515a07
+and scensim_isaac_world 184a9431 asserted, rebuilt clean; 139's K2.3 code, which landed on main
+after, is not in them. Motion BVH off in all six (Kit's 'OFF' line, no raytracingMotion key).
+The stack's isaac_ego.yaml held `frame_end_pose: true` in the three ON runs and no such key in
+the three OFF runs. The 40 Hz testbench is the copy the motion BVH pair ran (sha256 abad91e0).
+
+| run | target_a: scans, v, L, c | rms, both terms | RTF, frame wall p90 |
+|---|---|---|---|
+| FE_OFF_20 | 162, 1.0 to 8.7, +0.3 ms [0.0, 0.6], +6.4 mm | 6.0 mm | 0.995, 56.3 ms |
+| FE_ON_20 | 169, 1.0 to 8.7, +0.1 ms [-0.1, 0.4], +7.4 mm | 5.4 mm | 0.987, 55.9 ms |
+| FE_OFF_40 | 142, 1.0 to 8.5, +24.7 ms [24.4, 25.0], +8.9 mm | 4.5 mm | 0.993, 54.6 ms |
+| FE_ON_40 | 99, 1.0 to 5.8, +1.0 ms [0.6, 1.4], +2.8 mm | 3.6 mm | 0.997, 54.7 ms |
+| FE_OFF_60 | 154, 1.0 to 8.5, +33.6 ms [33.2, 34.0], +4.1 mm | 4.9 mm | 0.946, 61.7 ms |
+| FE_ON_60 | 153, 1.0 to 8.5, +33.9 ms [33.7, 34.1], +2.0 mm | 4.8 mm | 0.999, 54.4 ms |
+
+**Scored as written:**
+- W0 holds: the controls read +0.3, +24.7 and +33.6 ms, each within 3 ms of 0, 25 and 33.3. So
+  every rate's W1 to W3 is scored.
+- W1 fails: at 40 Hz L is +1.0 ms and c +2.8 mm, both inside; at 60 Hz L is +33.9 ms, not within
+  3 ms of 0.
+- W2 holds: +0.1 ms at 20 Hz.
+- W3 holds: 5.4, 3.6 and 4.8 mm, each at most 7.
+- W4 fails: no run's RTF is 1.000 (0.987, 0.997, 0.999), and at 60 Hz frame wall p90 is 54.4 ms
+  against its control's 61.7 (another user's builds had the host at load 17 during the
+  control). At 20 and 40 Hz p90 is within 2 ms of the control's.
+- By the rule written with W1, the key stays off.
+
+**As it stands.** At 40 Hz the frame-end write removes the lag (+24.7 to +1.0 ms). At 60 Hz it
+changes nothing (+33.6 to +33.9 ms), though the key was on. The 60 Hz result is the failure
+branch "L stays near (n - 1) substeps": at n = 3 the cast does not come from the first
+substep's write, or the writes are not what the key should make them. With the key on, every
+write of an n = 3 frame is the frame end's pose, so the cast's source cannot be any of those
+writes; the next step is to log what FrameSubsteps returns at each substep in one 60 Hz run,
+before any other change. FE_ON_40 also differs from the others in its drive: 2587 frames
+against about 2050, and target_a seen at only 1.0 to 5.8 m/s (99 scans); its 40 Hz L stands,
+but on a narrower speed range.
