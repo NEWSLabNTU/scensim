@@ -162,6 +162,8 @@ class BatchRun:
         self.seen = None
         self.seen_before = None
         self.route = sbmod.RouteGoal(self)
+        from . import trajectories as trmod
+        self.trajectories = trmod.Trajectories(self)   # FollowTrajectoryAction, pedestrians
         # SSv2's scenario time is A(S + k) - A(S): A the frames' step summed in a double from
         # the node's start, S the frames before startNpcLogic (SimulationClock; the fork's
         # clock_source:=simulator moves ROS time only). S differs from seats run to seats run;
@@ -210,6 +212,7 @@ class BatchRun:
         self.ctx.standstill = torch.where(mask[:, None], torch.zeros_like(self.ctx.standstill),
                                           self.ctx.standstill)
         self.models.reset(mask)
+        self.trajectories.reset(mask)
         if self.storyboard is not None:
             self.storyboard.reset(mask)
         # No storyboard evaluation here: SSv2's first is a step after startNpcLogic (its tick
@@ -527,6 +530,8 @@ class BatchRun:
             d = self._others[4]
             x[:, d], y[:, d], yaw[:, d], v[:, d] = nx, ny, nyaw, self.vehicles.v
         out = {"x": x, "y": y, "yaw": yaw, "v": v, "ego": st}
+        if dt is not None:
+            self.trajectories.update(out, dt)
         self.models.place(out)
         return out
 

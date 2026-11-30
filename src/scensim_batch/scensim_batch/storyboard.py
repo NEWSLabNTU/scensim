@@ -43,7 +43,7 @@ from . import npc
 
 IMPLEMENTED = frozenset("""
 AbsoluteTargetSpeed RelativeTargetSpeed SpeedAction TeleportAction
-LaneChangeAction AbsoluteTargetLane RelativeTargetLane
+LaneChangeAction AbsoluteTargetLane RelativeTargetLane FollowTrajectoryAction
 AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
 ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHeadwayCondition
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
@@ -60,7 +60,7 @@ REACHED = 0.01                       # LongitudinalSpeedPlanner::isTargetSpeedRe
 STANDBY, RUNNING, COMPLETE, STOPPING = 0, 1, 2, 3
 STATES = {"standbyState": STANDBY, "runningState": RUNNING, "completeState": COMPLETE}
 TRANSITIONS = ("startTransition", "endTransition", "stopTransition")
-OUTCOMES = ("running", "success", "failure")
+OUTCOMES = ("running", "success", "failure", "error")   # error: Storyboard.errors[slot] says why
 
 
 class StoryboardError(ValueError):
@@ -226,6 +226,8 @@ class Storyboard:
         self.count = {id(x): torch.zeros(n, dtype=torch.int64) for x in self.nodes}
         self.latches = latches      # (node id, state name) -> [Latch]
         self.outcome = torch.zeros(n, dtype=torch.int8)     # OUTCOMES index
+        self.errors = {}     # slot -> why it ended in "error" (SSv2 behaviour not ported, or an
+                             # error SSv2 itself raises there, e.g. FollowTrajectoryAction's)
         self.stopped = torch.zeros(n, dtype=torch.bool)     # the storyboard's StopTrigger fired
         self.ctx = None
         # a lazy tick (092 K2.2c, a device-resident run between its checks): no branch is
@@ -308,6 +310,8 @@ class Storyboard:
                 latch.reset(mask)
         self.outcome = torch.where(mask, torch.zeros_like(self.outcome), self.outcome)
         self.stopped = self.stopped & ~mask
+        for k in [k for k in self.errors if bool(mask[k])]:
+            del self.errors[k]
 
     def tick(self, ctx):
         """Evaluate the storyboard once for every live slot."""
@@ -349,8 +353,11 @@ class Storyboard:
         """[N]: the storyboard reached its completeState (all stories done, or stopped)."""
         return self.state[id(self.root)] == COMPLETE
 
-    def end_slot(self, mask, outcome):
+    def end_slot(self, mask, outcome, why=None):
         mask = mask & (self.outcome == 0)
+        if outcome == "error":
+            for k in torch.nonzero(mask).flatten().tolist():
+                self.errors[k] = why
         self.outcome = torch.where(mask, torch.full_like(self.outcome, OUTCOMES.index(outcome)),
                                    self.outcome)
 
@@ -715,6 +722,54 @@ class SpeedAction(Action):
         self.done = self.done | (mask & self.reached.all(-1))
 
 
+class PedestrianSpeed(Instant):
+    """A step SpeedAction on default pedestrians: their speed and target at once."""
+
+    def __init__(self, n, entities, speed):
+        super().__init__(n)
+        self.entities, self.speed = entities, speed
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        sb.ctx.run.trajectories.set_speed(go, self.entities, self.speed)
+
+
+class FollowTrajectoryAction(Action):
+    """SSv2's FollowTrajectoryAction on default vehicles and pedestrians: one scalar
+    follow_trajectory.FollowTrajectory per slot and actor, built from the actor's pose and
+    speed at the tick it starts and stepped in each entity update after it (trajectories.py).
+    Done in a slot when every actor's is (the port's `done`: SSv2's completeState tick).
+    `vertices`: [(x [N], y [N], time [N] or None)]; `timing`: relative or absolute."""
+    host = True
+
+    def __init__(self, n, entities, vertices, timing, closed):
+        super().__init__(n)
+        self.entities, self.vertices, self.timing, self.closed = \
+            entities, vertices, timing, closed
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        run = sb.ctx.run
+        for k in torch.nonzero(go).flatten().tolist():
+            verts = [[float(x[k]), float(y[k]), 0.0, None if t is None else float(t[k])]
+                     for x, y, t in self.vertices]
+            for i in self.entities:
+                run.trajectories.start(k, i, verts, self.timing, self.closed,
+                                       float(sb.ctx.t[k]), self)
+
+    def run(self, sb, mask):
+        tr = sb.ctx.run.trajectories
+        for k in torch.nonzero(mask & ~self.done).flatten().tolist():
+            if all(tr.done(k, i, self) for i in self.entities):
+                self.done[k] = True
+
+    def stop(self, sb, mask):
+        tr = sb.ctx.run.trajectories
+        for k in torch.nonzero(mask).flatten().tolist():
+            for i in self.entities:
+                tr.cancel(k, i, self)
+
+
 # --- compiling ------------------------------------------------------------------------------
 
 def compile_storyboard(sb_el, ctx_info):
@@ -846,8 +901,10 @@ class _Compiler:
                     self.i.entities[self.i.index(a, here)].role == "ego" for a in actors):
                 return GoalAction(n, self.waypoints(next(iter(ra)), here + "/RoutingAction/"
                                                     + kind, story=True))
-            raise _pending(here, f"RoutingAction/{kind}" + (" on the ego" if kind ==
-                                                            "FollowTrajectoryAction" else ""))
+            if kind == "FollowTrajectoryAction":
+                return self.follow_trajectory(next(iter(ra)), here + "/RoutingAction/" + kind,
+                                              actors)
+            raise _pending(here, f"RoutingAction/{kind}")
         lc = p.find("LateralAction/LaneChangeAction")
         if lc is not None:
             return self.lane_change(lc, here + "/PrivateAction/LateralAction/LaneChangeAction",
@@ -914,6 +971,9 @@ class _Compiler:
 
     def speed_action(self, el, here, actors):
         i, P = self.i, self.i.P
+        roles = {i.entities[i.index(a, here)].role for a in actors}
+        if roles == {"pedestrian"}:
+            return self.pedestrian_speed(el, here, actors)
         cols = []
         for a in actors:
             idx = i.index(a, here)
@@ -950,6 +1010,77 @@ class _Compiler:
         else:
             raise StoryboardError(f"{here}: no SpeedActionTarget")
         return SpeedAction(self.n, cols, actors, shape, dim, value, target)
+
+    def pedestrian_speed(self, el, here, actors):
+        """A step SpeedAction to an absolute speed on SSv2's default pedestrians: it sets their
+        speed and target at once and ends (SpeedAction::endsImmediately). What moves them is a
+        FollowTrajectoryAction; any other SpeedAction is not ported."""
+        i, P = self.i, self.i.P
+        d = el.find("SpeedActionDynamics")
+        if d is None:
+            raise StoryboardError(f"{here}: no SpeedActionDynamics")
+        shape, dim = d.get("dynamicsShape"), d.get("dynamicsDimension")
+        value = P.floats(d.get("value"), here + "/SpeedActionDynamics@value")
+        step = shape == "step" or (dim == "time" and bool((value.abs() <= EPS).all()))
+        ab = el.find("SpeedActionTarget/AbsoluteTargetSpeed")
+        if not step or ab is None:
+            raise _pending(here, "a pedestrian's SpeedAction other than a step to an absolute "
+                                 "speed")
+        speed = P.floats(ab.get("value"), here + "/.../AbsoluteTargetSpeed@value")
+        return PedestrianSpeed(self.n, [i.index(a, here) for a in actors], speed)
+
+    def follow_trajectory(self, el, here, actors):
+        """SSv2's FollowTrajectoryAction (follow_trajectory.FollowTrajectory per slot and actor):
+        a Polyline, followingMode position, initialDistanceOffset 0; on default vehicles and
+        default pedestrians (the ego's is refused by the checker: it would drive the ego)."""
+        i, P = self.i, self.i.P
+        idx = []
+        for a in actors:
+            k = i.index(a, here)
+            role = i.entities[k].role
+            if role not in ("default", "pedestrian"):
+                raise _pending(here, f"a FollowTrajectoryAction on {a!r}, a {role} entity")
+            idx.append(k)
+        off = P.floats(el.get("initialDistanceOffset") or "0", here + "@initialDistanceOffset")
+        if not bool((off == 0).all()):
+            raise _pending(here, "an initialDistanceOffset other than 0")
+        mode = el.find("TrajectoryFollowingMode")
+        if mode is None or mode.get("followingMode") != "position":
+            raise _pending(here, "followingMode other than position (SSv2 refuses it too)")
+        if el.find("TrajectoryRef/CatalogReference") is not None or el.find("CatalogReference") \
+                is not None:
+            raise _pending(here, "a Trajectory from a catalog")
+        tr = el.find("TrajectoryRef/Trajectory")
+        if tr is None:
+            tr = el.find("Trajectory")
+        if tr is None:
+            raise StoryboardError(f"{here}: no Trajectory")
+        th = here + "/TrajectoryRef/Trajectory"
+        if tr.find("Shape/Polyline") is None:
+            raise _pending(th, "a non-Polyline trajectory (SSv2 refuses it too)")
+        closed = str(tr.get("closed", "false")).lower() == "true"
+        tref = el.find("TimeReference")
+        timing = tref.find("Timing") if tref is not None else None
+        if timing is not None:
+            kind = timing.get("domainAbsoluteRelative")
+            if kind not in ("absolute", "relative"):
+                raise StoryboardError(f"{here}: domainAbsoluteRelative {kind!r}")
+            t_off = P.floats(timing.get("offset") or "0", here + "/.../Timing@offset")
+            t_scale = P.floats(timing.get("scale") or "1", here + "/.../Timing@scale")
+        else:
+            kind, t_off, t_scale = "relative", None, None   # TimeReference/None: no times
+        vertices = []
+        for j, vx in enumerate(tr.findall("Shape/Polyline/Vertex")):
+            vh = f"{th}/Shape/Polyline/Vertex[{j + 1}]"
+            px, py, _ = self.position(vx.find("Position"), vh + "/Position")
+            if vx.get("time") is None or t_off is None:
+                tt = None
+            else:   # the interpreter's offset + scale * time (follow_trajectory_action.cpp 94)
+                tt = t_off + t_scale * P.floats(vx.get("time"), vh + "@time")
+            vertices.append((px, py, tt))
+        if not vertices:
+            raise StoryboardError(f"{th}: a Polyline with no Vertex")
+        return FollowTrajectoryAction(self.n, idx, vertices, kind, closed)
 
     def position(self, pos, where):
         """A story-time position: world or lane coordinates. One relative to an entity would be

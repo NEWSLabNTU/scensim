@@ -1,0 +1,199 @@
+"""FollowTrajectoryAction in the batch executor (092 K2.3): the k23 scenario compiled and run by
+BatchRun against its seats run (data/seats_k23_follow_trajectory.json), at the scalar port's
+tolerance; SSv2's behaviour around the action (a pedestrian off every lanelet holds, a default
+vehicle at target speed 0 holds after it) and what is refused by name, each ending only its own
+slot."""
+import json
+import math
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
+sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
+sys.path.insert(0, str(HERE))
+
+try:
+    import torch
+    from sim_vehicle_ecu import batch as ecu_batch
+except ImportError:
+    torch = None
+
+from test_follow_trajectory import FIXTURE, POSITION_TOL, YAW_TOL, town01_world, yaw_error  # noqa: E402
+
+
+def cmds(n):
+    """No request: the ego is played back, its actuation dropped."""
+    import numpy as np
+    return {"acceleration": np.zeros(n), "velocity": np.zeros(n), "tire_angle": np.zeros(n),
+            "gear": np.zeros(n, dtype=np.int64), "valid": np.ones(n, bool)}
+
+XOSC = REPO / "scenarios" / "projects" / "k23_follow_trajectory" / "scenarios" / \
+    "k23_follow_trajectory.xosc"
+CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
+DT = 0.05
+# the seats run's frames before startNpcLogic: the trace's sim_time there, 0.95 s (the fixture's
+# note), in steps; SSv2's scenario time counts from it (BatchRun's start_frames)
+START_FRAMES = 19
+EGO = {"x": 330.0, "y": -129.5, "yaw": 3.14115, "vx_map": 0.0, "vy_map": 0.0}   # held still
+
+
+def run_k23(world, xosc=XOSC, n=1, steps=None):
+    """Compile `xosc` on `world` and run it for `steps` (default: the fixture's span) with the
+    ego held at its start; returns (compiled, run, frames): frames[j] = (ctx.t, obs) after
+    step j."""
+    from scensim_batch import compile as C, core, playback
+    c = C.compile_scenario(xosc, [{}] * n, world, catalogs=CATALOGS)
+    comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1] * n)
+    run = core.BatchRun(c, world, playback.TruthPlayback([EGO], n=n), comp,
+                        start_frames=START_FRAMES, step_time=DT)
+    run.reset()
+    frames = []
+    for _ in range(steps or int(round(17.3 / DT))):
+        obs = run.step(cmds(n), DT)
+        frames.append((run.ctx.t.clone(), {k: obs[k].clone() for k in ("x", "y", "yaw", "v")}))
+    return c, run, frames
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class K23InTheBatch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = json.loads(FIXTURE.read_text())
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def test_the_tracker_and_the_walker_hold_seats_every_frame(self):
+        """The fixture's pose at t is the batch's observation of the step whose storyboard
+        evaluates at t. Both actions start at the tick SSv2's clock passes 1 s (1.00, as
+        1.0000000000000009 > 1), and their first update is the next step's (BatchRun.
+        after_physics: the entities move, then the storyboard ticks), the frame the fixture
+        names t0 = 1.05 (its times are the context log's, a tick after the evaluation).
+
+        The yaw is not compared on the frames an entity waits on its first vertex: there it
+        faces its start-to-vertex vector, a few mm long, whose direction is start noise (the
+        known divergence, follow_trajectory.cpp 475): SSv2's spawn left the tracker 1.4e-8 m off
+        the vertex, the batch's default vehicle starts on its route's centreline, 3.1 mm off.
+        Those frames are the ones before the first vertex's arrival time (the action's start
+        plus its time; an untimed first vertex has none): the tracker's 20 (1.05 to 2.00 s),
+        the walker's none. The position is compared on every frame."""
+        fx = self.fx
+        c, run, frames = run_k23(self.world)
+        at = {round(float(t[0]) / DT): obs for t, obs in frames}
+        waits = {}
+        for name in ("tracker", "walker"):
+            i = c.index(name)
+            v0 = fx[name]["vertices"][0]
+            release = fx["action_start"] + (v0[3] if v0[3] is not None else 0.0)
+            waits[name] = 0
+            for t, want in zip(fx["t"], fx[name]["poses"]):
+                obs = at[round(t / DT)]
+                x, y, yaw = (float(obs[k][0, i]) for k in ("x", "y", "yaw"))
+                pos = math.hypot(x - want[0], y - want[1])
+                self.assertLessEqual(pos, POSITION_TOL, f"{name} at t={t}: {pos:.3f} m off")
+                if t < release - DT / 2:
+                    waits[name] += 1
+                    continue
+                self.assertLessEqual(yaw_error(yaw, want[3]), YAW_TOL, f"{name} yaw at t={t}")
+        self.assertEqual(waits, {"tracker": 20, "walker": 0})
+
+    def test_each_action_completes_on_seats_tick(self):
+        """completeState on the tick SSv2's context log records it (9.95 and 16.65 s)."""
+        from scensim_batch.storyboard import COMPLETE
+        _, run, _ = run_k23(self.world, steps=1)
+        sb = run.storyboard
+        nodes = {n: sb.by_name("action", f"{n}_path") for n in ("tracker", "walker")}
+        seen = {}
+        for _ in range(int(round(17.3 / DT))):
+            run.step(cmds(1), DT)
+            for n, x in nodes.items():
+                if n not in seen and bool(sb.state[id(x)][0] == COMPLETE):
+                    seen[n] = float(run.ctx.t[0])
+        for n in nodes:
+            self.assertIn(n, seen, f"{n}_path never completed")
+            self.assertAlmostEqual(seen[n], self.fx["done"][n], delta=DT / 2, msg=n)
+        self.assertEqual(run.outcome(), ["running"])     # its exit is at 20 s
+        self.assertEqual(run.storyboard.errors, {})
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class WhatIsRefusedEndsItsSlot(unittest.TestCase):
+    """SSv2 behaviour around the action that is not ported ends that slot with outcome "error",
+    naming it (Storyboard.errors), and leaves the other slots running."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def write(self, text):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        p = d / "k23_variant.xosc"
+        p.write_text(text)
+        return p
+
+    def test_a_vehicle_moving_on_after_its_trajectory_is_an_error_of_its_slot_only(self):
+        """After its FTA a default vehicle lane-follows on the route the FTA set
+        (vehicle_entity.cpp 241-254), at its target speed: not ported. A SpeedAction to 3 m/s
+        once the tracker's path completed, in the slots where a parameter says so."""
+        text = XOSC.read_text()
+        text = text.replace("<ParameterDeclarations />",       # the scenario's, the first
+                            '<ParameterDeclarations><ParameterDeclaration name="go" '
+                            'parameterType="double" value="0" /></ParameterDeclarations>', 1)
+        go_event = (
+            '<Event name="tracker_go" priority="parallel"><Action name="tracker_go_speed">'
+            '<PrivateAction><LongitudinalAction><SpeedAction>'
+            '<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />'
+            '<SpeedActionTarget><AbsoluteTargetSpeed value="$go" /></SpeedActionTarget>'
+            '</SpeedAction></LongitudinalAction></PrivateAction></Action><StartTrigger>'
+            '<ConditionGroup><Condition name="after_path" delay="0" conditionEdge="none">'
+            '<ByValueCondition><StoryboardElementStateCondition storyboardElementType="action" '
+            'storyboardElementRef="tracker_path" state="completeState" /></ByValueCondition>'
+            '</Condition></ConditionGroup></StartTrigger></Event>')
+        text = text.replace("</Event>", "</Event>" + go_event, 1)   # after tracker_timed
+        from scensim_batch import compile as C, core, playback
+        c = C.compile_scenario(self.write(text), [{"values": {"go": 0.0}},
+                                                  {"values": {"go": 3.0}}],
+                               self.world, catalogs=CATALOGS)
+        comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1, 1])
+        run = core.BatchRun(c, self.world, playback.TruthPlayback([EGO], n=2), comp,
+                            start_frames=START_FRAMES, step_time=DT)
+        run.reset()
+        for _ in range(int(round(17.3 / DT))):
+            run.step(cmds(2), DT)
+        self.assertEqual(run.outcome(), ["running", "error"])
+        self.assertIn("lane following on the FollowTrajectoryAction's route",
+                      run.storyboard.errors[1])
+        self.assertNotIn(0, run.storyboard.errors)
+
+    def test_a_pedestrian_on_a_lanelet_outside_its_trajectory_is_an_error(self):
+        """A pedestrian on a lanelet follows it (pedestrian follow_lane_action.cpp 186-196): not
+        ported. The walker started in the road at (245, -129.5) instead of on the kerb."""
+        old = '<WorldPosition x="245.00" y="-134.00" z="0.00" h="1.5708" p="0" r="0" />'
+        text = XOSC.read_text().replace(         # the first: its Init teleport, not a vertex
+            old, '<WorldPosition x="245.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" />', 1)
+        _, run, _ = run_k23(self.world, self.write(text), steps=10)
+        self.assertEqual(run.outcome(), ["error"])
+        self.assertIn("a pedestrian's lane following", run.storyboard.errors[0])
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class TheEgosTrajectoryStaysRefused(unittest.TestCase):
+    def test_the_checker_still_refuses_an_ego_follow_trajectory(self):
+        from scensim_sampler import subset
+        self.assertIn("FollowTrajectoryAction", subset.EGO_OVERRIDES)
+        self.assertNotIn("FollowTrajectoryAction", subset.EXECUTOR_PENDING)
+
+
+if __name__ == "__main__":
+    unittest.main()

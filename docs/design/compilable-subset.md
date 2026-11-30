@@ -211,10 +211,12 @@ move.
   behaviour, so a batched model of it decides most of what compiles: lane following at the
   target speed, stopping for an entity ahead, and the behaviour tree's other states. It is K2's
   largest item.
-- **A fully scripted entity.** An entity whose every motion is a FollowTrajectoryAction need
-  not wait on the default-behaviour model, if the trajectory follower ignores obstacles. That
-  is not checked: if SSv2's follower still stops for an entity ahead, the model is needed. A
-  later refinement may make such an entity batch.
+- **A fully scripted entity.** SSv2's follower ignores obstacles (makeUpdatedStatus reads no
+  other entity), so an entity moved only by FollowTrajectoryAction runs in the batch (K2.3,
+  `scensim_batch.trajectories`): a default vehicle or a default pedestrian. What SSv2 does
+  around the action is the limit: a vehicle's lane following on the action's route after it
+  ends, and a pedestrian's lane following outside it, are not ported, and end the slot in an
+  error naming them when a scenario needs them (section 8).
 - **Storyboard complexity.** No bound for now (133, 2026-11-21); D7 revisits it.
 
 ## 8. Executor pending
@@ -230,12 +232,21 @@ running a row means moving it from one set to the other.
 | Pending | What it waits for |
 |---|---|
 | `AcquirePositionAction`, `AssignRouteAction` | routes on the world adapter's map, per slot |
-| `FollowTrajectoryAction` | a trajectory follower per slot |
 | `SpeedProfileAction` | a speed profile per slot |
 | `RelativeClearanceCondition` | clearance along the route |
 | `TrafficSignalStateAction`, `TrafficSignalControllerAction` | signal phases per slot |
 | `RoadCondition` | friction as a per-slot material on the engine |
 | `scensim.fault` | the fault as a per-slot mask on the observation |
+
+`FollowTrajectoryAction` runs on default vehicles and default pedestrians (a scalar follower
+per slot and actor, `scensim_batch.follow_trajectory`, held to a seats run every frame); on the
+ego it stays refused (it would drive the ego). At compile time it refuses a Trajectory from a
+catalog, a non-Polyline shape, followingMode `follow` (SSv2 refuses both too) and an
+initialDistanceOffset other than 0; at run time, ending only that slot with outcome `error`
+and the reason in `Storyboard.errors`: a lanelet route that needs a lane change, a vehicle that
+would drive on after its trajectory (a target speed other than 0 then), a pedestrian on a
+lanelet outside its trajectory, and the errors SSv2 itself raises in the action. A pedestrian's
+SpeedAction is a step to an absolute speed or refused.
 
 Inside an implemented row, some attribute forms are refused by name too, as "... (batch
 executor pending)" from `scensim_batch.compile`: a freespace distance, a routing algorithm, a

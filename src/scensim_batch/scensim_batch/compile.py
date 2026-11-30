@@ -49,6 +49,8 @@ class Entity:
     cy: float = 0.0
     model: dict = None  # a model entity's {"entry": "scensim.behaviour:<name>", "params": [N
                         # dicts], "anchors": [N dicts], "seeds": [N]}, per slot
+    performance: dict = None  # a vehicle's Performance: max_speed, max_acceleration,
+                              # max_deceleration and their rates (inf when absent, as SSv2)
 
 
 @dataclass
@@ -257,6 +259,25 @@ def _box(obj, where):
     return tuple(float(dims.get(k)) for k in ("length", "width", "height")) + (cx, cy)
 
 
+def _performance(obj):
+    """A Vehicle's Performance as SSv2 reads it (openscenario_interpreter performance.cpp 33-41:
+    each attribute infinity when absent), or None (no Vehicle, or a value not a number)."""
+    perf = obj.find(".//Vehicle/Performance")
+    if perf is None:
+        return None
+    out = {}
+    for attr, key in (("maxSpeed", "max_speed"), ("maxAcceleration", "max_acceleration"),
+                      ("maxDeceleration", "max_deceleration"),
+                      ("maxAccelerationRate", "max_acceleration_rate"),
+                      ("maxDecelerationRate", "max_deceleration_rate")):
+        raw = perf.get(attr)
+        try:
+            out[key] = math.inf if raw is None else float(raw)
+        except ValueError:
+            return None
+    return out
+
+
 def _kind(obj):
     for tag, kind in (("Vehicle", "vehicle"), ("Pedestrian", "pedestrian"),
                       ("MiscObject", "misc")):
@@ -373,10 +394,16 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             # no controller, or one that sets nothing (an empty Properties): SSv2's default
             # vehicle behaviour, as its interpreter gives such an entity (092 K2.4)
             role = "default"
+        elif kind == "pedestrian" and all(not c.findall(".//Property")
+                                           for c in obj.iter("Controller")):
+            # SSv2's default pedestrian: it moves here only by FollowTrajectoryAction; outside
+            # one, its lane following is refused at the tick it would move (092 K2.3)
+            role = "pedestrian"
         else:
             raise CompileError(f"{where}: a {kind} with a controller or behaviour model "
                                "(not compiled yet)")
-        ent = Entity(name, role, kind, length, width, height, cx, cy)
+        ent = Entity(name, role, kind, length, width, height, cx, cy,
+                     performance=_performance(obj))
         if role == "model":
             ent.model = _model_spec(obj, name, where, P, records)
         entities.append(ent)

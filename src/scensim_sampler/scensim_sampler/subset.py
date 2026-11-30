@@ -126,7 +126,7 @@ for _t in ("LaneOffsetAction", "LaneOffsetActionDynamics", "LaneOffsetTarget",
 # IMPLEMENTED) to every "batch" row and command, with none in both.
 EXECUTOR_PENDING_REASON = "batch executor pending (scensim_batch does not run it yet)"
 EXECUTOR_PENDING = frozenset("""
-AcquirePositionAction AssignRouteAction FollowTrajectoryAction RelativeClearanceCondition
+AcquirePositionAction AssignRouteAction RelativeClearanceCondition
 RoadCondition
 SpeedProfileAction TrafficSignalControllerAction
 TrafficSignalStateAction scensim.fault
