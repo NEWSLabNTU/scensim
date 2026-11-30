@@ -1201,3 +1201,26 @@ writes; the next step is to log what FrameSubsteps returns at each substep in on
 before any other change. FE_ON_40 also differs from the others in its drive: 2587 frames
 against about 2050, and target_a seen at only 1.0 to 5.8 m/s (99 scans); its 40 Hz L stands,
 but on a narrower speed range.
+
+## Why 60 Hz did not change: a logged run, predictions before it (243, 2026-11-30)
+
+W4's 60 Hz frame wall comparison is confounded: the control ran with the host at load 17 from
+another user's builds, the ON run did not.
+
+**The run.** One FE_ON_60, the frame-end runs' setup exactly (118's fe196.sh and fe196run.sh,
+scensim c16121ff, the key on), with a scratch aib: 51515a07 plus a patch that, when
+AIB_DEBUG_FRAME_END names a file, appends a line for each lidar write (clock, the substep index
+i, FrameSubsteps' n, frames and ahead, the key, the x of the substep's own pose and of the pose
+written) and one for each frame (`publish`: the clock, the substeps counted, the Lidar
+object's id). Patch: aib-196-debug-frame-end.patch, NAS diagnosis plan folder; never on aib main.
+The only other change is AIB_DEBUG_FRAME_END in the run's environment.
+
+**Predictions** (from the fourth frame after the warm-up on):
+- Hw, the writes are not the frame end's at n = 3: in more than 1 % of frames the log shows
+  something other than ahead 3, 2, 1 with n 3 and the key on, or a written x more than 1 mm from
+  the frame's last substep's own x, or more than one Lidar id.
+- Hc, the cast has another source: in at least 99 % of frames ahead reads 3, 2, 1 with n 3, the
+  key on and one id, every written x is within 1 mm of the frame's last substep's own x, and L on
+  target_a is again within 3 ms of 33.3 ms.
+- If the log is as Hc says but L is within 3 ms of 0, FE_ON_60 did not reproduce, and that is
+  the result.
