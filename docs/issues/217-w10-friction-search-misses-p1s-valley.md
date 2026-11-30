@@ -1,7 +1,8 @@
 # 217: W10's friction search misses p1's valley and calls the wrong rear constrained
 
-**Status:** fixed in code and tests, its judge on p1 to come (241, 2026-11-30; number from 133). **Severity:** medium: a
-twin fitted to a car's logs reports a rear friction 93 % off as identified.
+**Status:** fixed in code and tests, its judge on p1 to come (241, 2026-11-30; number from
+133). **Severity:** medium: a twin fitted to a car's logs reports a rear friction 93 % off as
+identified.
 **Found:** 2026-11-30, 241, the W10 re-judge with W11's estimator (roadmap 091, "W10
 re-judged with the W11 estimator" and "W10: p1's frictions at the truth").
 
@@ -47,3 +48,27 @@ rear at 2.0: the coarse grid with one start ends in the shallow basin; the finer
 several starts ends in the deep one and reports both. Two basins of about the same depth
 identify neither friction; basins that agree on one friction identify it; ends within 5 %
 merge; the grid depends on the span and the count only.
+
+## The judge on p1 (241, 2026-11-30; predictions before the run)
+
+p1 first; p2 and p3 only after p1 is scored (133). The re-judge's kit (roadmap 091, "W10
+re-judged with the W11 estimator"; `rejudge.sh`) on this branch's tree, p1 only, the friction
+pass as before (`--only M6,M6b --anchor 0`) with the new defaults (`--grid 6 --starts 3`) and
+`--max-evals 20` per start, from the same `fit_p1_stiffness.yaml`, against the same real p1
+logs; then the twin at the result over every manoeuvre, its 142 bands, and check_recovery.
+newslab-server-241, GPU 1, nice 10, the 4 GB watch. The install is built at this branch.
+
+*Predictions* (each judged as written; the friction tolerance is 5 %, the truth 0.6796 and
+1.1913, the truth point's cost 0.145):
+- Q1. Some start ends within 5 % of the truth in both frictions, at a cost under 0.5.
+- Q2. That is the best basin, and every other basin costs 1.5 times it or more: both frictions
+  identified, and check_recovery has them recovered within 5 %.
+- Q3. The first start (the 6-point grid's best cell, one start) ends in that basin by itself:
+  on p1 the finer grid alone is enough, and the extra starts only name the other basins.
+- Q4. The pass takes at most 1 + 36 + 3 x 20 + 4 = 101 evaluations (215's: 51; the re-judge's
+  p1: 51).
+- Q5. The twin at the result passes 136 or more of the 142 bands (the re-judge's p1: 131).
+
+*What follows* (fixed before the run): Q1 and Q2 hold: ask 133 to run p2 and p3 the same way,
+then the gate. Q1 or Q2 fails: stop, report, and the fix is not landed as it stands. Q3 and
+Q5 decide nothing alone; Q4 failing (more evaluations) is a bug in the budget, fixed before p2.
