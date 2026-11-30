@@ -972,3 +972,53 @@ If all three hold, the repro is valid there, and its lag runs (n = 1, 2, 3 and 6
 BVH twins) move to that host. If H1 holds and H3 fails, the repro's lidar setup is at fault. If
 H1 fails, the repro's app start fails there too, and it is compared with the world server's
 start in the Kit logs. The full text is in REPRO.md (NAS, the diagnosis plan folder).
+
+## Check 1 scored: the stock repro renders on 118 (243, 2026-11-30)
+
+**The run** (118, 2026-11-30 11:08 local, GPU 0, RTX 4090, driver 615.71.09, no other user on it;
+NAS, autoveh/logs/196-repro/118/check1/, 8 files, SHA256SUMS checked): repro196.py 6db27cb4 and
+run_repro196.sh 22512d37 as they are, `RUNS=1 REPRO_ARGS="--wall mesh" TAG=mesh`,
+CUDA_VISIBLE_DEVICES=0, no ISAAC_KIT_ARGS.
+
+**Scored as written,** from the Kit log file (kit_20261130_110858.log) and the run log:
+- H1 holds: "UsdManager::initializeHydraEngineInstance" at 4.88 s, before "Viewport wait
+  completed" at 5.13 s; no "Timeout waiting for viewport".
+- H2 holds: "Sensor Type is eOmniLidar" at 6.92 s.
+- H3 holds: "warm-up: points after 3 frame(s)", 3 being at most 60.
+
+So the repro is valid on 118, 139's no-render is its own host-setup question, and the lag runs
+(n = 1, 2, 3 and 6 and the motion BVH twins, scored by V1 to V4) move to 118. Also in the log, not
+predicted: at 7.03 s both motion BVH warnings ("Multi-tick is enabled but motion BVH is not
+active", "MotionBVH for lidar model not enabled") appear in this n = 1 run, and the summary's
+lag at k 3 is +0.0 ms (p10 -49.7, p90 +0.1, 50 frames, a 50 ms substep).
+
+## Motion BVH off at 20 and 60 Hz: predictions (243, 2026-11-30; before any run)
+
+**Why.** The confirm pair (above) fitted none of T, F and S, and a reading made after it says
+motion BVH removes none of the (n - 1) substeps' lag and adds a lead of about 18 ms. That reading
+needs the same two rates with motion BVH off.
+
+**The runs.** MB_OFF_20 (proj196_hz20, n = 1) and MB_OFF_60 (proj196_hz60, n = 3), on 118's GPU
+0, after check 1. Everything is the confirm pair's, from 118's mbvhc.sh (sha256 e5f47243) and
+mbvhc196.sh (66c18b74) in its NAS folder: scensim beb37548, aib c6058b7e, scensim_isaac_world
+fe85c87e, rebuilt clean; the testbench copies with sha256 b178b09a (hz20) and 4c204904 (hz60);
+CUDA_VISIBLE_DEVICES=0; `scensim run suites/s3.yaml --project . --stop-stack` under nice 10;
+P the run's testbench copy; the readers face196, rtf196, face196_rows and fit196 at the same
+sums. One change only: ISAAC_KIT_ARGS is not set, and the run stops if the world server's
+environment carries any raytracingMotion key.
+
+**Predictions,** read by fit196 on target_a (L its point estimate), both targets also reported:
+
+| model | MB_OFF_20 (n = 1) | MB_OFF_60 (n = 3) |
+|---|---|---|
+| O: off is a time lag of (n - 1) substeps, as at 40 Hz (24.9 ms against one 25 ms substep), so motion BVH's effect is a lead of about 18 ms | L within 3 ms of 0 | L 33 ms (30 to 37) |
+| N: the lead is not motion BVH's but the runs', so off and on agree | L -18 ms (-21 to -15) | L 15 ms (12 to 19) |
+
+- O and N are told apart at either rate; their ranges do not meet.
+- Under O, c is within 10 mm of 0 in both runs, as off at 40 Hz (+6.8 mm).
+- In both runs Kit logs no "raytracing motion 'ON'". At 60 Hz both motion BVH warnings appear at
+  least once; at 20 Hz their counts are reported, with no prediction (check 1 had them at n = 1).
+- If neither fits, the result is reported as it stands. RTF and frame wall p90 are reported
+  against the confirm pair's, with no prediction.
+
+The remedy question (motion BVH in the stack's defaults) waits for this pair.
