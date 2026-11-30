@@ -1612,3 +1612,56 @@ would need the 2.08 ms substep, 12 a step (the same 480 PhysX vehicle substeps a
   (W20 at 240 Hz) have shorter substeps and are not affected.
 - **The lidar's rate contract** failed in B2 (10.9 Hz) and C1 (15.7 Hz, against at least 16) and in no
   other run. Unexplained and not scored.
+
+## Plan: 40 Hz physics with 12 PhysX vehicle substeps, predictions fixed before the runs (243, 2026-11-30)
+
+The user's choice (2026-11-30): try 40 Hz physics with 12 PhysX vehicle substeps a physics step,
+then decide on the results. Each vehicle substep is then 2.08 ms, as at 60 Hz with 8 (480 a second
+either way), run A above tracked as 60 Hz does, and the lidar's frame-end pose applies (2 physics
+substeps a frame). **No default changes before the user decides.**
+
+**The setup.** One pin set for every check and both sides: scensim main once aib d36e3037 (the
+runner's per-frame wall times, which the cost check needs) is pinned there, over the 60 Hz revert;
+built once, nothing changed between runs. The brief names the SHAs. The 60 Hz side is the
+stock car (8 substeps) at 60 Hz. The 40 Hz side is a copy of the spec with only
+`isaac.physx.substeps: 12`, its rig from `aib.gen` and an ego config naming that rig, at 40 Hz:
+`physics_dt:=0.025` for vehicle_check, `PHYSICS_HZ=40` and `EGO_RIG=<the rig>` for
+scensim_isaac_world's spikes/manoeuvres.py, and `isaac: {ego: <the ego copy>, physics_hz: 40}` in a
+copy of each testbench. `frame_end_pose` stays `auto`: on at 2 physics substeps a frame, off at 3.
+Every other setting is the default. Runs on 118, under its user's OK, with no other user on its GPU.
+
+**Checks and predictions.** Scored as written; a setup failure (a rig refused, a runner that does
+not start) is recorded and not scored, and the run is repeated once the setup is fixed.
+
+| check | runs | prediction |
+|---|---|---|
+| V1, vehicle_check | 2 at each setting | V1a: every step except brake -4.0 passes in all four runs. V1b: each longitudinal step's error at 40 Hz is within 0.05 of the mean of the two 60 Hz runs' (brake -4.0 included). Brake -4.0 is judged by V1b alone: it sits on its 0.35 bound at every setting (above), so its pass or fail is not scored |
+| E1, emergency stop (dry) | 1 at each | mean_decel at least 4.0 m/s2 at both; distance_m within 5 % of 60 Hz's; heading_change_deg within 1 degree of 0 |
+| E2, split-mu braking | 1 at each | heading_change_deg within 2 degrees of 60 Hz's; sideways_m within 0.3 m; distance_m within 10 % |
+| E3, double lane change with ESC at 80 km/h | 1 at each | completes at both with no error; max_path_error_m within 0.2 m of 60 Hz's; the magnitude of peak_sideslip (its absolute value: `peak` returns the signed value of the largest magnitude, which cannot tell a near tie from a change) within 1 degree of 60 Hz's |
+| D1, the lidar's lag on fixture_c170 | 1 at each | fit196's L within 3 ms of 0 and c within 10 mm at 40 Hz; L between 28 and 40 ms at 60 Hz (two substeps of 1/60 s, as measured before) |
+| T1, 243's Isaac references | isaac_basic, isaac_road_physics, isaac_rough_road, once at each | every reference passes its own compare rules (scenarios/t3-references) at both settings |
+| cost | the aib runner headless, flat ground, not paced, 120 s of sim time, 3 at each | the 40 Hz side's real-time factor at least 0.95 of 60 Hz's (median of three), and its p90 frame time at most 1.05 of 60 Hz's |
+
+The cost check needs the runner to write each frame's wall time: a small aib change (an option for
+a per-frame time file, tests first, gated) lands before those runs. The real-time factor is the sim
+time over the wall time between the runner's first and last frames.
+
+**What each result leads to.**
+- Every prediction holds: recommend 40 Hz with the 2.08 ms vehicle substep as the default; the lidar's
+  lag at the default rate falls from about 34 ms to about 1 ms at the same vehicle cost.
+- V1 or E1 to E3 fails: recommend staying at 60 Hz. A safety check outranks the lidar.
+- D1 fails (the lag is not removed): recommend staying at 60 Hz; the change would buy nothing.
+- Only T1 fails: recommend no change until the user decides whether the references are re-recorded
+  (243 owns them; 133's OK first), with the failing comparisons named.
+- Only the cost fails: report the measured cost against the lag removed; the user decides.
+
+**One design choice the results leave to the user.** `isaac.physx.substeps` counts substeps per
+physics step, whatever the rate. Setting it to 12 in the spec would also make 240 Hz runs (W20)
+take 12 substeps of 0.35 ms, half again the PhysX vehicle cost there, and it moves the car's
+`isaac_physics_hash` for every Isaac reference. The alternative is for aib to take at least the spec's
+count and more when the physics step is longer, so that no vehicle substep exceeds 2.08 ms: 12 at
+40 Hz, 8 at 60 Hz and 240 Hz as now, a code change with its own tests and no change to any
+reference.
+The plan measures the setup either way gives at 40 Hz; which one a default would use is decided
+with the results.
