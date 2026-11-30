@@ -1352,3 +1352,44 @@ that way, the points are placed with the last write's transform at both rates, a
 its offset (0.908 of 1.0 m, 1.360 of 1.5 m). With the key off the last write is the frame end's
 pose, so the placement alone does not make the (n - 1)-substep lag; the cast's origin is still
 unmeasured. These readings are not results; the next step needs its own predictions.
+
+## The cast's origin from ring heights: predictions before the runs (243, 2026-11-30)
+
+**Why ring heights.** A placement transform translated along x moves a point's x and leaves its z.
+The cast's origin sets z: a ring at elevation e hits a vertical face at z = z_s + tan(e) d, with d
+the horizontal distance from the origin. With the origin o nearer the face, z moves by -tan(e) o.
+Range does not separate the two: if the points are placed through the placement transform, their
+range is from its origin too.
+
+**The runs.** RG_40 and RG_60: MK_40's and MK_60's setup exactly (FE_OFF_40 and FE_OFF_60 at
+c16121ff, the key off, the same hygiene), with aib-196-debug-ring.patch (NAS diagnosis plan
+folder; never on aib main), which is the marker patch with the offset along the car's x: every
+other frame, once the ego stands after its drive, the lidar is written at substep i at (i + 1) x
+0.5 m toward its rear, where target_b's front face is (about 26 m behind). A pure translation:
+the patch composes it with the identity rotation.
+
+**The reader** (ring196.py, NAS). Per standing scan, target_b's front face (points within 0.15 m
+of its largest x) through the truth's pose into the map; per channel with at least 4 face
+points, the median z. Per ring and marked scan, o_cast = -(z - z_unmarked) / tan(e), with tan(e) =
+(z_unmarked - z_sensor) / d from the unmarked scans; and the face's x shift, which is o_place if
+the points are placed through the placement transform. Checked on FE_ON_60's recording (no
+marker), as 133 asked before predictions:
+- two rings (66 and 67) on the face in at least 80 % of the 848 standing scans, their z medians
+  0.3731 and 0.5241 m, p10 to p90 within 0.3 mm (the bar was 1 cm);
+- the face leans 1.75 cm over the 15 cm between them (about 6.6 degrees), which biases o_cast by
+  about 0.6 %;
+- the ego's yaw while standing is 0.30 degrees, steady: the offset is along the face's normal to
+  within 0.5 %.
+At about 26 m, tan(e) is about -0.05 and 0.5 m of origin moves a ring by about 2.8 cm, a hundred
+times its spread.
+
+**Predictions,** o_cast's median over the marked scans' ring estimates, within 0.2 m, with at
+least 80 % of the estimates within 0.2 m of it:
+- C1, the first write: +0.5 m at both rates;
+- Cm, the middle write at 60 Hz: +1.0 m;
+- Cn, the last write: +1.0 m at 40 Hz, +1.5 m at 60 Hz;
+- Cp, the previous frame's last write: -1.0 m at 40 Hz, -1.5 m at 60 Hz;
+- C0, no write: 0.
+The face's x shift is reported beside it with no prediction (the marker test put the placement
+at the last write). Timebox (133): if this does not localise the cast at 60 Hz, 196's state goes
+to the user for a decision, with no further probe.
