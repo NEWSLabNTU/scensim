@@ -1224,3 +1224,32 @@ The only other change is AIB_DEBUG_FRAME_END in the run's environment.
   target_a is again within 3 ms of 33.3 ms.
 - If the log is as Hc says but L is within 3 ms of 0, FE_ON_60 did not reproduce, and that is
   the result.
+
+## The logged 60 Hz run scored: Hw holds as written, by its 1 mm bound (243, 2026-11-30)
+
+**The run** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 frame-end
+debug (118)/, 79 files, SHA256SUMS checked). FE_ON_60's setup, aib 51515a07 plus the patch
+(sha256 a9a3ac6f), applied with `git apply` and reverted after: gate-c5c and its aib were clean at
+c16121ff and 51515a07 before and after. The world server imported the patched file from the
+source tree and had AIB_DEBUG_FRAME_END set. The stack's ego config held `frame_end_pose: true`;
+motion BVH off. Other users had the host at load 43, and RTF was 0.738.
+
+**The log** (frame_end.log, 8778 lines: 6586 writes, 2192 frames, one Lidar id), from the fourth
+frame on (2189 frames):
+- every frame reads ahead 3, 2, 1 with n 3 and the key on: 0 frames otherwise;
+- the written x is within 1 mm of the frame's last substep's own x in 1806 frames; 383 frames
+  (17.5 %) are over 1 mm. Over all frames the largest gap is 0.17 mm at the median, 1.87 mm at the
+  99th percentile and 14.5 mm at most (67.17 s, the car stopped and settling).
+- L on target_a is +34.2 ms [33.9, 34.5], c +1.3 mm.
+
+**Scored as written:** Hw holds and Hc fails, both on the written x: 17.5 % of frames are more
+than 1 mm off, above Hw's 1 %. The rest of Hc holds (the sequence, n, the key, one id, and L
+within 3 ms of 33.3).
+
+**What the bound measured.** The 1 mm is the error of predicting the frame end from the last
+substep's velocities, not a sign of the wrong writes Hw was meant to catch: the sequence was
+right in every frame, and a 33 ms lag at 1 to 8.5 m/s is 33 to 280 mm, a hundred times the
+writes' 1.87 mm at the 99th percentile. So the writes are the frame end's to within 2 mm, the
+lag is unchanged, and at n = 3 the cast does not come from these writes. Why it does at n = 2
+(the 40 Hz fix held) and not at n = 3 is open; the next step is the user's and 133's to choose,
+and nothing changes in the meantime (the key stays off).
