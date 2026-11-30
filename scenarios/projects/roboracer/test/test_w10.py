@@ -340,27 +340,33 @@ def test_a_near_tie_keeps_both_starts_alive_and_identifies_neither():
 
 
 def clear_leader(z):
-    """p3-shaped: one deep basin that a 20-evaluation start leaves short of its bottom, and two
-    far worse grid minima."""
+    """p3-shaped: one narrow deep basin between the grid's cells, and two grid minima far worse
+    (over DROP_RATIO times its first-round best) but within START_RATIO of the grid's best."""
     import numpy as np
     z = np.asarray(z, dtype=float)
-    deep = 0.36 + float(np.sum(np.square((z - np.log((0.8022, 0.9066))) / np.array([0.04, 0.3]))))
-    b = 60.0 + float(np.sum(np.square((z - np.log((0.45, 0.45))) / 0.3)))
-    c = 90.0 + float(np.sum(np.square((z - np.log((0.32, 1.5))) / 0.3)))
+    deep = 0.36 + float(np.sum(np.square((z - np.log((0.70, 0.9066))) / np.array([0.06, 0.3]))))
+    b = 20.0 + float(np.sum(np.square((z - np.log((0.30, 0.30))) / 0.3)))
+    c = 25.0 + float(np.sum(np.square((z - np.log((0.30, 1.6))) / 0.3)))
     return min(deep, b, c)
 
 
 def test_a_clear_leader_drops_the_others_and_takes_the_rest_of_the_budget():
     import numpy as np
     f, calls = counted(clear_leader)
-    best_z, best_c, evals, starts = refine_twin.search(f, np.log(P1_STAGE), [FRONT, REAR])
+    far = np.log((1.5, 0.35))                       # a stage fit far from every basin
+    best_z, best_c, evals, starts = refine_twin.search(f, far, [FRONT, REAR])
+    assert len(starts) == 3
     assert len(starts) >= 2
     lead = starts[0]
     assert not lead["dropped"] and lead["rounds"][0] == refine_twin.FIRST_ROUND
     assert all(s["dropped"] and s["rounds"] == [refine_twin.FIRST_ROUND] for s in starts[1:])
-    assert lead["evals"] >= refine_twin.LEADER_MIN
-    assert sum(s["evals"] for s in starts) == refine_twin.NM_BUDGET   # the leader ran to the end
-    assert np.exp(best_z)[0] == pytest.approx(0.8022, rel=0.05)
+    # the leader is allowed the rest of the budget, at least LEADER_MIN over both rounds
+    # (Nelder-Mead may converge before it uses all of it)
+    assert lead["allowed"] == [refine_twin.FIRST_ROUND,
+                               refine_twin.NM_BUDGET - refine_twin.FIRST_ROUND * len(starts)]
+    assert sum(lead["allowed"]) >= refine_twin.LEADER_MIN
+    assert lead["evals"] <= sum(lead["allowed"])
+    assert np.exp(best_z)[0] == pytest.approx(0.70, rel=0.05)
 
 
 def test_the_total_never_exceeds_the_budget():
@@ -377,8 +383,8 @@ def test_the_total_never_exceeds_the_budget():
 
 def test_round_two_restarts_from_each_survivors_best_with_the_small_simplex():
     import numpy as np
-    for cost in (equal_basins, clear_leader):
-        _, _, evals, starts = refine_twin.search(cost, np.log(P1_STAGE), [FRONT, REAR])
+    for cost, z0 in ((equal_basins, np.log(P1_STAGE)), (clear_leader, np.log((1.5, 0.35)))):
+        _, _, evals, starts = refine_twin.search(cost, z0, [FRONT, REAR])
         two = [s for s in starts if len(s["rounds"]) == 2]
         assert two
         for s in two:

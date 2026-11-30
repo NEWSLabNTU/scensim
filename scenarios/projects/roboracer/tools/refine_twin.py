@@ -34,7 +34,9 @@ the one start climbed into a shallower basin up the rear, which the probe certif
 merged into basins (within BASIN_TOL), and a parameter is identified only when one basin is
 best by BASIN_MARGIN or the basins under that margin agree on it; otherwise it is reported not
 identified, whatever the probe says. The grid costs its points (36 at 6 per axis on both
-frictions) and each start up to `--max-evals`.
+frictions). `--max-evals` is the Nelder-Mead budget for all starts together, spent in rounds:
+FIRST_ROUND each, then the starts within DROP_RATIO of the leader one more round and the
+leader the rest (issue 217: an even split stopped p3's winning start short of its minimum).
 
 The cost is the mean, over the chosen runs' quantities, of the squared difference from the
 real runs' mean in units of 5.3's band half-width. `--twin-cmd` runs the twin: a shell command
@@ -227,12 +229,33 @@ def grid_minima(costs, n, k):
     return out
 
 
-def search(f, z0, names, max_evals, grid=GRID_POINTS, starts=STARTS, ratio=START_RATIO):
+# issue 217, budget to the leader (plan 48b8ca70): every start runs FIRST_ROUND evaluations;
+# a start whose best is over DROP_RATIO times the leader's is dropped; each other survivor gets
+# one more round and the leader the rest of NM_BUDGET, all starts together, so the winning
+# basin is searched at least LEADER_MIN deep with 3 starts (10 + 70 - 30 - 20). A second round
+# restarts from the start's best with a SECOND_STEP simplex, since it resumes inside a basin.
+FIRST_ROUND = 10
+DROP_RATIO = 3.0
+NM_BUDGET = 70
+LEADER_MIN = 30
+FIRST_STEP = 0.15
+SECOND_STEP = 0.05
+
+
+class _Spent(Exception):
+    """A Nelder-Mead round used its evaluations (scipy may ask for a few past maxfev)."""
+
+
+def search(f, z0, names, max_evals=NM_BUDGET, grid=GRID_POINTS, starts=STARTS,
+           ratio=START_RATIO):
     """(best z, best cost, [(cost, z list)], starts): f at z0, then at each grid point, then
-    Nelder-Mead for at most max_evals each from the best of the fit and the grid, and from the
-    grid's other local minima within ratio times the best, up to starts in all. Each start is
-    {start, start_cost, end, end_cost, evals}, the best first: its end is what one start gives.
-    The best is that of every evaluation, which may be a trial point the simplex had not taken."""
+    Nelder-Mead from the best of the fit and the grid, and from the grid's other local minima
+    within ratio times the best, up to starts in all, in rounds over max_evals evaluations in
+    all: FIRST_ROUND each, then (with more than one start) the ones within DROP_RATIO of the
+    leader's best one more round each and the leader the rest. Each start is {start,
+    start_cost, end, end_cost, evals, rounds, allowed, dropped, round1_end, round1_cost}, with
+    round2_from and round2_step when it ran a second; the best first. The best is that of
+    every evaluation, which may be a trial point the simplex had not taken."""
     evals = []
 
     def g(z):
@@ -256,16 +279,52 @@ def search(f, z0, names, max_evals, grid=GRID_POINTS, starts=STARTS, ratio=START
                 break
             if e[0] <= ratio * first[0] and not np.allclose(e[1], chosen[0][1]):
                 chosen.append(e)
-    out = []
-    for c0, zs in chosen:
+
+    def nm(zs, c0, n, step):
+        """Nelder-Mead from zs for at most n evaluations: (best cost, best z, evaluations)."""
         n0 = len(evals)
-        zs = np.array(zs)
-        minimize(g, zs, method="Nelder-Mead",
-                 options={"maxfev": max_evals, "xatol": 0.01, "fatol": 0.01,
-                          "initial_simplex": [zs] + [zs + 0.15 * e for e in np.eye(len(zs))]})
+        zs = np.asarray(zs, dtype=float)
+        if n > 0:
+            def h(z):
+                if len(evals) - n0 >= n:
+                    raise _Spent
+                return g(z)
+            try:
+                minimize(h, zs, method="Nelder-Mead",
+                         options={"maxfev": n, "xatol": 0.01, "fatol": 0.01,
+                                  "initial_simplex": [zs] + [zs + step * e
+                                                             for e in np.eye(len(zs))]})
+            except _Spent:
+                pass
         ce, ze = min([(c0, zs.tolist())] + evals[n0:], key=lambda e: e[0])
-        out.append({"start": zs.tolist(), "start_cost": c0, "end": list(ze), "end_cost": ce,
-                    "evals": len(evals) - n0})
+        return ce, list(ze), len(evals) - n0
+
+    out = []
+    left = max_evals
+    r1 = left if len(chosen) == 1 else min(FIRST_ROUND, left // len(chosen))
+    for c0, zs in chosen:
+        ce, ze, used = nm(zs, c0, r1, FIRST_STEP)
+        left -= used
+        out.append({"start": list(zs), "start_cost": c0, "end": ze, "end_cost": ce,
+                    "evals": used, "rounds": [used], "allowed": [r1], "dropped": False,
+                    "round1_end": ze, "round1_cost": ce})
+    if len(out) > 1:
+        lead = min(range(len(out)), key=lambda i: out[i]["end_cost"])
+        others = [i for i in range(len(out)) if i != lead]
+        for i in others:
+            out[i]["dropped"] = out[i]["end_cost"] > DROP_RATIO * out[lead]["end_cost"]
+        for i in [i for i in others if not out[i]["dropped"]] + [lead]:
+            s = out[i]
+            n = left if i == lead else min(FIRST_ROUND, left)
+            if n <= 0:
+                continue
+            s["round2_from"], s["round2_step"] = list(s["end"]), SECOND_STEP
+            ce, ze, used = nm(s["end"], s["end_cost"], n, SECOND_STEP)
+            left -= used
+            s["end"], s["end_cost"] = ze, ce
+            s["evals"] += used
+            s["rounds"].append(used)
+            s["allowed"].append(n)
     c, z = min(evals, key=lambda e: e[0])
     return np.array(z), c, evals, out
 
@@ -304,7 +363,9 @@ def main(argv=None):
     ap.add_argument("--twin-cmd", required=True)
     ap.add_argument("--protocol", default=str(HERE.parent / "protocol" / "protocol.yaml"))
     ap.add_argument("--only", default="M1,M3,M5,M6,M6b")
-    ap.add_argument("--max-evals", type=int, default=80, help="Nelder-Mead's, per start")
+    ap.add_argument("--max-evals", type=int, default=NM_BUDGET,
+                    help="Nelder-Mead's evaluations for all starts together, in rounds: "
+                         "FIRST_ROUND each, then the leader the rest (issue 217)")
     ap.add_argument("--params", default="",
                     help="dotted names to refine (default: the fit's not_identified)")
     ap.add_argument("--probe", type=float, default=0.1,
@@ -380,7 +441,9 @@ def main(argv=None):
         return " ".join(f"{n.split('.', 1)[1]}={v:.4g}" for n, v in values(np.array(z)).items())
     for i, s in enumerate(starts):
         print(f"start {i}: from cost {s['start_cost']:.4f} {show(s['start'])} to "
-              f"{s['end_cost']:.4f} {show(s['end'])} in {s['evals']} evaluations", flush=True)
+              f"{s['end_cost']:.4f} {show(s['end'])} in {s['evals']} evaluations "
+              f"(rounds {s['rounds']}{', dropped after round 1' if s['dropped'] else ''})",
+              flush=True)
     for j, b in enumerate(found):
         print(f"basin {j}: cost {b['cost']:.4f} {show(b['z'])} (starts {b['starts']})",
               flush=True)
