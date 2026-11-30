@@ -98,3 +98,31 @@ Judged as written:
 - Q5 holds: 140 of 142.
 
 By the rule above: ask 133 to run p2 and p3 the same way, then the gate.
+
+## The judge on p2 and p3 (241, 2026-11-30; predictions before the runs)
+
+133 accepted p1 as scored, with its caveat (the extra starts and the basin margin were not
+exercised). p2 and p3 run the same way, one after the other: the same tree and install, the
+same flags, from each draw's own `fit_<p>_stiffness.yaml` against the same real logs (p2 from
+118's separating run, p3 from E5). The re-judge (4-point grid, one start) is the reference:
+p2 front 0.9523 and rear 0.9933 (truth 0.95, 1.0), 14 of 15 recovered (the latency, -10 ms,
+from its stage), 133 bands; p3 front 0.8371 (+4.4 %) and rear 0.9337 (truth 0.8022, 0.9066),
+14 of 15 (the mass, -3.5 %, from its stage), 132 bands.
+
+*Predictions* (each judged as written, per draw):
+- R1. Both frictions recovered within 5 % of the truth, and both identified.
+- R2. No regression against the re-judge: recovered within tolerance at least 14 of 15, and
+  bands at least 133 for p2 and 132 for p3.
+- R3. At most 101 evaluations each.
+- Unknown, reported as it falls: whether more than one start runs, and so whether the basin
+  margin decides anything. If neither draw runs a second start, these code paths rest on the
+  synthetic tests alone, and this doc says so.
+
+p3's front sat at +4.4 % in the re-judge, near the 5 % edge, and the friction pass there makes
+up for the stage's mass (issue 215); R1 can fail on p3 for that reason alone.
+
+*What follows* (fixed before the runs): R1 and R2 hold on both: rebase, gate, ask 133 to land.
+R2 fails on either (a regression on a draw the old search handled): the landing is blocked,
+and the cause is reported. R1 fails on p3's front alone with R2 holding (the re-judge's own
+compensation, not this fix): reported, and 133 decides. R3 failing is a budget bug, fixed
+first.
