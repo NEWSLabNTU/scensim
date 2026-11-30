@@ -607,6 +607,15 @@ the truth's region is proposed as a code change, with its own tests, predictions
 (H): the friction pass makes up for the stage, as on p3 in 215, and the next step is the
 stage's, not the search's. Neither changes code in this step.
 
+*The result* (241, 2026-11-30, 15:10 CST; the same NAS folder, `truth_p1_point.log`): T =
+0.145, against C = 2.0065: (M), by a factor of 14. The worst quantity at the truth is
+M6b's `heading_change_braking` (side 1, 2.5 m/s; -0.84 in the pass's `worst` column). So
+the cost at the stage's other values has its minimum near p1's truth, and the friction pass
+does not reach it: from the grid's best cell (0.916, 1.6) Nelder-Mead goes up the rear,
+away from 1.19. Issue 215's first limit is updated to say so (the probe now calls a wrong
+rear constrained). A search change (a finer grid, or a second start) is the next proposal,
+as its own code step with tests, predictions and a gate; nothing is changed here.
+
 ## Not in scope
 
 - Shipping a RoboRacer control model: the user owns it.

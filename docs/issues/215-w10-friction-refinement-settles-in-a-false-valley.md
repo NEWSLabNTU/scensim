@@ -55,6 +55,14 @@ and for p1's front. They missed for p1's rear and cost, and for p3's front.
   +10 %), and Nelder-Mead wandered from the grid's (0.916, 1.6) to 2.44. The probe reports it
   not constrained and check_recovery marks it n/a, which is the honest output; it is not
   clamped to the span (133), since a clamped value would read as an identified one.
+  **Worse since W11's estimator** (roadmap 091, "W10 re-judged with the W11 estimator", 241,
+  2026-11-30): with `sideslip_peak` read from a line through the pose, the same pass ends
+  at a rear of 2.294 and the probe calls it **constrained** (2.0065 at the best, 2.2516 at
+  -10 %, 2.1124 at +10 %), so check_recovery marks a wrong rear (truth 1.1913, +93 %) a
+  miss instead of n/a: a wrong value now reads as an identified one. The truth's
+  frictions with the stage's other values cost 0.145, far under the pass's best: the
+  search, not the cost, misses p1's valley (the grid's rear values are 0.3, 0.524, 0.916
+  and 1.6, and Nelder-Mead climbed from (0.916, 1.6)). Open, no code changed.
 - **The friction pass absorbs other stages' misfits** (p3). At p3's full truth the cost is
   2.03, both frictions constrained. At the truth's frictions with the stage's other values
   (mass 3.911 against 4.052, -3.5 %; latency 38 against 33.8 ms; speed_kp -6 %) it is 27.7,
