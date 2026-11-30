@@ -209,9 +209,19 @@ on one data_path, its stale 10.9 engines left in place, play_launch):
   version" and no "Rebuilding" line, and no engine under the data_path has an mtime later than
   bg_av_1's `pilot.released`.
 - **L4.** bg_av_1's composables are complete (065's state) within 3 min of its release.
-- **L5.** No `pilot.released` with how timeout. The stack reaches `stack.ready`.
+- **L5.** No `pilot.released` with how timeout. Both autoware pilots become ready (`ready_at`
+  set in stack.json).
 - **L6.** The host's lowest MemAvailable, sampled from /proc/meminfo every 5 s from the ego's
-  start to `stack.ready`, is between 7 and 13 GB. One pilot building alone took 139 from 47 to
+  `pilot.start` until both autoware pilots are ready, is between 7 and 13 GB. One pilot building alone took 139 from 47 to
   9 GB. The prediction reaches below 12 GB, so the run waits for the user's OK.
 - **L7.** A second start of the same stack (a map switch back to the same map with restart)
   holds nobody: no `pilot.held`, because the engines are now current.
+
+**The endpoint, corrected before the run** (139's reading of fba2b249, 2026-11-30). On CARLA
+the stack starts no pilot until a map is chosen (`scensim stack` has no map:= of its own), so
+`stack.ready` comes once CARLA and the bridge serve, before the ego starts, and only once per
+stack. L5 and L6 as first written ended at `stack.ready`, before the window they measure; they
+now end when both autoware pilots are ready. The run: `scensim stack` in the foreground; after
+`stack.ready`, a switch request to Town01 (`stack.request_switch`), whose `start_all` is the
+first start (L1 to L6); once both pilots are ready, the same switch with restart, the second
+start (L7); once both are ready again, the stack stops. No range moved.
