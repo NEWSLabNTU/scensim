@@ -1253,3 +1253,35 @@ writes' 1.87 mm at the 99th percentile. So the writes are the frame end's to wit
 lag is unchanged, and at n = 3 the cast does not come from these writes. Why it does at n = 2
 (the 40 Hz fix held) and not at n = 3 is open; the next step is the user's and 133's to choose,
 and nothing changes in the meantime (the key stays off).
+
+## Which write the cast sees: a marker test at 40 and 60 Hz, predictions before it (243, 2026-11-30)
+
+**The runs.** MK_40 and MK_60: FE_OFF_40's and FE_OFF_60's setup exactly (118's fe196.sh and
+fe196run.sh, scensim c16121ff, the key off), with a scratch aib: 51515a07 plus
+aib-196-debug-marker.patch (NAS diagnosis plan folder; never on aib main). With
+AIB_DEBUG_MARKER naming a file, once the ego has moved (over 1 m/s) and stands again (under 0.02
+m/s at a frame's start), every other frame writes the lidar prim at substep i at its pose plus
+(i + 1) x 0.5 m to its left, and the frames between at its pose; each frame's end is logged with
+whether it was marked. The only other change is AIB_DEBUG_MARKER in the run's environment. The
+ego stands for about 40 s at the end of fixture_c170, about 30 m past target_b.
+
+**The reader** (marker196.py, NAS, the same folder). Per scan in that phase, target_b's points
+into the map through the truth's ego pose (which the marker does not move), and Y their median
+y. A scan cast from a marked write at substep i sees target_b (i + 1) x 0.5 m to the right. The
+shift is a marked scan's Y less the unmarked scans' median Y; the scans are matched to frames by
+stamp. On FE_ON_60's recording (no marker) the reader finds 848 standing scans with Y's p10 to
+p90 within 4 cm.
+
+**Predictions,** the marked scans' median shift, within 0.15 m, with at least 80 % of the marked
+scans within 0.15 m of it:
+- C1, the cast is the frame's first write (i = 0): -0.5 m at both rates.
+- Cn, the last write (i = n - 1): -1.0 m at 40 Hz, -1.5 m at 60 Hz.
+- Cm, the middle write at 60 Hz (i = 1): -1.0 m.
+- Cp, the previous frame's last write: the marked scans see an unmarked frame and the unmarked
+  scans a marked one, so the shift reads +1.0 m at 40 Hz, +1.5 m at 60 Hz.
+- C0, no write reaches the cast: 0 m.
+The lag runs already speak against some: with the key off, a cast from Cn gives no lag and Cm a
+16.7 ms lag at 60 Hz, and Cp a lag of n substeps; only C1 gives (n - 1) substeps. The 40 Hz fix
+working says C1 at 40 Hz. My expectation, not a prediction to score: C1 at 40 Hz and C0 at 60
+Hz. If neither rate shows any of these, the marker reached no cast in a way this reader can see,
+and that is the result.
