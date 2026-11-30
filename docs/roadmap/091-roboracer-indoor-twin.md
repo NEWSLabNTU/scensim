@@ -503,6 +503,49 @@ reference.
   that fits neither (for instance a spread over 0.004 with every value below its band) is
   reported as such and decides nothing beyond the two rules above.
 
+### W10 re-judged with the W11 estimator (241, 2026-11-30; predictions before the runs)
+
+W11's `sideslip_peak` estimator is on main (881d4058). The friction pass's cost reads M6b's
+bands, so issue 215's judge (on 826451f5 plus the grid, "The judge run") is repeated on it,
+with nothing else changed.
+
+*The runs.* Issue 215's `gridjudge.sh`, on a tree at 881d4058, newslab-server-241, GPU 1,
+nice 10: only the friction passes (`--only M6,M6b --anchor 0 --max-evals 30 --grid 4`),
+from the same `fit_<p>_stiffness.yaml` files, against the same real logs (p1 and p2 from
+118's separating run, p3 from E5). Then the twin at each result over all manoeuvres, its 142
+bands, and `check_recovery.py` against the sealed truth (friction tolerance 5 %).
+
+*What is already known* (CPU, before the runs): 215's three refined twins rescored with
+main's quantities, the real bands recomputed from the same real logs:
+- p1 (rear friction 2.439, truth 1.1913): 132 of 142 (132 before). `sideslip_peak` out in
+  4 of 4, the twin low (side 1 at 3.0 m/s: 0.0322 against [0.0441, 0.0547]), where the twin
+  at p1's truth passes 4 of 4 (W11). A rear above its truth now costs in M6b.
+- p2 (rear 0.9839, truth 1.0): 135 (135). `sideslip_peak` passes at 2.5 m/s and is out high
+  at 3.0 m/s on both sides (0.334 against [0.2531, 0.3153]).
+- p3 (front 0.8694, truth 0.8022): 124 (121). `sideslip_peak` 4 of 4 in band;
+  `heading_change_braking` out high at 3.0 m/s on both sides.
+
+*Predictions* (each judged as written):
+- P1. p1's rear friction is constrained by the probe (the cost rises by more than the
+  search's resolution at both -10 % and +10 %), and recovered within 5 % of 1.1913.
+- P2. p1's front stays recovered (within 5 % of 0.6796), and the pass's best cost is under
+  215's 1.98.
+- P3. p2's two frictions stay recovered (within 5 % of 0.95 and 1.0), the rear above 215's
+  0.9839.
+- P4. p3's front stays a miss, over +5 % against 0.8022, and its rear stays recovered: the
+  front absorbs the stage's mass and latency misfits (issue 215), which this estimator does
+  not touch.
+- P5. Bands of 142 for the twin at each result: p1 136 or more, p2 135 or more, p3 124 or
+  more.
+
+*What follows* (fixed before the runs):
+- P1 holds: issue 215's first limit ("a rear friction above its truth is not identified")
+  is recorded as lifted by the estimator for p1, and W10's v1 table gains a row for this
+  judge. P1 fails: the limit stands as written, and the result is reported, nothing changed.
+- P4 holds: p3's front stays W10 v2's (the latency and mass stages), as now. P4 fails (the
+  front recovered): reported as such; p3 stays the held-out test of v1 and v2 is still due.
+- No code changes in this step whatever the result. A miss is reported as a miss.
+
 ## Not in scope
 
 - Shipping a RoboRacer control model: the user owns it.
