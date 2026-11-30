@@ -1104,3 +1104,45 @@ BVH does not lead in it. Its lags at the marked k (0.0, 0.0, 30.2 and 13.5 ms at
 is a frame above p10 (+49.9 against -0.1), so its frames split between two readings. So by its own
 rule (V3 failing) the stock scene lacks what the stack has, and the question of an NVIDIA report
 returns to the user with the stack's measurements only, or none.
+
+## The NVIDIA report is kept internal (the user, 2026-11-30)
+
+The user chose not to send the report yet. Its final draft, with the stack's numbers only and a
+line saying the minimal script does not reproduce the lag, is POST.md in the diagnosis plan
+folder on the NAS, marked not posted. No more repro runs.
+
+## A work-around on our side: the lidar written at the frame-end pose (243, 2026-11-30; predictions before any code)
+
+**What the measurements say.** Before each substep aib's `Lidar.before_substep` puts the lidar
+prim where its mount will be after that substep (`sensors.py`, `runner.py`'s substep loop). With
+motion BVH off the lag is (n - 1) substeps at 20, 40 and 60 Hz (0.4, 24.9 and 33.8 ms on
+target_a). That is a cast from the pose written before the frame's first substep, read with the
+frame-end transform. In fixture_c170 the targets are parked and only the ego moves, so all of L
+is the ego's cast pose.
+
+**The change.** Behind an aib setting, off by default: from the frame's first substep on,
+`before_substep` writes the lidar prim at the pose predicted for the frame end, from the
+vehicle's state over the substeps left, not each substep's own. The header stamp, the point
+times and the per-substep track (motion distortion) stay as they are. This is not a stamp change
+(L2 back-dated the stamp and was reverted). At n = 1 it changes nothing. The prediction's error
+over (n - 1) substeps is about a t^2 / 2: under 1 mm at 1 m/s2 and 33 ms.
+
+**Predictions, fixed before any code.** The motion BVH off pair's setup exactly (118's
+mbvhoff.sh and mbvhoff196.sh), with the setting on, at 20, 40 and 60 Hz; read by fit196 on
+target_a (L its point estimate), both targets also reported:
+- W1: at 40 and 60 Hz, L within 3 ms of 0, and c within 10 mm of 0.
+- W2: at 20 Hz, L within 3 ms of 0 (unchanged).
+- W3: the fit's rms, both terms, at most 7 mm in each run (off today: about 5 mm).
+- W4: RTF 1.000 and frame wall p90 within 2 ms of the off pair's in each run.
+- If L stays near (n - 1) substeps, the cast is not from the first substep's write. If it reads
+  about -(n - 1) substeps, the cast already comes from the last write and the lag lies elsewhere.
+  Either way the setting stays off.
+
+**Scope.** This removes only the part of the lag that is the ego's own pose. A moving body (an
+SSv2 NPC, which SSv2 sets once a frame, not each substep) is not measured by this fixture: if the
+render samples the scene at the frame's first substep, an NPC's points could lag its own motion,
+which a lidar pose cannot fix. Whether the NPCs are already at their frame-end positions when the
+cast happens is checked first, and a moving-target step (a target driven at a known speed, the
+ego parked) comes later with its own predictions. The 1-in-8 no-lag mode on a large scene would
+be over-corrected by this change; a guard for it also comes later, with its own predictions. The
+azimuth-dependent part on that scene stays.
