@@ -158,6 +158,7 @@ class BatchRun:
                 f"{compiled.scenario}: a road condition, and the {type(backend).__name__} "
                 "engine does not apply one to its wheels yet (batch-executor.md section 11, R2 "
                 "for engine A, R3 for B)")
+        self._oor = None           # SSv2's out-of-range ranges per default vehicle (_out_of_range)
         from . import storyboard as sbmod
         self._sb = sbmod
         self.ctx = sbmod.Context(self)
@@ -243,6 +244,8 @@ class BatchRun:
         self.trajectories.reset(mask)
         if c.road_used:                 # the road per slot is on the host (none: no sync)
             self.road.reset(mask.tolist())
+        if self._oor is not None:
+            self._oor_seen = self._oor_seen & ~mask
         if self.storyboard is not None:
             self.storyboard.reset(mask)
         # No storyboard evaluation here: SSv2's first is a step after startNpcLogic (its tick
@@ -341,6 +344,8 @@ class BatchRun:
         lazy = self._lazy()
         if self.vjobs and veh is not None:
             self._velocity_jobs(prev)
+        if veh is not None and self.storyboard is not None:
+            self._out_of_range(lazy)
         if veh is None or (not lazy and not bool((self.job != 0).any())):
             return
         done = (((self.job == 1) & (veh.v >= self.job_target))
@@ -348,6 +353,66 @@ class BatchRun:
         if lazy or bool(done.any()):
             self._reset_constraints(done)
             self.job = torch.where(done, torch.zeros_like(self.job), self.job)
+
+    OOR_TOLERANCE = 0.01     # activateOutOfRangeJob's (entity_base.cpp 695)
+
+    def _out_of_range(self, lazy):
+        """SSv2's out-of-range job on every default vehicle (an Init TeleportAction spawns it
+        through AddEntityAction, add_entity_action.cpp 96; entity_base.cpp 687-726), at
+        POST_UPDATE: speed in [-maxSpeed, maxSpeed] and acceleration in [-maxDeceleration,
+        maxAcceleration] of its Performance, jerk in its controller's [minJerk, maxJerk], each
+        within 0.01, on the planner's speed, acceleration and jerk. A violation is a
+        SpecificationViolation, which the interpreter makes a junit Error (InternalError): the
+        slot ends as an error on that tick. No host sync on a lazy tick: the outcome is set on
+        the device and its message written at the next eager one."""
+        veh, c, sb = self.vehicles, self.c, self.storyboard
+        if self._oor is None:
+            d = self.defaults
+            perf = [c.entities[i].performance or {} for i in d]
+            col = (lambda vals: torch.tensor(vals, dtype=torch.float64, device=veh.v.device)
+                   .expand(c.n, len(d)))
+            self._oor = (col([p.get("max_speed", math.inf) for p in perf]),
+                         col([p.get("max_acceleration", math.inf) for p in perf]),
+                         col([p.get("max_deceleration", math.inf) for p in perf]),
+                         col([c.entities[i].jerk_range[0] for i in d]),
+                         col([c.entities[i].jerk_range[1] for i in d]))
+            self._oor_seen = torch.zeros(c.n, dtype=torch.bool, device=veh.v.device)
+            self._oor_what = torch.zeros(c.n, 3, dtype=torch.float64, device=veh.v.device)
+        vmax, amax, dmax, jmin, jmax = self._oor
+        tol = self.OOR_TOLERANCE
+        v, a, j = veh.v, veh.a, veh.jerk
+        bad_v = ~((-vmax <= v + tol) & (v - tol <= vmax))
+        bad_a = ~((-dmax <= a + tol) & (a - tol <= amax))
+        bad_j = ~((jmin <= j + tol) & (j - tol <= jmax))
+        bad = (bad_v | bad_a | bad_j) & veh.active
+        new = bad.any(-1) & (sb.outcome == 0) & ~self._oor_seen
+        # the first offending vehicle of each slot, and which quantity (SSv2 checks speed, then
+        # acceleration, then jerk)
+        col = torch.argmax(bad.to(torch.int8), dim=-1)
+        q = torch.where(bad_v.gather(1, col[:, None])[:, 0], 0,
+                        torch.where(bad_a.gather(1, col[:, None])[:, 0], 1, 2))
+        val = torch.stack((v, a, j)).gather(0, q[None, :, None].expand(1, -1, v.shape[1]))[0]
+        what = torch.stack((col.to(torch.float64), q.to(torch.float64),
+                            val.gather(1, col[:, None])[:, 0]), -1)
+        self._oor_what = torch.where(new[:, None], what, self._oor_what)
+        self._oor_seen = self._oor_seen | new
+        sb.outcome = torch.where(new, torch.full_like(sb.outcome, self._sb.OUTCOMES.index("error")),
+                                 sb.outcome)
+        if lazy or not bool((self._oor_seen & (sb.outcome == self._sb.OUTCOMES.index("error"))).any()):
+            return
+        for k in torch.nonzero(self._oor_seen).flatten().tolist():
+            if k in sb.errors:
+                continue
+            col_, q_, val_ = self._oor_what[k].tolist()
+            i = self.defaults[int(col_)]
+            name = c.entities[i].name
+            lo, hi = ((-float(vmax[k, int(col_)]), float(vmax[k, int(col_)])),
+                      (-float(dmax[k, int(col_)]), float(amax[k, int(col_)])),
+                      (float(jmin[k, int(col_)]), float(jmax[k, int(col_)])))[int(q_)]
+            quantity = ("velocity", "acceleration", "jerk")[int(q_)]
+            sb.errors[k] = (f"InternalError: Entity: {name} - current {quantity} (which is "
+                            f"{val_}) is out of range (which is [{lo}, {hi}]) (SSv2's "
+                            "out-of-range job, entity_base.cpp 687-726)")
 
     def _velocity_jobs(self, prev):
         """The LINEAR_VELOCITY jobs' POST_UPDATE, in each vehicle's update (onPostUpdate, the

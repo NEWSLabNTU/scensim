@@ -56,6 +56,8 @@ class Entity:
                               # max_deceleration and their rates (inf when absent, as SSv2)
     blind: list = None        # a default vehicle's controller isBlind, per slot (None: all
                               # False): SSv2's see_around = not isBlind
+    jerk_range: tuple = (-math.inf, math.inf)   # its controller's (minJerk, maxJerk): SSv2's
+                              # out-of-range job (add_entity_action.cpp 96)
 
 
 @dataclass
@@ -402,9 +404,9 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         elif kind == "vehicle" and all(
                 {p.get("name") for p in c.findall(".//Property")} <= DEFAULT_PROPERTIES
                 for c in obj.iter("Controller")):
-            # no controller, or one that sets nothing (an empty Properties) or only isBlind:
-            # SSv2's default vehicle behaviour, as its interpreter gives such an entity (092
-            # K2.4; isBlind: batch-executor.md section 12)
+            # no controller, or one that sets nothing (an empty Properties) or only isBlind and
+            # the jerk range: SSv2's default vehicle behaviour, as its interpreter gives such an
+            # entity (092 K2.4; isBlind: batch-executor.md section 12; minJerk/maxJerk: issue 220)
             role = "default"
         elif kind == "pedestrian" and all(not c.findall(".//Property")
                                            for c in obj.iter("Controller")):
@@ -417,7 +419,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         ent = Entity(name, role, kind, length, width, height, cx, cy,
                      performance=_performance(obj))
         if role == "default":
-            ent.blind = _default_controller(obj, where, P)
+            ent.blind, ent.jerk_range = _default_controller(obj, where, P)
         if role == "model":
             ent.model = _model_spec(obj, name, where, P, records)
         entities.append(ent)
@@ -539,18 +541,30 @@ def road_condition(env, where, P, surface_maps, bases):
     return out
 
 
-DEFAULT_PROPERTIES = {"isBlind"}
+DEFAULT_PROPERTIES = {"isBlind", "minJerk", "maxJerk"}
 
 
 def _default_controller(obj, where, P):
-    """A default vehicle's controller isBlind per slot, or None when it sets none (SSv2's
-    see_around = not isBlind, simulator_core.hpp 369)."""
+    """A default vehicle's controller properties: isBlind per slot (SSv2's see_around = not
+    isBlind, simulator_core.hpp 369) and (minJerk, maxJerk) for SSv2's out-of-range job
+    (simulator_core.hpp 671-682: -inf and inf when absent)."""
     props = {p.get("name"): p.get("value") for c in obj.iter("Controller")
              for p in c.findall(".//Property")}
-    if "isBlind" not in props:
-        return None
-    vals = P.value(props["isBlind"], where + "/ObjectController/.../isBlind")
-    return [str(v).strip().lower() == "true" for v in vals]
+    blind = None
+    if "isBlind" in props:
+        vals = P.value(props["isBlind"], where + "/ObjectController/.../isBlind")
+        blind = [str(v).strip().lower() == "true" for v in vals]
+    jerk = []
+    for name, absent in (("minJerk", -math.inf), ("maxJerk", math.inf)):
+        if name not in props:
+            jerk.append(absent)
+            continue
+        vals = {v for v in P.value(props[name], f"{where}/ObjectController/.../{name}")}
+        if len(vals) != 1 or _number(next(iter(vals))) is None:
+            raise CompileError(f"{where}: {name} {props[name]!r}: a number, the same in every "
+                               "slot (not compiled yet otherwise)")
+        jerk.append(_number(next(iter(vals))))
+    return blind, tuple(jerk)
 
 
 def _model_init_action(pa, sp, where, ref):
