@@ -1022,3 +1022,46 @@ environment carries any raytracingMotion key.
   against the confirm pair's, with no prediction.
 
 The remedy question (motion BVH in the stack's defaults) waits for this pair.
+
+## Motion BVH off at 20 and 60 Hz scored: O holds (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 motion
+BVH off (118)/, 150 files, SHA256SUMS checked). The confirm pair's setup, from 118's mbvhoff.sh
+(f6cd837d) and mbvhoff196.sh (efd8aee7), whose diffs against mbvhc.sh and mbvhc196.sh are in the
+folder and change only the run names, the labels and ISAAC_KIT_ARGS (not passed; the world
+server's held scensim's GPU pin only, and no raytracingMotion key). Kit logged "Creating
+SceneRenderer 0 with raytracing motion 'OFF'" in both.
+
+| run | target_a: scans, L, c | both: L, c | face tau target_a | rms, both terms (target_a) | RTF, frame wall p90 |
+|---|---|---|---|---|---|
+| MB_OFF_20 (n = 1) | 156, +0.4 ms [0.1, 0.7], +5.1 mm [3.6, 6.6] | -0.2 ms, +7.2 mm | +1.4 ms | 5.1 mm | 1.000, 53.5 ms |
+| MB_OFF_60 (n = 3) | 154, +33.8 ms [33.5, 34.1], +2.8 mm [1.3, 4.4] | +33.4 ms, +4.5 mm | +34.3 ms | 5.0 mm | 1.000, 53.9 ms |
+
+**Scored as written,** on target_a:
+- O holds: L at 20 Hz is +0.4 ms, within 3 ms of 0; at 60 Hz +33.8 ms, inside 30 to 37; c is
+  +5.1 and +2.8 mm, within 10 mm of 0.
+- N fails: +0.4 is outside -21 to -15, and +33.8 outside 12 to 19.
+- Kit logged no "raytracing motion 'ON'"; at 60 Hz each warning appeared once. At 20 Hz each also
+  appeared once (no prediction), as in check 1 at n = 1; with motion BVH on at 20 Hz neither did.
+- RTF 1.000 and frame wall p90 53.5 and 53.9 ms, against the confirm pair's 53.7 and 54.0.
+
+**What it says.** Off, the lag is a pure time lag of (n - 1) substeps, at 20, 40 and 60 Hz
+(0.4, 24.9 and 33.8 ms against 0, 25 and 33.3). Motion BVH on, at the same rate and setup, moves
+L by -18.6 ms at 20 Hz and -18.8 ms at 60 Hz (target_a): it removes none of the substeps' lag and
+adds a lead of about 19 ms whatever n, with an offset of +16 to +19 mm and twice the residual
+(10.6 and 11.4 mm against 5.1 and 5.0). So motion BVH is not a remedy for issue 196: at 40 Hz its
+19 ms lead happened to cancel most of one 25 ms substep, which is why the first pair looked like
+55 to 60 % of the lag removed.
+
+## The repro's lag runs on 118: predictions added before them (243, 2026-11-30)
+
+V1 to V4 (REPRO.md, fixed before v4) stand as written and are scored as written; V4 says the
+--motion-bvh twins read within 3 ms of n = 1's. Added now, before any lag run, from the stack's
+pairs above:
+- V5: the --motion-bvh twin at n = 2 and at n = 3 reads the lag of its own non-bvh run less 15
+  to 22 ms (the stack's lead, 18.6 and 18.8 ms), each read at the marked k as the summary's
+  median.
+- V6: at n = 6, the lag at the marked k exceeds n = 1's by 37 to 47 ms (five 8.3 ms substeps,
+  41.7 ms).
+V4 and V5 cannot both hold. If V3 holds and V5 holds, the repro shows both the lag and motion
+BVH's lead, and the report can name both.
