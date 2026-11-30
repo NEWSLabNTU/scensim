@@ -72,3 +72,29 @@ newslab-server-241, GPU 1, nice 10, the 4 GB watch. The install is built at this
 *What follows* (fixed before the run): Q1 and Q2 hold: ask 133 to run p2 and p3 the same way,
 then the gate. Q1 or Q2 fails: stop, report, and the fix is not landed as it stands. Q3 and
 Q5 decide nothing alone; Q4 failing (more evaluations) is a bug in the budget, fixed before p2.
+
+*The result* (241, 2026-11-30, 16:51 to 19:53 CST; NAS home `2026-11-30 issue 217 judge p1
+(241)`, SHA256SUMS). The tree e861a8c2 with its gate tree's install (gate ok, 16:51:37),
+read-only; no retries, no time-outs. One start: no other grid local minimum lay within 10
+times the best cell. From the 6-point grid's best cell (0.819, 1.6) at 6.82, Nelder-Mead went to front
+0.6878 and rear 1.218 at 0.190 in 20 evaluations; one basin; the probe constrains both
+(front 5.158 and 2.897 at -/+10 %, rear 3.531 and 0.661).
+
+| | front friction | rear friction | best cost | evaluations | bands of 142 |
+|---|---|---|---|---|---|
+| this fix | 0.6878, +1.2 %, ok | 1.218, +2.3 %, ok | 0.190 | 61 | 140 |
+| the re-judge (4-point grid) | 0.7019, +3.3 %, ok | 2.294, +93 %, miss | 2.007 | 51 | 131 |
+
+15 of 15 recovered within tolerance. The two bands out are M1's `speed_trace_rms` at 2 and 4
+m/s, which the friction pass does not touch.
+
+Judged as written:
+- Q1 holds: the start ends within 1.2 % and 2.3 % of the truth, at 0.190 (under 0.5).
+- Q2 holds: it is the only basin, both frictions identified, both recovered within 5 %. The
+  basin rule's margin was not exercised on p1: one start, one basin.
+- Q3 holds: the first start alone, from the 6-point grid's best cell, reaches the basin. On p1
+  the finer grid did the work; the extra starts did not run.
+- Q4 holds: 61 evaluations (1 + 36 + 20 + 4), against the re-judge's 51.
+- Q5 holds: 140 of 142.
+
+By the rule above: ask 133 to run p2 and p3 the same way, then the gate.
