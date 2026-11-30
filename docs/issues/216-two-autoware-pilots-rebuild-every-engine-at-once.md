@@ -225,3 +225,12 @@ now end when both autoware pilots are ready. The run: `scensim stack` in the for
 `stack.ready`, a switch request to Town01 (`stack.request_switch`), whose `start_all` is the
 first start (L1 to L6); once both pilots are ready, the same switch with restart, the second
 start (L7); once both are ready again, the stack stops. No range moved.
+
+**L6 as a drop, and the start condition, fixed before the run** (2026-11-30). L6's 7 to 13 GB
+assumed 139 starting near 47 GB free. On the day another user's jobs hold about 18 GB (139's
+pre-start check: 34.4 of 63 GB available), so the run starts only once MemAvailable has stayed at
+50 GB or more for 10 minutes, and L6 is read as the drop: MemAvailable at the ego's `pilot.start`
+minus the lowest sample until both autoware pilots are ready, between 34 and 40 GB (47 less 13
+and 7), so the low point is 10 to 16 GB, clear of 139's stop at 5 GB free. The absolute minimum is reported
+beside it. If that stop fires, the run is a stopped run with no L6 result. The other predictions
+are unchanged.
