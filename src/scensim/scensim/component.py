@@ -326,8 +326,8 @@ def isaac_check(isaac_python: str, aib_src: Path, ego_doc: dict, physics_hz: flo
 
 
 # Isaac's default physics rate, Hz: the world server's (scensim_isaac_world
-# world_server.PHYSICS_HZ; issue 196: 40, was 60), for a testbench that names none
-ISAAC_PHYSICS_HZ = 40.0
+# world_server.PHYSICS_HZ; issue 196 tried 40 and reverted it), for a testbench that names none
+ISAAC_PHYSICS_HZ = 60.0
 
 
 def budget_note(name: str, result: dict) -> str:

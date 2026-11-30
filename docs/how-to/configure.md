@@ -114,7 +114,7 @@ isaac:
 |---|---|
 | `render` | `auto` (a window when `DISPLAY` is set), `window` or `headless` |
 | `follow` | `true`: no UI, the viewport chases the ego; `editor`: the chase with the editor UI |
-| `physics_hz` | the physics rate (default 40) |
+| `physics_hz` | the physics rate (default 60) |
 | `ego` | `default` (the Model 3 with Autoware's sensors), `none`, or your own ego config |
 | `preload` | more maps loaded at start (each takes minutes and memory) |
 | `wheels_topic` | `true` (default): publish `/scensim/wheels` |

@@ -1,4 +1,5 @@
-"""Isaac's default physics rate as scensim names it (issue 196: 40 Hz). Pure: the world
+"""Isaac's default physics rate as scensim names it (60 Hz; issue 196 tried 40 and reverted
+it). Pure: the world
 server's own value is read from its source, not imported (scensim does not run Isaac)."""
 import re
 from pathlib import Path
@@ -11,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 def test_the_component_budget_falls_back_to_the_world_servers_default():
     src = (ROOT / "src/scensim_isaac_world/scensim_isaac_world/world_server.py").read_text()
     hz = float(re.search(r"^PHYSICS_HZ = ([0-9.]+)", src, re.M).group(1))
-    assert component.ISAAC_PHYSICS_HZ == hz == 40.0
+    assert component.ISAAC_PHYSICS_HZ == hz == 60.0
 
 
 def test_the_docs_and_the_justfile_name_it():
