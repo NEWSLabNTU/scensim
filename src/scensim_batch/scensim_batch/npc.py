@@ -264,7 +264,7 @@ class DefaultVehicles:
         self.performance = None
         self.see_around = (torch.ones_like(self.active) if see_around is None else see_around)
         self.target = torch.full_like(s0, math.nan)   # NaN: no SpeedAction yet
-        self.mode = torch.zeros_like(s0, dtype=torch.int8)   # 0 follow lane, 1 follow front
+        self.mode = torch.zeros_like(s0, dtype=torch.int8)   # 0 follow lane, 1 follow front, 2 move backward
         # SSv2's LaneChange (behavior_tree_plugin LaneChangeAction, FORCE policy): a Hermite
         # curve per vehicle, its coefficients (a, b, c, d) x and y [N, E, 4, 2], its length
         # (HermiteCurve::getLength(100)), the arc travelled along it, the velocity forced on it,
@@ -410,14 +410,34 @@ class DefaultVehicles:
                                 torch.where(d >= stable, v_front + SPEED_STEP, v_front))
         requested = torch.minimum(torch.maximum(requested, torch.zeros_like(d)), target)
         requested = torch.where(target <= v_front, target, requested)
+        # Reversing (a negative speed at the frame's start): FollowLane's and
+        # FollowFrontEntity's waypoints are empty for v < 0, so they fail without an update;
+        # in follow_lane_behavior_selector the StopAt* nodes fail the same way, Yield (no
+        # right of way needed) updates the status once at the target and then fails (its
+        # waypoints empty too, yield_action.cpp), and MoveBackward updates it again and runs:
+        # two planner steps in that frame. While MoveBackward runs, BT.CPP's Fallbacks resume
+        # it alone, one step a frame at the target; once the speed is >= 0 it fails, the root
+        # ends and VehicleBehaviorTree::update ticks the tree again (behavior_tree.cpp
+        # 145-151): FollowLane's frame. Measured on seats (k23_speed_profile: pos and fol, the
+        # first reverse frame a double step).
+        lim = self.limits()
+        backward = self.v < 0
+        enter = backward & (self.mode != 2) & self.see_around
         local = torch.where(follow, requested, target)
-        v1, a1, j1 = dynamic_states(local, self.limits(), self.v, self.a, dt)
+        local = torch.where(backward, target, local)
+        v1, a1, j1 = dynamic_states(local, lim, self.v, self.a, dt)
         ds = (v1 + self.v) / 2.0 * dt
+        v2, a2, j2 = dynamic_states(target, lim, v1, a1, dt)        # MoveBackward, after Yield
+        ds = torch.where(enter, ds + (v2 + v1) / 2.0 * dt, ds)
+        v1, a1, j1 = (torch.where(enter, v2, v1), torch.where(enter, a2, a1),
+                      torch.where(enter, j2, j1))
         on = self.active & ~self.lc      # a lane-changing vehicle runs LaneChange instead
         self._lane_change_step(dt)
         self.s = torch.where(on, self.s + ds, self.s)
         self.v, self.a, self.jerk = (torch.where(on, v1, self.v), torch.where(on, a1, self.a),
                                      torch.where(on, j1, self.jerk))
         # a lane change is the root's other branch: the tree starts over after it
-        self.mode = (follow & on).to(torch.int8)
+        mode = torch.where(backward, torch.full_like(self.mode, 2),
+                           follow.to(torch.int8))
+        self.mode = torch.where(on, mode, torch.zeros_like(mode)).to(torch.int8)
         return self.poses()

@@ -171,12 +171,60 @@ class PerformanceClamp(unittest.TestCase):
                           lim.max_speed.item()], [3.0, 3.0, 10.0, 0.0, 20.0])
 
 
+@unittest.skipIf(torch is None, "no torch")
+class Reversing(unittest.TestCase):
+    """A negative speed at a frame's start: every follow_lane_sequence action's waypoints are
+    empty (FollowLane and FollowFrontEntity fail without an update), Yield updates at the
+    target and fails, MoveBackward updates again and runs: two planner steps in the frame the
+    vehicle enters MoveBackward, then one a frame (BT.CPP resumes the running child); back at
+    v >= 0 MoveBackward fails and the tree is ticked again (VehicleBehaviorTree::update),
+    FollowLane's step. k23_speed_profile's pos at 7.00 s: 0.0417 -> -0.0167 -> -0.1333 (the
+    double step) -> -0.1917 m/s."""
+
+    def test_the_frame_entering_move_backward_takes_two_planner_steps(self):
+        car = npc.DefaultVehicles(straight(1, 1), t([[100.0]]), t([[0.04166666666666919]]),
+                                  t([[4.0]]), t([[1.8]]), t([[10.0]]))
+        car.set_target_speed(t([[-2.0]]), torch.ones(1, 1, dtype=torch.bool))
+        car.a = t([[-7.0 / 6.0]])
+        car.c.max_deceleration = t([[7.0 / 6.0]])
+        lim = car.limits()
+        v, a = car.v.clone(), car.a.clone()
+        want = []
+        for frames in (1, 2, 1, 1):          # FollowLane, enter (Yield + MoveBackward), resumed
+            for _ in range(frames):
+                v, a, _ = npc.dynamic_states(t([[-2.0]]), lim, v, a, DT)
+            want.append(v.item())
+        got = []
+        for _ in range(4):
+            car.step(DT)
+            got.append(car.v.item())
+        self.assertEqual(got, want)
+        self.assertEqual(int(car.mode), 2)
+
+
 def scalar_follow(s, v, target, s_lead, v_lead, steps, L=4.0, L_lead=4.0):
     """One follower behind a lead at constant speed, the tree's speed logic per step."""
     a = j = 0.0
-    following = False
+    following = backward = False
     out = []
     for _ in range(steps):
+        if v < 0:
+            # every follow_lane_sequence action's waypoints are empty for v < 0, so FollowLane
+            # and FollowFrontEntity fail without an update; entering, Yield steps at the target
+            # then fails and MoveBackward steps again; while MoveBackward runs, it alone
+            # (yield_action.cpp, move_backward_action.cpp; behavior_tree.cpp 145-151)
+            v1, a1, j1 = ref.dynamic_states(target, ref.C, v, a, DT)
+            s += (v1 + v) / 2.0 * DT
+            if not backward:
+                v, a = v1, a1
+                v1, a1, j1 = ref.dynamic_states(target, ref.C, v, a, DT)
+                s += (v1 + v) / 2.0 * DT
+            v, a, j = v1, a1, j1
+            backward, following = True, False
+            s_lead += v_lead * DT
+            out.append((s, v))
+            continue
+        backward = False
         horizon = max(min(max(v * 5.0, 20.0), 50.0), ref.running_distance(0.0, ref.C, v, a, j, DT))
         ds = s_lead - s
         gap = ds - L / 2 - L_lead / 2
