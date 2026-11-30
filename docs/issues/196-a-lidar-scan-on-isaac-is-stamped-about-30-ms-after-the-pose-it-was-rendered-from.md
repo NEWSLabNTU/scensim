@@ -1065,3 +1065,42 @@ pairs above:
   41.7 ms).
 V4 and V5 cannot both hold. If V3 holds and V5 holds, the repro shows both the lag and motion
 BVH's lead, and the report can name both.
+
+## The repro's lag runs scored: the stock repro does not show the stack's lag (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30 11:33 local, GPU 0, RTX 4090, driver 615.71.09, no other user;
+NAS, autoveh/logs/196-repro/118/lag/, 19 files, SHA256SUMS checked): repro196.py 6db27cb4 and
+run_repro196.sh 22512d37 as they are, the default set (n = 1, 2, 3, 6, then the --motion-bvh
+twins at 2 and 3), `REPRO_ARGS="--wall mesh" TAG=mesh`, CUDA_VISIBLE_DEVICES=0, no
+ISAAC_KIT_ARGS, one 20 Hz render a frame. Every run rendered (Hydra engine initialized, no
+viewport timeout, eOmniLidar). Kit logged raytracing motion 'OFF' in the four plain runs, with
+each motion BVH warning once, and 'ON' in the two twins, with neither.
+
+| run | substep | marked k | lag at the marked k (p10, p90) |
+|---|---|---|---|
+| n1 | 50.0 ms | 3 | +0.0 ms (-0.1, +0.1) |
+| n2 | 25.0 ms | 2 | +0.0 ms (-0.1, +49.9) |
+| n3 | 16.7 ms | 2 | +30.2 ms (+3.7, +30.9) |
+| n6 | 8.3 ms | 2 | +13.5 ms (+4.3, +14.3) |
+| n2_bvh | 25.0 ms | 2 | +24.6 ms (+24.4, +24.7) |
+| n3_bvh | 16.7 ms | 2 | +32.9 ms (+32.7, +33.1) |
+
+**Scored as written** (REPRO.md, the diagnosis plan folder):
+- V1 fails, narrowly: points arrive after 3 warm-up frames, but the wall range is not between 28
+  and 60 m every frame. It is 60.0007 m at frame 2, and frames 0 to 2 do not fall (59.999,
+  59.999, 60.001); from frame 3 it falls 0.5 m a frame to 31.5 m at frame 59, two frames
+  repeating (8 and 9, 18 and 19). V1's rule says no lag is read when it fails; the lags below
+  are scored for the record, and whether to read them is not mine to settle.
+- V2 fails: n = 1 marks k 3, and n = 2 and n = 3 both mark k 2.
+- V3 fails: at the marked k, n = 2 exceeds n = 1 by 0.0 ms, not 20 to 30. n = 3 exceeds it by
+  30.2 ms, inside 28 to 38.
+- V4 does not apply: it is conditional on V3.
+- V5 fails: the twins read +24.6 ms above n = 2 and +2.7 ms above n = 3, not 15 to 22 ms below.
+- V6 fails: n = 6 exceeds n = 1 by 13.5 ms, not 37 to 47.
+
+**As it stands.** The stock repro does not show the stack's lag of (n - 1) substeps, and motion
+BVH does not lead in it. Its lags at the marked k (0.0, 0.0, 30.2 and 13.5 ms at n = 1, 2, 3 and
+6) follow no substep count, and the marked k moves from 3 to 2 after n = 1. In the n = 2 run p90
+is a frame above p10 (+49.9 against -0.1), so its frames split between two readings. So by its own
+rule (V3 failing) the stock scene lacks what the stack has, and the question of an NVIDIA report
+returns to the user with the stack's measurements only, or none.
