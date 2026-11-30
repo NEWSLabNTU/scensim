@@ -193,6 +193,12 @@ at once; a carla_basic pilot not waiting; a failed first pilot (load restarts, u
 releasing the next; the note and the timeout; a respawn of the first keeping the next held on
 its new offset; ros2 counts alone never releasing; and the gap.
 
+**Landed** on main as b47b8a0b (2026-11-30), rebased onto issue 065's race fix (d8c3a160).
+The landing gate passed on 0c2daa52, the same change on the parent before one docs-only commit
+(newslab-server243, "build test check clean"). It had no Isaac lane: ISAAC_ROOT is not set on
+that host, so no Isaac test ran. The change is in the stack's pilot start and touches no Isaac
+code; the live test below runs on 139, which has Isaac.
+
 **The live test's predictions, fixed before the run** (139, Tutorial 4, both autoware pilots
 on one data_path, its stale 10.9 engines left in place, play_launch):
 - **L1.** `start_all` starts the ego alone: one `pilot.held` for bg_av_1, behind ego, its why
