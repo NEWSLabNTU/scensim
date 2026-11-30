@@ -163,3 +163,53 @@ So, by the rule fixed before the runs: the landing is blocked.
 *Next* (to propose, with its own tests and predictions): give the remaining budget to the
 leading start once the others are clearly worse (successive halving or similar), so the
 winning basin is searched as deep as one start was before. The code under test is unchanged.
+
+## Budget to the leader (241, 2026-12-01; the plan, fixed before any code)
+
+133's go (2026-12-01), 217 open. The grid and the choice of starts stay as above. What changes
+is how the Nelder-Mead budget is spent: in rounds, the leader taking the rest.
+
+*Constants* (fixed here, before the tests; not tuned after any run):
+- `FIRST_ROUND = 10`: every start runs Nelder-Mead for 10 evaluations.
+- `DROP_RATIO = 3.0`: after the first round, a start whose best costs more than 3 times the
+  leader's best is dropped.
+- `NM_BUDGET = 70`: the Nelder-Mead evaluations for all starts together (`--max-evals`, now a
+  total). With 3 starts the first round takes 30.
+- `LEADER_MIN = 30`: the leader's depth, its evaluations over both rounds, is at least 30
+  (the re-judge's one start). Each other survivor gets one more round of 10; the leader gets
+  everything left. With 3 starts and none dropped that is 10 + 70 - 30 - 20 = 30; one start
+  survives, 50; one start in all, 70.
+- A second round continues from the start's best so far with a fresh simplex of step 0.05 in
+  log space (a third of the first round's 0.15), since it resumes inside a basin.
+- The total stays bounded: 1 + 36 + 70 + 4 = 111 evaluations (101 before).
+
+The basins, the 1.5 x margin and the 5 % merge are unchanged; a dropped start's end is its
+first-round best, reported as such (a budget end, not a minimum).
+
+*Tests first*, synthetic, failing before the code:
+- (a) a near-tie: two basins of about equal depth both survive the first round, both get a
+  second, and neither friction is identified;
+- (b) a clear leader: the others are dropped after their first round, and the leader runs to
+  the end of the budget, at least LEADER_MIN deep;
+- (c) the total of evaluations never exceeds 1 + grid + NM_BUDGET, whatever the starts;
+- and the existing tests (the p1-shaped cost, the merge, the grid) pass unchanged.
+
+*The judge* (p1, p2, p3; the same kit, tree and gate-tree install reuse, predictions here):
+
+| | must not be worse than | front, rear truth |
+|---|---|---|
+| p1 | 15 of 15 recovered, 140 bands (this branch) | 0.6796, 1.1913 |
+| p2 | 14 of 15 recovered, 134 bands (this branch) | 0.95, 1.0 |
+| p3 | 14 of 15 recovered, 132 bands (the re-judge) | 0.8022, 0.9066 |
+
+Per draw:
+- S1. Both frictions within 5 % of the truth, identified by the basins and constrained by the
+  probe (for p3's front above all).
+- S2. No regression: recovered and bands at least the table's.
+- S3. At most 111 evaluations; the leader at least 30 deep.
+- S4 (reported, decides nothing alone). The best cost at most 5 % over the better of the
+  re-judge's and this branch's: p1 0.200, p2 1.183, p3 0.380.
+
+*What follows*: S1 to S3 hold on all three: the gate on the head, then ask 133 to land. S1 or
+S2 fails on any draw: the landing stays blocked, reported with its cause. S3 failing is a
+budget bug, fixed and re-run before scoring the rest.
