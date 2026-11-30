@@ -325,6 +325,11 @@ def isaac_check(isaac_python: str, aib_src: Path, ego_doc: dict, physics_hz: flo
     return out
 
 
+# Isaac's default physics rate, Hz: the world server's (scensim_isaac_world
+# world_server.PHYSICS_HZ; issue 196: 40, was 60), for a testbench that names none
+ISAAC_PHYSICS_HZ = 40.0
+
+
 def budget_note(name: str, result: dict) -> str:
     """The warning for a component over its per-call budget (60 / physics_hz ms), else ''."""
     if not result.get("ok") or result["mean_s"] <= result["budget_s"]:
@@ -366,7 +371,7 @@ def isaac_findings(project, settings: dict, host: dict) -> list:
         doc["component"] = ego_entry(rec)
         if interface_of(pilot) is not None:
             doc["vehicle_interface"] = interface_of(pilot)
-        hz = float(((settings.get("isaac") or {}).get("physics_hz")) or 60.0)
+        hz = float(((settings.get("isaac") or {}).get("physics_hz")) or ISAAC_PHYSICS_HZ)
         res = isaac_check(str(python), aib_src, doc, hz, Path(project) / "state")
         _RESULTS[(str(project), name)] = res
         if res.get("config_error"):

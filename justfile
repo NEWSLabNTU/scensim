@@ -1034,7 +1034,7 @@ isaac-check:
 # Ready when it answers Hello: `just isaac-health`. Stop it by its play_launch's pid
 # (SIGTERM); scensim only empties its world.
 #
-# Usage: [DISPLAY=:8] just isaac-world [ego:=<yaml>] [follow:=true] [world:=<w>,...] [render:=...] [record:=<dir>] [record_view:=offroad|road] [physics_hz:=60]
+# Usage: [DISPLAY=:8] just isaac-world [ego:=<yaml>] [follow:=true] [world:=<w>,...] [render:=...] [record:=<dir>] [record_view:=offroad|road] [physics_hz:=40]
 [positional-arguments]
 isaac-world *args:
     #!/usr/bin/env bash

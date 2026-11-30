@@ -471,7 +471,7 @@ isaac:
   ego: config/ego_lockstep.yaml       # an ego config of yours; default | none
   render: headless                    # auto | window | headless
   follow: false                       # true | false | editor
-  physics_hz: 240                     # the physics rate, Hz (default 60)
+  physics_hz: 240                     # the physics rate, Hz (default 40)
   preload: [Town05]                   # more maps the world server loads at start
   wheels_topic: true                  # /scensim/wheels on the ego's domain
   wheel_query: sweep                  # the ego's wheels: raycast (default) | sweep
