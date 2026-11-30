@@ -696,3 +696,25 @@ friction read back on both.
 **Tests first** (`test_road_condition.py`, CPU): town01_wet compiles with its condition per slot;
 a soil map is refused by name; the Story's condition takes effect on its action's tick; a
 wheel's friction is the Isaac layer's for the same ground, condition and speed.
+
+## 12. isBlind (092; built 2026-12-01)
+
+The interpreter sets a vehicle's behaviour parameter `see_around = not isBlind`
+(`simulator_core.hpp` 369, `applyAssignControllerAction`). With it off, FollowLane skips every
+check that reads another entity (right of way, the front entity, traffic-light and stop lines:
+`follow_lane_action.cpp` 101-140), and FollowFrontEntity, Yield and every StopAt* fail their
+preconditions (`follow_front_entity_action.cpp` 89, `yield_action.cpp` 96,
+`stop_at_crossing_entity_action.cpp` 95, `stop_at_stop_line_action.cpp` 94,
+`stop_at_traffic_light_action.cpp` 97); MoveBackward has no such check. The batch's vehicles
+already carry the mask (`npc.DefaultVehicles.see_around`: FollowFrontEntity's hand-off and the
+reverse path's Yield step use it), so isBlind is compile's: a vehicle whose controller sets only
+`isBlind` is SSv2's default vehicle (compile's `DEFAULT_PROPERTIES`; until now any property made
+it "not compiled yet"), `isBlind` per slot (a parameter works) into `see_around`. The checker no
+longer lists isBlind as executor pending.
+
+What it unblocks: `town01_rear_contact` (basic and isaac), `town01_truck_pass` (its
+`scensim.box_exempt` is a seats drawing note), and `town01_motorbike_body` with its per-sample
+model3d. SSv2's out-of-range job, found reading these scenarios, is issue 220.
+
+`test_blind.py` (red before): rear_contact compiles with npc_rear blind; blind, npc_rear holds
+8 m/s onto the held ego until its CollisionCondition (seeing, it would stop behind it).

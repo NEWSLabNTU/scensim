@@ -30,6 +30,7 @@ import torch
 from scensim_sampler import subset
 
 PROVIDED = ("SSv2's default controller",   # the conditions scensim_batch itself meets
+            "SSv2's default controller, blind",   # isBlind: see_around off (npc)
             "RoadCondition")              # carried per slot (`road`); an engine with physics
                                           # refuses it until its wheels apply it (R2)
 
@@ -53,6 +54,8 @@ class Entity:
                         # dicts], "anchors": [N dicts], "seeds": [N]}, per slot
     performance: dict = None  # a vehicle's Performance: max_speed, max_acceleration,
                               # max_deceleration and their rates (inf when absent, as SSv2)
+    blind: list = None        # a default vehicle's controller isBlind, per slot (None: all
+                              # False): SSv2's see_around = not isBlind
 
 
 @dataclass
@@ -396,10 +399,12 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             role = "prop"
         elif _model_of(obj) is not None:
             role = "model"         # a behaviour model drives it (092 K10)
-        elif kind == "vehicle" and all(not c.findall(".//Property")
-                                        for c in obj.iter("Controller")):
-            # no controller, or one that sets nothing (an empty Properties): SSv2's default
-            # vehicle behaviour, as its interpreter gives such an entity (092 K2.4)
+        elif kind == "vehicle" and all(
+                {p.get("name") for p in c.findall(".//Property")} <= DEFAULT_PROPERTIES
+                for c in obj.iter("Controller")):
+            # no controller, or one that sets nothing (an empty Properties) or only isBlind:
+            # SSv2's default vehicle behaviour, as its interpreter gives such an entity (092
+            # K2.4; isBlind: batch-executor.md section 12)
             role = "default"
         elif kind == "pedestrian" and all(not c.findall(".//Property")
                                            for c in obj.iter("Controller")):
@@ -411,6 +416,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
                                "(not compiled yet)")
         ent = Entity(name, role, kind, length, width, height, cx, cy,
                      performance=_performance(obj))
+        if role == "default":
+            ent.blind = _default_controller(obj, where, P)
         if role == "model":
             ent.model = _model_spec(obj, name, where, P, records)
         entities.append(ent)
@@ -530,6 +537,20 @@ def road_condition(env, where, P, surface_maps, bases):
         except roadmod.RoadError as e:
             raise CompileError(str(e)) from None
     return out
+
+
+DEFAULT_PROPERTIES = {"isBlind"}
+
+
+def _default_controller(obj, where, P):
+    """A default vehicle's controller isBlind per slot, or None when it sets none (SSv2's
+    see_around = not isBlind, simulator_core.hpp 369)."""
+    props = {p.get("name"): p.get("value") for c in obj.iter("Controller")
+             for p in c.findall(".//Property")}
+    if "isBlind" not in props:
+        return None
+    vals = P.value(props["isBlind"], where + "/ObjectController/.../isBlind")
+    return [str(v).strip().lower() == "true" for v in vals]
 
 
 def _model_init_action(pa, sp, where, ref):

@@ -523,11 +523,9 @@ def _init_controller(el, here, v, entity):
 
 def _default_controller(v, where, props):
     """SSv2's default controller: its whole traffic behaviour, or with isBlind lane following
-    alone, which scensim_batch's compiler does not pass to its vehicles yet (npc's
-    see_around)."""
+    alone (scensim_batch's npc, see_around off)."""
     if _true(props.get(BLIND)):
         v.add(CONDITIONAL, where, "SSv2's default controller, blind", BLIND_REASON)
-        v.add(CONDITIONAL, where, BLIND, EXECUTOR_PENDING_REASON)
     else:
         v.add(CONDITIONAL, where, "SSv2's default controller", DEFAULT_REASON)
 

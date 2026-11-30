@@ -3269,14 +3269,15 @@ Passed by the checker, stopped at compile, 27 scenarios:
 |---|---|
 | RoadCondition: executor pending (per-slot friction, engine B) | 10 |
 | no seed given (K10, K12, K13: they compile with seeds, their agreement done) | 7 |
-| isBlind: executor pending (SSv2's lane following without perception) | 4 |
+| isBlind: executor pending (SSv2's lane following without perception) | 4; built 2026-12-01 (batch-executor.md section 12): 2 compile (`town01_rear_contact`, basic and isaac); `town01_truck_pass` stays blocked by a continuous RelativeTargetSpeed, `town01_motorbike_body` by its per-sample model3d (per-slot assets); none waits on issue 220 (their minJerk and maxJerk are the egos') |
 | RelativeDistanceCondition `freespace="true"`: executor pending | 2 |
 | TrafficSignalStateAction: executor pending | 2 |
 | the environment per slot (TimeOfDay, Fog, Precipitation: a slot camera) | 1 |
 | AcquirePositionAction: executor pending | 1 |
 
 **The porting order** (133, 2026-11-30), after K2.4's rows: RoadCondition (10 scenarios on its
-own), then isBlind (4). The pilot's map variant (4) is a pilot question, proposed separately.
+own), then isBlind (4 listed; it unblocks 2, the table's row says why). The pilot's map
+variant (4) is a pilot question, proposed separately.
 
 ## K2.4 follow-up: the route across a lanelet joint (filed 2026-11-26, 241; from issue 194, not fixed)
 

@@ -177,13 +177,13 @@ class Static(unittest.TestCase):
 
     def test_cs6s_blind_lead_needs_lane_following_alone(self):
         """093 gap 5: SSv2's isBlind turns see_around off, so FollowLane reads no other entity;
-        the condition is lane following alone, executor pending until scensim_batch passes it
-        to its vehicles."""
+        the condition is lane following alone, which scensim_batch runs (its vehicles'
+        see_around, batch-executor.md section 11): no longer executor pending."""
         with tempfile.TemporaryDirectory() as d:
             v = subset.check(self.cs6(d))
             self.assertTrue(v.compiles)
             self.assertIn("SSv2's default controller, blind: " + subset.BLIND_REASON, v.conditions)
-            self.assertIn("isBlind: " + subset.EXECUTOR_PENDING_REASON, v.conditions)
+            self.assertNotIn("isBlind: " + subset.EXECUTOR_PENDING_REASON, v.conditions)
             # the lead is CS6's only default-controlled entity: no whole-traffic condition
             self.assertNotIn("SSv2's default controller: " + subset.DEFAULT_REASON, v.conditions)
         for value in ("false", "0"):

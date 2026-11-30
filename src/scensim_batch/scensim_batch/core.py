@@ -391,8 +391,12 @@ class BatchRun:
         # (entity_status.cpp 28-41), the batch drives the route that far beside it
         rx, ry, ryaw = routes.pose(torch.zeros_like(x))
         offset = (y - ry) * torch.cos(ryaw) - (x - rx) * torch.sin(ryaw)
+        # isBlind per slot (SSv2's see_around = not isBlind, simulator_core.hpp 369)
+        blind = torch.tensor([[bool(c.entities[i].blind[k]) if c.entities[i].blind else False
+                               for i in d] for k in range(c.n)], dtype=torch.bool)
         fresh = npc.DefaultVehicles(routes, torch.zeros_like(x), c.speed[:, d].clone(), length,
-                                    width, limit, cx=cx, offset=offset)
+                                    width, limit, cx=cx, offset=offset,
+                                    see_around=~blind.reshape(c.n, len(d)))
         # an Init SpeedAction is the target too (a step to it, held); without one SSv2 drives
         # at the route's speed limit
         fresh.set_target_speed(c.speed[:, d], c.speed_set[:, d])
