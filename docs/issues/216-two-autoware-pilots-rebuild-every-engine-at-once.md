@@ -240,3 +240,49 @@ are unchanged.
 more for 10 minutes. With the same 34 to 40 GB drop the low point is 7 to 13 GB, L6's first range
 and above 139's stop at 5 GB free. A start condition is a setting, not a prediction: L1 to L7 and
 the drop are unchanged, and a fired stop is still a stopped run with no L6 result.
+
+## The live test: a stopped run, scored where it reached (243, 2026-11-30)
+
+**The run** (139, 2026-11-30; NAS, autoveh/logs/216-live/139/, 25 files, SHA256SUMS checked).
+scensim fba2b249, Tutorial 4 (ego and bg_av_1 on one data_path, the 10.9.0 engines left in
+place, play_launch). MemAvailable had held at 47 GB or more from 16:40 to 16:50, with no other
+user on the GPU; at the ego's `pilot.start` it was 45.18 GB. The first start (the switch to
+Town01) ran. 139's stop at 5 GB free fired at 17:02:14 (3.99 GB), 28 s after bg_av_1 started, so
+the second start never ran. **It is a stopped run.**
+
+| event | time (local) |
+|---|---|
+| ego `pilot.start`; bg_av_1 `pilot.held` behind ego | 16:52:28.5 |
+| bg_av_1 `pilot.held.still` (ego: 144 of 146 loaded) | 16:57:28.6 |
+| the last engine written (tlr_car_ped_yolox_s_batch_6, 10.8.0.43) | 17:01:44.5 |
+| bg_av_1 `pilot.released` how loaded, and its `pilot.start` | 17:01:45.8 |
+| ego `pilot.ready` | 17:01:56.9 |
+| 139's stop (3.99 GB free) | 17:02:14 |
+
+**Scored as written, where the run reached:**
+- L1 holds: one `pilot.held`, bg_av_1 behind ego, its why naming engines built by TensorRT
+  10.9.0.
+- L2 holds: released how loaded, 9.3 min after the ego's `pilot.start` (2 to 15).
+- L3 holds as far as the run went: bg_av_1's console has no "Plan was created with a different
+  version" and no "Rebuilding" line (its six loaders read plans of 10.8.0), and no engine under
+  the data_path was written after its release (the newest, 17:01:44.5).
+- L4: not reached. The run stopped 28 s after the release, with four of six of bg_av_1's
+  engines set up.
+- L5: no release with how timeout; the readiness of both pilots was not reached. No result.
+- L6: no result (a stopped run, as written before it). For the record: from 45.18 GB at the
+  ego's start the lowest sample during the ego's load alone was 8.33 GB at 17:00:26, a drop of
+  36.85 GB, and bg_av_1's load then took the host to 3.99 GB.
+- L7: not run.
+
+**What it shows beyond the score.**
+- **Two Autoware pilots need about 47 GB of free memory even one after the other.** The ego's
+  build took 36.85 GB, and bg_av_1 loading its engines, with no build, took the rest while the
+  ego held its own. With another user's 18 GB on 139, Tutorial 4 does not fit there. That is the
+  user's open item: Tutorial 4 on a larger host.
+- **Inside one pilot, each camera's node built its own copy of the same stale engine.** All
+  six traffic-light nodes of the ego logged the version mismatch and "Rebuilding"; the
+  classifiers took 239 s and the fine detectors 518 s, and three engine files were written. One
+  build per engine file is a candidate for step 3 (to be proposed with predictions).
+- **The stack's stop was slow and left its launch.** `stack.stopping` came 71 s after the
+  runner's SIGINT, and the stack's play_launch group was still up after `stack.stop`, until 139
+  stopped it by hand (no orphans left). That is issue 218.
