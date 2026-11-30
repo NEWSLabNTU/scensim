@@ -1,8 +1,8 @@
 # 219: SSv2 maps a SpeedAction's dynamicsDimension time/distance to LONGITUDINAL_ACCELERATION; the batch differs
 
-**Status:** open, suspected: read from SSv2's code, not yet checked on seats (filed by 139; number
-from 133, 2026-11-30). Its seats check, then the batch's fix or the reading's correction, follow
-092 K2.3's SpeedProfileAction. **Severity:** low today: no scenario in our projects has a
+**Status:** confirmed on seats and copied by the batch, 2026-11-30 (139): SSv2 takes a time or
+distance dimension's value as an acceleration. Raising it on our SSv2 fork is open (the user's
+decision, with 092 K2.3's SpeedProfileAction epsilon quirk). **Severity:** low today: no scenario in our projects has a
 non-step SpeedAction with a time or distance dimension. **Found:** 2026-11-30, 139, reading SSv2
 (bacd986517a1729e31d7542cef6dcf48209da742) for the SpeedProfileAction port.
 
@@ -44,12 +44,28 @@ step (27 uses in 18 scenarios, all `dynamicsShape="step" dynamicsDimension="time
 `value="0"`), so no current scenario reaches the difference. A sampled or hand-written scenario
 with a linear, cubic or sinusoidal time or distance SpeedAction would.
 
-## To do
+## The seats check (2026-11-30, 139)
 
-1. A seats run (CARLA, a default vehicle, a linear SpeedAction with a time dimension, and one with
-   a distance dimension) whose speed trace says which reading holds, with the prediction written
-   before the run.
-2. Then the batch copies what seats shows (parity, even where SSv2 looks wrong), with a test
-   against that run, or this file records why the reading was wrong.
-3. Whether to raise it against our SSv2 fork is the user's decision, with the SpeedProfileAction
-   epsilon quirk (092's K2.3).
+`scenarios/projects/k219_speed_dimension`: three default vehicles at rest (Performance
+maxAcceleration 3), each given at 1 s a linear SpeedAction to 5 m/s: `tim` time 4, `dis` distance
+1, `rat` rate 1 (the control). Predictions were written before the run with both readings' exact
+batch traces (NAS `219-speed-dimension/139`: PREDICTIONS_prerun.md, SCORED.md, the run).
+Seats run 2026-11-30T21-52-48_k219_speed_dimension_r0, every frame (397):
+
+| vehicle | the reading above, max | the batch's old reading, max | completeState |
+|---|---|---|---|
+| tim (time 4) | 0.000 cm | 583 cm | 2.75 s (4 m/s^2 clamped to 3: 5 m/s in 1.7 s, not 4 s) |
+| dis (distance 1) | 0.001 cm | 608 cm | 6.10 s (1 m/s^2, as `rat`) |
+| rat (rate 1) | 0.000 cm | 0.000 cm | 6.10 s |
+
+The reading holds. The batch now takes every dimension's value as the rate
+(`storyboard.SpeedAction`), held to that run by `test_speed_dimension` (data/
+seats_k219_speed_dimension.json): every frame within 5 cm and 0.01 rad, each completion on
+seats' tick. A step SpeedAction is unchanged in effect (the step sets the speed whatever the
+value); one with a distance dimension now also sets the speed, as SSv2's STEP does, where the
+batch set only the target.
+
+## Left open
+
+Whether to raise it against our SSv2 fork is the user's decision, with the SpeedProfileAction
+epsilon quirk (092's K2.3).

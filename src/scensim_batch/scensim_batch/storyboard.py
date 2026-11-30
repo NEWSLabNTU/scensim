@@ -22,9 +22,8 @@ differ, since a batch episode must replay on seats:
 - a SpeedAction: step sets the target and the speed at once and ends; linear (and cubic and
   sinusoidal, which SSv2 maps to linear) at a rate sets the acceleration to the rate and the
   acceleration or deceleration limit to its magnitude until the speed passes the target, then
-  resets the limits; at a time, the rate is (target - v) / time, unless the target is already
-  within 0.01; a distance dimension only sets the target; it ends when the speed equals the
-  target (to machine epsilon);
+  resets the limits; a time or distance dimension's value is that rate too, as SSv2 casts it
+  (issue 219); it ends when the speed equals the target (to machine epsilon);
 - exitSuccess and exitFailure end the slot with that outcome. Nothing else ends it: SSv2 keeps
   evaluating a storyboard that completed or was stopped, and only the test runner's timeout
   (a Failure, "Timeout") ends such a run; `complete` and `stopped` say which slots are there.
@@ -678,23 +677,14 @@ class SpeedAction(Action):
                 continue
             tgt = goal[:, None].expand_as(veh.v)
             v = veh.v
-            if self.dimension == "distance":      # Constraint::Type::NONE: the target only
-                veh.set_target_speed(tgt, m)
-                continue
-            if self.dimension == "time":
-                reached = (tgt - v).abs() <= REACHED
-                m = m & ~reached
-                t = self.value[:, None].expand_as(v)
-                instant = t.abs() <= EPS
-                step = m & (instant | (transition == "step"))
-                lin = m & ~step
-                rate = torch.where(lin, (tgt - v) / torch.where(lin, t, torch.ones_like(t)),
-                                   torch.zeros_like(v))
-                lin = lin & ~((tgt - v).abs() <= REACHED)
-            else:                                  # rate
-                step = m & (transition == "step")
-                lin = m & ~step
-                rate = self.value[:, None].expand_as(v)
+            # every dimension's value is an acceleration: SSv2 casts DynamicsDimension to
+            # speed_change::Constraint::Type, `rate` to LONGITUDINAL_ACCELERATION and `time` and
+            # `distance` to `default: return {};`, the enum's first member,
+            # LONGITUDINAL_ACCELERATION (dynamics_dimension.hpp 61-69, speed_change.hpp 36-41;
+            # issue 219, held to seats by k219_speed_dimension)
+            step = m & (transition == "step")
+            lin = m & ~step
+            rate = self.value[:, None].expand_as(v)
             if sb._some(step):
                 veh.set_target_speed(tgt, step)
                 veh.v = torch.where(step, tgt, veh.v)

@@ -298,9 +298,11 @@ each point):
 - SpeedAction on SSv2's default vehicles, as `EntityBase::requestSpeedChange` does it: step
   sets target and speed; linear (cubic and sinusoidal map to linear in SSv2) sets the
   acceleration and the acceleration or deceleration limit to the rate until the speed passes
-  the target, then resets the limits; a time dimension takes the rate (target - v) / T; a
-  distance dimension sets only the target. (Issue 219: SSv2 may read a time or distance
-  dimension as an acceleration; unverified on seats.)
+  the target, then resets the limits. A time or distance dimension's value is that rate too, as
+  SSv2 casts it (issue 219: `DynamicsDimension` maps only `rate` and returns the
+  `Constraint::Type`'s first member, LONGITUDINAL_ACCELERATION, for the others; held to seats by
+  k219_speed_dimension, `test_speed_dimension`). Until 2026-11-30 the batch took a time as a
+  change over that time and a distance as the target alone.
 - SpeedProfileAction on SSv2's default vehicles (`storyboard.SpeedProfileAction`, float64 op
   for op): each entry a speed change as the interpreter builds it (position: LINEAR at the
   default 10 m/s^2, or (target - v) / time with a time; follow: the target alone; entityRef:
