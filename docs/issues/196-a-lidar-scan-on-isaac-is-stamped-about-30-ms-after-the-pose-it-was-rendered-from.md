@@ -1285,3 +1285,70 @@ The lag runs already speak against some: with the key off, a cast from Cn gives 
 working says C1 at 40 Hz. My expectation, not a prediction to score: C1 at 40 Hz and C0 at 60
 Hz. If neither rate shows any of these, the marker reached no cast in a way this reader can see,
 and that is the result.
+
+## The marker test scored: the last write at 40 Hz; none as written at 60 Hz (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 marker
+(118)/, 169 files, SHA256SUMS checked). FE_OFF_40's and FE_OFF_60's setup at c16121ff, the key
+off (no `frame_end_pose` in either stack's ego config), aib 51515a07 plus
+aib-196-debug-marker.patch (0780fad0), applied once with `git apply` for both runs and reverted
+after: gate-c5c and its aib clean at c16121ff and 51515a07 before and after. The world imported
+the patched file and had AIB_DEBUG_MARKER set, a fresh log per run. Marked frames: 426 of 2205
+log lines at 40 Hz, 425 of 2185 at 60 Hz.
+
+**The reader, corrected before scoring.** marker196.py as first written keyed each frame by the
+lidar's own clock, which runs one substep ahead of the frame's sim time (the warm-up's extra
+substep), so no scan found its frame (118 found it on MK_40). The method as written matches scans
+by stamp, which is the frame's sim time; marker196_v2.py (b927a03c, NAS) does that. The change,
+verbatim:
+
+```
+--- marker196.py
++++ marker196_v2.py
+@@ -7,7 +7,7 @@
+ (/sensing/lidar/top/pointcloud_before_sync) in that phase: its points through /tf_static (top to
+ base_link) and the truth's ego pose at the stamp into the map; target_b's points in a box (x within
+ 4 m, y within 3.2 m, z 0.2 to 1.6 m); Y = their median y (needs 15 points). With the marker log,
+-each scan is marked or not by the frame whose clock is its stamp, and the shift of a marked scan
++each scan is marked or not by the frame whose sim time is its stamp, and the shift of a marked scan
+ is its Y less the median Y of the unmarked scans.
+ Usage (ROS sourced): marker196.py <run dir> [marker log]"""
+ import bisect
+@@ -47,7 +47,9 @@
+         w = line.split()
+         if w and w[0] == "frame":
+             d = dict(zip(w[1::2], w[2::2]))
+-            marked[round(float(d["clock"]) * 1000)] = d.get("marked") == "True"
++            # keyed by the frame's sim time, which is a scan's stamp less BASE (1000 s); the
++            # lidar's own clock runs ahead of it by the warm-up's extra substep (118, MK_40)
++            marked[round(float(d["sim"]) * 1000)] = d.get("marked") == "True"
+ 
+ 
+ def ego_at(t):
+```
+
+Before v2 ran, a look at v1's unkeyed MK_40 output (its Y spread) was a peek only and was not
+read into anything.
+
+**v2's output** (the marked scans' shift, the median over the unmarked scans' Y as zero):
+
+| run | standing scans | unmarked, marked | unmarked p10, p90 | marked shift median (p10, p90) | within 0.15 m of |
+|---|---|---|---|---|---|
+| MK_40 | 849 | 425, 424 | -0.022, +0.021 m | -0.908 m (-0.913, -0.899) | -1.0: 417 (98.3 %) |
+| MK_60 | 848 | 425, 423 | -0.013, +0.077 m | -1.360 m (-1.442, -1.324) | -1.5: 283 (66.9 %) |
+
+**Scored as written:**
+- 40 Hz: Cn holds (the median -0.908 m is within 0.15 m of -1.0, and 98.3 % of the marked scans
+  are within 0.15 m of it). C1 (-0.5), Cp (+1.0) and C0 (0) fail.
+- 60 Hz: none holds. The median -1.360 m is within 0.15 m of Cn's -1.5, but only 66.9 % of the
+  marked scans are within 0.15 m of it, not 80 %. C1 (-0.5), Cm (-1.0), Cp (+1.5) and C0 fail.
+- My unscored expectation (C1 at 40 Hz, C0 at 60 Hz) was wrong at both rates.
+
+**What the test measured, read after it.** A static target's hits lie on its surfaces whatever the
+ray origin, so moving the origin cannot move them 0.9 to 1.4 m off the car (half its width is
+about 0.95 m). The shift is therefore the transform the points were placed with, not the cast's
+origin: the test measured the placement transform, and the predictions named it the cast. Read
+that way, the points are placed with the last write's transform at both rates, at about 0.91 of
+its offset (0.908 of 1.0 m, 1.360 of 1.5 m). With the key off the last write is the frame end's
+pose, so the placement alone does not make the (n - 1)-substep lag; the cast's origin is still
+unmeasured. These readings are not results; the next step needs its own predictions.
