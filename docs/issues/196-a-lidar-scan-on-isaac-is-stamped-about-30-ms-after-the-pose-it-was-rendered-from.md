@@ -893,6 +893,39 @@ The runs wait for 118's GPU0 and 118's user. A model that fits lands nothing by 
 motion BVH goes into the stack's defaults is the user's call, with the lidar stopgap question.
 The readers and the rows are on NAS, home/2026-11-28 issue 196 diagnosis plan (243)/.
 
+## The confirm pair scored: none of T, F and S fits (243, 2026-11-30)
+
+**The runs** (118, 2026-11-30; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 motion
+BVH confirm (118)/, 148 files, SHA256SUMS checked). scensim beb37548 on its own pins (aib
+c6058b7e, scensim_isaac_world fe85c87e), motion BVH on in both: Kit logged "Creating
+SceneRenderer 0 with raytracing motion 'ON'", and neither warning appeared. Besides the brief,
+118 set CUDA_VISIBLE_DEVICES=0, ran each with `--stop-stack` (a fresh stack each) and pointed
+each at its testbench copy; the 40 Hz pair had none of these.
+
+| run | target_a: scans, L, c | both: scans, L, c | face tau target_a | RTF, frame wall p90 |
+|---|---|---|---|---|
+| MB_ON_20 (n = 1) | 174, -18.2 ms [-19.0, -17.4], +16.5 mm [14.1, 18.9] | 259, -16.2 ms, +9.9 mm | -13.0 ms | 1.000, 53.7 ms |
+| MB_ON_60 (n = 3) | 154, +15.0 ms [13.9, 15.9], +18.8 mm [15.0, 23.3] | 239, +17.4 ms, +8.7 mm | +19.9 ms | 1.000, 54.0 ms |
+
+**Scored as written,** on target_a:
+- T fails: at 20 Hz L is -18.2 ms, not within 3 ms of 0. At 60 Hz L 15.0 ms is inside 9 to 17.
+- F fails: L is -18.2 and +15.0 ms, both outside 7 to 13.
+- S fails: c is above +15 mm in both (+16.5, +18.8), L at 60 Hz is inside 9 to 17, and tau at
+  20 Hz falls with speed (-10.8, -13.7, -17.2 ms over 1 to 4, 4 to 7 and 7 to 10 m/s); but S
+  carries T's lag, L within 3 ms of 0 at 20 Hz, and it is -18.2.
+- So the residual is none of these, and is reported as it stands. RTF at 60 Hz is 1.000,
+  against the 40 Hz pair's 1.000 (frame wall p90 54.0 against 54.2 ms).
+
+**As it stands.** At 20 Hz, one substep a render, the face is ahead of the pose: tau -13.0 ms,
+L -18.2 ms. No run before showed a lead. Seen after the runs, so a reading and not a result:
+from n = 1 to n = 3, L moves by 33.2 ms on target_a (33.6 ms on both), two 60 Hz substeps
+being 33.3 ms; and the 40 Hz pair's MB_ON target_a (5.9 ms) is 24.1 ms above 20 Hz's, one
+40 Hz substep being 25 ms. Read so, motion BVH removes none of the (n - 1) substeps' lag and
+adds a lead of about 18 ms whatever n. This needs its own predictions and runs before it is
+believed: the motion BVH off runs at 20 and 60 Hz were not made, and 118's three added settings
+differ from the 40 Hz pair's. Whether motion BVH goes into the stack's defaults stays the user's
+call, with the lidar stopgap question.
+
 ## The stock repro never rendered on 139 (host setup), and check 1's predictions (243, 2026-11-30; predictions before the run)
 
 **What the repro's runs showed.** The stock repro (repro196.py, NAS, the diagnosis plan folder)
