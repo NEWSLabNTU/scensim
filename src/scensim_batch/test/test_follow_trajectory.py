@@ -18,6 +18,35 @@ FIXTURE = Path(__file__).resolve().parent / "data" / "seats_k23_follow_trajector
 POSITION_TOL = 0.05
 YAW_TOL = 0.01
 
+# The map the fixture ran on: Town01 of carla-town-autoware-maps at the commit the k23 project
+# fetched (its scensim.lock), from scensim's dataset cache; SSv2's distances need its lanelets.
+TOWN01_DATASET = ("carla-town-autoware-maps", "df499322639f279f588ff5f6fd661169027eb7a8",
+                  "Town01")
+TOWN01_SHA256 = "ee291b6e7d19"   # map_export.map_digest's first 12
+
+
+def town01_world():
+    """The LaneletWorld of the fixture's Town01, or the reason there is none on this host."""
+    try:
+        from scensim import assets, config
+    except ImportError as e:
+        return None, f"scensim is not importable ({e})"
+    name, commit, town = TOWN01_DATASET
+    cache = Path(config.host_settings()["cache"]).expanduser()
+    d = assets.commit_dir(cache, f"{assets.DEFAULT_NAMESPACE}/{name}", commit) / town
+    if not (d / "lanelet2_map.osm").is_file():
+        return None, f"{name}@{commit[:12]}/{town} is not in the dataset cache ({cache})"
+    try:
+        import lanelet2   # noqa: F401
+    except ImportError:
+        return None, "no python3 lanelet2 to export the map"
+    from scensim_batch import map_export, world_lanelet
+    doc = map_export.export(d)
+    if not doc["map_sha256"].startswith(TOWN01_SHA256):
+        raise AssertionError(f"{d}: map {doc['map_sha256'][:12]}, not the fixture's "
+                             f"{TOWN01_SHA256}")
+    return world_lanelet.LaneletWorld(doc["lanelets"], doc["map"], doc["map_sha256"]), None
+
 
 def yaw_error(a, b):
     return abs(math.atan2(math.sin(a - b), math.cos(a - b)))
@@ -28,14 +57,15 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
     def setUpClass(cls):
         cls.fx = json.loads(FIXTURE.read_text())
 
-    def replay(self, name):
+    def replay(self, name, world=None):
         from scensim_batch import follow_trajectory as fta
         fx = self.fx
         e = fx[name]
         action = fta.FollowTrajectory(
             kind=e["kind"], pose=e["start"], speed=e["speed"], vertices=e["vertices"],
             timing=e["timing"], constraints=e["constraints"], target_speed=e["target_speed"],
-            start_time=fx["action_start"], step_time=fx["step_time"])
+            start_time=fx["action_start"], step_time=fx["step_time"],
+            distance=fta.lanelet_distance(world, e["kind"]) if world is not None else None)
         worst_pos = worst_yaw = 0.0
         done_at = None
         for t, want in zip(fx["t"], e["poses"]):
@@ -53,11 +83,17 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
 
     def test_a_timed_polyline_holds_ssv2s_car_every_frame(self):
         """Relative timing restarting at each timed vertex reached, the wait on the start vertex
-        (its yaw then SSv2's 0), the jerk-limited legs and the stop on the final vertex."""
-        self.replay("tracker")
+        (its yaw then SSv2's turn on 1e-8 m), the jerk-limited legs and the stop on the final
+        vertex. On Town01's lanelets: its second leg's target is 0.9 m off the lane's centre,
+        where SSv2's distance exceeds the Euclidean one by 0.35 % (measured, K2.3 run A)."""
+        world, why = town01_world()
+        if world is None:
+            self.skipTest(why)
+        self.replay("tracker", world)
 
     def test_an_untimed_polyline_holds_ssv2s_pedestrian_every_frame(self):
-        """At the target speed of its SpeedAction, turning at each vertex, stopping on the last."""
+        """At the target speed of its SpeedAction, turning at each vertex, stopping on the last.
+        Off every lanelet (SSv2's lanelet_pose_valid false throughout): Euclidean, no map."""
         self.replay("walker")
 
     def test_the_fixture_covers_both_actions_to_completion(self):
@@ -68,6 +104,94 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
             self.assertEqual(len(fx[name]["poses"]), len(fx["t"]))
             last = fx[name]["vertices"][-1]
             self.assertLess(math.dist(fx[name]["poses"][-1][:2], last[:2]), 0.01, name)
+
+
+class TheTurnTowardTheTargetVertex(unittest.TestCase):
+    """follow_trajectory.cpp 471-480: the entity faces previous vertex -> target vertex, and keeps
+    its orientation when that vector is no longer than the double epsilon (L475)."""
+
+    def waiting(self, start):
+        from scensim_batch import follow_trajectory as fta
+        action = fta.FollowTrajectory(
+            kind="vehicle", pose=start, speed=0.0, vertices=[[285.0, -129.5, 0.0, 1.0],
+                                                              [265.0, -129.5, 0.0, 6.0]],
+            timing="relative", constraints=None, target_speed=None, start_time=1.05,
+            step_time=0.05)
+        return action.step(1.05)[3]
+
+    def test_a_zero_vector_keeps_the_old_yaw(self):
+        """An entity started exactly on its first vertex (an exact xosc start, as in the batch)."""
+        self.assertEqual(self.waiting([285.0, -129.5, 0.0, 3.14115]), 3.14115)
+
+    def test_a_vector_of_1e_8_m_turns_to_it(self):
+        """SSv2 on CARLA: the spawn left the entity 1.36e-8 m off its first vertex (the
+        fixture's start), and SSv2 turned to that offset's direction."""
+        yaw = self.waiting([284.99999998644233, -129.49999999999397, 0.0, 3.14115])
+        self.assertAlmostEqual(yaw, math.atan2(-129.5 - -129.49999999999397,
+                                               285.0 - 284.99999998644233), places=12)
+        self.assertLess(abs(yaw), 1e-3)
+
+
+def straight_world(lanes):
+    """Lanes along +x, each {id: (x0, x1, y)}, points every 2 m, 3.5 m wide; following by id
+    order where one ends at the next's start."""
+    from scensim_batch import world_lanelet as W
+    lines = {k: [[x0 + 2.0 * i, y] for i in range(int((x1 - x0) / 2) + 1)]
+             for k, (x0, x1, y) in lanes.items()}
+    following = {k: [j for j, (a0, _, b) in lanes.items() if a0 == x1 and b == y]
+                 for k, (_, x1, y) in lanes.items()}
+    return W.LaneletWorld.from_polylines(lines, following=following, width=3.5)
+
+
+class LaneletDistance(unittest.TestCase):
+    """SSv2's distance_along_lanelet (follow_trajectory.cpp 172-216): both ends matched to their
+    lanelets with the from -> to direction as their orientation, hypot(longitudinal, lateral),
+    Euclidean when a match, the longitudinal distance (or a negative one) or the lateral one
+    fails."""
+
+    def distance(self, world, kind="vehicle"):
+        from scensim_batch import follow_trajectory as fta
+        return fta.lanelet_distance(world, kind)
+
+    def test_along_the_centre_it_is_euclidean(self):
+        d = self.distance(straight_world({1: (0.0, 60.0, 0.0)}))
+        self.assertAlmostEqual(d((10.0, 0.0, 0.0), (30.0, 0.0, 0.0)), 20.0, places=9)
+
+    def test_an_offset_target_matches_on_the_tilted_normal(self):
+        """The 1.0035 of K2.3's leg 2: the target 0.9 m left, the query yaw atan2(0.9, 15), so
+        the normal through it meets the lane at s + 0.9 tan(yaw), its offset 0.9 / cos(yaw)."""
+        d = self.distance(straight_world({1: (0.0, 60.0, 0.0)}))
+        psi = math.atan2(0.9, 15.0)
+        want = math.hypot(15.0 + 0.9 * math.tan(psi), 0.9 / math.cos(psi))
+        self.assertAlmostEqual(d((10.0, 0.0, 0.0), (25.0, 0.9, 0.0)), want, places=6)
+        self.assertGreater(want, math.hypot(15.0, 0.9) + 0.05)
+
+    def test_a_target_behind_is_euclidean(self):
+        """A negative longitudinal distance falls back (SSv2's DIRTY HACK, cpp 195-207)."""
+        d = self.distance(straight_world({1: (0.0, 60.0, 0.0)}))
+        self.assertAlmostEqual(d((30.0, 0.5, 0.0), (10.0, 0.0, 0.0)), math.hypot(20.0, 0.5),
+                               places=9)
+
+    def test_off_every_lanelet_it_is_euclidean(self):
+        d = self.distance(straight_world({1: (0.0, 60.0, 0.0)}))
+        self.assertAlmostEqual(d((10.0, 20.0, 0.0), (30.0, 25.0, 0.0)), math.hypot(20.0, 5.0),
+                               places=9)
+
+    def test_across_a_following_lanelet_it_adds_the_lengths(self):
+        w = straight_world({1: (0.0, 30.0, 0.0), 2: (30.0, 60.0, 0.0)})
+        d = self.distance(w)
+        self.assertAlmostEqual(d((20.0, 0.0, 0.0), (40.0, 0.0, 0.0)), 20.0, places=6)
+
+    def test_a_route_with_a_lane_change_is_refused_not_guessed(self):
+        """SSv2 routes through the lane change and adds its lateral shift; not ported, so the port
+        says so instead of falling back to the Euclidean distance."""
+        from scensim_batch import follow_trajectory as fta
+        w = straight_world({1: (0.0, 60.0, 0.0), 2: (0.0, 60.0, 3.5)})
+        w.lanelets[1]["left"] = 2
+        w.lanelets[2]["right"] = 1
+        d = self.distance(w)
+        with self.assertRaises(fta.NotPorted):
+            d((10.0, 0.0, 0.0), (40.0, 3.5, 0.0))
 
 
 if __name__ == "__main__":
