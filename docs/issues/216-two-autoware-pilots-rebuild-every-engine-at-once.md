@@ -234,3 +234,9 @@ minus the lowest sample until both autoware pilots are ready, between 34 and 40 
 and 7), so the low point is 10 to 16 GB, clear of 139's stop at 5 GB free. The absolute minimum is reported
 beside it. If that stop fires, the run is a stopped run with no L6 result. The other predictions
 are unchanged.
+
+**The start condition lowered, before the run** (243, 2026-11-30). On 139 MemAvailable held at
+49.7 to 51 GB and never at 50 GB for 10 minutes, so the run starts once it has stayed at 47 GB or
+more for 10 minutes. With the same 34 to 40 GB drop the low point is 7 to 13 GB, L6's first range
+and above 139's stop at 5 GB free. A start condition is a setting, not a prediction: L1 to L7 and
+the drop are unchanged, and a fired stop is still a stopped run with no L6 result.
