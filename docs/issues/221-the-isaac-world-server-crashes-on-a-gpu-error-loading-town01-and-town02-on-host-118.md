@@ -1,7 +1,7 @@
 # 221: the Isaac world server crashes on a GPU error loading Town01 and Town02 on host 118
 
-**Status:** open, a record (243, number from 133, 2026-12-01); diagnosis from the logs and predictions
-for a repro series by 118 (2026-12-01), not yet run.
+**Status:** open, diagnosed (118, 2026-12-01): Town01 hangs host 118's GPU 0 under RTX on driver
+615.71.09; the next step, a driver change, is the host owner's. Until then Isaac on the towns runs on 241.
 **Severity:** medium. On host 118 the isaac_basic testbench cannot start: its Isaac world server
 dies while it loads the towns, so neither of its T3 suites runs there. **Found:** 2026-12-01, by 118
 in issue 196's 40 Hz / 12-substep re-validation.
@@ -118,6 +118,32 @@ both crash.
 |---|---|---|
 | R7 | as R0, the ego's lidar off: a scratch ego file (aib's ego.yaml with `sensors: {top: {enabled: false}}`) named by the run's project copy (`isaac: {ego: ...}`) | does not crash: the stack starts and its world server runs past 120 s with no Xid. If it crashes, the lidar's RTX pass is not the trigger. |
 
+## Results (118, 2026-12-01; scored by 133)
+
+All runs: isaac_road_physics/road on 118's GPU 0, with only gdm's greeter on it, the install as built
+at 3bc12be8. Runs and logs: NAS `2026 SSv2 on CARLA/2026-12-01 issue 221 repro series (118)/`. GPU 0
+came back healthy after every run: nvidia-smi answered, gdm's greeter survived, and no Xid other than
+109 and 31.
+
+| run | outcome | score |
+|---|---|---|
+| R0 | crashed about 44 s into the start: Xid 109 then 31, Kit's pagefault and DEVICE_LOST | holds |
+| R1 | from R0's trace: GPU 0's memory at most 5352 MiB of 24564 | holds (not out of memory) |
+| R4 | Landscape_5 inactive (no landscape warnings in Kit's log), crashed: Xid 109 | fails |
+| R5 | not run | moot (R4 failed) |
+| R7 | lidar off (no lidar created; the ego's sensors warm after 0 renders), crashed 4 s after the world server was ready: Xid 109 then 31. Kit lived on to 218 s, the scenarios started and erred on localization (no lidar) | fails |
+| R3 | Kit's command line carried all six arguments (texture streaming off, RaytracedLighting, reflections, translucency, indirect diffuse and AO off), crashed at 81 s: Xid 109 then 31, memory at most 8866 MiB | holds |
+| R2, R6 | not run: the host owner stopped the series after R3 | not run |
+
+**Reading.** Town01's RTX rendering itself hangs this card on driver 615.71.09 until the
+context-switch watchdog fires. It is not the landscape (R4), the lidar's pass (R7), memory (R0) or
+the costlier RTX features and texture streaming (R3). Town02 renders in the same process. The same
+suites run clean on host 241 (RTX 5090, driver 610.57.04). What is left open: the driver against
+the card (a driver change on 118, the host owner's decision), and Town01 content other than the
+landscape (R6, the published copy, was not run). The title's "and Town02" is the first report's;
+Town02 alone did not crash.
+
 ## Next
 
-Run the series above (118, with its owner's OK, GPU 0 to itself), then score it here.
+A driver change on 118 (to 241's 610.57.04, or newer), the host owner's decision, then one R0 to see
+whether it holds. Until then, Isaac on Town01 and Town02 runs on host 241, not 118.
