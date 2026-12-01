@@ -1,7 +1,8 @@
 # 223: vehicle_check's step command reaches the car 0.05 to 0.45 s after t0
 
-**Status:** open; a record and a plan, predictions to be committed before any run (241, number
-from 133, 2026-12-01). **Severity:** low. Each vehicle_check step is judged on a window timed
+**Status:** open; 118's three recorded runs show no late arrival (P1-P3 hold, P4 untested;
+scored by 133, see the end), so M1's a2 (0.45 s) is the one late arrival on record and its cause
+is not found (241, number from 133, 2026-12-01). **Severity:** low. Each vehicle_check step is judged on a window timed
 from t0, so a command that arrives late moves the window over the step and spreads its result
 from run to run. **Found:** 2026-12-01, in issue 222's M1 (ECU trace beside the check's
 samples).
@@ -87,3 +88,38 @@ and the trace:
 
 If this is the first Isaac run on host 118's GPU 1 (the runs go there only on its owner's OK), that
 is a new card for Isaac, and a run that fails to start there is a setup failure, not a result.
+
+## The runs, and the scores (118, 2026-12-01; scored by 133)
+
+Three runs, C1 to C3, ran on host 118's **GPU 0** (not GPU 1, as the note above allowed for),
+21:47:11 to 21:51:43. They used aib a327f4d7 with `deps/autoware_sim_vehicle` at 80a9d461, ROS
+domain 43, and had the GPU to themselves. Each ended with exit code 0, wrote a report and ran
+`physx_substeps` 8 of 8. The traces have 1208, 1144 and 1139 lines. The median frame wall time
+is 0.050 s in all three. NAS: `autoveh/logs/2026 SSv2 on CARLA/2026-12-01 issue 223 runs (118)/` (96 files,
+SHA256SUMS verified on the NAS). The reading is `a223.py`'s, and its output is `a223.txt`; both are in that folder.
+
+| # | count | score |
+|---|---|---|
+| P1 | 18 of 18 accel and brake arrivals are 0.05 or 0.10 s (0.05 ten times, 0.10 eight times) | holds |
+| P2 | 36 of 36 check shares are under 0.05 s; the largest is 0.0017 s | holds |
+| P3 | 39 of 39 wire-and-frame shares are under one median frame (0.050 s); the largest is 0.046 s | holds, under either matching rule below |
+| P4 | no step's arrival exceeds 0.15 s | untested |
+
+**Matching caveat.** Six steps had a negative wire-and-frame share, -0.003 to -0.017 s: C1 steer
+-0.10; C2 accel +1.0 and brake -4.0; C3 accel +3.0, steer +0.05 and steer -0.10. A Control's
+stamp is sim time at frame resolution. The previous step's last Control can carry the same stamp
+as the new step's first publish, so "the first line whose `cmd_stamp` is at or after
+`first_send_stamp`" can match a line taken just before that publish. The rule as predicted gives
+those six shares as negative. A second rule, chosen **after** the runs, takes the first such line
+whose `take_wall` is at or after `first_send_wall`; it gives 0.028 to 0.046 s for the six. In the
+accel and brake cases that line carries the new request. Both rules give 39 of 39 for P3.
+
+**What this says about the original report.** Across three runs, the check's own share stays
+under 2 ms, and wire plus frame stays within one frame. Each Control arrives at the first or
+second frame start after t0, as the frame-start take allows (candidate 3, by design). Candidates
+1 and 2 did not show a delay. 241 reports the same on its own host: in issue 222's B2, every brake
+step over six runs arrived at 0.05 or 0.10 s, at load 85 to 126. So M1's a2, whose -4.0 arrived
+after 0.45 s, is the one late arrival on record. It ran on 241's GPU 1, shared with two other
+users' processes, at aib 9040d182, which has no `take_wall` or `cmd_stamp`. Its records
+(`~/nas/home/2026-12-01 issue 222 M1 (241)/a2/`) cannot split its delay between the check, the
+wire and the frame. The record now on both mains can, if it happens again.
