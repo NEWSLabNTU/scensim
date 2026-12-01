@@ -164,6 +164,59 @@ class Mass(unittest.TestCase):
         finally:
             d2.close()
 
+    def lanes2(self, wants):
+        """Two cell attributes on one Poisson(2) parameter: lanes itself and a knob bound to it."""
+        d2 = Dir(cells="lanes,lane_knob",
+                 fixed='<Property name="scensim.knob.lane_knob" value="param:lanes"/>')
+        try:
+            d2.write("m.yaml", HEADER + "variables:\n  - {name: lanes, poisson: {mean: 2}}\n"
+                     "  - {name: speed, normal: {mean: 0, sd: 1}}\n")
+            d2.write("q.yaml", PROPOSAL)
+            s = Sampler.from_file(d2.path / "s.xosc", model=d2.path / "m.yaml",
+                                  proposal=d2.path / "q.yaml")
+            return s.cell_mass({"lanes": wants[0], "lane_knob": wants[1]})
+        finally:
+            d2.close()
+
+    def test_two_attributes_on_one_poisson_variable_are_one_factor(self):
+        # 139's review of 8a71502a: P(lanes = 3) = e^-2 2^3 / 3!, not its square
+        m, why = self.lanes2((3, 3))
+        self.assertAlmostEqual(m, math.exp(-2) * 8 / 6, places=12)
+        m, why = self.lanes2((3, 4))
+        self.assertIsNone(m)
+        self.assertIn("no mass", why)
+
+    def test_a_derived_value_of_no_drawn_variable_is_fixed(self):
+        # it reads only the scenario's parameters' defaults (kind's "car" is not drawn here):
+        # mass 1 when the cell has its value, no mass otherwise
+        d2 = Dir(cells="tag", fixed="")
+        try:
+            d2.write("m.yaml", HEADER + "variables:\n  - {name: speed, normal: {mean: 0, sd: 1}}\n"
+                     "derived: {tag: '\"c\" if kind == \"car\" else \"t\"'}\n")
+            d2.write("q.yaml", PROPOSAL)
+            s = Sampler.from_file(d2.path / "s.xosc", model=d2.path / "m.yaml",
+                                  proposal=d2.path / "q.yaml")
+            self.assertEqual(s.cell_mass({"tag": "c"}), (1.0, None))
+            m, why = s.cell_mass({"tag": "t"})
+            self.assertIsNone(m)
+            self.assertIn("no mass", why)
+        finally:
+            d2.close()
+
+    def test_numbers_match_whatever_their_formatting(self):
+        # a gap drawn as 1.0 and a cell written "1" (or 1) are the same value
+        d2 = Dir(cells="gap", fixed="")
+        try:
+            d2.write("m.yaml", HEADER + "variables:\n  - {name: gap, categorical: {1.0: 0.25, "
+                     "2.0: 0.75}}\n  - {name: speed, normal: {mean: 0, sd: 1}}\n")
+            d2.write("q.yaml", PROPOSAL)
+            s = Sampler.from_file(d2.path / "s.xosc", model=d2.path / "m.yaml",
+                                  proposal=d2.path / "q.yaml")
+            for want in ("1", 1, 1.0):
+                self.assertAlmostEqual(s.cell_mass({"gap": want})[0], 0.25, places=12)
+        finally:
+            d2.close()
+
     # null, naming the first failing rule and the attribute
 
     def test_a_constraint_is_null(self):
