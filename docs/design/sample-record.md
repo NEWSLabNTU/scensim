@@ -172,9 +172,10 @@ rules:
 - **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
   it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
   p̂ over its judged runs and, beside it, the bracket over every draw (errors as passes, errors
-  as failures). The bracket's width says how much the errors could matter. A draw whose run
-  left no outcome at all (never collected) is not in the report's rows, so not in n: the
-  report cannot see it without the batch's size.
+  as failures). The bracket's width says how much the errors could matter. A sampled record the
+  report is given no outcome for (never run, or its result lost) is not in its rows, so not in
+  n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error can,
+  and the report cannot see it, so a study checks its run count against the batch's size.
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
