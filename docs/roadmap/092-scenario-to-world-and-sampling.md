@@ -3387,9 +3387,11 @@ ported as well.
    vehicle is on a lanelet, set its planned lanelets; complete on the start tick. About 60 lines.
    A default pedestrian's AcquirePosition is a different request (it walks along the lanelets)
    and stays executor pending.
-2. **world_lanelet.py**: `lane_path(from_lane, to_lane)`, lanelet2's shortest path by length
-   without lane changes over `following`, or [] when there is none. This is a new function, and
-   about 30 lines.
+2. **world_lanelet.py**: `lane_path(from_lane, to_lane)`, lanelet2's shortest path without lane
+   changes over `following`, or [] when there is none. This is a new function, and about 30
+   lines. Its cost is lanelet2's, not the export's lanelet length (below), so **map_export**
+   carries each road lanelet's `routing_length`, lanelet2's `approximatedLength2d`, computed in
+   system Python where the export runs: a new field and a format version.
 3. **The route** (139's code: world_lanelet `route_chain`, npc `_extend_routes`,
    core `_reset_vehicles`). A vehicle with a plan gets a route chain made of the plan from its
    current lanelet, then the straight-first followers. `_extend_routes` must keep following the
@@ -3404,6 +3406,25 @@ The size is small to medium: about 120 lines of code and four test files' worth 
 compiles the three rows whose driving it changes and the 16 it does not. It unblocks the
 incidents only together with 139's bundle (AddEntity, DeleteEntity, ParameterAction,
 CustomCommand), which every incident also needs.
+
+### The routing cost, and ties (added 2026-12-01, 133's question)
+
+lanelet2's routing graph (`RoutingCostDistance`, routing cost 0) costs a lanelet by
+`geometry::approximatedLength2d`, its own centreline from the bounds. That is not the length the
+batch's map holds, which is SSv2's centre points (`world.length`). On Town01, 70 of the 169 road
+lanelets differ by more than 1 mm, and the largest by 180 m (lanelet 42569: 251.8 m against
+72.2 m). Over every ordered pair of Town01 road lanelets with a route (15,255 pairs):
+
+| cost per lanelet | the same path as lanelet2's `shortestPath` |
+|---|---|
+| `approximatedLength2d` | all 15,255 |
+| the export's `length` | 14,468 (787 differ) |
+| lanelet2's `length2d` of the centreline | 14,333 (922 differ) |
+
+So the route must use `approximatedLength2d`. Ties: Town01 has none under that cost. The
+closest is 7.7 mm: a route reaching lanelet 8194 takes 36630 over 37014. Ten pairs are decided
+by less than 1 cm, and none by less than 1 mm. The all-pairs test below covers them, and a map
+with an exact tie gets its own test when one is found.
 
 ### Red tests, from SSv2's flow (written before the code)
 
@@ -3427,6 +3448,11 @@ BatchRun on Town01 with the ego held away.
 - **T6, arrival:** past the goal's s the vehicle keeps its target speed (no stop), and its
   lanelets are the straight-first followers.
 - **T7, the action's tick:** completeState on its start tick, as the ego's GoalAction.
+- **T8, off a lanelet at the start** (133): a vehicle off every lanelet when the action starts
+  gets no waypoint. It stays on the defaults, even after it reaches a lanelet.
+- **T9, every pair:** `lane_path` equals lanelet2's `getRoute(from, to, 0, False).shortestPath()`
+  for every ordered pair of Town01 road lanelets, with [] exactly where lanelet2 has no route.
+  This includes the 7.7 mm near-tie.
 
 Seats runs come after the code, with predictions written first: i1's lead in isolation (the
 incident without its other events), against its gap trace, for the turn and the timing.
