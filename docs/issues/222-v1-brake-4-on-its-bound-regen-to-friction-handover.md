@@ -351,3 +351,72 @@ slip control's stayed 1.0 in both cases.
 
 **Next:** the spec key's cascade (sim_vehicle_spec first), each push asked; then B2 and B3 on
 GPU, B4 on the user's OK.
+
+## B2 and B3, scored (241, 2026-12-01)
+
+**The runs.** One build each, both cars in it, switched by the ECU override (lead 0.10 against
+0.0); the new ECU as a local pin, sim_vehicle_ecu 5d1d3ca5 (e87e9c4b's code and its tests).
+
+- B2: aib 9040d182 with `deps/sim_vehicle_ecu` at 5d1d3ca5; aib's `just vehicle-check` on
+  241's GPU 1, ROS domain 43, the default rate, the ECU trace on; f1 o1 f2 o2 f3 o3 (f: ego
+  `ecu: {regen_blend_lead: 0.1}`, o: 0.0), 19:28 to 19:59. The host's load, logged from 19:37:
+  85 to 126 in f2, 49 to 69 in o2, 17 to 62 in f3, 32 to 48 in o3 (33 at 19:28; f1 and o1 not
+  logged).
+- B3: scensim b7192a54's source tree, scensim_isaac_world's aib 9040d182 with its
+  `deps/sim_vehicle_ecu` at 5d1d3ca5; `spikes/manoeuvres.py` through `run_spike.sh` at 60 Hz:
+  `brake` on the dry and split pads, `dlc` on the dry pad with `esc_enabled`; ECU
+  `{"regen_blend_lead": 0.1}` against 0.0.
+- NAS: `~/nas/home/2026-12-01 issue 222 B2 B3 (241)/`, 203 files, SHA256SUMS checked.
+
+**B2.** Errors re-judged from the trace frame the step's command reached the car (as the check
+judged them in brackets). Every brake step's command reached the car 0.05 to 0.10 s after t0.
+
+| run | -1.0 | -2.5 | -4.0 |
+|---|---|---|---|
+| f1 | 0.001 (0.001) | -0.004 (-0.005) | -0.021 (-0.021) |
+| o1 | 0.013 (0.013) | 0.143 (0.129) | 0.297 (0.286) |
+| f2 | 0.001 (0.001) | 0.002 (0.001) | -0.115 (-0.115) |
+| o2 | 0.014 (0.013) | 0.137 (0.137) | 0.278 (0.276) |
+| f3 | 0.001 (0.001) | 0.002 (0.001) | -0.066 (-0.060) |
+| o3 | 0.014 (0.013) | 0.129 (0.118) | 0.371 (0.337) |
+
+M1's regen-off runs re-judged the same way: -4.0 at -0.050, -0.017, -0.062 (mean -0.043), -2.5
+mean -0.005, -1.0 -0.001.
+
+**B2, scored as written: fails, on f2's -4.0 alone.** Re-judged within +-0.10: fails (-0.115).
+-2.5 and -1.0 within +-0.05: holds. Within 0.05 of the regen-off mean step for step: fails (f2's
+-4.0, 0.072 off). Without the fix -4.0 at least 0.25: holds (0.278 to 0.371). As the check
+judges it, the fix's -4.0 within +-0.10: fails (-0.115). Every ABS factor and the slip control's
+stayed 1.0, `abs_event` false. Every run exited 1 on the lidar rate contract alone; every
+dynamics step passed.
+
+**Read, not shown: f2's failure is the window's near-stop end.** The -4.0 window ends at 0.5
+m/s, and where its last sample falls depends on the sample phase: f2's at 0.55 m/s, f1's at
+0.87. Across the fade band f2's 0.2 s pieces are f1's (-0.016, -0.046, 0.004 against -0.011,
+-0.048, 0.011); the difference is the tail below 1 m/s, where the car brakes past the request
+(below).
+
+**B3.**
+
+| case | lead 0.10 | lead 0.0 |
+|---|---|---|
+| E1 dry brake: mean_decel, distance_m, heading | 7.24, 8.27, 0.0 | 7.71, 8.31, 0.0 |
+| E2 split brake: heading, sideways_m, distance_m | -4.37, -0.148, 10.95 | -4.37, -0.148, 10.95 |
+| E3 dlc with ESC: max_path_error_m, peak_sideslip | 0.70, 2.407 | 0.70, 2.407 |
+
+**B3, scored as written.** E1 **fails**: mean_decel 7.24 against 7.71, 6 % (the band was 2 %);
+distance within 1 % (0.5 %) and heading within 0.5 degrees (0.0) hold. E2 holds, the same to the
+last digit (ABS took the stop: abs_share 0.9, so no regen to blend). E3 holds, the same to the
+last digit.
+
+**Read: E1's mean_decel drop is the stop frame.** E1's 8 m/s^2 stop does not trip ABS
+(abs_share 0.0), so it crosses the fade: through 3 to 0.5 m/s it decelerates 7.48 m/s^2 on
+average without the lead and 8.05 with it. `mean_decel` averages every braking frame, the
+frame the car stops in included, and that frame's `ax` is -17.97 without the lead and 0.00 with
+it. Without that one frame the means are 7.35 (no lead) and 7.49 (the lead).
+
+**Open, not part of the fix: the car overbrakes below about 1 m/s.** With or without the lead,
+and with regen off (M1's b runs, -0.02 to -0.06 on -4.0 as a whole), the car decelerates past
+the request near the stop: o2's last 0.2 s piece of the -4.0 window, at 0.63 m/s, is 1.29 m/s^2
+past it. Whether it is the car's (the hold brake, the hydraulics releasing late) or the check
+window's reach into the stop is not known.
