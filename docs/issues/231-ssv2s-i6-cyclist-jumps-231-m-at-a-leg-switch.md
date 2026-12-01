@@ -68,3 +68,18 @@ another lanelet, not its successor, passes nearer.
 - Issue 230 (the batch's lane-change refusal) is a separate matter. The batch matched the ride's
   start to 39718, the same lanelet SSv2 jumps onto. It should be checked against SSv2's matching
   when 230 is ported.
+
+## Decision and plan (2026-12-02; the user's decision, relayed by 133)
+
+Both: fix the fork and reroute i6.
+
+1. Fork fix, on scenario_simulator_v2's `managed-ego-unforked`. The lanelet-transition refinement
+   moves an entity only onto a lanelet that follows its current one (a successor, or connected
+   along the route). Otherwise the pose stays where the map-frame step put it. A red test comes
+   first, reproducing this issue's numbers: the end of 29044, an overshoot of 0.317 m, no jump to
+   39718. Then the scensim pin bump (and any component `deps/` pin of SSv2), one gate, and a
+   push only after 133's go.
+2. i6 rerouted so that its ride's leg does not cross 29044's end. It is a scenario-file change,
+   pushed after 133's go.
+3. Then i6 rerun on seats on the fixed pin. Its predictions go to the NAS before the run, and
+   it is scored as written.
