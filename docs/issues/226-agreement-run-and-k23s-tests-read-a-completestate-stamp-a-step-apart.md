@@ -79,3 +79,9 @@ unit replay (16.65 against 16.60, 9.95 against 9.90) and in the batch (the same)
 (106.15 against 106.10). With `COMPLETION_STEPS = 1` they pass. Every pose test passes unchanged,
 and so does the rest of scensim_batch (423 passed, the 3 known xfails). walk_across now completes
 at 106.10, step 2122, which is what agreement_run reads from the seats log.
+
+What it does not explain: issue 225's residual on the walker's slow legs. The fix moves only the
+completion tick. Every pose is the same before and after it, and the 78.50 s lateral flip
+(`test_the_lateral_flip_at_78_50_issue_225s_leg_residual`, a pose 3 mm behind against a 2.7 mm
+margin) stays an expected failure with the fix. That residual is 225's to explain: 243's lead is
+the bounding box in SSv2's pedestrian distance_along_lanelet.
