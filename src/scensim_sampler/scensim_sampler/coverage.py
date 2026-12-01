@@ -307,14 +307,20 @@ def _weight(r):
 
 
 def _plain_rate(judged, rows, failure, batch):
-    """The plain joint P(failure and cell) of a cell: sum over the cell's judged runs of w f,
-    over the batch's judged draws from the proposal (every cell's); and beside it, when some
-    draws have no outcome (errors, seeds not applied), the bracket over the batch's every draw:
-    those as passes, then as failures (sample-record.md section 5; 092 K7; issue 232)."""
+    """The plain joint P(failure and cell) of a cell, over the batch's every draw from the
+    proposal (every cell's; N): (sum over the cell's judged runs of w f + sum over its runs
+    without an outcome, errors and unbound seeds, of w r) / N, r the cell's own failure share
+    sum w f / sum w over its judged runs (an error's cell is known, so it is filled in from its
+    own cell only; 139). With none of those it is sum w f / N; beside it, when the cell has some,
+    the bracket over the same N: those as passes, then as failures, which p lies within
+    (sample-record.md section 5; 092 K7; issue 232)."""
     n_all, n_judged = batch
     w = [_weight(r) for r, _ in judged]
     f = [1.0 if _failed(o, failure) else 0.0 for _, o in judged]
     n, k = len(judged), int(sum(f))
+    judged_ids = {id(o) for _, o in judged}
+    w_missing = [_weight(r) for r, o in rows if id(o) not in judged_ids]
+    share = (sum(wi * fi for wi, fi in zip(w, f)) / sum(w)) if n and sum(w) > 0 else 0.0
     out = {"n": n, "draws": len(rows), "batch_draws": n_all, "batch_judged": n_judged,
            "failures": k, "weighted": True, "estimator": "plain",
            "estimand": JOINT, "proposal": rows[0][0]["proposal"]["id"], "approximate": True,
@@ -322,7 +328,7 @@ def _plain_rate(judged, rows, failure, batch):
     if n:
         sw, sw2 = sum(w), sum(x * x for x in w)
         n_eff = sw * sw / sw2 if sw2 > 0 else 0.0
-        p, iv, clipped = _plain_mean(w, f, n_judged)
+        p, iv, clipped = _plain_mean(w + w_missing, f + [share] * len(w_missing), n_all)
         if k == 0:
             # nothing seen: s is 0; Wilson on Kish's count of the judged weights, conservative
             iv, method = wilson(0.0, n_eff), ("wilson-kish (no failures: an upper bound; the "
@@ -330,16 +336,17 @@ def _plain_rate(judged, rows, failure, batch):
         elif iv is None:
             method = "plain: one judged run, no interval"
         else:
-            method = ("plain (sum w f over the batch's n, normaliser 1; normal 95 %, approximate"
+            method = ("plain (sum w f over the batch's n, normaliser 1"
+                      + ("; the cell's runs without an outcome at its failure share"
+                         if w_missing else "") + "; normal 95 %, approximate"
                       + "".join(f"; clipped at {c}" for c in clipped) + ")")
         out.update({"rate": p, "interval": iv, "interval_method": method, "n_eff": n_eff,
                     "n_eff_share": n_eff / n, "heavy_weights": n_eff / n < HEAVY})
     else:
         out.update({"rate": None, "interval": None,
-                    "interval_method": "plain: no judged run", "n_eff": 0.0,
+                    "interval_method": "plain: no judged run in the cell; the bracket only", "n_eff": 0.0,
                     "n_eff_share": None, "heavy_weights": False})
     if len(rows) > n:
-        judged_ids = {id(o) for _, o in judged}
         wa = [_weight(r) for r, _ in rows]
         lo_f = [(1.0 if _failed(o, failure) else 0.0) if id(o) in judged_ids else 0.0
                 for _, o in rows]

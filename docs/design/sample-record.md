@@ -176,9 +176,13 @@ rules:
   `search.normaliser` applies, and the one-proposal rule below already keeps a search's stages
   apart. The defensive mixture is the search's proposal when the plain path is wanted later.
 - **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
-  it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
-  p̂ over the batch's judged runs and, beside it, the bracket over the batch's every draw
-  (errors as passes, errors as failures). The bracket's width says how much the errors could matter. A sampled record the
+  it out biases p̂ when errors depend on the outcome or the weight. n is every draw, and a run
+  without an outcome is filled in at its own cell's failure share, r = Σ w f / Σ w over the
+  cell's judged runs (its cell is known, so the error is not spread over the other cells; 139's
+  review in issue 232): p̂ = (Σ_judged w f + Σ_errors w r) / n. Beside it, the bracket over the
+  same n (errors as passes, errors as failures), which p̂ lies within by construction; with no
+  such run in the cell, p̂ is Σ w f / n and needs no bracket; with no judged run, only the
+  bracket is given. The bracket's width says how much the errors could matter. A sampled record the
   report is given no outcome for (never run, or its result lost) is not in its rows, so not in
   n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error can,
   and the report cannot see it, so a study checks its run count against the batch's size.
