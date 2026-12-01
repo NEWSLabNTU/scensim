@@ -101,8 +101,8 @@ class Sampled(unittest.TestCase):
         for r in b.records[:20]:
             x = r["values"]["speed"]
             self.assertAlmostEqual(r["log_weight"], -2.5 * x + 3.125, places=9)
-            self.assertAlmostEqual(r["weight"], math.exp(-x * x / 2) / math.exp(-(x - 2.5) ** 2 / 2),
-                                   places=9)
+            self.assertAlmostEqual(r["weight"],
+                                   math.exp(-x * x / 2) / math.exp(-(x - 2.5) ** 2 / 2), places=9)
 
     def test_a_defensive_mixture_writes_1_and_bounds_the_weight_by_1_over_alpha(self):
         s, b = self.draw(proposal=PROPOSAL + "defensive: 0.1\n", n=2000, seed=2)
@@ -264,7 +264,8 @@ class Sampled(unittest.TestCase):
     mixture:
       - {weight: 1.0, mean: [0, 5], cov: [[1, 0], [0, 1]]}
 """
-        prop = PROPOSAL.replace("  - {name: speed, normal: {mean: 2.5, sd: 1}}\n", """  - names: [speed, gap]
+        prop = PROPOSAL.replace("  - {name: speed, normal: {mean: 2.5, sd: 1}}\n",
+                                """  - names: [speed, gap]
     mixture:
       - {weight: 1.0, mean: [2.5, 5], cov: [[1, 0], [0, 1]]}
 """)

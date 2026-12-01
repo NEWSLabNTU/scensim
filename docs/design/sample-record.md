@@ -137,7 +137,8 @@ two normalised densities, and the rate is the plain mean:
   p̂ = Σ w_i f_i / n,   with the interval p̂ ± 1.96 s / sqrt(n), s the sample deviation of w_i f_i
 
 clipped to [0, 1]. For a cell, the sum runs over the cell's runs and n is the batch's draws from
-the proposal across all its cells, the terms outside the cell counting 0:
+the proposal across all its cells (a batch is one scenario's, so one category's: two categories
+drawn from the same proposal file are two batches), the terms outside the cell counting 0:
 p̂(c) = (1 / n) Σ_i w_i f_i 1[cell_i = c] estimates P(failure and c). Dividing by the cell's own
 draws would estimate P(failure and c) / q(c), q(c) the proposal's mass of the cell: the joint only
 for a one-cell batch, and neither the joint nor the conditional when the proposal moves a cell

@@ -260,13 +260,14 @@ def _rate(rows, failure):
 
 
 def _plain_key(r):
-    return json.dumps([r["proposal"], r.get("base")], sort_keys=True)
+    # one batch: one scenario's draws, so one category's, from one proposal and base
+    return json.dumps([r.get("category"), r["proposal"], r.get("base")], sort_keys=True)
 
 
 def _plain_batches(items):
-    """{proposal key: (every draw, judged draws)} over the report's records drawn with
-    normaliser 1, across every cell: a cell's plain joint divides by these, never by the cell's
-    own draws (issue 232: that estimates P(F, c) / q(c))."""
+    """{(category, proposal, base): (every draw, judged draws)} over the report's records drawn
+    with normaliser 1, across every cell of the category: a cell's plain joint divides by these,
+    never by the cell's own draws (issue 232: that estimates P(F, c) / q(c))."""
     out = {}
     for r, o in items:
         if r.get("proposal") is None or r.get("normaliser") != 1 or r.get("search") is not None:
@@ -344,7 +345,8 @@ def _plain_rate(judged, rows, failure, batch):
                     "n_eff_share": n_eff / n, "heavy_weights": n_eff / n < HEAVY})
     else:
         out.update({"rate": None, "interval": None,
-                    "interval_method": "plain: no judged run in the cell; the bracket only", "n_eff": 0.0,
+                    "interval_method": "plain: no judged run in the cell; the bracket only",
+                    "n_eff": 0.0,
                     "n_eff_share": None, "heavy_weights": False})
     if len(rows) > n:
         wa = [_weight(r) for r, _ in rows]
