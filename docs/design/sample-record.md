@@ -182,7 +182,9 @@ rules:
   review in issue 232): p̂ = (Σ_judged w f + Σ_errors w r) / n. Beside it, the bracket over the
   same n (errors as passes, errors as failures), which p̂ lies within by construction; with no
   such run in the cell, p̂ is Σ w f / n and needs no bracket; with no judged run, only the
-  bracket is given. The bracket's width says how much the errors could matter. A sampled record the
+  bracket is given. The interval puts those runs at w r and treats r as known, so it understates
+  the spread somewhat when they carry a large share of the cell's weight; the bracket is the
+  honest bound there. The bracket's width says how much the errors could matter. A sampled record the
   report is given no outcome for (never run, or its result lost) is not in its rows, so not in
   n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error can,
   and the report cannot see it, so a study checks its run count against the batch's size.
