@@ -1819,3 +1819,36 @@ and the work on it stops. R1 holds: the fix worked at c16121ff and not at 357c98
 bisect of scensim's commits between them (the submodules held at FE_ON_40's pins), timeboxed to a
 few hours. R2 failing too would mean the host itself moved since 2026-11-30, and neither run reads.
 
+## The reproduction scored: FE_ON_40's +1.0 ms does not reproduce; the key is unproven (243, 2026-12-01)
+
+**The runs** (118, 2026-12-01; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-12-01 issue 196 frame-end
+repro (118)/, 398 files, SHA256SUMS checked). scensim c16121ff exactly (aib 51515a07,
+scensim_isaac_world 184a9431), rebuilt clean; 118's fe196.sh and fe196run.sh as they ran on
+2026-11-30, changed only in the run list, the paths and the log prefix (diffs on the NAS); the same
+host (newslab-118-server, GPU 0, RTX 4090, driver 615.71.09), the same testbench (abad91e0) and the
+same ego files (sums as 2026-11-30's). The stack's isaac_ego.yaml held `frame_end_pose: true` in
+FE_ON_40 and no key in FE_OFF_40; Kit's motion check read OFF in both.
+
+| run | target_a: L, c | both targets: L |
+|---|---|---|
+| FE_OFF_40 | +25.8 ms [25.5, 26.0], +1.1 mm | +25.5 ms |
+| FE_ON_40 | +24.8 ms [24.5, 25.1], +7.2 mm | +24.8 ms |
+
+**Scored as written:** R1 **fails** (FE_ON_40 +24.8 ms, not within 3 ms of 1.0); R2 holds (FE_OFF_40
++25.8 ms, within 3 ms of 24.7).
+
+**So, by the rule set before the runs:** FE_ON_40's +1.0 ms of 2026-11-30 does not reproduce, at its
+own pins, setup, host and testbench. With (a) to (c), five runs with the key on since (D12, (a), (b)
+and (c) at today's pins, `auto` or forced; FE_ON_40 again at c16121ff, forced) read 24.8 to 25.6 ms,
+the lag of 40 Hz without it. **The `frame_end_pose` key is recorded as unproven: no run but one has
+shown it remove the lag, and that one does not repeat.** The work on it stops here, as fixed before
+the runs. Why FE_ON_40 read +1.0 ms once is not known and is not pursued.
+
+**Where issue 196 stands.** The default is 60 Hz with 8 substeps (since 7ce607b8), and the lidar's
+lag at it, about 34 ms, is unchanged: issue 196 is open, its cause measured, with no fix. aib's
+`frame_end_pose` stays `auto`, which is off at 60 Hz; a later change could remove the key, or set
+its default to off, as the user decides. Open items from this issue, apart from the lag:
+brake -4.0 on its bound at every setting, the low-speed margin at 60 Hz since issue 100, the lidar
+rate drops in B2 and C1, and issue 221 (host 118's Town01 crash). T1 at both rates runs on host 241
+for the record; it cannot change the recommendation.
+
