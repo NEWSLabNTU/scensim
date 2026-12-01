@@ -1757,3 +1757,21 @@ As 133 noted, the whole case for 40 Hz with 12 substeps is the lidar fix: the re
 for runs (a) to (c), which say whether the fix works on any scene but target_a's, and goes to the
 user with them. Until then the default stays 60 Hz with 8 substeps.
 
+**A correction to the premise, written after the predictions and before the results** (243,
+2026-12-01, on 118's note as (a) to (c) started). FE_ON_40 did not run on another scene: its
+testbench, "the motion BVH pair's 40 Hz testbench copy" (sha256 abad91e0), is step 3's
+proj196_hz40, D1's own 40 Hz project (checked: its testbench.yaml sums to abad91e0a68c18a2), and
+its "target_a" is fixture_c170's target_a, which D12 read alone at +26.0 ms. So the scene is not
+what separates FE_ON_40 (+1.0 ms) from D12 (+25.6 ms). What does: the pins (FE_ON_40 at c16121ff,
+aib 51515a07 and scensim_isaac_world 184a9431; D12 at 357c98a0, aib 2ba58927 and
+scensim_isaac_world 8419f022), the key (`true` in the ego config against `auto`), and the PhysX
+vehicle substeps (8 against 12). F1 to F3 stand as written and are scored as written; what each
+outcome means is read again here:
+- (c) is FE_ON_40's setup at today's pins: the key `true`, 8 substeps. Near 1 ms, the pins are not
+  it; near 25 ms (F3 as written), something between c16121ff and 357c98a0 undid the fix even with
+  the key forced.
+- (a) differs from (c) only in the key, `auto` against `true`. With (c) near 1 ms, (a) near 25 ms
+  puts it on `auto` (its log says on, 2 substeps a frame; the cause would then be in how it acts,
+  not what it decides).
+- (b) differs from (a) only in the 12 substeps. With (a) near 1 ms, (b) near 25 ms puts it on them.
+
