@@ -1,8 +1,8 @@
 # 217: W10's friction search misses p1's valley and calls the wrong rear constrained
 
-**Status:** open: the fix's judge blocks its landing on p3 (241, 2026-12-01; number from
-133). **Severity:** medium: a twin fitted to a car's logs reports a rear friction 93 % off as
-identified.
+**Status:** fixed in code and tests, judged on p1 to p3; gate and landing to come (241,
+2026-12-01; number from 133). **Severity:** medium: a twin fitted to a car's logs reports a
+rear friction 93 % off as identified.
 **Found:** 2026-11-30, 241, the W10 re-judge with W11's estimator (roadmap 091, "W10
 re-judged with the W11 estimator" and "W10: p1's frictions at the truth").
 
@@ -213,3 +213,39 @@ Per draw:
 *What follows*: S1 to S3 hold on all three: the gate on the head, then ask 133 to land. S1 or
 S2 fails on any draw: the landing stays blocked, reported with its cause. S3 failing is a
 budget bug, fixed and re-run before scoring the rest.
+
+*The tests moved* (stated in a79ec1f4, accepted by 133 before any draw ran): (b)'s synthetic
+cost had its far basins beside the deep one, so the grid offered no second start; they now sit
+at the grid's corners, with the stage fit far from every basin. And (b) asserted that the
+leader uses all of the budget; Nelder-Mead may converge first, so it asserts the leader's
+allowance (the rest of the budget, at least LEADER_MIN) and that it stays within it. No
+constant and no part of the judge changed.
+
+*The results* (241, 2026-12-01, 01:14 to 05:35 CST; NAS home `2026-12-01 issue 217 leader
+budget judge (241)`, SHA256SUMS). The tree a79ec1f4 with gate-e861a8c2's install, read-only
+(the tools run from the tree); no retries, no time-outs.
+
+| | front | rear | best cost | recovered | bands | evals | rounds (allowed) |
+|---|---|---|---|---|---|---|---|
+| p1 | 0.6795, -0.01 % | 1.1927, +0.12 % | 0.108 | 15 of 15 | 140 | 81 | 40 (70), one start |
+| p2 | 0.9571, +0.75 % | 0.9933, -0.67 % | 1.121 | 14 of 15 | 134 | 103 | 10 + 32 (10 + 40) |
+| p3 | 0.8123, +1.26 % | 0.9321, +2.81 % | 0.088 | 14 of 15 | 140 | 111 | 10 + 40 (10 + 40) |
+
+On p2 and p3 starts 1 and 2 were dropped after their first round (at 50.3 and 100.3 on p2,
+72.4 and 121.7 on p3, against the leader's 10-evaluation best); the leader took the rest. Out
+of tolerance from the stages, as before: p2's latency, p3's mass.
+
+Judged as written:
+- S1 holds on all three: both frictions within 5 %, identified, and constrained by the probe
+  (p3's front 4.695 and 2.740 at -/+10 % around 0.088).
+- S2 holds: p1 15 of 15 and 140 (at least 15 and 140), p2 14 of 15 and 134 (14, 134), p3 14
+  of 15 and 140 (14, 132).
+- S3 holds: 81, 103 and 111 evaluations (at most 111); the leader 40, 42 and 50 deep.
+- S4 holds: 0.108, 1.121 and 0.088 (at most 0.200, 1.183 and 0.380). p3's regression is gone:
+  0.088 against the even split's 2.330 and the re-judge's 0.362.
+
+*What the draws did not exercise.* Dropping ran on p2 and p3; a second round for a surviving
+non-leader never ran on a real draw (every other start was over 3 times the leader). That path
+rests on test (d) alone. p1 ran one start, so on p1 the grid did the work, as before.
+
+By the rule above: the gate on the head, then ask 133 to land.
