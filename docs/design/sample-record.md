@@ -60,7 +60,7 @@ sampler: {name: scensim_sampler, version: 0.1.0, plugins: [importance], run_seed
 | `proposal` | `{id, sha256}` or null | the distribution it was drawn from instead of the base (purpose A, a rate) |
 | `weight` | number ≥ 0 | base density / proposal density at `values`; 1 without a proposal |
 | `log_weight` | number | its natural logarithm, which does not underflow; 0 without a proposal |
-| `normaliser` | `1` or null, optional | 1 when the sampler drew from a closed-form proposal on the base's support, so `weight` is the exact density ratio and the plain estimate applies (section 5); null elsewhere. Absent (a record drawn before it): null. Version 1 refuses 1 without a proposal and on a search's record |
+| `normaliser` | `1` or null, optional | 1 when the sampler drew from a closed-form proposal on the base's support, so `weight` is the exact density ratio and the plain estimate applies (section 5); null elsewhere. Absent (a record drawn before it): null. Version 1 refuses 1 without a proposal and on a search's record. It is part of the identity (section 2), so the same files and seed drawn after 2026-12-01 give other ids than before: compare such records by `values` and `seeds`, not by `id` |
 | `search` | `{id, generation, stage, normaliser}` or null | the search that drew it (purpose B, section 10): its id, the generation, the stage (`cross_entropy`, or `fresh` for the draws the rate is estimated from), and `normaliser`, Z_q / Z_b, the constraints' acceptance under the proposal over that under the base (1 without constraints), so `weight` times it is the exact density ratio. Null from a plain draw |
 | `world` | `{name, hash}` | the world it ran in. Written by the executor that binds it (the field is optional in a drawn record, required by `check --bound`) |
 | `car` | `{name, spec_hash}` | the car spec it ran with, by `sim_vehicle_spec`'s `spec_hash`; bound as `world` is |
@@ -156,8 +156,12 @@ rules:
   - each variable the proposal replaces is a plain variable (not `given`, not a mixture group)
     with constant parameters, of the same family as the base's: continuous on continuous
     (normal, lognormal, uniform, histogram; a histogram is a density, uniform within its bins),
-    the proposal's own support (its `range` as written) inside the base's, decided up front; a
-    discrete proposal (Poisson, categorical) only where the base has mass. A base histogram
+    the proposal's own support (its `range` as written) equal to the base's, decided up front;
+    a discrete proposal (Poisson, categorical) on exactly the base's values. Not wider: a draw
+    the base gives 0 is rejected, a truncation not computed. Not narrower: base mass the
+    proposal never reaches drops out of Σ w f / n unseen (243's review: uniform [2, 5] on
+    N(0, 1) gave 0.0225 for a true 0.0668). Under a defensive mixture the base's own share
+    covers the base, so there the proposal's support need only be inside the base's. A base histogram
     with a gap between its bins gives null: that its proposal avoids the gap is not checked. A
     constant qualifies only as the same constant on both sides (w = 1); a constant proposal on
     a continuous base is refused, as any proposal that changes a variable's kind is, not null;
@@ -168,7 +172,9 @@ rules:
 - **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
   it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
   p̂ over its judged runs and, beside it, the bracket over every draw (errors as passes, errors
-  as failures). The bracket's width says how much the errors could matter.
+  as failures). The bracket's width says how much the errors could matter. A draw whose run
+  left no outcome at all (never collected) is not in the report's rows, so not in n: the
+  report cannot see it without the batch's size.
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
@@ -418,7 +424,10 @@ the plain path for it already.
 built 2026-12-01, `scensim_sampler/test/test_plain.py`). Section 5 gives the rules: `normaliser` on a plain proposal draw, written by the
 sampler; the plain estimate for a cell whose runs share one proposal with `normaliser` 1; the
 bracket beside it when the cell has errors; the conditional only with an exact P(cell); and the
-delta interval with its warning for every other weighted cell, unchanged. The tests repeat
+delta interval with its warning for every other weighted cell, unchanged except for one
+refusal: a cell whose runs name one proposal id with more than one hash now gets no rate
+("more than one proposal: X with N hashes"), on the delta path too, as section 8's mixed rule
+already meant. The tests repeat
 this study's N(2.5, 1) and N(2, 0.7) rows on the plain path, and the three below.
 
 **Three more rows** (241, `scripts/k7_extra_rows.py` at fc8d22f6 on the same local branch,

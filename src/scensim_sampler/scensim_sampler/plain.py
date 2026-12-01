@@ -2,7 +2,8 @@
 estimate, when the weights are exact").
 
 The sampler writes the record's `normaliser`: 1 when it drew from a closed-form proposal whose
-support is inside the base's, so that each weight is the exact ratio of two normalised densities
+support is the base's (equal; inside it is enough under a defensive mixture, which covers the
+base by itself), so that each weight is the exact ratio of two normalised densities
 and the rate can be the plain mean sum(w f) / n; null anywhere else, where the weights carry
 constants that only the self-normalised estimate cancels. Decided before drawing, from the
 files, conservatively: a case it cannot decide is null, with the first rule that failed and its
@@ -44,7 +45,7 @@ def rule(sampler):
     for old, new in zip(base.entries, imp.proposal_model.entries):
         if old is new:
             continue
-        why = _entry(old, new)
+        why = _entry(old, new, imp.beta > 0)
         if why:
             return None, why
     return 1, None
@@ -72,7 +73,12 @@ def _constant(d):
                for a in ("mean", "sd", "low", "high"))
 
 
-def _entry(old, new):
+def _entry(old, new, defensive=False):
+    """Why the proposal's entry `new` for the base's `old` does not keep the weights exact, or
+    None. The support must be the base's: not wider (a draw the base gives 0 is rejected, a
+    truncation not computed) and not narrower (base mass the proposal never reaches drops out
+    of sum(w f) / n unseen; 243's review). Under a defensive mixture the base's own share covers
+    the base, so only not wider is needed."""
     names = ", ".join(new.names)
     for e in (old, new):
         if isinstance(e, Group):
@@ -99,6 +105,10 @@ def _entry(old, new):
         if qs[0] < bs[0] or qs[1] > bs[1]:
             return (f"{names}: the proposal's support [{qs[0]}, {qs[1]}] is not inside the "
                     f"base's [{bs[0]}, {bs[1]}]")
+        if not defensive and (qs[0] > bs[0] or qs[1] < bs[1]):
+            return (f"{names}: the base's support is not covered: the proposal's is "
+                    f"[{qs[0]}, {qs[1]}], the base's [{bs[0]}, {bs[1]}] (a defensive mixture "
+                    f"would cover it)")
         return None
     if type(b) is not type(q):
         return f"{names}: a {q.kind} proposal on a {b.kind} base is not the same family"
@@ -108,11 +118,18 @@ def _entry(old, new):
         if extra:
             return (f"{names}: the proposal's support has {', '.join(extra)}, where the base "
                     f"has no mass")
+        qv = {str(v) for v, p in zip(q.values, q.p) if p > 0}
+        missing = sorted(bv - qv)
+        if missing and not defensive:
+            return (f"{names}: the base's support is not covered: the proposal gives "
+                    f"{', '.join(missing)} no mass (a defensive mixture would cover it)")
         return None
     # Poisson on Poisson: the same support but for the ranges
     bs, qs = _range(b), _range(q)
     if qs[0] < bs[0] or qs[1] > bs[1]:
         return f"{names}: the proposal's support is not inside the base's"
+    if not defensive and (qs[0] > bs[0] or qs[1] < bs[1]):
+        return f"{names}: the base's support is not covered (the proposal's range is narrower)"
     return None
 
 
