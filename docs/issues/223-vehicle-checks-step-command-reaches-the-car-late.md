@@ -60,3 +60,30 @@ Record, per step, on both sides of the wire, without changing what the check com
 Then three runs of the dynamics plan at the default rate. Predictions are to be committed here
 before them, naming for each step the share of the delay on each side: the check's (done to
 first publish), the wire's (publish to the take that first carries it), and the frame's.
+
+## The record, and predictions (118, 2026-12-01; written before any run)
+
+The record is on the two mains: autoware_sim_vehicle 80a9d461 (each step's `timing` in the report:
+`t0_wall`/`t0_clock`, `first_send_wall`/`first_send_clock`/`first_send_stamp`, `done_wall`/`done_clock`)
+and aib a327f4d7 (each ECU-trace line's `take_wall`, `cmd_stamp` and `cmd_arrived`). Pins are not
+moved for this (one combined cascade with issue 222's, later); the runs use aib's workspace at a327f4d7
+with its `deps/autoware_sim_vehicle` checked out at 80a9d461, recorded in each run's provenance.
+
+Runs: three of `just vehicle-check` (aib.runner, flat ground, the dynamics plan, default rate), on
+host 118, each with an ego file naming an `ecu_trace`, one GPU to itself. Per step, from the report
+and the trace:
+
+- the check's share: from the previous step's `done_wall` to this step's `first_send_wall`;
+- the wire and the frame: from `first_send_wall` to the `take_wall` of the first trace line whose
+  `cmd_stamp` is at or after `first_send_stamp`;
+- the arrival as before (241's measure): that line's `sim_time`, as a stamp, less the step's `t0`.
+
+| # | prediction |
+|---|---|
+| P1 | The arrival (sim) is 0.05 or 0.10 s for at least 90 % of the accel and brake steps over the three runs. |
+| P2 | The check's share is under 0.05 s (wall) for every step of every run. |
+| P3 | The wire and frame share is under one frame's wall time (the run's median frame wall time, from consecutive `take_wall`) for at least 90 % of steps. |
+| P4 | Any step whose arrival exceeds 0.15 s has most of its excess on the wire-and-frame side, a frame that ran long or a Control the take missed, not in the check (it would break P2). Without such a step in the three runs, P4 is untested. |
+
+If this is the first Isaac run on host 118's GPU 1 (the runs go there only on its owner's OK), that
+is a new card for Isaac, and a run that fails to start there is a setup failure, not a result.
