@@ -1,7 +1,7 @@
 # 218: a foreground stack started by a script ignores SIGINT, and its launch can outlive it
 
-**Status:** in progress (243, number from 133, 2026-11-30). The foreground path is fixed (below);
-the keeper's own stop latency is the next step. **Severity:** medium. A script that starts
+**Status:** fixed (243, number from 133, 2026-11-30): the foreground path (part 1) and the keeper's
+readiness check (part 2), below. **Severity:** medium. A script that starts
 `scensim stack --foreground` with `&` and stops it with SIGINT gets no stop at all, and a later
 SIGKILL leaves the stack's launch running with nothing to stop it. **Found:** 2026-11-30, by 139
 in issue 216's live test.
@@ -39,8 +39,36 @@ only), each failing before: SIGINT stops a foreground stack started with SIGINT 
 130, the launch gone); the launch starts with SIGINT at its default; the launch ends when the
 foreground process is killed.
 
-## Still open
+## Part 2: the keeper's stop does not wait for a readiness check
 
-The keeper checks its stop flag between steps of its loop, and a step can block: a pilot's
-readiness check runs for up to 60 s. That bounds how late `stack.stopping` can come after the
-signal reaches the keeper. It is the next step, with its own test.
+The keeper checks its stop flag between the steps of its loop, and a pilot's readiness check
+ran as one blocking call of up to 60 s: a stop that came during it waited. On a CPU-only stack
+with two pilots whose checks run 30 s, `keep()` returned 28.7 s after its SIGINT (the test below,
+before the fix); 139's `stack.stopping` came 41 s after the signal reached the keeper.
+
+`check_ready` now takes a `stop` callable, which the keeper passes (`stop["now"]`). It runs the
+check in a session of its own and looks at the stop every 0.1 s; once it is true it ends the
+check's group (SIGINT, then SIGTERM, then SIGKILL, 2 s apart), reaps it, and returns not ready
+with the reason "its check was stopped (the stack is stopping)". The timeout ends the check the
+same way, where it used to leave the process to `subprocess.run`. Tests, each failing before:
+a 30 s check returns within 2 s of the stop and its process is gone and reaped (no zombie);
+the keeper with two such pilots logs `stack.stopping` and returns within 5 s of its SIGINT.
+
+**The loop's other blocking calls, and their bounds** (243's audit, 2026-12-01). None of them
+was changed; each is bounded, and the long ones are themselves stopping or starting work:
+
+| call | when | bound |
+|---|---|---|
+| `bridge_serving`, the SSv2 port | until the world server serves | 0.5 s (a connect) |
+| `simulator.probe`, an external CARLA's RPC | until it answers | 3 s |
+| `set_weather` | once, when the project names weather and the simulator is ready | 20 s |
+| `Pilots.restart` | a pilot that did not load its composables (issues 064, 088) | its stop, up to 35 s (SIGINT 20 s, SIGTERM 10 s, SIGKILL 5 s) |
+| `switch_map` | a map switch request | the pilots' stop, up to 35 s, then their start |
+| the console scans (`timeline`) | every check pass | a file read |
+
+`Pilots.restart` and `switch_map` are left as they are although they can take 35 s: each is a
+pilot stop, SIGINT then SIGTERM then SIGKILL to the pilot's group. Cutting one short on the
+keeper's stop would leave a pilot half stopped, its group signalled once and not waited for, and
+the keeper's own stop path stops every pilot the same way, with the same grace, right after: the
+stop would take as long, with a pilot in an unknown state in between. The readiness check is
+different: it is a probe, and ending it changes nothing but its answer.

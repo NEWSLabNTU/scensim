@@ -1327,25 +1327,65 @@ def is_registered(relay: str, entity: str, timeout=5.0) -> bool:
     return bool((reply or {}).get("registered"))
 
 
-def check_ready(cmd, env, timeout=60, why: list = None) -> bool:
+CHECK_POLL = 0.1  # s between looks at the stop while a readiness check runs (issue 218)
+
+
+def check_ready(cmd, env, timeout=60, why: list = None, stop=None) -> bool:
     """The readiness check passed. With ``why``, its last output line (the reason it gives
-    for not being ready) replaces ``why``'s contents."""
+    for not being ready) replaces ``why``'s contents. ``stop``: a callable; once it is true
+    the check is ended (its own process group: SIGINT, then SIGTERM, then SIGKILL) and reaped,
+    and the check is not ready, so a keeper's stop does not wait for it (issue 218: up to the
+    timeout, 41 s in 139's run)."""
     if not cmd:
         return True
     try:
-        p = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        reason, ok = f"its check did not answer in {timeout} s", False
+        proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, start_new_session=True)
     except (OSError, subprocess.SubprocessError) as e:
         reason, ok = f"its check did not run: {e}", False
     else:
-        ok = p.returncode == 0
-        lines = [l.strip() for l in (p.stdout + "\n" + p.stderr).splitlines()
-                 if l.strip() and "[ros2run]" not in l and "deprecated element" not in l]
-        reason = lines[-1] if lines else f"its check exited {p.returncode}"
+        deadline = time.monotonic() + timeout
+        out = err = ""
+        reason = None
+        while True:
+            try:
+                out, err = proc.communicate(timeout=CHECK_POLL)
+                break
+            except subprocess.TimeoutExpired:
+                if stop is not None and stop():
+                    reason = "its check was stopped (the stack is stopping)"
+                elif time.monotonic() >= deadline:
+                    reason = f"its check did not answer in {timeout} s"
+                else:
+                    continue
+                _end_group(proc)
+                break
+        if reason is not None:
+            ok = False
+        else:
+            ok = proc.returncode == 0
+            lines = [l.strip() for l in (out + "\n" + err).splitlines()
+                     if l.strip() and "[ros2run]" not in l and "deprecated element" not in l]
+            reason = lines[-1] if lines else f"its check exited {proc.returncode}"
     if why is not None:
         why[:] = [reason]
     return ok
+
+
+def _end_group(proc, grace=2.0):
+    """End a check started in its own session, its whole group, and reap it: SIGINT, then
+    SIGTERM after ``grace`` s, then SIGKILL."""
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            break
+        try:
+            proc.communicate(timeout=grace)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+    proc.communicate()
 
 
 # --- pilot processes ------------------------------------------------------------------------
@@ -2321,7 +2361,8 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
                                   file=sys.stderr, flush=True)
                         continue
                     p.pop("loading", None)
-                    if check_ready(p.get("ready"), ros_env(rec, p["domain"])):
+                    if check_ready(p.get("ready"), ros_env(rec, p["domain"]),
+                                   stop=lambda: stop["now"]):
                         p["ready_at"] = iso_now()
                         p["load_restarts"] = 0  # a later start that fails to load gets its own
                         p["exits_unready"] = 0

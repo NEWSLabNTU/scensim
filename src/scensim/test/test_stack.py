@@ -1488,3 +1488,51 @@ def test_a_lockstep_attachment_turns_carlas_tick_gate_on(where, maps_hub):
     (d / "testbench.yaml").write_text(MULTI + "attachments:\n  - {name: ns3, run: [ns3-gw]}\n")
     p = stack.plan(project_arg=str(d))
     assert "SCENSIM_TICK_GATE" not in p.env and "tick_gate" not in p.record
+
+
+# --- issue 218, part 2: the keeper's stop does not wait for a readiness check -----------------
+
+def test_a_readiness_check_ends_when_the_stop_comes(tmp_path):
+    """A check that would run 30 s returns, not ready, within 2 s of the stop, and the check's
+    process is gone and reaped: no zombie, no orphan."""
+    import time as _time
+    pidfile = tmp_path / "pid"
+    cmd = ["bash", "-c", f"echo $$ > {pidfile}; exec sleep 30"]
+    t0 = _time.monotonic()
+    why = []
+    assert not stack.check_ready(cmd, dict(os.environ), why=why,
+                                 stop=lambda: _time.monotonic() - t0 > 0.3)
+    assert _time.monotonic() - t0 < 2.0
+    assert "stopped" in why[0]
+    pid = int(pidfile.read_text())
+    assert not Path(f"/proc/{pid}").exists()   # gone, and reaped: a zombie keeps its /proc entry
+
+
+def test_the_keeper_stops_within_seconds_while_a_check_runs(where, maps_hub):
+    """SIGINT reaches a keeper whose pilots' readiness checks would each run 30 s: it logs
+    stack.stopping and returns within a few seconds, not after the checks (139's 216 run: 41 s)."""
+    import signal as _signal
+    import threading
+    import time as _time
+    d = make(where)
+    p = stack.plan(project_arg=str(d), map_name="Town01")
+    for x in p.record["pilots"]:
+        x["ready"] = ["sleep", "30"]
+    stack.write_plan(p)
+    sent = {}
+
+    def interrupt():
+        sent["t"] = _time.monotonic()
+        os.kill(os.getpid(), _signal.SIGINT)
+    timer = threading.Timer(1.5, interrupt)
+    timer.start()
+    try:
+        stack.keep(p.stack_dir, poll=0.01, pilot_command=fake_pilot,
+                   world_probe=lambda rec: True)
+    finally:
+        timer.cancel()
+    assert _time.monotonic() - sent["t"] < 5.0
+    events = [json.loads(line)["event"] for line in
+              (p.stack_dir / "events.jsonl").read_text().splitlines()]
+    assert "stack.stopping" in events and events[-1] == "stack.stop"
+
