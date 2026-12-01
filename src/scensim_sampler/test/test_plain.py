@@ -111,11 +111,58 @@ class Sampled(unittest.TestCase):
         # some draws come from the base share, whose weights reach near the cap
         self.assertGreater(max(r["weight"] for r in b.records), 5.0)
 
-    def test_a_proposal_ranged_inside_the_bases_range_writes_1(self):
+    def test_a_proposal_ranged_as_the_base_writes_1(self):
         model = BASE.replace("{mean: 0, sd: 1}}", "{mean: 0, sd: 1}, range: [-5, 5]}")
-        prop = PROPOSAL.replace("{mean: 2.5, sd: 1}}", "{mean: 2.5, sd: 1}, range: [-4, 5]}")
+        prop = PROPOSAL.replace("{mean: 2.5, sd: 1}}", "{mean: 2.5, sd: 1}, range: [-5, 5]}")
         s, _ = self.draw(model=model, proposal=prop)
         self.assertEqual(s.normaliser, 1)
+
+    def test_a_proposal_ranged_inside_the_bases_range_is_null(self):
+        """The plain mean needs the proposal wherever the base has mass (243's review of
+        2ff1ac68): base mass the proposal never reaches drops out of sum(w f) / n unseen. Base
+        [-5, 5], proposal [-4, 5]: [-5, -4) is not covered."""
+        model = BASE.replace("{mean: 0, sd: 1}}", "{mean: 0, sd: 1}, range: [-5, 5]}")
+        prop = PROPOSAL.replace("{mean: 2.5, sd: 1}}", "{mean: 2.5, sd: 1}, range: [-4, 5]}")
+        s, b = self.draw(model=model, proposal=prop)
+        self.assert_null(s, b, "speed", "the base's support is not covered")
+
+    def test_a_uniform_proposal_on_a_normal_base_is_null(self):
+        """243's probe: uniform [2, 5] on N(0, 1) wrote 1 and its plain estimate of P(x > 1.5)
+        came out 0.0225 against 0.0668."""
+        prop = PROPOSAL.replace("{name: speed, normal: {mean: 2.5, sd: 1}}",
+                                "{name: speed, uniform: {low: 2, high: 5}}")
+        s, b = self.draw(proposal=prop)
+        self.assert_null(s, b, "speed", "the base's support is not covered")
+
+    def test_a_ranged_normal_proposal_on_an_unbounded_base_is_null(self):
+        """243's probe: N(2.5, 1) range [2, 10] on N(0, 1), plain 0.0227 against 0.0668."""
+        prop = PROPOSAL.replace("{mean: 2.5, sd: 1}}", "{mean: 2.5, sd: 1}, range: [2, 10]}")
+        s, b = self.draw(proposal=prop)
+        self.assert_null(s, b, "speed", "the base's support is not covered")
+
+    def test_a_defensive_mixture_covers_the_base_so_a_narrower_proposal_writes_1(self):
+        """alpha base + (1 - alpha) q reaches wherever the base has mass, so only q inside the
+        base is needed: uniform [2, 5] on N(0, 1) with defensive 0.1 is exact, and its plain
+        mean recovers P(x > 1.5) (n 20000, seed 3)."""
+        prop = PROPOSAL.replace("{name: speed, normal: {mean: 2.5, sd: 1}}",
+                                "{name: speed, uniform: {low: 2, high: 5}}") + "defensive: 0.1\n"
+        s, b = self.draw(proposal=prop, n=20000, seed=3)
+        self.assertEqual(s.normaliser, 1)
+        w = np.array([r["weight"] for r in b.records])
+        f = np.array([r["values"]["speed"] > 1.5 for r in b.records], dtype=float)
+        p, se = float((w * f).mean()), float((w * f).std(ddof=1) / math.sqrt(len(w)))
+        self.assertLess(abs(p - truth(1.5)), 4 * se)
+
+    def test_a_categorical_proposal_missing_a_base_value_is_null(self):
+        model = HEADER + "variables:\n  - {name: kind, categorical: {car: 0.5, truck: 0.5}}\n"
+        prop = PROPOSAL.replace("{name: speed, normal: {mean: 2.5, sd: 1}}",
+                                "{name: kind, categorical: {car: 1.0, truck: 0.0}}")
+        self.d.write("m.yaml", model)
+        q = self.d.write("q.yaml", prop)
+        s = Sampler.from_file(self.d.path / "s.xosc", model=self.d.path / "m.yaml", proposal=q)
+        self.assertIsNone(s.normaliser)
+        self.assertIn("kind", s.normaliser_why)
+        self.assertIn("the base's support is not covered", s.normaliser_why)
 
     def test_a_derived_value_of_drawn_values_does_not_disqualify(self):
         s, _ = self.draw(model=BASE + "derived: {headway: \"gap / (speed + 10)\"}\n")
