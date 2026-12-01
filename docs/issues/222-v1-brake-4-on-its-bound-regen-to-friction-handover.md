@@ -420,3 +420,42 @@ and with regen off (M1's b runs, -0.02 to -0.06 on -4.0 as a whole), the car dec
 the request near the stop: o2's last 0.2 s piece of the -4.0 window, at 0.63 m/s, is 1.29 m/s^2
 past it. Whether it is the car's (the hold brake, the hydraulics releasing late) or the check
 window's reach into the stop is not known.
+
+## B4, scored (241, 2026-12-01)
+
+**The runs.** One build: scensim b7192a54 with scensim_isaac_world 9b76c5aa (each ego spawn
+writes its ECU trace) and sim_vehicle_ecu 5d1d3ca5 in all three copies a stack loads (local
+pins), built clean under `env -i` with the Autoware overlay; 241's GPU 1, 20:41 to 21:14, load
+20 to 95. Local testbench edits, reverted after: `isaac: {ego: ego_b4.yaml}` in isaac_basic and
+isaac_demo (the ego config with `ecu: {regen_blend_lead: 0.1}` or 0.0 and `ecu_trace`), and a
+one-scenario suite (town01_i2_ped_dart). Order: towns with the lead, towns without, then i2
+lead, none, lead, none. The scoring rule was written before the runs (`score.py`, sha256
+3908447c...24a9, sent to 133 before any result): a stop is the consecutive frames with the car
+between 1 and 3 m/s and the command braking; its error the mean of the car's acceleration less
+the command (positive: short); scored, the stops commanding at least 2 m/s^2, each i2 arm's
+mean. NAS: `~/nas/home/2026-12-01 issue 222 B4 (241)/`, 280 files, SHA256SUMS checked.
+
+**The trace per spawn** (scensim_isaac_world 9b76c5aa) holds: each arm wrote one file per ego
+spawn, `ecu.preload.<n>.jsonl` (empty) then `ecu.ego.<n>.jsonl` (644 to 1133 frames).
+
+| run | lead | verdict | i2 stop: commanded, error |
+|---|---|---|---|
+| towns f | 0.10 | town01, town02 passed | |
+| towns o | 0.0 | town01, town02 passed | |
+| i2 f1 | 0.10 | passed | 3.407, -0.011 |
+| i2 o1 | 0.0 | **failed**: undeclared contact with the pedestrian, 7613.8 N s | none (no band stop) |
+| i2 f2 | 0.10 | passed | 2.368, -0.034 |
+| i2 o2 | 0.0 | passed | 4.588, +0.133 |
+
+**B4, scored as written.** The halving holds on each arm's mean of its qualifying stops: -0.023
+with the lead against +0.133 without, a magnitude 0.17 of it; but o1 had no qualifying stop (its
+car struck the pedestrian and crossed 3 to 1 m/s in under three frames), so the no-lead mean
+rests on o2's one stop, not the two the plan named. "Every run's verdict is unchanged"
+**fails**, on o1, the no-lead arm. No ABS acted in any stop.
+
+**Read, not shown.** o1 is today's car, and its braking began as the others' did (the command
+first past -1.5 at 10.87 m/s, -5.0 at its peak): the contact is Autoware's stop coming too late
+for that dart, issue 190's class, not the handover; whether the dip added to it cannot be
+measured, since no band stop formed. The town drives' stops are mostly gentle (0.01 to 0.25
+commanded, errors within +-0.03 either way); one 7-frame stop in the lead arm's town01 commanded
+6.0 m/s^2 with +0.367 error, with no counterpart in the no-lead run; not looked into.
