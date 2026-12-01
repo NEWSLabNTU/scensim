@@ -619,14 +619,15 @@ class Cells(unittest.TestCase):
         self.assertIn("clipped at 0", r["c2"]["interval_method"])
 
     def test_errors_stay_in_n_and_the_bracket_uses_it(self):
-        # the hand case plus an error in c2 of w = 4: N = 9. Judged joints: c1 7 (4/7) / 9 = 4/9,
-        # c2 4 / 9. c2's bracket over the 9: the error as a pass 4 / 9, as a failure 8 / 9.
+        # the hand case plus an error in c2 of w = 4: 9 draws, 8 judged. The joints over the judged
+        # (section 5: p over the judged runs, the bracket beside it): c1 7 (4/7) / 8 = 0.5, c2
+        # 4 / 8 = 0.5. c2's bracket over all 9: the error as a pass 4 / 9, as a failure 8 / 9.
         cells = [("c1", 4 / 7, True, False)] * 7 + [("c2", 4.0, True, False),
                                                     ("c2", 4.0, False, True)]
         r = self.rows(self.items(cells))
-        self.assertEqual(r["c1"]["batch_draws"], 9)
-        self.assertAlmostEqual(r["c1"]["rate"], 4 / 9, places=12)
-        self.assertAlmostEqual(r["c2"]["rate"], 4 / 9, places=12)
+        self.assertEqual((r["c1"]["batch_draws"], r["c1"]["batch_judged"]), (9, 8))
+        self.assertAlmostEqual(r["c1"]["rate"], 0.5, places=12)
+        self.assertAlmostEqual(r["c2"]["rate"], 0.5, places=12)
         self.assertAlmostEqual(r["c2"]["bracket"]["low"], 4 / 9, places=12)
         self.assertAlmostEqual(r["c2"]["bracket"]["high"], 8 / 9, places=12)
         self.assertNotIn("bracket", r["c1"])

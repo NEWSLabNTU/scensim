@@ -259,21 +259,39 @@ def _rate(rows, failure):
             "proposal": next(iter(props))[0], "approximate": True}
 
 
+def _plain_key(r):
+    return json.dumps([r["proposal"], r.get("base")], sort_keys=True)
+
+
+def _plain_batches(items):
+    """{proposal key: (every draw, judged draws)} over the report's records drawn with
+    normaliser 1, across every cell: a cell's plain joint divides by these, never by the cell's
+    own draws (issue 232: that estimates P(F, c) / q(c))."""
+    out = {}
+    for r, o in items:
+        if r.get("proposal") is None or r.get("normaliser") != 1 or r.get("search") is not None:
+            continue
+        a, j = out.get(_plain_key(r), (0, 0))
+        out[_plain_key(r)] = (a + 1, j + (not o["error"] and not o["seeds_not_applied"]))
+    return out
+
+
 def _plain_cell(rows):
     """The plain path's condition (sample-record.md section 5): every draw of the cell, errors
     and unbound runs too, from one proposal (one hash), with normaliser 1, not a search's."""
     return (bool(rows)
             and all(r.get("proposal") is not None and r.get("normaliser") == 1
                     and r.get("search") is None for r, _ in rows)
-            and len({json.dumps([r["proposal"], r.get("base")], sort_keys=True)
-                     for r, _ in rows}) == 1)
+            and len({_plain_key(r) for r, _ in rows}) == 1)
 
 
-def _plain_mean(w, f):
+def _plain_mean(w, f, n=None):
     """sum(w f) / n and its normal 95 % interval, p +- 1.96 s / sqrt(n), s the sample deviation
-    of w f; (p, (low, high) or None, clipped ends)."""
-    n = len(w)
+    of w f over the n draws (the batch's: those outside the cell count as 0; issue 232); (p,
+    (low, high) or None, clipped ends)."""
     y = [wi * fi for wi, fi in zip(w, f)]
+    n = len(y) if n is None else n
+    y += [0.0] * (n - len(y))
     p = sum(y) / n
     if n < 2:
         return p, None, []
@@ -288,20 +306,23 @@ def _weight(r):
     return math.exp(lw) if lw < 709 else math.inf
 
 
-def _plain_rate(judged, rows, failure):
-    """The plain estimate over a cell's judged runs, and beside it, when some draws have no
-    outcome (errors, seeds not applied), the bracket over every draw: those as passes, then as
-    failures (sample-record.md section 5; 092 K7)."""
+def _plain_rate(judged, rows, failure, batch):
+    """The plain joint P(failure and cell) of a cell: sum over the cell's judged runs of w f,
+    over the batch's judged draws from the proposal (every cell's); and beside it, when some
+    draws have no outcome (errors, seeds not applied), the bracket over the batch's every draw:
+    those as passes, then as failures (sample-record.md section 5; 092 K7; issue 232)."""
+    n_all, n_judged = batch
     w = [_weight(r) for r, _ in judged]
     f = [1.0 if _failed(o, failure) else 0.0 for _, o in judged]
     n, k = len(judged), int(sum(f))
-    out = {"n": n, "draws": len(rows), "failures": k, "weighted": True, "estimator": "plain",
+    out = {"n": n, "draws": len(rows), "batch_draws": n_all, "batch_judged": n_judged,
+           "failures": k, "weighted": True, "estimator": "plain",
            "estimand": JOINT, "proposal": rows[0][0]["proposal"]["id"], "approximate": True,
            "small_n": n < SMALL_N}
     if n:
         sw, sw2 = sum(w), sum(x * x for x in w)
         n_eff = sw * sw / sw2 if sw2 > 0 else 0.0
-        p, iv, clipped = _plain_mean(w, f)
+        p, iv, clipped = _plain_mean(w, f, n_judged)
         if k == 0:
             # nothing seen: s is 0; Wilson on Kish's count of the judged weights, conservative
             iv, method = wilson(0.0, n_eff), ("wilson-kish (no failures: an upper bound; the "
@@ -309,7 +330,7 @@ def _plain_rate(judged, rows, failure):
         elif iv is None:
             method = "plain: one judged run, no interval"
         else:
-            method = ("plain (sum w f / n, normaliser 1; normal 95 %, approximate"
+            method = ("plain (sum w f over the batch's n, normaliser 1; normal 95 %, approximate"
                       + "".join(f"; clipped at {c}" for c in clipped) + ")")
         out.update({"rate": p, "interval": iv, "interval_method": method, "n_eff": n_eff,
                     "n_eff_share": n_eff / n, "heavy_weights": n_eff / n < HEAVY})
@@ -324,8 +345,8 @@ def _plain_rate(judged, rows, failure):
                 for _, o in rows]
         hi_f = [(1.0 if _failed(o, failure) else 0.0) if id(o) in judged_ids else 1.0
                 for _, o in rows]
-        plo, ivlo, _ = _plain_mean(wa, lo_f)
-        phi, ivhi, _ = _plain_mean(wa, hi_f)
+        plo, ivlo, _ = _plain_mean(wa, lo_f, n_all)
+        phi, ivhi, _ = _plain_mean(wa, hi_f, n_all)
         out["bracket"] = {"low": plo, "high": phi,
                           "interval": None if ivlo is None else (ivlo[0], ivhi[1]),
                           "note": "every draw: errors and unbound runs as passes (low), as "
@@ -341,6 +362,7 @@ def report(items, catalogue=None, failure="verdict", t=None):
     replays = [o["run"] for _, o in items if o.get("replay")]
     items = [(r, o) for r, o in items if not o.get("replay")]
     t = t or (catalogue or {}).get("t") or 2
+    batches = _plain_batches(items)
     observed = sorted({r["category"] for r, _ in items})
     cats = list((catalogue or {}).get("categories") or observed)
     by_cat = {}
@@ -407,7 +429,7 @@ def report(items, catalogue=None, failure="verdict", t=None):
             unseeded = [o["run"] for _, o in rows if not o["error"] and o["seeds_not_applied"]]
             judged = [(r, o) for r, o in rows if not o["error"] and not o["seeds_not_applied"]]
             if _plain_cell(rows):
-                rate = _plain_rate(judged, rows, failure)
+                rate = _plain_rate(judged, rows, failure, batches[_plain_key(rows[0][0])])
             else:
                 rate = _rate(judged, failure)
                 if any(r.get("normaliser") == 1 for r, _ in rows):

@@ -136,8 +136,14 @@ two normalised densities, and the rate is the plain mean:
 
   p̂ = Σ w_i f_i / n,   with the interval p̂ ± 1.96 s / sqrt(n), s the sample deviation of w_i f_i
 
-clipped to [0, 1]: for a rare event its lower end can fall below 0, and `interval_method` then
-names the clipped bound.
+clipped to [0, 1]. For a cell, the sum runs over the cell's runs and n is the batch's draws from
+the proposal across all its cells, the terms outside the cell counting 0:
+p̂(c) = (1 / n) Σ_i w_i f_i 1[cell_i = c] estimates P(failure and c). Dividing by the cell's own
+draws would estimate P(failure and c) / q(c), q(c) the proposal's mass of the cell: the joint only
+for a one-cell batch, and neither the joint nor the conditional when the proposal moves a cell
+variable (issue 232; K7 did so from b023399f until its fix). The cells' estimates sum to the
+batch's. The interval is clipped to [0, 1]: for a rare event its lower end can fall below 0, and
+`interval_method` then names the clipped bound.
 
 It has none of the self-normalised estimate's skew (it does not divide by the sample's own
 Σ w), and covered its nominal 95 % within 0.94 to 0.95 on section 8's three heaviest rows. The
@@ -171,16 +177,16 @@ rules:
   apart. The defensive mixture is the search's proposal when the plain path is wanted later.
 - **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
   it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
-  p̂ over its judged runs and, beside it, the bracket over every draw (errors as passes, errors
-  as failures). The bracket's width says how much the errors could matter. A sampled record the
+  p̂ over the batch's judged runs and, beside it, the bracket over the batch's every draw
+  (errors as passes, errors as failures). The bracket's width says how much the errors could matter. A sampled record the
   report is given no outcome for (never run, or its result lost) is not in its rows, so not in
   n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error can,
   and the report cannot see it, so a study checks its run count against the batch's size.
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
-- **The estimand.** Over a cell's runs, p̂ estimates P(failure and the cell) under the base, and
-  the report says so (`estimand`). The conditional, P(failure | cell) = p̂ / P(cell), needs
+- **The estimand.** Over a cell's runs, with n the batch's draws, p̂ estimates P(failure and the
+  cell) under the base, and the report says so (`estimand`). The conditional, P(failure | cell) = p̂ / P(cell), needs
   P(cell) exact under the base: a cell defined by base variables whose mass has a closed form.
   Nothing records that mass yet (section 9), so the report prints no conditional. A proposal
   drawn within the cell against the base conditioned on it needs that conditional base's own
