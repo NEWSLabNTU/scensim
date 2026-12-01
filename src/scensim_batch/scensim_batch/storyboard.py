@@ -1407,13 +1407,17 @@ class _Compiler:
 
     def distance(self, c, here, rule):
         i, P = self.i, self.i.P
-        if str(c.get("freespace")).lower() == "true":
-            raise _pending(here, "freespace=true")
         if (c.get("routingAlgorithm") or "undefined") != "undefined":
             raise _pending(here, f"routingAlgorithm {c.get('routingAlgorithm')!r}")
         cs = c.get("coordinateSystem") or "entity"
         kind = c.get("relativeDistanceType") or "euclidianDistance"
         value = P.floats(c.get("value"), here + "@value")
+        if str(c.get("freespace")).lower() == "true":
+            if c.tag != "RelativeDistanceCondition":
+                raise _pending(here, "a DistanceCondition with freespace=true")
+            if cs != "entity":
+                raise _pending(here, f"freespace=true in coordinateSystem {cs!r}")
+            return self.freespace(c, here, rule, kind, value)
         if c.tag == "RelativeDistanceCondition":
             ref = i.index(c.get("entityRef"), here)
             other = lambda ctx: (ctx.col("x", ref), ctx.col("y", ref))     # noqa: E731
@@ -1449,6 +1453,30 @@ class _Compiler:
             dist = lane
         else:
             raise _pending(here, f"coordinateSystem {cs!r}")
+        return lambda ctx, e: compare(rule, dist(ctx, e), value, here)
+
+    def freespace(self, c, here, rule, kind, value):
+        """RelativeDistanceCondition freespace="true", entity coordinates: |x|, |y| or the
+        hypot of the boxes' closest points' offset (relative_distance_condition.cpp 75-86,
+        96-107, 109-117), NaN, so false, where the boxes are not disjoint."""
+        i = self.i
+        if kind not in ("longitudinal", "lateral", "euclidianDistance"):
+            raise _pending(here, f"freespace=true by {kind}")
+        ref = i.index(c.get("entityRef"), here)
+        ents = i.entities
+
+        def box(ctx, k):
+            ent = ents[k]
+            x, y, h = ctx.col("x", k), ctx.col("y", k), ctx.col("yaw", k)
+            return ssv2_box(x, y, h, ent.length, ent.width, ent.cx, ent.cy)
+
+        def dist(ctx, e):
+            lon, lat = freespace_offset(box(ctx, e), box(ctx, ref), ctx.col("yaw", e))
+            if kind == "longitudinal":
+                return lon.abs()
+            if kind == "lateral":
+                return lat.abs()
+            return torch.hypot(lon, lat)
         return lambda ctx, e: compare(rule, dist(ctx, e), value, here)
 
     def collision(self, c, here):
@@ -1605,6 +1633,70 @@ def _corners(ctx, i, ent):
     cy = y + s * ent.cx + c * ent.cy
     return npc.box_corners(cx, cy, h, torch.full_like(x, ent.length),
                            torch.full_like(x, ent.width))
+
+
+def ssv2_box(x, y, yaw, length, width, cx=0.0, cy=0.0):
+    """A box's corners [N, 4, 2] as SSv2's getPointsFromBbox orders them: front-left,
+    rear-left, rear-right, front-right (common/math/geometry bounding_box.cpp 129-157, 251-263),
+    each through the pose (transform.cpp 65-82; planar: yaw only)."""
+    c, s = torch.cos(yaw), torch.sin(yaw)
+    front, rear = cx + length * 0.5, cx - length * 0.5
+    left, right = cy + width * 0.5, cy - width * 0.5
+    out = []
+    for px, py in ((front, left), (rear, left), (rear, right), (front, right)):
+        out.append(torch.stack([c * px - s * py + x, s * px + c * py + y], -1))
+    return torch.stack(out, -2)
+
+
+def _disjoint(pa, pb):
+    """Whether convex boxes pa and pb [N, 4, 2] share no point (boost::geometry::disjoint): a
+    separating axis with a gap; boxes that touch are not disjoint."""
+    sep = torch.zeros(pa.shape[0], dtype=torch.bool)
+    for poly in (pa, pb):
+        for k in range(4):
+            e = poly[:, (k + 1) % 4] - poly[:, k]
+            ax = torch.stack([-e[:, 1], e[:, 0]], -1)
+            ra = (pa * ax[:, None]).sum(-1)
+            rb = (pb * ax[:, None]).sum(-1)
+            sep = sep | (ra.max(-1).values < rb.min(-1).values) | \
+                (rb.max(-1).values < ra.min(-1).values)
+    return sep
+
+
+def freespace_offset(pa, pb, yaw):
+    """SSv2's boundingBoxRelativePose (traffic_simulator pose.cpp 263-281) of box pb from box
+    pa (corners [N, 4, 2] from `ssv2_box`), in the frame of yaw [N]: (x, y), NaN where the boxes
+    are not disjoint. The closest points are getClosestPoses' (bounding_box.cpp 58-99): pb's
+    vertices projected onto pa's edges (pointToSegmentProjection 101-119), then pa's onto pb's,
+    the first strict minimum kept; the first point less the second, in the frame."""
+    n = pa.shape[0]
+    best = torch.full((n,), math.inf, dtype=pa.dtype)
+    p0 = torch.zeros(n, 2, dtype=pa.dtype)
+    p1 = torch.zeros(n, 2, dtype=pa.dtype)
+    for seg_poly, pts_poly in ((pa, pb), (pb, pa)):
+        ring = [pts_poly[:, k] for k in (0, 1, 2, 3, 0)]     # the closed ring's points
+        for k in range(4):
+            a, b = seg_poly[:, k], seg_poly[:, (k + 1) % 4]
+            v = b - a
+            c2 = v[:, 0] * v[:, 0] + v[:, 1] * v[:, 1]
+            for p in ring:
+                w = p - a
+                c1 = w[:, 0] * v[:, 0] + w[:, 1] * v[:, 1]
+                prj = a + v * (c1 / c2)[:, None]
+                prj = torch.where((c2 <= c1)[:, None], b, prj)
+                prj = torch.where((c1 <= 0)[:, None], a, prj)
+                d = torch.sqrt((p[:, 0] - prj[:, 0]) ** 2 + (p[:, 1] - prj[:, 1]) ** 2)
+                take = d < best
+                best = torch.where(take, d, best)
+                p0 = torch.where(take[:, None], p, p0)
+                p1 = torch.where(take[:, None], prj, p1)
+    c, s = torch.cos(yaw), torch.sin(yaw)
+    dx, dy = p0[:, 0] - p1[:, 0], p0[:, 1] - p1[:, 1]
+    x = c * dx + s * dy
+    y = -s * dx + c * dy
+    nan = torch.full_like(x, math.nan)
+    ok = _disjoint(pa, pb)
+    return torch.where(ok, x, nan), torch.where(ok, y, nan)
 
 
 _ = math

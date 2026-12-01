@@ -470,7 +470,7 @@ class Episodes(unittest.TestCase):
                              'triggeringEntitiesRule="any"><EntityRef entityRef="ego"/>'
                              '</TriggeringEntities><EntityCondition><RelativeDistanceCondition '
                              'entityRef="lead" relativeDistanceType="longitudinal" '
-                             'coordinateSystem="entity" freespace="true" value="5" '
+                             'coordinateSystem="lane" freespace="true" value="5" '
                              'rule="lessThan"/></EntityCondition></ByEntityCondition>'
                              '</Condition></ConditionGroup></StartTrigger>')))
         with self.assertRaisesRegex(C.CompileError, "freespace=true.*executor pending"):

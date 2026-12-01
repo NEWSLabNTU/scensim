@@ -259,7 +259,8 @@ records it). At compile time it refuses by name a `follow` entry with a `time`, 
 profile in `position` mode, and an actor that is not a default vehicle.
 
 Inside an implemented row, some attribute forms are refused by name too, as "... (batch
-executor pending)" from `scensim_batch.compile`: a freespace distance, a routing algorithm, a
+executor pending)" from `scensim_batch.compile`: a freespace distance other than a
+RelativeDistanceCondition's in entity coordinates, a routing algorithm, a
 lane coordinate system on a world adapter without `lane_st`, a speed, acceleration or relative
 speed condition with a `direction`, a continuous RelativeTargetSpeed, a SpeedAction on the ego
 or on a prop, a story-time TeleportAction, an event priority `skip` (SSv2 leaves it

@@ -54,9 +54,10 @@ class ClosestPointsAsSSv2(unittest.TestCase):
     def test_ssv2s_own_case_almost_touching(self):
         """test_bounding_box.cpp 167-187: a unit box and a 1 x 10 one at (1.1, 0); 0.1 apart.
         The first minimum is the second pass's: the unit box's front-left corner (0.5, 0.5) on
-        the long box's rear edge at (0.6, 0.5); the front-right corner ties and is not kept."""
+        the long box's rear edge at (0.6, 0.5); the front-right corner ties and is not kept.
+        The edge's x is transformPoint's -0.5 + 1.1 (0.6000000000000001), not 0.6."""
         lon, lat = offset(pose(0, 0), UNIT, pose(1.1, 0), (1.0, 10.0, 0.0, 0.0))
-        self.assertEqual(lon, 0.5 - 0.6)
+        self.assertEqual(lon, 0.5 - (-0.5 + 1.1))
         self.assertEqual(lat, 0.0)
 
     def test_overlapping_boxes_have_no_distance(self):
