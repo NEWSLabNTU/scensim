@@ -1,0 +1,104 @@
+"""A RelativeDistanceCondition with freespace="true" in the entity's coordinate system (092
+K2.4's refusals: town01_pedestrian and first_drive's pedestrian_crossing), as SSv2 computes it.
+
+SSv2 (scenario_simulator_v2 bacd9865): relative_distance_condition.cpp 75-86, 96-107 and
+109-117 take |x|, |y| or hypot(x, y, z) of makeNativeBoundingBoxRelativeWorldPosition
+(simulator_core.hpp 251-265), which is traffic_simulator::pose::boundingBoxRelativePose
+(traffic_simulator src/utils/pose.cpp 263-281): the two boxes' closest points
+(math::geometry::getClosestPoses, common/math/geometry src/bounding_box.cpp 58-99), each
+relative to the triggering entity's pose, the first less the second. getClosestPoses runs only
+when the boxes are disjoint (else nullopt, so a NaN pose and a false condition): every vertex
+of one box projected onto every edge of the other (pointToSegmentProjection, 101-119), the
+triggering box's edges first, the first strict minimum kept. The boxes' corners are
+front-left, rear-left, rear-right, front-right, closed (getPointsFromBbox 129-157,
+toBoostPolygon 220-229)."""
+import math
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+
+from test_speed_profile_executor import CATALOGS, torch  # noqa: E402
+from test_follow_trajectory import town01_world  # noqa: E402
+
+
+def pose(x, y, yaw=0.0):
+    t = lambda v: torch.tensor([v], dtype=torch.float64)    # noqa: E731
+    return t(x), t(y), t(yaw)
+
+
+def offset(a, box_a, b, box_b):
+    """(x, y) of b's closest point relative to a's, in a's frame, SSv2's way: one slot."""
+    from scensim_batch import storyboard as S
+    (ax, ay, ah), (bx, by, bh) = a, b
+    pa = S.ssv2_box(ax, ay, ah, *box_a)
+    pb = S.ssv2_box(bx, by, bh, *box_b)
+    lon, lat = S.freespace_offset(pa, pb, ah)
+    return float(lon[0]), float(lat[0])
+
+
+UNIT = (1.0, 1.0, 0.0, 0.0)           # length, width, centre x, centre y
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class ClosestPointsAsSSv2(unittest.TestCase):
+    def test_ssv2s_own_case_two_unit_boxes_diagonal(self):
+        """common/math/geometry test_bounding_box.cpp 140-165: (0, 0) and (5, 5), unit boxes;
+        the closest points are (4.5, 4.5) and (0.5, 0.5), the first the other box's."""
+        self.assertEqual(offset(pose(0, 0), UNIT, pose(5, 5), UNIT), (4.0, 4.0))
+        self.assertEqual(offset(pose(5, 5), UNIT, pose(0, 0), UNIT), (-4.0, -4.0))
+
+    def test_ssv2s_own_case_almost_touching(self):
+        """test_bounding_box.cpp 167-187: a unit box and a 1 x 10 one at (1.1, 0); 0.1 apart.
+        The first minimum is the second pass's: the unit box's front-left corner (0.5, 0.5) on
+        the long box's rear edge at (0.6, 0.5); the front-right corner ties and is not kept."""
+        lon, lat = offset(pose(0, 0), UNIT, pose(1.1, 0), (1.0, 10.0, 0.0, 0.0))
+        self.assertEqual(lon, 0.5 - 0.6)
+        self.assertEqual(lat, 0.0)
+
+    def test_overlapping_boxes_have_no_distance(self):
+        """test_bounding_box.cpp 189-197: not disjoint, so no closest points: NaN."""
+        lon, lat = offset(pose(0, 0), UNIT, pose(0.6, 0.6), UNIT)
+        self.assertTrue(math.isnan(lon) and math.isnan(lat))
+
+    def test_touching_boxes_are_not_disjoint(self):
+        """boost::geometry::disjoint is false for boxes that share an edge: NaN, not 0."""
+        lon, lat = offset(pose(0, 0), UNIT, pose(1.0, 0), UNIT)
+        self.assertTrue(math.isnan(lon) and math.isnan(lat))
+
+    def test_in_the_triggering_entitys_frame(self):
+        """The triggering box turned a quarter: the other, 5 m north, is 4 m ahead and abreast."""
+        lon, lat = offset(pose(0, 0, math.pi / 2), UNIT, pose(0, 5), UNIT)
+        self.assertAlmostEqual(lon, 4.0, delta=1e-12)
+        self.assertAlmostEqual(lat, 0.0, delta=1e-12)
+
+    def test_the_box_centre_offset_moves_the_box(self):
+        """BoundingBox/Center.x 1.5 (a car's rear-axle origin): the front edge 1.5 m further."""
+        lon, _ = offset(pose(0, 0), (1.0, 1.0, 1.5, 0.0), pose(5, 0), UNIT)
+        self.assertEqual(abs(lon), 2.5)
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class TheRefusedScenariosCompile(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def test_town01_pedestrian_has_no_freespace_refusal(self):
+        from scensim_batch import compile as C
+        xosc = REPO / "src" / "scensim_examples" / "scenarios" / "basic" / "town01_pedestrian.xosc"
+        try:
+            C.compile_scenario(str(xosc), [{}], self.world, catalogs=CATALOGS)
+        except C.CompileError as e:
+            self.assertNotIn("freespace", str(e))
+
+
+if __name__ == "__main__":
+    unittest.main()

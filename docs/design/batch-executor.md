@@ -402,6 +402,36 @@ each lead brakes in the tick after it is within 1 m of its own onset, never beyo
 stops at exactly 0 m/s, and gets SSv2's default deceleration limit back; the stop trigger
 completes both storyboards at 30 s.
 
+**Freespace distances** (092 K2.4's refusals: `town01_pedestrian` and first_drive's
+`pedestrian_crossing`, both `RelativeDistanceCondition freespace="true"` in the entity's
+coordinate system, lateral and longitudinal). SSv2 (scenario_simulator_v2 bacd9865) takes |x|,
+|y| or hypot(x, y, z) (`relative_distance_condition.cpp` 75-86, 96-107, 109-117) of
+`makeNativeBoundingBoxRelativeWorldPosition` (`simulator_core.hpp` 251-265), which is
+`traffic_simulator::pose::boundingBoxRelativePose` (`src/utils/pose.cpp` 263-281): the two
+boxes' closest points, each relative to the triggering entity's pose, the first less the
+second. The closest points are `math::geometry::getClosestPoses` (`common/math/geometry
+src/bounding_box.cpp` 58-99):
+
+- each box is its four corners, front-left, rear-left, rear-right, front-right, from
+  BoundingBox/Center and Dimensions (`getPointsFromBbox` 129-157, `getDistancesFromCenterToEdge`
+  251-263), at the box's top, through the entity's full pose (`transformPoint`,
+  `transform.cpp` 65-82), the ring closed (`toBoostPolygon` 220-229), z dropped;
+- only when the boxes are `boost::geometry::disjoint`: otherwise nullopt, so a NaN pose, and
+  the condition's rule is false (NaN compares false). Boxes that touch are not disjoint;
+- every vertex of the other box projected onto every edge of the triggering box (clamped to
+  the segment, `pointToSegmentProjection` 101-119), then every vertex of the triggering box onto
+  every edge of the other; the first strict minimum is kept, so on a tie the earlier pair's
+  components win.
+
+The batch does this op for op in float64 (`storyboard.ssv2_box`, `freespace_offset`), with one
+difference: its poses are planar (yaw only). SSv2 rotates the corners and the difference by
+the full orientation, so on a slope a pitched pose tilts the box and the components by the
+cosine of the pitch; Town01 is flat, and seats decides whether that shows. The lane
+coordinate system with freespace (`relative_distance_condition.cpp` 150-170, 194-214, a
+lanelet pose between the boxes) and a DistanceCondition with freespace stay executor pending,
+named by the compiler. Before it lands: a seats run of `town01_pedestrian`, its two
+conditions' ticks predicted from the batch first.
+
 ## 7. The world adapter on a Lanelet2 map (K2.6)
 
 Every map query the batch makes (compile's lane positions, SSv2's default vehicles' routes and
