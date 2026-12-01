@@ -100,6 +100,24 @@ an Xid other than 109 and 31); a reset or reboot is the host owner's.
 | R5 | if R4 holds: the landscape kept, its materials replaced by one plain UsdPreviewSurface | crashes if the geometry (its BVH) is the cause, not if its material is; no prediction between the two |
 | R6 | the published Town01 (38347e26) in place of the host's export | still crashes |
 
+## First runs and the next two (118, 2026-12-01)
+
+R0 and R4 ran (NAS `2026 SSv2 on CARLA/2026-12-01 issue 221 repro series (118)/`; 133 scores). R0 crashed
+about 44 s into the start, Xid 109 then 31, GPU 0's memory at most 5352 MiB of 24564 (so R1 is answered
+from R0's trace). R4, with Landscape_5 inactive (Kit loaded the scratch stage and logged none of the
+landscape's material warnings), crashed as well: the landscape alone is not the cause, and R5 is moot.
+Every crash so far, R4's included, came 4 to 9 s after the ego lidar's RTX render product was created.
+
+Two more, then the series stops (133's timebox): R7 first, then R3 (as above, with Kit's arguments
+`--/rtx-transient/resourcemanager/enableTextureStreaming=false --/rtx/rendermode=RaytracedLighting
+--/rtx/reflections/enabled=false --/rtx/translucency/enabled=false --/rtx/indirectDiffuse/enabled=false
+--/rtx/ambientOcclusion/enabled=false` in the run's `ISAAC_KIT_ARGS`). R2 and R6 run only if R7 and R3
+both crash.
+
+| run | change | prediction |
+|---|---|---|
+| R7 | as R0, the ego's lidar off: a scratch ego file (aib's ego.yaml with `sensors: {top: {enabled: false}}`) named by the run's project copy (`isaac: {ego: ...}`) | does not crash: the stack starts and its world server runs past 120 s with no Xid. If it crashes, the lidar's RTX pass is not the trigger. |
+
 ## Next
 
 Run the series above (118, with its owner's OK, GPU 0 to itself), then score it here.
