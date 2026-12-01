@@ -204,6 +204,87 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
         self.assertIn("a pedestrian's lane following", run.storyboard.errors[0])
 
 
+
+PEDESTRIAN_XOSC = REPO / "src" / "scensim_examples" / "scenarios" / "basic" / "town01_pedestrian.xosc"
+PEDESTRIAN_EGO = {"x": 320.0, "y": -129.8, "yaw": 3.14159, "vx_map": 0.0, "vy_map": 0.0}
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class Issue225TheWalkersStaleStart(unittest.TestCase):
+    """scensim issue 225: town01_pedestrian's walker against the 118 seats run
+    (data/seats_225_pedestrian_stale_start.json). It stands off every lanelet from startNpcLogic
+    to its FollowTrajectoryAction, so SSv2 starts the action from status time 0.0 and the first
+    vertex (relative time 0, where it stands) takes 1.0 s to reach. The ego is held at its Init
+    pose: no condition on the walker reads it."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_follow_trajectory import STALE_FIXTURE
+        cls.fx = json.loads(STALE_FIXTURE.read_text())
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def scenario(self):
+        """town01_pedestrian without its ego's pedestrian_clearance event, whose freespace
+        RelativeDistanceCondition the batch does not compile yet (092-freespace, on its own
+        branch); it reads the held ego only, never the walker."""
+        import tempfile
+        import xml.etree.ElementTree as ET
+        tree = ET.parse(PEDESTRIAN_XOSC)
+        for maneuver in tree.getroot().iter("Maneuver"):
+            for event in list(maneuver.findall("Event")):
+                if event.get("name") == "pedestrian_clearance":
+                    maneuver.remove(event)
+        p = Path(tempfile.mkdtemp()) / "town01_pedestrian.xosc"
+        tree.write(p)
+        return p
+
+    def run_walker(self):
+        from scensim_batch import compile as C, core, playback
+        from scensim_batch.storyboard import COMPLETE
+        fx = self.fx
+        c = C.compile_scenario(self.scenario(), [{}], self.world, catalogs=CATALOGS)
+        comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1])
+        run = core.BatchRun(c, self.world, playback.TruthPlayback([PEDESTRIAN_EGO], n=1), comp,
+                            start_frames=fx["start_frames"], step_time=DT)
+        run.reset()
+        node = run.storyboard.by_name("action", "walk_across")
+        i = c.index("pedestrian_0")
+        at, done = {}, None
+        for _ in range(int(round((fx["done"] + 0.5) / DT))):
+            obs = run.step(cmds(1), DT)
+            t = float(run.ctx.t[0])
+            at[round(t / DT)] = tuple(float(obs[k][0, i]) for k in ("x", "y", "yaw"))
+            if done is None and bool(run.storyboard.state[id(node)][0] == COMPLETE):
+                done = t
+        return run, at, done
+
+    def test_the_walker_holds_seats_every_frame(self):
+        """Its first leg within 1 mm of SSv2's and its first step of more than 1 mm on SSv2's
+        frame (2.15 s); every frame to completion within the K2.3 tolerance; complete on SSv2's
+        tick (106.15 s)."""
+        fx = self.fx
+        e = fx["pedestrian_0"]
+        run, at, done = self.run_walker()
+        moved = {}
+        for t, want in zip(fx["t"], e["poses"]):
+            x, y, yaw = at[round(t / DT)]
+            pos = math.hypot(x - want[0], y - want[1])
+            self.assertLessEqual(pos, 1e-3 if t <= 14.0 else POSITION_TOL,
+                                 f"walker at t={t}: {pos:.4f} m off")
+            self.assertLessEqual(yaw_error(yaw, want[3]), YAW_TOL, f"walker yaw at t={t}")
+            for side, p in (("batch", (x, y)), ("ssv2", want[:2])):
+                if side not in moved and math.dist(p, e["start"][:2]) > 1e-3:
+                    moved[side] = t
+        self.assertEqual(moved["batch"], moved["ssv2"])
+        self.assertIsNotNone(done, "walk_across never completed")
+        self.assertAlmostEqual(done, fx["done"], delta=DT / 2)
+        self.assertEqual(run.storyboard.errors, {})
+
+
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class BatchRunTakesEachVehiclesPerformance(unittest.TestCase):
     def test_the_trackers_limits_are_its_performance_clamp(self):

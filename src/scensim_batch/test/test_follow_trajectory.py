@@ -106,6 +106,73 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
             self.assertLess(math.dist(fx[name]["poses"][-1][:2], last[:2]), 0.01, name)
 
 
+
+STALE_FIXTURE = Path(__file__).resolve().parent / "data" / "seats_225_pedestrian_stale_start.json"
+
+
+class StaleStatusTimeAgainstSSv2(unittest.TestCase):
+    """scensim issue 225. SSv2 stamps every entity's status time at startNpcLogic (0.0,
+    entity_manager.cpp 45-51) and a pedestrian off every lanelet then runs FollowLane's
+    stopEntity, which writes no time (follow_lane_action.cpp 180-184, action_node.cpp 145-150).
+    Its FollowTrajectoryAction starts from that stale time: town01_pedestrian's walker, started
+    at 1.00 s (1.0000000000000142 > 1) with a first vertex at relative time 0, spends 1.0 s
+    reaching the vertex it stands on (about 0.2 mm of dither) before its 12 s leg. The fixture is
+    the 118 seats run (092-freespace)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = json.loads(STALE_FIXTURE.read_text())
+
+    def replay(self, status_time):
+        from scensim_batch import follow_trajectory as fta
+        fx = self.fx
+        e = fx["pedestrian_0"]
+        dt = fx["step_time"]
+        # the storyboard evaluates the start a step before the fixture's first frame (its times
+        # are the context log's, a tick after the evaluation)
+        action = fta.FollowTrajectory(
+            kind=e["kind"], pose=e["start"], speed=e["speed"], vertices=e["vertices"],
+            timing=e["timing"], constraints=e["constraints"], target_speed=e["target_speed"],
+            start_time=fx["action_start"] - dt, step_time=dt, status_time=status_time)
+        out = []
+        for t, want in zip(fx["t"], e["poses"]):
+            x, y, z, yaw = action.step()
+            out.append((t, math.dist((x, y), want[:2]), (x, y), want))
+        return out
+
+    def first_move(self, frames, which):
+        start = self.fx["pedestrian_0"]["start"]
+        for t, _, got, want in frames:
+            p = got if which == "port" else want
+            if math.dist(p[:2], start[:2]) > 1e-3:
+                return t
+        return None
+
+    def test_the_walker_waits_out_its_stale_status_time(self):
+        """Its first leg (to the vertex reached at 14.0 s) within 1 mm of SSv2's every frame, and
+        its first step of more than 1 mm on SSv2's frame (2.15 s): the port given the status time
+        SSv2's walker had, 0.0. Without it the walker leads by 0.693 m (issue 225)."""
+        frames = self.replay(self.fx["pedestrian_0"]["status_time"])
+        leg1 = [(t, d) for t, d, _, _ in frames if t <= 14.0]
+        worst = max(leg1, key=lambda e: e[1])
+        self.assertLessEqual(worst[1], 1e-3, f"{worst[1]:.4f} m off at t={worst[0]}")
+        self.assertEqual(self.first_move(frames, "port"), self.first_move(frames, "ssv2"))
+
+    def test_the_whole_crossing_holds_ssv2s_walker(self):
+        """Every frame to its completion within the K2.3 tolerance (5 cm), Euclidean, no map."""
+        for t, d, _, _ in self.replay(self.fx["pedestrian_0"]["status_time"]):
+            self.assertLessEqual(d, POSITION_TOL, f"{d:.3f} m off at t={t}")
+
+    def test_the_fixture_is_the_stale_start(self):
+        fx = self.fx
+        e = fx["pedestrian_0"]
+        self.assertEqual(fx["t"][0], fx["action_start"])
+        self.assertEqual(len(e["poses"]), len(fx["t"]))
+        self.assertEqual(e["vertices"][0][3], 0.0)
+        self.assertEqual(e["status_time"], 0.0)
+        self.assertEqual(fx["start_frames"], 249)
+
+
 class TheTurnTowardTheTargetVertex(unittest.TestCase):
     """follow_trajectory.cpp 471-480: the entity faces previous vertex -> target vertex, and keeps
     its orientation when that vector is no longer than the double epsilon (L475)."""
