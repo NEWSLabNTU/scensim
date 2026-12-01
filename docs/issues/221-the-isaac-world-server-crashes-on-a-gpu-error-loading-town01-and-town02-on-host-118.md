@@ -1,6 +1,7 @@
 # 221: the Isaac world server crashes on a GPU error loading Town01 and Town02 on host 118
 
-**Status:** open, a record (243, number from 133, 2026-12-01); not investigated yet.
+**Status:** open, a record (243, number from 133, 2026-12-01); diagnosis from the logs and predictions
+for a repro series by 118 (2026-12-01), not yet run.
 **Severity:** medium. On host 118 the isaac_basic testbench cannot start: its Isaac world server
 dies while it loads the towns, so neither of its T3 suites runs there. **Found:** 2026-12-01, by 118
 in issue 196's 40 Hz / 12-substep re-validation.
@@ -49,7 +50,56 @@ something else of that host's, not the code or the towns' worlds.
 None of 243's Isaac T3 references (towns, rear_contact, road, rough) can be compared on 118. In
 issue 196's re-validation all four are setup failures and are not scored.
 
+## What the logs show (118, 2026-12-01, from the four T1 crashes above; no new run)
+
+- The kernel's log (`journalctl -k`) has, for each crash, `NVRM: Xid 109 ... CTX SWITCH TIMEOUT`,
+  and for three of the four `Xid 31 ... MMU Fault: ENGINE GRAPHICS GPC0/1 UNRECOGNIZED_CLIENT` three
+  seconds later. A graphics context that would not yield, a hung or overlong GPU workload, was killed
+  by the driver's watchdog; the MMU fault is the teardown. It is not an out-of-memory failure, which
+  Vulkan reports as `ERROR_OUT_OF_DEVICE_MEMORY` and Kit as an allocation failure; neither is logged.
+  Every Xid on the host since 2026-11-01 (11-06, 11-16, 11-19, 11-20, 12-01) is on GPU 0's card
+  (PCI 01:00); GPU 1 has none, and has not run Isaac's renderer.
+- Kit logs `GPU crash is detected`, `GPU pagefault occured on virtual address(0x000000c8...)` with no
+  allocation of Kit's near it, then `VkResult: ERROR_DEVICE_LOST`, and writes Aftermath dumps
+  (`.nv-gpudmp`, `.nvdbg`). Those, Kit's logs, the breakpad dumps and the Xid lines are on the NAS:
+  `autoveh/logs/2026 SSv2 on CARLA/2026-12-01 issue 221 GPU crash dumps (118)/`, for anyone with
+  Nsight Graphics to name the shader or pass that hung.
+- **Town01, not Town02.** In isaac_basic's starts the world server preloaded Town02 and rendered it
+  ("sensors warm after 5 render(s)"), then loaded Town01 and died 6 to 9 s after Town01's first
+  frames. road and rough, whose stages are Town01's, died 5 to 9 s after the lidar's RTX render
+  product was created. fixture_c170, the proving ground and a flat ground plane never crashed.
+- Town01.usd holds an Unreal landscape (`/World/env/Landscape_5`; each start logs about a hundred
+  `Weightmap__LANDSCAPE_VISIBILITY__` material warnings for it); Town02.usd has none. The host's own
+  Town01 export also differs from the published carla-0.9.16-isaac-usd (revision 38347e26) in 194
+  `Props/BP_RepSpline*_Spline.usd` files; Town02's differs in 18 such files and renders, so that is
+  the weaker lead.
+- The logs show no shader-cache or texture-streaming error before the crash.
+
+The reading: a GPU workload on Town01's content, most likely its landscape (its acceleration-structure
+build, or its material in the lidar's or the viewport's RTX pass), hangs on this card and driver until
+the watchdog fires. Driver 615.71.09 (host 241's 610.57.04 runs the same suites) stays the likely
+enabler; changing it is the host owner's, not part of this issue's runs.
+
+## Predictions (written before any run; 118, 2026-12-01)
+
+The repro is isaac_road_physics/road (Town01, crashed about 44 s into its start), on 118's GPU 0
+with no other process on it, at scensim main. Each run's Kit arguments go in the run's environment
+(`ISAAC_KIT_ARGS`) only, and a changed stage is a scratch file that references Town01's; nothing in the
+tree changes. Each run records GPU 0's memory and utilisation every 0.5 s, Kit's log and the run's Xid
+lines. One run each, in this order: R0, R4, then R1 to R3, R5 and R6 only while they still add
+information. The series stops if GPU 0 does not come back cleanly after a run (nvidia-smi failing, or
+an Xid other than 109 and 31); a reset or reboot is the host owner's.
+
+| run | change | prediction |
+|---|---|---|
+| R0 | none | crashes within 90 s of the start: Xid 109 then 31, Kit's pagefault and DEVICE_LOST |
+| R4 | Town01 with `/World/env/Landscape_5` deactivated (a scratch stage over Town01_physics.usda) | does not crash: the stack starts and the suite's scenario runs past 120 s |
+| R1 | as R0 (the memory trace is R0's, so R1 runs only if R0's trace is incomplete) | GPU 0's memory peaks under 20 GiB of 24 before the crash |
+| R2 | fresh shader and render caches in a scratch directory | still crashes |
+| R3 | texture streaming off and a cheaper RTX mode (reflections, translucency, indirect diffuse, AO off) | still crashes |
+| R5 | if R4 holds: the landscape kept, its materials replaced by one plain UsdPreviewSurface | crashes if the geometry (its BVH) is the cause, not if its material is; no prediction between the two |
+| R6 | the published Town01 (38347e26) in place of the host's export | still crashes |
+
 ## Next
 
-Not investigated. A start would be the crash dump and Kit's log of one failed start, the same
-suite on another host with another driver, and whether Town01's or Town02's world alone crashes.
+Run the series above (118, with its owner's OK, GPU 0 to itself), then score it here.
