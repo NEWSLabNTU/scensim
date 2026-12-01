@@ -920,7 +920,7 @@ not landed yet.
 |---|---|---|
 | test + Parameter | i3 (no Add/Delete) | TrafficSignalStateAction |
 | test + Parameter | town01_simulator_autopilot | AcquirePosition in Init on an NPC, and npc_autopilot's simulator autopilot (CARLA's Traffic Manager), which is not SSv2's default vehicle (checked 2026-12-01: Parameter was not its only refusal, as first read) |
-| all four | i6 (both copies) | none known |
+| all four | i6 (both copies) | the ride's lane-change route in `lanelet_distance` (its seats check, below, 2026-12-02: none was known until then) |
 | all four | i2 | pedestrian and misc-object default behaviours with FollowTrajectory (to confirm at compile) |
 | all four | i1 | AcquirePosition on an NPC, freespace (branch) |
 | all four | i4, i5, i7 | AcquirePosition on an NPC |
@@ -937,3 +937,26 @@ not landed yet.
 3. Then a seats check of i6, which needs nothing else, predicted first: every element's trigger
    tick and the cyclist's poses against seats, with the ego from truth.
 4. The incidents behind AcquirePosition wait for that port.
+
+**The i6 seats check, scored (2026-12-02).** The run is 118's, on scensim main 37faabd3 with
+CARLA 0.9.16, and it passed. The predictions, written before the run, were scored as written
+against the batch's replay with the ego from truth.
+
+The batch ends in an error one step after the ride starts: "i6_cyclist: the lanelet route 39718
+-> 29044 needs a lane change (SSv2's longitudinalDistance across one is not ported)". That is
+the ride's second vertex. On seats SSv2 rode that leg. At the next vertex its cyclist's pose
+jumped 231 m (step 822), and CARLA measured the cyclist at rest from then on. The ride never
+completed, and the ego reached its goal.
+
+| prediction | score |
+|---|---|
+| I1 outcome | failed: batch error, seats passed |
+| I2 runningState transitions | failed as written: every transition both sides have is at offset 0 (i6_start complete and i6_ride running, same step); goal_reached never comes in the batch |
+| I3 i6_ride's completeState | untested: no completion on either side, so issue 226's change touches none of the six |
+| I4 presence | held for the start (present from the add's step on both), untested for the end (no delete on either side); the batch's observation shows the cyclist a step after `present`, taken before that step's tick |
+| I5 the cyclist's pose | held on the one frame both have (3.6e-5 m), untested after it |
+| I6 the ego | by construction (0 m) |
+
+So i6 needs the lane-change route in `lanelet_distance`. SSv2's teleport at the leg switch needs
+an explanation before a port is scored against it. Without one, a port that matches SSv2 would
+match the teleport. The records and probes are with 139's run notes.
