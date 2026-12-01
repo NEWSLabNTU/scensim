@@ -97,3 +97,12 @@ junction's entry. Every straight-through leg therefore crosses that end. The two
 
 With the fork fix, a step past 29044's end stays in the map frame, so the route is safe as it
 is.
+
+**The fork fix and what it changes (139, 2026-12-02).** On the fork, `updatePositionForLaneletTransition`
+refines only onto a successor of the current lanelet, which is stricter than "or connected
+along the route" (accepted by 133). So wherever a FollowTrajectory step crosses a lanelet's end
+onto a lanelet that is not its successor (an adjacent lane, say), the pose now stays where the
+map-frame step put it, instead of snapping onto that lanelet at the overshoot. Any other scenario
+that relied on the snap would show in the pin bump's gate, the T3 compare and the i6 rerun. The
+fork's traffic_simulator tests reproduce this issue on a synthetic map of the same geometry (not
+the Town01 map, which is LGPL): before the fix, the step was refined to (101.737, -190.688).
