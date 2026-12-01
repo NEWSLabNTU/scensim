@@ -1,8 +1,8 @@
 # 222: V1 brake -4.0 on its bound: regen-to-friction handover
 
-**Status:** cause confirmed (M1, 2026-12-01): the ECU's regen-to-friction handover. The user
-chose to plan a blending fix in sim_vehicle_ecu; landing it is the user's decision on the
-numbers before and after (241, number from 133, 2026-12-01). **Severity:** low. vehicle_check's
+**Status:** fixed (scensim 0e6d2111, 2026-12-02): the friction brakes lead the regen fade by
+the spec's `brakes.blending.lead`, the Model 3's 0.10 s, landed on the user's decision (241,
+number from 133, 2026-12-01). **Severity:** low. vehicle_check's
 brake -4.0 step reads 0.28 to 0.40 m/s^2 against its 0.35 bound at the default 60 Hz, so it
 passes or fails by run, and issue 196 could not score it. **Found:** 2026-12-01, in issue 196's
 40 Hz / 12-substep re-validation (243).
