@@ -3410,18 +3410,25 @@ CustomCommand), which every incident also needs.
 ### The routing cost, and ties (added 2026-12-01, 133's question)
 
 lanelet2's routing graph (`RoutingCostDistance`, routing cost 0) costs a lanelet by
-`geometry::approximatedLength2d`, its own centreline from the bounds. That is not the length the
-batch's map holds, which is SSv2's centre points (`world.length`). On Town01, 70 of the 169 road
-lanelets differ by more than 1 mm, and the largest by 180 m (lanelet 42569: 251.8 m against
-72.2 m). Over every ordered pair of Town01 road lanelets with a route (15,255 pairs):
+`geometry::approximatedLength2d`. That is the left bound's 2D length, sampled at every tenth of
+its points (lanelet2_core `geometry/impl/Lanelet.h` 174-185). It never reads the centreline, so
+SSv2's centreline overwrite, which runs before its routing graphs are built
+(`lanelet_loader.cpp` 110-113 and 178-182, `lanelet_wrapper.cpp` 94-100), does not change it: a
+graph rebuilt on centrelines set to SSv2's 2 m line picks the same path on every pair. It is not
+the length the batch's map holds, which is SSv2's centre points (`world.length`). On Town01, 70
+of the 169 road lanelets differ by more than 1 mm, and the largest by over 200 m (lanelet 42569,
+whose bounds run in opposite directions: 273.9 m against 72.2 m). Over every ordered pair of
+Town01 road lanelets with a route (15,255 pairs):
 
 | cost per lanelet | the same path as lanelet2's `shortestPath` |
 |---|---|
 | `approximatedLength2d` | all 15,255 |
 | the export's `length` | 14,468 (787 differ) |
-| lanelet2's `length2d` of the centreline | 14,333 (922 differ) |
+| lanelet2's `length2d` of its own centreline (before SSv2's overwrite) | 14,333 (922 differ) |
 
-So the route must use `approximatedLength2d`. Ties: Town01 has none under that cost. The
+So the route must use `approximatedLength2d`. These counts come from lanelet2 on the map's
+local coordinates (scensim_agent's `load_map`), not from SSv2's projector. A projector scales
+every lanelet's cost alike to within about 1e-9 across a map this size, which keeps the order. Ties: Town01 has none under that cost. The
 closest is 7.7 mm: a route reaching lanelet 8194 takes 36630 over 37014. Ten pairs are decided
 by less than 1 cm, and none by less than 1 mm. The all-pairs test below covers them, and a map
 with an exact tie gets its own test when one is found.
