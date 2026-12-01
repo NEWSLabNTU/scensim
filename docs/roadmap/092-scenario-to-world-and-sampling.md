@@ -3465,6 +3465,108 @@ Seats runs come after the code, with predictions written first: i1's lead in iso
 incident without its other events), against its gap trace, for the turn and the timing.
 
 
+## K8 gap 3: `scensim.present` optional entities (design, 2026-12-01, 243; no code yet)
+
+The last open gap of K8 (scenario-description.md section 2a, item 3). No case study needs it
+yet; the use is "the lane the lead moves into is occupied in 20 % of runs". It reuses the
+presence masks of 139's Add/Delete bundle (job-092-bundle-r4, lands after 241's cascade) and
+adds no mechanism of its own. Code waits for that bundle on main; 139 reviewed this design's
+reuse on 2026-12-01.
+
+### What SSv2 does with an entity that is never added
+
+SSv2 (bacd9865) parses every `ScenarioObject`, but spawns one only when it is added: by an
+`AddEntityAction`, or by a `TeleportAction` on an entity not yet added, which applies an
+`AddEntityAction` (TIER IV extension, `teleport_action.cpp` 52-59). An Init teleport is how
+almost every entity comes to exist. An entity with no teleport and no add is parsed and never
+added, and SSv2 reads it as follows:
+
+- `SpeedCondition`, `ReachPositionCondition`, `CollisionCondition` and
+  `RelativeDistanceCondition` are NaN or false (`speed_condition.cpp` 52-56,
+  `distance_condition.cpp` 136-140, `relative_distance_condition.cpp` 324;
+  `ReachPositionCondition` through `makeNativeRelativeWorldPosition`, `simulator_core.hpp`
+  123-161, cited by 139). `CollisionCondition` is false on either side: its `EntityRef` is
+  guarded (`collision_condition.cpp` 57-62), and as the triggering entity it reaches
+  `API::checkCollision`, which returns false unless both entities exist (`api.cpp` 427-440).
+- `AccelerationCondition` and `StandStillCondition` have no such check and throw.
+- A `PrivateAction` on it is an error ("does not exist").
+- Removing the `ScenarioObject` instead is a parse-time `SemanticError` ("No such name of
+  entity") wherever the scenario names it, not a false condition.
+
+So section 2a's "a condition that names an absent entity is false, never an error" holds for
+those four readers only. The rule is amended to SSv2's reading (below).
+
+### The rule, as it will be built
+
+An entity may carry `<Property name="scensim.present" value="$<parameter>"/>` in its own
+`Properties` (the `Vehicle`'s, `Pedestrian`'s or `MiscObject`'s, not its controller's: presence
+is the object's, and a controller property would move it out of SSv2's default role). The
+parameter is declared `boolean`; a literal, an expression or another type is refused by name.
+A sample record sets it like any parameter (a `categorical` over `true` and `false` draws it).
+
+Where it is false, the entity is never added, as SSv2 has it:
+
+- **Seats.** The run's resolved scenario keeps the `ScenarioObject` and drops that entity's Init
+  `Private`s, so nothing adds it. The run directory holds that scenario, and `resolved.yaml`
+  lists the entity under `absent`. Where it is true, the scenario is unchanged byte for byte.
+- **Batch.** compile sets `present0[:, e]` (and so `present` and `added`, which reset from it)
+  to the parameter per slot, and puts the column in `absent_able`. Nothing else is new: the
+  bundle's readers already hold an absent entity's frames at NaN (vehicles not stepped, no
+  out-of-range job, the front-entity search skips it, `overlap()` reads no collision on either
+  side), and its `Storyboard._start` fails a `PrivateAction` on an absent actor in exactly the
+  slots where it is absent, with SSv2's message (`Entity : "<name>" does not exist.`), as SSv2
+  does per run.
+
+A story `PrivateAction` on it is not refused: where the parameter is false the slot ends with
+SSv2's error, where it is true it runs (139's review: a blanket refusal would drop the slots
+where it is present). What the checker and compile refuse, by name, on an entity with
+`scensim.present`:
+
+- an `AddEntityAction` or `DeleteEntityAction` on it (two presence sources are not modelled);
+- an `AccelerationCondition` or `StandStillCondition` naming it (SSv2 throws), as the bundle
+  already does for any `absent_able` entity;
+- a story reference that reads its state, which the bundle's `_present_ref` refuses for any
+  `absent_able` entity: `RelativeTargetLane`, `RelativeTargetSpeed`, a `SpeedProfileEntry`'s
+  `entityRef`, and the references of `RelativeSpeedCondition` and `TimeHeadwayCondition`;
+- an Init position relative to it (`RelativeObjectPosition`, `RelativeLanePosition`,
+  `RelativeRoadPosition` or `RelativeWorldPosition` naming it, in another entity's Init
+  `TeleportAction`): SSv2 resolves it against an entity never added and fails, while the batch
+  resolves Init positions at compile and would place the other entity silently (139); and a
+  `scensim.anchor` binding that reads its pose, for the same reason;
+- the property without an Init `TeleportAction` for the entity (nothing to leave out), and
+  the property on the ego.
+
+The conditions that read it are those four, false while it is absent, as on seats.
+
+### Open before code
+
+- The ego policy's observation of other entities takes the same NaN frames. The bundle did not
+  check that path (139): a red test pins that it is finite or masked.
+
+### Red tests (before the code)
+
+1. P1, checker: the property on a vehicle with a `boolean` parameter is batch, no condition; a
+   literal, a `double` parameter and the property on the ego are refused by name.
+2. P2, checker and compile: an `AccelerationCondition` naming it, an Init
+   `RelativeObjectPosition` to it, a `RelativeTargetSpeed` to it, and the property without an
+   Init teleport are refused by name; a story `PrivateAction` on it is not (P4 runs it).
+3. P3, compile: `present0[:, e]` follows the parameter per slot (slots true and false), and
+   `e` is in `absent_able`.
+4. P4, batch run: two slots, the ego driven through the entity's place. Absent: its frames
+   NaN, no contact, a `CollisionCondition` false with it on either side, a
+   `ReachPositionCondition` on it false, a `RelativeDistanceCondition` to it false, a story
+   `SpeedAction` on it ending the slot with SSv2's error. Present: the contact, the conditions
+   and the action as without the property.
+5. P5, batch: the ego policy's observation with the entity absent is finite (or masked), and
+   equals the observation of the same scene without the entity (139's request).
+6. P6, seats resolve: present false keeps the `ScenarioObject` and drops its Init `Private`s
+   only, and `resolved.yaml` lists it under `absent`; present true gives the scenario byte for
+   byte.
+7. P7, replay: a record with the parameter false replays absent, on both paths.
+
+A live seats run (the same record on SSv2, the four conditions false) is for after the batch
+side, on a GPU host.
+
 ## SSv2 quirks copied for parity (2026-12-01, 243; one row per quirk)
 
 The batch copies what SSv2 does, including behaviour a scenario author would read as a bug, so

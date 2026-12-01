@@ -350,7 +350,16 @@ with the rule this note now proposes:
    `$<boolean parameter>`. Where false, the compiler places it nowhere: on seats it is not
    spawned (its actions and the conditions that name it are dropped, and the run's
    `resolved.yaml` says so); in a batch it is a masked slot entity, which every vectorised
-   condition skips. A condition that names an absent entity is false, never an error.
+   condition skips. *Amended on 2026-12-01, after SSv2's code was read* (092 K8 gap 3's
+   design; accepted by 133 as the 093 owner): the rule said "A condition that names an absent
+   entity is false, never an error." It now follows SSv2's reading of an entity that is never
+   added: seats keeps the `ScenarioObject` and drops only its Init `Private`s (removing it is
+   a parse error in SSv2); `SpeedCondition`, `ReachPositionCondition`, `CollisionCondition`
+   and `RelativeDistanceCondition` naming it are false, the checker refuses the conditions
+   SSv2 throws on (`AccelerationCondition`, `StandStillCondition`) and an Init position
+   relative to it, and an action on it ends the run with SSv2's error where it is absent. The
+   property is the entity's own (`Vehicle`, `Pedestrian` or `MiscObject` `Properties`), its
+   value a `boolean` parameter.
 4. **A stopped vehicle.** OpenSCENARIO has no parked or broken-down vehicle; a vehicle without a
    controller is SSv2's default traffic behaviour, so the checker conditioned a scenario on a
    batched traffic model for a car that never moves, and without its Init `SpeedAction` of 0 the
