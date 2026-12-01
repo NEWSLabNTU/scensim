@@ -980,3 +980,9 @@ own rule.
 So on seats the fork fix makes i6 the incident it is named for: the cyclist rides both legs on
 its line and stops at the last vertex, and the scenario's end runs. The batch's side waits for
 issue 230.
+
+The lane-change refusal was a false one (issue 230, fixed 2026-12-02). The vertex lies 2.5 mm
+past 29044's end and matches 39718 backward. lanelet2 changes lanes only to `left()`/`right()`,
+which Town01 has none of, so neither way has a route, and SSv2 takes the Euclidean distance.
+`lanelet_distance` now routes as SSv2 does, with lane changes and lanelet_wrapper's arithmetic at
+each one. The teleport is issue 231's.

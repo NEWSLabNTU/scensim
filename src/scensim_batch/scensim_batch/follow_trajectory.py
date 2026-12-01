@@ -51,6 +51,7 @@ Euclidean by default, which equals SSv2's on a straight lane and differs on a cu
 refinement at a lanelet boundary (`refine_position_for_lanelet_transition`); and
 followingMode="follow" (SSv2 refuses it too).
 """
+import heapq
 import math
 import sys
 
@@ -76,10 +77,6 @@ class ControllerError(TrajectoryError):
     """follow_trajectory::ControllerError."""
 
 
-class NotPorted(TrajectoryError):
-    """A case SSv2 handles that this port does not (named, instead of answered differently)."""
-
-
 def lanelet_distance(world, kind="vehicle"):
     """SSv2's distance_along_lanelet (follow_trajectory.cpp 172-216) on a world with
     LaneletWorld's queries (world_lanelet.py): both ends matched to a lanelet with the direction
@@ -89,14 +86,19 @@ def lanelet_distance(world, kind="vehicle"):
     the longitudinal distance is missing or negative, or the lateral one is missing.
 
     The longitudinal distance is traffic_simulator's distance::longitudinalDistance without
-    adjacent lanelets (forward and backward along the route, the shorter, negative backward;
-    lanelet_wrapper's: the route's lanelet lengths less from.s plus to.s, refused below 0), the
-    lateral one lanelet_wrapper's (to.offset - from.offset on a route without a lane change).
-    The route is the shortest by length along `following` (lanelet2's routing graph without
-    its lane changes); one that needs a lane change raises NotPorted. Not ported either: the
-    alternative lanelet poses of a pose at a lanelet's end (CanonicalizedLaneletPose's) and
-    the entity's bounding box in the match (LaneletWorld's named difference). A pedestrian or
-    misc object is matched to crosswalks too (should_include_crosswalk)."""
+    adjacent lanelets (forward and backward along the route, the shorter, negative backward),
+    the lateral one lanelet_wrapper's lateralDistance, both on lanelet2's route with lane
+    changes (allow_lane_change is true in FollowTrajectory, cpp 125; issue 230). The route is
+    the shortest path over lanelet2's routing graph: a follower costs the mean of the two
+    lengths, a lane change (left()/right() only, never adjacentLeft()/adjacentRight()) costs
+    10 (RoutingCostDistance's defaults); the lengths here are the centre lines', not
+    lanelet2's approximatedLength2d. lanelet_wrapper's longitudinal distance sums the route's
+    lanelet lengths, or at a lane change the lanelets' mutual s (_lane_change_s), less from.s
+    plus to.s, none below 0; its lateral distance is to.offset - from.offset plus each lane
+    change's offset (_lane_change_offset). Not ported: the alternative lanelet poses of a pose
+    at a lanelet's end (CanonicalizedLaneletPose's) and the entity's bounding box in the match
+    (LaneletWorld's named difference). A pedestrian or misc object is matched to crosswalks too
+    (should_include_crosswalk)."""
     crosswalk = kind in ("pedestrian", "misc_object")
 
     def match(p, yaw):
@@ -104,12 +106,12 @@ def lanelet_distance(world, kind="vehicle"):
         return world.lanelet_pose(p[0], p[1], yaw, lanes=lanes)
 
     def route(a, b):
+        """lanelet2's shortestPath from a to b with lane changes; None when there is none."""
         if a == b:
             return [a]
         best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
         while todo:
-            todo.sort()
-            cost, k = todo.pop(0)
+            cost, k = heapq.heappop(todo)
             if k == b:
                 out = [b]
                 while out[-1] != a:
@@ -117,36 +119,49 @@ def lanelet_distance(world, kind="vehicle"):
                 return out[::-1]
             if cost > best.get(k, math.inf):
                 continue
-            for f in world.lanelets[k].get("following") or []:
-                c = cost + world.length(k)
-                if c < best.get(f, math.inf):
-                    best[f], prev[f] = c, k
-                    todo.append((c, f))
+            v = world.lanelets[k]
+            edges = [(n, (world.length(k) + world.length(n)) / 2.0)
+                     for n in v.get("following") or []]
+            edges += [(n, LANE_CHANGE_COST) for n in (v.get("left"), v.get("right"))
+                      if n is not None]
+            for n, step in edges:
+                c = cost + step
+                if c < best.get(n, math.inf):
+                    best[n], prev[n] = c, k
+                    heapq.heappush(todo, (c, n))
         return None
 
-    def reachable_with_lane_changes(a, b):
-        seen, todo = {a}, [a]
-        while todo:
-            k = todo.pop()
-            v = world.lanelets[k]
-            for n in list(v.get("following") or []) + [
-                    v.get(s) for s in ("left", "right", "adjacent_left", "adjacent_right")]:
-                if n is not None and n not in seen:
-                    if n == b:
-                        return True
-                    seen.add(n)
-                    todo.append(n)
-        return False
+    def changes(cur, nxt):
+        return nxt not in (world.lanelets[cur].get("following") or [])
 
     def wrapper_longitudinal(f, t):
         r = route(f[0], t[0])
         if r is None:
-            if reachable_with_lane_changes(f[0], t[0]):
-                raise NotPorted(f"the lanelet route {f[0]} -> {t[0]} needs a lane change "
-                                "(SSv2's longitudinalDistance across one is not ported)")
             return None
-        d = sum(world.length(k) for k in r[:-1]) - f[1] + t[1]
+        d = 0.0
+        for cur, nxt in zip(r, r[1:]):
+            if changes(cur, nxt):
+                step = _lane_change_s(world, cur, nxt)
+                if step is None:
+                    return None
+                d += step
+            else:
+                d += world.length(cur)
+        d = d - f[1] + t[1]
         return d if d >= 0.0 else None
+
+    def wrapper_lateral(f, t):
+        r = route(f[0], t[0])
+        if r is None:
+            return None
+        d = 0.0
+        for cur, nxt in zip(r, r[1:]):
+            if changes(cur, nxt):
+                step = _lane_change_offset(world, cur, nxt)
+                if step is None:
+                    return None
+                d += step
+        return t[2] - f[2] + d
 
     def distance(a, b):
         yaw = math.atan2(b[1] - a[1], b[0] - a[0])
@@ -164,9 +179,51 @@ def lanelet_distance(world, kind="vehicle"):
             return euclidean(a, b)
         if longitudinal < 0.0:
             return euclidean(a, b)
-        return math.hypot(longitudinal, t[2] - f[2])
+        lateral = wrapper_lateral(f, t)
+        if lateral is None:
+            return euclidean(a, b)
+        return math.hypot(longitudinal, lateral)
 
     return distance
+
+
+LANE_CHANGE_COST = 10.0          # lanelet2's defaultRoutingCosts: RoutingCostDistance(10.)
+LANE_CHANGE_MATCHING = 10.0      # lanelet_wrapper distance.cpp: the horizontal bar's half length
+
+
+def _lane_change_s(world, cur, nxt):
+    """lanelet_wrapper::distance::longitudinalDistance's step at a lane change cur -> nxt: the
+    current lanelet's s of the next one's start, else minus the next one's s of the current
+    one's start, else the same at half the shorter length less that half; None when all four
+    miss (the distance is then none)."""
+    a, b = world.spline(cur), world.spline(nxt)
+    half = min(a.length, b.length) * 0.5
+
+    def s_of(on, other, s):
+        x, y, _ = other.point(s)
+        return on.s_value(x, y, other.yaw(s), LANE_CHANGE_MATCHING)
+
+    for value, sign, base in ((s_of(a, b, 0.0), 1.0, 0.0), (s_of(b, a, 0.0), -1.0, 0.0),
+                              (s_of(a, b, half), 1.0, half), (s_of(b, a, half), -1.0, half)):
+        if value is not None:
+            return sign * (value - base)
+    return None
+
+
+def _lane_change_offset(world, cur, nxt):
+    """lanelet_wrapper::distance::lateralDistance's step at a lane change cur -> nxt: the offset
+    of the next lanelet's origin on the current one, else minus the current origin's offset on
+    the next one (toLaneletPose with matching distance 10); None when both miss."""
+    a, b = world.spline(cur), world.spline(nxt)
+    x, y, _ = b.point(0.0)
+    p = world.lanelet_pose(x, y, b.yaw(0.0), LANE_CHANGE_MATCHING, lanes=[cur])
+    if p is not None:
+        return p[2]
+    x, y, _ = a.point(0.0)
+    p = world.lanelet_pose(x, y, a.yaw(0.0), LANE_CHANGE_MATCHING, lanes=[nxt])
+    if p is not None:
+        return -p[2]
+    return None
 
 
 def is_definitely_less_than(a, b):

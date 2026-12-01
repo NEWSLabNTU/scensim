@@ -253,16 +253,45 @@ class LaneletDistance(unittest.TestCase):
         d = self.distance(w)
         self.assertAlmostEqual(d((20.0, 0.0, 0.0), (40.0, 0.0, 0.0)), 20.0, places=6)
 
-    def test_a_route_with_a_lane_change_is_refused_not_guessed(self):
-        """SSv2 routes through the lane change and adds its lateral shift; not ported, so the port
-        says so instead of falling back to the Euclidean distance."""
-        from scensim_batch import follow_trajectory as fta
-        w = straight_world({1: (0.0, 60.0, 0.0), 2: (0.0, 60.0, 3.5)})
+    def test_a_route_with_a_lane_change_takes_ssv2s_arithmetic(self):
+        """Issue 230. SSv2's FollowTrajectory routes with lane changes (allow_lane_change true,
+        follow_trajectory.cpp 125). lanelet_wrapper's longitudinalDistance (distance.cpp) adds,
+        at a lane change, the first of: the current lanelet's s of the next one's start, minus
+        the next one's s of the current one's start, then the same at half the shorter length
+        (matching distance 10). lateralDistance adds the next lanelet's origin's offset on the
+        current one, else minus the current origin's offset on the next one. Lane 2 starts 10 m
+        before lane 1, so lane 1 misses lane 2's start (-10, 3.5), and lane 2 has lane 1's start
+        at s 10, offset -3.5: longitudinal -10 - 10 + 40 = 20, lateral 0 - 0 + 3.5. Backward
+        (2 -> 1 by its right): +10 - 40 + 10 < 0, none."""
+        w = straight_world({1: (0.0, 60.0, 0.0), 2: (-10.0, 60.0, 3.5)})
         w.lanelets[1]["left"] = 2
         w.lanelets[2]["right"] = 1
         d = self.distance(w)
-        with self.assertRaises(fta.NotPorted):
-            d((10.0, 0.0, 0.0), (40.0, 3.5, 0.0))
+        self.assertAlmostEqual(d((10.0, 0.0, 0.0), (30.0, 3.5, 0.0)), math.hypot(20.0, 3.5),
+                               places=6)
+
+    def test_a_lanelet_beside_but_not_changeable_gives_no_route(self):
+        """Issue 230. lanelet2's routing graph changes lanes only to left()/right(); a lanelet
+        that is only adjacentLeft() is no route, so SSv2's longitudinal distance is none both
+        ways and it takes the Euclidean distance (the batch refused it as a lane change)."""
+        w = straight_world({1: (0.0, 60.0, 0.0), 2: (0.0, 60.0, 3.5)})
+        w.lanelets[1]["adjacent_left"] = 2
+        w.lanelets[2]["adjacent_right"] = 1
+        d = self.distance(w)
+        self.assertAlmostEqual(d((10.0, 0.0, 0.0), (40.0, 3.5, 0.0)), math.hypot(30.0, 3.5),
+                               places=9)
+
+    def test_i6s_ride_leg_on_town01_is_euclidean(self):
+        """Issue 230's case: i6's ride from (332.81, -145.84) to (332.79, -185.65). The start is on
+        29044 (s 2.17), a dead end; the vertex lies 2.5 mm past 29044's end, so it matches 39718
+        backward (s 236.3). Town01 has no lane-changeable lanelets, so neither way has a route
+        and SSv2 takes the Euclidean distance."""
+        world, why = town01_world()
+        if world is None:
+            self.skipTest(why)
+        d = self.distance(world, "bicycle")
+        a, b = (332.81, -145.84, 0.0), (332.79, -185.65, 0.0)
+        self.assertAlmostEqual(d(a, b), math.hypot(b[0] - a[0], b[1] - a[1]), places=9)
 
 
 if __name__ == "__main__":
