@@ -98,6 +98,7 @@ check is now a rule: a batch or conditional row must be a construct SSv2 runs.
 | UserDefinedValueCondition naming an autopilot's state (`<entity>.currentState`, `.currentEmergencyState`, `.currentMinimumRiskManeuverState.*`, `.currentTurnIndicatorsState`) or a ROS topic (`/path`) | it reads a value from outside the scenario |
 | every other CustomCommandAction (SSv2's FaultInjectionAction, V2ITrafficSignalStateAction, RequestToCooperateCommandAction, a shell command) | it runs as a process on seats |
 | a controller `agent`, or a `pilot` property, on a non-ego entity | an external pilot does not run in a batch |
+| a controller `simulator_autopilot` (in Entities or an Init ControllerAction) | the simulator's own traffic drives it; a batch has none (issue 229) |
 | more than one ego | a batch has one policy per slot |
 
 ## 3. The ego

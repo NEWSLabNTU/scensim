@@ -1,7 +1,8 @@
 # 229: the batch reads controller simulator_autopilot as SSv2's default controller
 
-**Status:** open; the fix (refuse the controller by name in the subset checker and in compile)
-is the next commit (243, number from 133, 2026-12-01). **Severity:** medium. A scenario with a
+**Status:** fixed: the subset checker refuses the controller by name, and compile, which runs
+the checker first, with it (243, number from 133, 2026-12-01; tests
+`scensim_sampler/test/test_simulator_autopilot.py`). **Severity:** medium. A scenario with a
 simulator-driven vehicle would compile and run in a batch with that vehicle driven by the
 batch's model of SSv2's default controller, which behaves differently, and nothing says so.
 **Found:** 2026-12-01, listing what `town01_simulator_autopilot` needs in a batch (roadmap 092,
@@ -36,5 +37,6 @@ pending until roadmap 092's Init form); with that landed it would have compiled.
 ## The fix
 
 Refuse `simulator_autopilot` by name, as the fork matches it (exactly that name), in the subset
-checker (an entity's ObjectController and an Init ControllerAction: seats, "a batch has no
-simulator traffic") and in compile (the role check, before `default`).
+checker: an entity's ObjectController and an Init ControllerAction, seats, "a batch has no
+simulator traffic". compile runs the checker before it reads any entity, so it refuses the
+scenario with the same words.

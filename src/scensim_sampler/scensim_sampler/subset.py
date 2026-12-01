@@ -464,6 +464,9 @@ def check(path, ego="policy"):
             if props.get("model", "").startswith("scensim.behaviour:"):
                 v.add(CONDITIONAL, where, f"behaviour model {props['model']}",
                       "a batched form of the model")
+            elif name == SIMULATOR_AUTOPILOT:
+                v.add(SEATS, where + "/ObjectController", f"controller {SIMULATOR_AUTOPILOT}",
+                      SIMULATOR_AUTOPILOT_REASON)
             elif name.lower() in ("autoware", "agent") or props.get("pilot"):
                 v.add(SEATS, where + "/ObjectController", f"controller {name or 'agent'}",
                       "an external pilot on a non-ego entity does not run in a batch")
@@ -508,6 +511,13 @@ def _repeated_maneuver_states(sb, v, declared):
               f"{groups[name]} executions", EXECUTOR_PENDING_REASON)
 
 
+# the controller the SSv2 fork hands to the simulator (SimulatorDrivenVehicleEntity, matched
+# by this exact name): its traffic drives the entity, and a batch has none (issue 229)
+SIMULATOR_AUTOPILOT = "simulator_autopilot"
+SIMULATOR_AUTOPILOT_REASON = ("the simulator's own traffic (CARLA's Traffic Manager) drives it; "
+                              "a batch has no simulator traffic")
+
+
 def _init_controller(el, here, v, entity):
     """A ControllerAction in Init: the entity's pilot, set before the run (static)."""
     if entity in v.egos:
@@ -516,6 +526,9 @@ def _init_controller(el, here, v, entity):
                                                        "(Autoware) does not run in a batch")
         elif EGO_POLICY not in v.notes:
             v.notes.append(EGO_POLICY)
+        return
+    if any(c.get("name") == SIMULATOR_AUTOPILOT for c in el.iter("Controller")):
+        v.add(SEATS, here, f"controller {SIMULATOR_AUTOPILOT}", SIMULATOR_AUTOPILOT_REASON)
         return
     names = {(c.get("name") or "").lower() for c in el.iter("Controller")}
     if names & {"autoware", "agent"}:
