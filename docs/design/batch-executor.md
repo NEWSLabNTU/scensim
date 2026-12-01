@@ -789,3 +789,135 @@ model3d. SSv2's out-of-range job, found reading these scenarios, is issue 220.
 
 `test_blind.py` (red before): rear_contact compiles with npc_rear blind; blind, npc_rear holds
 8 m/s onto the held ego until its CollisionCondition (seeing, it would stop behind it).
+
+## 13. Entities that come and go, parameters set mid-run, test commands (092; design 2026-12-01)
+
+The demo incidents (i1-i8) and the tour are refused by four constructs together:
+AddEntityAction, DeleteEntityAction, ParameterAction and a CustomCommandAction other than exit
+(092's refusal table, main d6f61d7a). No one of them unblocks a scenario alone. This section is
+what SSv2 does for each (scenario_simulator_v2 bacd9865) and how the batch takes it. Nothing here
+is built yet.
+
+**CustomCommandAction `test(...)`.** `makeCustomCommand` (`custom_command_action.cpp` 342-381)
+looks up a function-call type such as `test(i1, brake, i1_lead)` by its name in a fixed table
+(365-368). An unknown name, or a type that is not a call, is fork-exec'd as a process (380). The
+incidents' `test(...)` is `TestCommand` (312-326). It only logs "test" and its parameters at INFO,
+and like every CustomCommand it ends at once (`accomplished` and `endsImmediately` true,
+`custom_command_action.hpp` 187-189). In the batch it is an `Instant`. The batch also records
+(slot, tick, parameters) in the run's event log, because the incident judge reads those lines from
+SSv2's log. The checker's `COMMANDS` (`subset.py` 150-155) gains `test` (BATCH). Any other name
+stays SEATS (a process).
+
+**ParameterAction.** Only `SetAction` occurs (137 across the refused scenarios; integer values
+1 and 2). `ParameterAction` dispatches to `ParameterSetAction` or `ParameterModifyAction`
+(`parameter_action.cpp` 23-29) and ends at once (34). `ParameterSetAction::start` writes the
+value at once, cast to the declared type with `boost::lexical_cast`
+(`parameter_set_action.cpp` 37-61). A `ParameterCondition` evaluated later in the same tick's
+storyboard traversal therefore sees the new value (`parameter_condition.cpp` 71-78, with
+`compare` at 35 by declared type).
+
+Today the batch folds a ParameterCondition at compile (`storyboard.py` 1312-1327, "fixed for the
+slot"). The change:
+- a parameter that a story SetAction targets becomes a per-slot tensor (float64 for the numeric
+  types, a value-id tensor for a string);
+- the SetAction writes it for the slots in its mask;
+- the condition reads it each evaluation.
+
+Parameters no story action targets stay folded, so every scenario that compiles today compiles to
+the same thing. Parity needs the batch's traversal order to be SSv2's, which K2.4 already holds:
+a set at story position k is seen by conditions after k in the same tick and by those before k on
+the next tick. A value `lexical_cast` would reject (e.g. "1.5" into an Integer) ends the slot as
+an error, as SSv2 does. ModifyAction stays refused until a scenario has one.
+
+**AddEntityAction.** `AddEntityAction::operator()` (`add_entity_action.cpp` 48-183):
+- the entity must not already be added (`is_added`, 174-180; a second add is a SemanticError,
+  i.e. an error);
+- it spawns at the Position (World, RelativeWorld, RelativeObject or Lane, 68-92), teleports
+  there (94), assigns the ObjectController (95) and, for a vehicle, arms the Performance
+  assertion (96-100). That assertion is issue 220's out-of-range job, held for its seats check;
+- a pedestrian gets no assertion (141-142), and a misc object gets no controller (171).
+
+An Init TeleportAction on an entity not yet added goes through the same path
+(`teleport_action.cpp` 55-56, "TIER IV extension"). So an entity the scenario declares but
+neither the Init nor an Add has placed is absent: it is not in the entity manager.
+
+What an absent entity reads as:
+- `getEntityPointer` is null, so every relative pose is NaN (`simulator_core.hpp` 123-161). A
+  ReachPositionCondition on it is false, and so is a RelativeDistanceCondition (the latter also
+  checks `isAdded`, `relative_distance_condition.cpp` 324);
+- a CollisionCondition naming it is false: its Entity branch needs `isAdded`
+  (`collision_condition.cpp` 57-62), and `API::checkCollision` needs both entities to exist
+  (`api.cpp` 427-437);
+- a SpeedCondition on it is NaN, so false (`speed_condition.cpp` 48-56).
+
+In the incidents and the tour, the only conditions on an NPC are ReachPosition and Collision
+(checked per file), so every condition on an absent NPC is false.
+
+**DeleteEntityAction.** `applyDeleteEntityAction` is `API::despawn` (`delete_entity_action.cpp`
+22-25, `simulator_core.hpp` 510-513). That calls `EntityManager::despawnEntity`, which erases the
+entity if it exists and returns false otherwise (`entity_manager.cpp` 378-381, `api.cpp`
+405-417); the action ignores the result. Three consequences, which the batch copies:
+- deleting an entity that was already deleted, or never added, is a no-op. The incidents do this:
+  the watchdog and the end event each delete the same NPC;
+- `is_added` is never reset, so a later AddEntityAction on the same entity is the "already been
+  added" SemanticError, an error;
+- a deleted entity's `isAdded` stays true, so a condition that checks only `isAdded` goes on to
+  call `getEntity`, which throws "does not exist" (`entity_manager.cpp` 292-298). A
+  SpeedCondition on a deleted entity (`speed_condition.cpp` 52) is therefore an error, not a
+  false. A PrivateAction started on a deleted entity, or on one never added, also reaches
+  `getEntity` and errors. The NaN readers above (ReachPosition, Collision, RelativeDistance)
+  stay false.
+
+**In the batch.**
+- A per-slot presence mask `present` [N, E] and an `added` mask [N, E] (the sticky `is_added`).
+- An entity that the Init places is present from tick 0, as today. One that only an Add places
+  starts absent.
+- An absent entity is not stepped. It does not enter the front-entity search, the collision
+  pairs, the truth export (its frames are NaN, as `poses` already allows) or the policy's
+  observation.
+- Add, per slot in its mask:
+  - an error where `added` is set;
+  - otherwise it sets both masks, teleports to the position (the Init's teleport path; World
+    and Lane positions, which the incidents and the tour use, and the two Relative forms refused
+    until used), assigns the controller (compile already builds the entity's controller), and,
+    once issue 220 lands, arms the out-of-range job.
+- Delete clears `present`. Its no-op and its error cases are as SSv2's.
+- Device-resident (section 9): the masks are tensors; the only host read is the error check,
+  folded into the existing outcome tensor.
+- A slot ending as an error names SSv2's message (entity and cause), as issue 220's port does.
+
+**Sizes**, estimated in code plus tests:
+
+| piece | code | tests | risk |
+|---|---|---|---|
+| `test(...)` as an Instant, event-logged | ~15 lines | ~20 | none |
+| ParameterAction SetAction, ParameterCondition at run time | ~100 | ~80 | traversal order (held by K2.4) |
+| AddEntityAction, the presence masks through core, the planner, collisions, the truth export and the observation | ~250 | ~150 | widest: every per-entity loop must honour `present` |
+| DeleteEntityAction | ~60 | ~60 | small once Add's masks exist |
+
+**What each subset unblocks** (as read). Each scenario's other blockers are as the refusal table
+has them: AcquirePositionAction on an NPC is executor pending, TrafficSignalStateAction is
+nominal and not built, and the entity-frame freespace distance is built on job-092-freespace and
+not landed yet.
+
+| subset | scenarios it unblocks | still needed |
+|---|---|---|
+| test + Parameter | i3 (no Add/Delete) | TrafficSignalStateAction |
+| test + Parameter | town01_simulator_autopilot (Parameter was its only refusal) | none known |
+| all four | i6 (both copies) | none known |
+| all four | i2 | pedestrian and misc-object default behaviours with FollowTrajectory (to confirm at compile) |
+| all four | i1 | AcquirePosition on an NPC, freespace (branch) |
+| all four | i4, i5, i7 | AcquirePosition on an NPC |
+| all four | i8 | AcquirePosition on an NPC, TrafficSignalStateAction |
+| all four | tour | AcquirePosition on an NPC, TrafficSignalStateAction, AssignRouteAction (unchecked), freespace |
+| Add + Delete | k9f goal_stop | its compile (unchecked) |
+| Add + Delete | isaac_soil mud_right and mud_stop | soil (R4) |
+
+**Order and checks.**
+1. `test(...)` and ParameterAction, then Add and Delete; one rule per commit.
+2. Each lands after a red test whose expectation is SSv2's arithmetic or control flow written out
+   independently (the cases above: a set seen later in the same tick, a double delete, add after
+   delete, a SpeedCondition on a deleted entity).
+3. Then a seats check of i6, which needs nothing else, predicted first: every element's trigger
+   tick and the cyclist's poses against seats, with the ego from truth.
+4. The incidents behind AcquirePosition wait for that port.
