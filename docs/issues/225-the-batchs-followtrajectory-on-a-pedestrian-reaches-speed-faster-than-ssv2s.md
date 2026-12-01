@@ -1,7 +1,8 @@
 # 225: the batch's FollowTrajectory on a pedestrian reaches speed faster than SSv2's
 
-**Status:** open, cause found (243, 2026-12-01): SSv2 starts the action from the walker's
-stale status time, not a faster speed-up; the fix (ad08f735, branch 225-ped-fta) is gating.
+**Status:** fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the walker's
+stale status time, not a faster speed-up, and the batch now does the same. One case is
+recorded, not covered: a vehicle idling off every lanelet (below).
 **Severity:** medium: a walker on a timed trajectory is up to a second ahead of SSv2's in the
 batch, so any condition on it can fire early. **Found:** 2026-12-01, 139, checking 092's
 freespace replay pairing (133). Assigned: 243 (from 139, 2026-12-01).
@@ -148,7 +149,7 @@ a vehicle before an action).
 - Copying this quirk, and raising it on our fork or not (the user's decision), is a row in 092's
   "SSv2 quirks copied for parity".
 
-### The fix and its regression (ad08f735, 2026-12-01)
+### The fix and its regression (1f44b239, 2026-12-01; gated as 518839ec)
 
 Predicted before the runs (to 133): R1, 139's 12 regression rows "same" on every entity,
 outcome and trigger; R2, the freespace run's walker "toward" (max 0.6933 to at most 0.013 m,
