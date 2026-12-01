@@ -3314,3 +3314,25 @@ centreline. With the offset, replayed as step 8 (`--ego-from-truth`, 121 points,
 step 8's v3 row): the lead 3.957 -> 3.932 cm max, 0.991 -> 0.886 cm RMS (its joint transient
 unchanged); the follower 2.460 -> 1.049 cm max, 2.275 -> 0.479 cm RMS, steps over 2 cm 600 -> 0;
 outcomes and element offsets unchanged (batch-executor.md section 8; NAS `092-k24-spawn/139`).
+
+## SSv2 quirks copied for parity (2026-12-01, 243; one row per quirk)
+
+The batch copies what SSv2 does, including behaviour a scenario author would read as a bug, so
+that a batch verdict means what a seats verdict means. Each row below is such a quirk: what SSv2
+does, where (scenario_simulator_v2 at bacd986517a1729e31d7542cef6dcf48209da742), the issue that
+records it, and whether to raise it on our SSv2 fork, which is the user's decision in every row.
+
+| quirk | what SSv2 does | cite | issue | raise on our fork? |
+|---|---|---|---|---|
+| a SpeedAction's time or distance read as an acceleration | `dynamicsDimension="time"` or `"distance"` falls to the default of the dimension's conversion, the first member of the constraint enum, `LONGITUDINAL_ACCELERATION`: `value="6"` is 6 m/s^2, not 6 s | openscenario_interpreter `syntax/speed_action.cpp` 122-140, `syntax/dynamics_dimension.hpp` 61-69; traffic_simulator `data_type/speed_change.hpp` 36-41 | [219](../issues/219-ssv2-reads-a-speedactions-time-or-distance-as-an-acceleration.md) | open (the user) |
+| the speed profile's epsilon stall | an entry advances only when the speed equals its target to DBL_EPSILON, while a timed speed change ends within 0.01 and releases the target: a ramp that lands within 0.01 but not exactly never advances | `functional/equal_to.hpp` 42-54; `longitudinal_speed_planning.cpp` 136-141; `entity_base.cpp` 494 | 092 K2.3 (above) | open (the user) |
+| the stale start of a FollowTrajectoryAction | `startNpcLogic` stamps every entity's status time with the scenario time then (0.0); an entity off every lanelet runs FollowLane's `stopEntity`, which writes no time, so its time stays there. A FollowTrajectoryAction then reads `base_time + vertex.time - status.time`: a first vertex at relative time 0 where the entity stands becomes a leg as long as the entity idled (town01_pedestrian's walker: 1.0 s, 0.693 m behind the batch) | traffic_simulator `entity/entity_manager.cpp` 45-51, `api/api.cpp` 57-64; behavior_tree_plugin `pedestrian/follow_lane_action.cpp` 180-184, `vehicle/follow_lane_sequence/follow_lane_action.cpp` 90-95, `action_node.cpp` 145-150; `behavior/follow_trajectory.cpp` 269-270 | [225](../issues/225-the-batchs-followtrajectory-on-a-pedestrian-reaches-speed-faster-than-ssv2s.md) | open (the user); the batch's copy is pending (red tests on 225's branch) |
+
+Known behaviour, copied and not a quirk to raise: SSv2's scenario time is the sum of its step
+times less the sum at `startNpcLogic` (`simulation_clock.cpp` 174, `simulation_clock.hpp` 93-96),
+and the interpreter evaluates the storyboard before `updateFrame` advances the clock
+(`api.cpp` 195-232). So `SimulationTimeCondition value="1" rule="greaterThan"` passes at
+1.0000000000000142 on the twentieth step at 20 Hz, and the context log reports each transition
+a step after its evaluation (1.050000000000015). The batch keeps the same sum (core.py,
+`clock - clock0`).
+
