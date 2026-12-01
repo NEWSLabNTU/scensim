@@ -59,6 +59,44 @@ An unchecked hypothesis: the timed controller lands one step late on a slow leg 
 3.5 m in 52 s). That would also fit walk_across's completion one step late
 ([issue 226](226-agreement-run-and-k23s-tests-read-a-completestate-stamp-a-step-apart.md)).
 
+### The residual, located and parked (243, 2026-12-01; timeboxed, CPU only)
+
+Where it starts. The port and SSv2 agree step for step, acceleration to 1e-3 m/s^2, until two
+steps: 15.20 s on the second leg and 54.50 s on the third. At each, the port's controller picks
+the acceleration one candidate below SSv2's (-0.112 against +0.038 m/s^2, and -0.225 against
+-0.075). That one pick is the step of lag that moves freespace's 78.50 flip. Before each, the
+only difference is about 0.2 mm in position and 0.0003 m/s in speed. On these slow legs the
+candidate search is a near-tie, which a difference of about 1e-4 m/s flips.
+
+Where that difference comes from. It is there from the first step of the first timed leg
+(2.05 s): SSv2's first displacement is 0.0295 mm larger, a residual speed of about 0.0006 m/s
+entering the leg. That speed is left by the one-second wait on the first vertex (1.05 to 2.00
+s). SSv2's walker moves about 0.2 mm around the vertex it stands on in that second (its first
+step +0.1875 mm in x, the direction of a zero vector), while the port's holds still. K2.3's
+tracker showed the same, recorded then as unported and within tolerance.
+
+What the controller saw. SSv2's first wait step is the top candidate, 0.15 m/s^2. The port's
+controller (FollowWaypointController, checked branch for branch against
+`follow_waypoint_controller.cpp` 413-505) picks 0 for any remaining distance under 0.5 mm with
+about 1 s left, and needs at least 7.5 mm to pick 0.15. The untimed branch picks 0 as well.
+The walker's published pose is on the vertex to 1e-6 m. So the distance SSv2 computed to the
+vertex it stands on was at least 7.5 mm. The source is upstream of the controller, in
+`distance_along_lanelet` for a pedestrian (`follow_trajectory.cpp` 172-216). It matches both
+ends with the entity's bounding box and crosswalks included, along the direction of a zero
+vector, then takes a longitudinal distance with adjacent and opposite lanelets. The port's
+`lanelet_distance` leaves the bounding box out (a named difference). A start offset from the
+spawn, the other candidate, does not fit: K2.3's tracker had the same 1.4e-8 m offset on both
+sides and still only SSv2's moved.
+
+Tried. Injecting the inferred residual speed (0.00058 to 0.0006 m/s) into the port at 2.05
+moves the slow legs' peaks (5.5 to 15 mm) but does not remove them: the near-tie needs SSv2's
+state to well under 1e-4 m/s.
+
+Parked: matching it means SSv2's pedestrian distance chain run end to end (its bounding-box
+matching on Town01's crosswalks), not one deterministic offset. Freespace's 78.50 flip stays an
+expected failure (`test_the_lateral_flip_at_78_50_issue_225s_leg_residual`) for this reason:
+the slow legs' near-tie, flipped by the wait's dither, whose distance source is unported.
+
 ## To do
 
 1. Read SSv2's pedestrian path: the FollowTrajectory on a pedestrian, its behaviour parameters,
