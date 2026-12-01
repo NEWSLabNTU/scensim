@@ -186,3 +186,140 @@ checked.
 **What follows.** The handover is the car's, a dip Autoware meets at every stop below 3 m/s. The
 user chose to plan a blending fix in sim_vehicle_ecu (plan first, no code); landing it is the
 user's decision on before-and-after numbers, and its runs need issue 223's spread controlled.
+
+## Plan: blending the friction brakes ahead of the regen fade (241, 2026-12-01)
+
+The user chose to plan a blending fix in sim_vehicle_ecu (via 133, 2026-12-01): plan first, no
+code, the lead a spec key so that `spec_hash` names the new car. Landing is the user's decision
+on the numbers before and after.
+
+**The design.** In `EvPowertrain.torques` (sim_vehicle_ecu 99505b05, `powertrain.py`), braking
+takes regen first: `available = regen_limit(c, omega, speed)` (line 276; the fade is in
+`regen_limit`, lines 97 to 111, linear from `regen_fade_high` down to `regen_fade_low`), and the
+friction brakes get the rest through `split_friction(brake, regen_force, decel)` (line 295; the
+split at lines 528 to 544), then the hydraulics' dead time and lag (line 323 on). The motor's
+request reaches the wheels through its own lag (`motor_time_constant`). The friction request is
+the only part to change: it is to take regen as it will be one lead `L` ahead, the motor's
+request staying as it is.
+
+- `L = brake_dead_time + brake_time_constant - motor_time_constant` (0.08 + 0.06 - 0.04 = 0.10 s
+  for the Model 3). Across the fade, at a steady deceleration, regen falls as a ramp in time; a
+  first-order lag delays a ramp by its time constant exactly once its start has passed, and a
+  dead time by its length, so the friction brakes then deliver at time T what was asked at T -
+  0.14 s, for regen as planned at T - 0.04 s, which is what the motor delivers at T. The sum is
+  the request but for the ramp's corners (3 and 1 m/s), where the two lags' transients differ.
+- The speed one lead ahead: `v_ahead = max(0, speed - d L)` with `d` the requested deceleration
+  as the split already uses it (`decel = min(-req.acceleration, tire_friction g)`): the request,
+  not the noisy acceleration sensor.
+- Regen for the split: `regen_force` as now (every cap and the slip control's cut applied) times
+  the fade's factor at `v_ahead` over its factor at `speed` (1 above the band, 0 below it). Only
+  the fade is led: regen given up to the slip control or ABS is handed over as today.
+- **A spec key** (the user's choice, via 133: one car, one source): `brakes.blending.lead` in
+  the spec's brake section, the friction brakes' lead over the regen fade, in seconds. An
+  explicit value, not derived: the Model 3 carries `lead: 0.10` with its basis in `provenance`
+  (`dead_time` + `time_constant` - `motor_time_constant`), and sim_vehicle_spec's test checks
+  the shipped value against that sum, so a later retune of either lag cannot leave it stale
+  unseen. Absent (every other car today), the lead is 0.0: that car's ECU is today's to the last
+  bit and its `spec_hash` does not move. sim_vehicle_ecu reads it into a calibration field,
+  `regen_blend_lead`; an ego config's `ecu: {regen_blend_lead: 0.0}` gives the old car in the
+  same build for the A/B, and every such run's record says so (the override is not in the spec,
+  so the run reports the new `spec_hash`).
+- Where it sits in the hashes: `brakes.blending` joins `ONBOARD_COMPUTER` (spec.py, beside ABS,
+  the estimator, ESC, traction and regen slip control), the onboard computer's tuning that CARLA
+  never runs. So `spec_hash` and `isaac_physics_hash` move; `physics_hash`, which keys CARLA's
+  pedal maps, does not.
+- The batched form, `ev_batch.py` (`_regen_limit` line 325, the split at line 563,
+  `_split_friction` line 645), takes the same change, mask for mask; its bit-for-bit test
+  against the scalar form (`test/test_ev_batch.py`) covers it.
+- Tests first, in their own commit: a scalar car braking at -1.0, -2.5 and -4.0 m/s^2 through
+  the fade on a point mass (issue 222's M0 harness, as a test) is within 0.05 of the request
+  across the band with the lead and is not without it; the lead 0.0 is today's car to the last
+  bit; the batch form matches the scalar.
+
+**Predictions, fixed before any run.**
+
+- **B1 (CPU, M0's harness, case (a) with the fix).** vehicle_check's brake errors: -1.0 within
+  +-0.02, -2.5 within +-0.03, -4.0 within +-0.05, over the four command delays and both sampling
+  rates; with `regen_blend_lead` 0.0 every number is M0's (a) to the third decimal.
+- **B2 (Isaac, vehicle_check at 60 Hz, three runs each with and without the fix, one build).**
+  Each step judged twice: as the check judges it, and re-judged from the frame the step's
+  command reached the car (the ECU trace; issue 223's delay taken out). Re-judged: with the fix
+  every brake step's error is within +-0.10 (-4.0) and +-0.05 (-2.5, -1.0) in all three runs,
+  and within 0.05 of issue 222's regen-off runs' mean step for step; without it -4.0 is at least
+  0.25. As judged, the fix's -4.0 errors stay within +-0.10 in all three.
+- **B3 (Isaac, the manoeuvres, with and without the fix).** E1 dry brake: mean deceleration
+  within 2 %, distance within 1 %, heading within 0.5 degrees. E2 split brake: heading within
+  0.5 degrees, sideways within 0.02 m, distance within 1 %. E3 lane change with ESC: the path
+  error within 0.02 m. (E1 and E2 stop on ABS, which hands every stop to the friction brakes; E3
+  brakes little.)
+- **B4 (Autoware, a few stops on Isaac, with and without the fix).** town01_ego_drive and
+  town02_ego_drive's final stops and one hard stop (the demo pedestrian): the tracking error,
+  Autoware's commanded acceleration minus the car's, averaged where the car is between 3 and 1
+  m/s. Where the commanded deceleration there is at least 2 m/s^2, the fix halves it or better;
+  where it is under 1.5, the change is below what one run shows (the dip there is about 0.07
+  m/s^2 by M0) and is recorded, not scored. Every run's verdict is unchanged.
+
+**What else it touches.**
+
+- **Simulators.** Only Isaac runs the ECU: aib's ego, scensim_isaac_world's egos and recorder,
+  and scensim_batch's lead-brake environment through `EvBatch`. CARLA does not (acb and
+  scensim_carla_world have no sim_vehicle_ecu; CARLA's car is the `ideal` contract in CARLA's
+  own physics).
+- **Hashes and pedal maps.** The Model 3's `spec_hash` and `isaac_physics_hash` move;
+  `physics_hash` stays (the key is the onboard computer's), so the pedal maps (`pedal_maps.yaml`
+  records `physics_hash` 47a1043b...) are not measured again and do not change.
+- **References that would move.** The isaac T3 suites' references (four, being re-recorded by
+  243 for the judge): stops end in the fade, so trajectories near each stop move slightly; their
+  verdicts are not to. The lead-brake studies (scensim_batch, EvBatch) brake through the fade at
+  their headways: a trained policy's numbers before and after are not comparable. Issue 196's V1
+  numbers, and issue 222's, become the old car's.
+
+**The cascade**, each repository to its own main by fast-forward, tests first where code
+changes, `check_pins` exact at the end, one gate on the scensim pin commit:
+
+1. **sim_vehicle_spec.** The key: `SECTIONS` (brakes' optional keys), `ONBOARD_COMPUTER`,
+   `validate` (a number, at least 0, only with `powertrain.model: ev`), `docs/spec-format.md`;
+   `lead: 0.10` and its provenance in `vehicles/tesla_model3.yaml`. Regenerated (its `generate`
+   recipe), each carrying the new `spec_hash`: `generated/tesla_model3/carla_physics.yaml`,
+   `carla_physics_1.0.yaml`, `carla_sensors.yaml`, `articulation_carla-0.9.16.yaml`,
+   `articulation_carla-1.0.yaml`, and `catalogs/vehicles.xosc` and
+   `catalogs/carla-1.0/vehicles.xosc` (the Model 3's entries). The Mustang's and the MuSHR's do
+   not move.
+2. **sim_vehicle_ecu.** The design above, scalar and batch, reading `brakes.blending.lead`
+   (`calibration.spec_values`); its tests on a spec copy, as its tests do today.
+3. **autoware_sim_vehicle.** `deps/sim_vehicle_spec` to (1); regenerated with the new
+   `spec_hash`: the two Model 3 descriptions' `spec_hash.yaml`, `body.param.yaml`,
+   `mirror.param.yaml`, `vehicle_info.param.yaml`, and the sensor kit's
+   `sensor_kit_calibration.yaml`, `sensors_calibration.yaml`, `urdf/sensor_kit.xacro`.
+   `pedal_maps.yaml` unchanged (`check-generated` compares its `physics_hash`, which holds).
+4. **aib.** `deps/sim_vehicle_spec` (1), `deps/sim_vehicle_ecu` (2), `deps/autoware_sim_vehicle`
+   (3); `config/tesla_model3.rig.yaml` regenerated (it records `spec_hash` and
+   `isaac_physics_hash`).
+5. **acb.** `deps/sim_vehicle_spec` (1) and `deps/autoware_sim_vehicle` (3); no file of its own
+   carries a hash value (its `spec_hash` mentions are the launch arguments and the recipe that
+   reads `spec_hash.yaml`).
+6. **scensim_carla_world.** `deps/sim_vehicle_spec` (1): it applies the generated
+   `carla_physics*.yaml`, whose `spec_hash` its world server reports.
+7. **scensim_isaac_world.** `deps/autoware_isaac_bridge` (4).
+8. **scensim.** The pins of all seven; `check_pins` exact (10 component dependencies, 0
+   mismatches); the full gate on GPU 1.
+
+**The bridge's spec-hash refusal.** The bridge refuses an ego whose world server, vehicle agent
+and catalog name different specs, so a stack moves as a whole: one scensim commit carries every
+pin, and a host takes it by `just build` (both workspaces where acb is built apart, per
+CLAUDE.md) and a restart of its long-lived stack (`just run`, the play_launch on +4), which
+otherwise keeps the old binaries and the old installed catalog. Testbenches pick the new car up
+through the installed catalog (`SCENSIM_VEHICLES`, the stack's, from sim_vehicle_spec's share)
+and the rebuilt descriptions; nothing in a testbench names a hash. A host that builds aib or acb
+in its own workspace (vehicle_check, `just ego-isaac`) must rebuild that workspace too, or its
+ego names the old spec and the bridge refuses it, by name, before a run starts, which is the
+intent. The Isaac references record `isaac_physics_hash`, so `t3.py compare` across the change
+says the car changed rather than reading a regression; 243's re-recorded references are to be
+recorded on whichever side of the change lands first, and named so.
+
+**The order, against issue 223.** Issue 223's command delay spreads -4.0 by 0.16 between runs,
+the size of what the fix is to remove, so B2 does not rest on the check's own judgement alone:
+it is re-judged from the frame the command reached the car, which the ECU trace already records.
+That makes B2 independent of 223's fix; 223 goes on separately (its plan records the delay's
+parts). The order: B1 (CPU) and the tests; the change; B2 and B3 on GPU; B4 last, on the user's
+OK, since it runs Autoware.
