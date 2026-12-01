@@ -120,5 +120,95 @@ class TheRefusedScenariosCompile(unittest.TestCase):
             self.assertNotIn("freespace", str(e))
 
 
+SEATS = HERE / "data" / "seats_town01_pedestrian_freespace.json"
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class TheSeatsRunsFlips(unittest.TestCase):
+    """town01_pedestrian replayed with the seats ego (host 118, 2026-12-01; agreement_run's
+    --ego-from-truth set-up, data/seats_town01_pedestrian_freespace.json): each freespace
+    condition's truth value flips at the batch's tick a step before SSv2's context stamp (K2.3:
+    a context line carries the evaluation a step earlier; issue 224: the evaluation pairs the
+    ego's read-back a step before the walker, as the replay does). The walker's lateral flip at
+    13.10 was about 1 s early until issue 225's fix (the walker's stale status time). The one at
+    78.50 is still one step late: SSv2's value there clears 0.3 by 2.7 mm (0.302745), and the
+    batch's walker sits about 3 mm behind SSv2's on that leg, 225's open residual on legs 2 and
+    3; it stays an expected failure until that residual is found."""
+
+    flips = None
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.fx = json.loads(SEATS.read_text())
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def batch_flips(self):
+        if type(self).flips is not None:
+            return type(self).flips
+        from scensim_batch import compile as C, core
+        from scensim_batch.playback import NoComponent, TruthPlayback
+        from sim_vehicle_ecu import batch as ecu_batch
+        fx = self.fx
+        xosc = REPO / "src" / "scensim_examples" / "scenarios" / "basic" / "town01_pedestrian.xosc"
+        c = C.compile_scenario(str(xosc), [{}], self.world, catalogs=CATALOGS)
+        states = [dict(zip(("x", "y", "yaw", "vx_map", "vy_map"), e)) for e in fx["ego"]]
+        run = core.BatchRun(c, self.world, TruthPlayback(states),
+                            ecu_batch.load_batch(NoComponent, {}, {}, [0]), allow_loop=True,
+                            start_frames=fx["S"], step_time=fx["step_time"])
+        run.reset()
+        names = {"pedestrian_in_ego_path": "lateral",
+                 "ego_within_1m_of_pedestrian_ahead": "longitudinal"}
+        conds = {names[x.name]: x for x in run.storyboard.conditions() if x.name in names}
+        cmd = {"valid": [True], "acceleration": [0.0], "velocity": [0.0], "gear": [2],
+               "tire_angle": [0.0]}
+        out, last = {k: [] for k in conds}, {k: False for k in conds}
+        for _ in range(len(fx["ego"]) - 1):
+            run.step(cmd, fx["step_time"])
+            t = round(float(run.ctx.t[0]), 2)
+            for k, x in conds.items():
+                v = bool(x.current[0])
+                if v != last[k]:
+                    out[k].append(t)
+                    last[k] = v
+            if run.outcome()[0] != "running":
+                break
+        type(self).flips = out
+        return out
+
+    def want(self, kind, walker):
+        bad = set(self.fx["walker_affected"].get(kind, []))
+        return [round(t - self.fx["step_time"], 2) for t in self.fx["flips"][kind]
+                if (t in bad) == walker]
+
+    def test_the_longitudinal_flips_a_step_before_ssv2s_stamps(self):
+        got = self.batch_flips()["longitudinal"]
+        self.assertEqual(got, self.want("longitudinal", walker=False))
+
+    def test_the_lateral_flip_the_walker_agrees_on(self):
+        got = self.batch_flips()["lateral"]
+        for t in self.want("lateral", walker=False):
+            self.assertIn(t, got)
+
+    def walker_flip(self, stamp):
+        """A flip on the walker's lateral position, a step before SSv2's stamp."""
+        assert stamp in self.fx["walker_affected"]["lateral"]
+        self.assertIn(round(stamp - self.fx["step_time"], 2), self.batch_flips()["lateral"])
+
+    def test_the_lateral_flip_at_13_10_after_issue_225(self):
+        self.walker_flip(13.1)
+
+    @unittest.expectedFailure
+    def test_the_lateral_flip_at_78_50_issue_225s_leg_residual(self):
+        """SSv2's lateral at the 78.50 stamp is 0.302745 m, 2.7 mm past 0.3; the batch's walker
+        is about 3 mm behind SSv2's on this leg (issue 225's residual on legs 2 and 3), so the
+        batch flips a step late."""
+        self.walker_flip(78.5)
+
+
 if __name__ == "__main__":
     unittest.main()

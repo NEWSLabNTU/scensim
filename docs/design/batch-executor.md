@@ -429,8 +429,25 @@ the full orientation, so on a slope a pitched pose tilts the box and the compone
 cosine of the pitch; Town01 is flat, and seats decides whether that shows. The lane
 coordinate system with freespace (`relative_distance_condition.cpp` 150-170, 194-214, a
 lanelet pose between the boxes) and a DistanceCondition with freespace stay executor pending,
-named by the compiler. Before it lands: a seats run of `town01_pedestrian`, its two
-conditions' ticks predicted from the batch first.
+named by the compiler.
+
+**On seats** (`town01_pedestrian`, host 118, 2026-12-01; predictions written first). SSv2's
+per-tick values of the two conditions were read from `/simulation/context`. They were compared
+with the batch's on the seats poses:
+
+- The prediction that both conditions read the same frame's poses failed as written.
+- At SSv2's documented pairing they hold within 1e-3 m on all 2150 frames: the longitudinal max
+  is the print's rounding, the lateral 1.1e-4 m. That pairing is the ego's read-back a step
+  before the other entities, a context line a step after its evaluation (`time-and-ticking.md`;
+  issue 224).
+- No frame was NaN on either side, so touching is covered by the unit tests only.
+- In the batch's replay with the seats ego, three of the conditions' five truth-value flips fall
+  on that pairing, a step before SSv2's stamps.
+- The walker's two lateral flips were about 1 s early, from the batch's walker (issue 225, its
+  stale status time). Since 225's fix the one at 13.10 falls on the pairing too. The one at
+  78.50 is a step late: SSv2's value there clears 0.3 by 2.7 mm, and the batch's walker is
+  about 3 mm behind SSv2's on that leg, 225's open residual on legs 2 and 3. In
+  `test_freespace_distance.py` it is an expected failure until that residual is found.
 
 ## 7. The world adapter on a Lanelet2 map (K2.6)
 
