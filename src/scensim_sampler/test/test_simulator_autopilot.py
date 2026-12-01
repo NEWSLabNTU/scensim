@@ -6,7 +6,8 @@ simulator_autopilot: SSv2 hands its AcquirePositionAction and SpeedAction to the
 goal. The subset checker and compile used to read that controller as SSv2's default one, so a
 batch would drive npc_autopilot as a default vehicle that does not stop at its goal, and the
 scenario's success judge (npc_autopilot_stopped, SpeedCondition < 0.05) would never fire. It is
-refused by name: a batch has no simulator traffic.
+refused by name: a batch has no simulator traffic. Compile's refusal (A2) is tested with
+scensim_batch (test_compile_simulator_autopilot.py), where torch is importable.
 """
 import sys
 import tempfile
@@ -34,15 +35,6 @@ class SimulatorAutopilot(unittest.TestCase):
         # nothing else refuses the entity itself
         self.assertFalse(any("ScenarioObject[@name='npc_autopilot']" in r["at"]
                              for r in v.refusals if r not in refused))
-
-    def test_a2_compile_refuses_it_with_the_checkers_words(self):
-        try:
-            from scensim_batch import compile as C
-        except ImportError as e:
-            self.skipTest(f"scensim_batch is not importable here ({e})")
-        with self.assertRaisesRegex(C.CompileError, "controller simulator_autopilot at "
-                                    r".*ScenarioObject\[@name='npc_autopilot'\]"):
-            C.compile_scenario(AUTOPILOT, [{}], None)
 
     def test_a2b_an_init_controller_action_giving_it_is_refused_too(self):
         text = AUTOPILOT.read_text().replace(
