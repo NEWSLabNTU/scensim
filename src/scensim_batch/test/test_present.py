@@ -141,6 +141,22 @@ class PresentInTheBatch(unittest.TestCase):
         self.assertAlmostEqual(float(cg.best[0]), float(cg.best[1]), places=9)
 
 
+    # P6
+    def test_p6_an_init_acquire_position_routes_present_carol_only(self):
+        """An Init AcquirePositionAction on carol: seats drop it with carol's Init Privates
+        where carol_here is false, so the batch starts it only where carol is present. An
+        off-lane goal shows which slots started it (SSv2's GOAL_OFF_LANE error)."""
+        from scensim_batch.storyboard import GOAL_OFF_LANE
+        text = XOSC.read_text()
+        end = "</TeleportAction></PrivateAction>"
+        k = text.index(end, text.index('<Private entityRef="carol">')) + len(end)
+        text = (text[:k] + '\n\t\t\t\t\t<PrivateAction><RoutingAction><AcquirePositionAction>'
+                '<Position><WorldPosition x="5000.0" y="5000.0" z="0" h="0" p="0" r="0" />'
+                '</Position></AcquirePositionAction></RoutingAction></PrivateAction>' + text[k:])
+        _, run, _ = run_case(self.world, case(text))
+        self.assertEqual(run.outcome(), ["error", "success"])
+        self.assertIn(GOAL_OFF_LANE, run.storyboard.errors[0])
+
 class PresentRefusals(unittest.TestCase):
     """P2, compile: what reads an optional entity in a way SSv2 throws on, or that the batch
     would resolve silently, is refused by name."""

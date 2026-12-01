@@ -363,14 +363,16 @@ class Storyboard:
     def start_init(self, ctx, mask):
         """Init's actions for the slots in `mask`, at their reset: SSv2 runs Init before the
         story's first evaluation. Outside `_start` and its absent-entity check: an entity Init
-        routes is one Init placed, so present here."""
+        routes is one Init placed, so present here, except an optional entity (scensim.present)
+        where it is absent: seats drop its Init Privates, the route with them."""
         if not self.init_actions:
             return
         self.ctx = ctx
         go = mask & (self.outcome == 0)
+        present = ctx.run.present
         for a in self.init_actions:
             a.reset(mask)
-            a.start(self, go)
+            a.start(self, go & present[:, a.ents].all(1))
 
     def tick(self, ctx):
         """Evaluate the storyboard once for every live slot."""
