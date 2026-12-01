@@ -1,6 +1,6 @@
 # 196: a lidar scan on Isaac is stamped about 30 ms after the pose it was rendered from
 
-**40 Hz default reverted 2026-11-30 (V1 failed); 60 Hz is the default.** The 40 Hz default (scensim c2b55cf4) failed V1, vehicle_check's drive and brake steps (below), and the user chose to revert it: aib 5b7e1ab8, scensim_isaac_world a7f2a63a and this repository's fallback and docs. The lidar's `frame_end_pose` stays `auto`, off at 3 substeps a frame, so the lag at the default rate is as before 196. D1 and T1 were not run. The 40 Hz drive and brake failure is diagnosed next, as its own step.
+**Where it ends (2026-12-01): open, measured, not fixed.** The default stays 60 Hz with 8 PhysX vehicle substeps (7ce607b8); 40 Hz with 12 substeps failed V1b and D1. The lidar's lag behind its pose, about 34 ms at 60 Hz, is lived with, as the user chose: measured, not corrected. `frame_end_pose` was **removed, unproven** (aib a692c3f0, pinned here with scensim_isaac_world 75eab14b): one run of five removed the lag and it did not repeat (the reproduction, below); a lidar naming the key is refused. The history below is kept as it was written.
 
 **Status:** open, in diagnosis (2026-11-28): the stamp and the reported sensor pose are right and the lag is in the points; it is (n - 1) substeps at c170's targets and depends on azimuth on full scans (the diagnosis section, last). L2 (aib dda18ad, the stamp back-dated (n - 1) substeps) made NDT drift +1.7 % of the distance and was reverted (L2r, aib 757fb53); L2b failed B1 and stays off main. **Severity:** medium. Localization sits behind the car by
 the lag times the speed: -0.29 to -0.35 m at 11 m/s on fixture_c170, -0.05 to -0.15 m at
@@ -1878,4 +1878,11 @@ predate the physical_verdict judge.
 60 Hz and at 40 Hz with 12 substeps, and every verdict both sides have matches the reference. The
 four references need recording again with the judge (243 owns them; 133's OK first, on the release
 commit, as their rules say). The outcome of the 40 Hz study does not change: 60 Hz stays (V1b and D1).
+
+## The key removed (243, 2026-12-01)
+
+The user chose to remove `frame_end_pose` (aib a692c3f0): sensing.FrameSubsteps and its tests are
+gone, and the lidar writes its prim at the pose after each substep, as before aib 51515a07. A rig
+or an ego config whose lidar still names the key is refused by name, with why. The lag is lived
+with: each Isaac run's record is to carry the lag its physics rate implies (the next change).
 
