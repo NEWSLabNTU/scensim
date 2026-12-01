@@ -323,3 +323,31 @@ it is re-judged from the frame the command reached the car, which the ECU trace 
 That makes B2 independent of 223's fix; 223 goes on separately (its plan records the delay's
 parts). The order: B1 (CPU) and the tests; the change; B2 and B3 on GPU; B4 last, on the user's
 OK, since it runs Autoware.
+
+## B1, scored (241, 2026-12-01)
+
+**The change** (sim_vehicle_ecu, not landed yet): tests first, cdfb66da; the lead, e87e9c4b. A
+calibration field `regen_blend_lead`, read from the spec's `brakes.blending.lead` (0.0 when
+absent); in `EvPowertrain.torques` the friction split takes regen times fade(v - d lead) /
+fade(v), and `ev_batch` the same, mask for mask. Its tests: today's car pinned by the SHA-256 of
+a stop's trace at -1.0, -2.5 and -4.0 (Python 3.10's sums), which the lead 0.0 keeps; with the
+lead 0.10 the deceleration across 3 to 1 m/s within 0.15 of the request both ways; the batch
+held to the scalar car with slot leads of 0.0, 0.1 and 0.04. 193 passed, 1 skipped (the GPU
+case); pyflakes clean.
+
+**The run.** CPU only: M0's harness (`m0.py`) at e87e9c4b, its cases replaced by the lead 0.0
+and the lead 0.10, the four command delays and both sampling rates as in M0. NAS:
+`~/nas/home/2026-12-01 issue 222 B1 (241)/` (`b1.py`, `b1.json`, SHA256SUMS).
+
+| case | brake -1.0 | brake -2.5 | brake -4.0 |
+|---|---|---|---|
+| lead 0.0 | 0.022 | 0.151 to 0.158 | 0.295 to 0.313 |
+| lead 0.10 | 0.005 | 0.006 | 0.007 to 0.008 |
+
+**B1, scored as written: holds.** With the fix -1.0 is within +-0.02 (0.005), -2.5 within +-0.03
+(0.006) and -4.0 within +-0.05 (0.007 to 0.008), over the four delays and both rates; with the
+lead 0.0 every number is M0 (a)'s to the third decimal (all 24 equal). Every ABS factor and the
+slip control's stayed 1.0 in both cases.
+
+**Next:** the spec key's cascade (sim_vehicle_spec first), each push asked; then B2 and B3 on
+GPU, B4 on the user's OK.
