@@ -1,10 +1,11 @@
 # 222: V1 brake -4.0 on its bound: regen-to-friction handover
 
-**Status:** open; predictions committed before any run, M0 scored (P5: three of four hold);
-M1 to run (241, number from 133, 2026-12-01). **Severity:** low. vehicle_check's brake -4.0
-step reads 0.28 to 0.40 m/s^2 against its 0.35 bound at the default 60 Hz, so it passes or
-fails by run, and issue 196 could not score it. **Found:** 2026-12-01, in issue 196's 40 Hz /
-12-substep re-validation (243).
+**Status:** cause confirmed (M1, 2026-12-01): the ECU's regen-to-friction handover. The user
+chose to plan a blending fix in sim_vehicle_ecu; landing it is the user's decision on the
+numbers before and after (241, number from 133, 2026-12-01). **Severity:** low. vehicle_check's
+brake -4.0 step reads 0.28 to 0.40 m/s^2 against its 0.35 bound at the default 60 Hz, so it
+passes or fails by run, and issue 196 could not score it. **Found:** 2026-12-01, in issue 196's
+40 Hz / 12-substep re-validation (243).
 
 ## What is seen
 
@@ -132,3 +133,56 @@ Isaac runs at the same setting. The candidates are what M0 leaves out: tire slip
 load moving between the axles), the vehicle interface's timing, and the reported speed's real
 stamps. M1's recorded samples and ECU states are to say which. The predictions stay as
 committed.
+
+## M1, scored (241, 2026-12-01)
+
+**The runs.** aib main 9040d182 (autoware_sim_vehicle 14ee0f85, sim_vehicle_ecu 99505b05,
+sim_vehicle_spec 9ceb8cbc), built in its own worktree under `env -i`; `just vehicle-check` on
+241's GPU 1, shared with two other users' processes (about 14.5 GB of its 32 GB, from `ps` at
+16:48), ROS domain 43, the default rate (20 Hz frames, 1/60 s physics, 8 vehicle substeps), in
+the order a1 b1 a2 b2 a3 b3, 16:49 to 16:58. a: as shipped. b: regen off through the ego
+config's `ecu: {regen_max_torque: 0.0}`, not the spec copy the plan names (133's OK: the same
+one value, no `spec_hash` question). Each run wrote the check's samples (`--out`) and the ECU's
+trace (`ecu_trace`). NAS: `~/nas/home/2026-12-01 issue 222 M1 (241)/`, 180 files, SHA256SUMS
+checked.
+
+| run | brake -1.0 | brake -2.5 | brake -4.0 | -4.0 window's first v (t, samples) | -4.0 reaches the car |
+|---|---|---|---|---|---|
+| a1 | 0.014 | 0.122 | 0.286 | 3.71 m/s (0.80 s, 17) | 0.10 s after t0 |
+| a2 | 0.014 | 0.085 | 0.166 | 5.32 m/s (1.00 s, 25) | 0.45 s |
+| a3 | 0.013 | 0.132 | 0.325 | 3.31 m/s (0.80 s, 15) | 0.05 s |
+| b1 | -0.001 | -0.003 | -0.040 | 3.52 m/s | |
+| b2 | -0.001 | -0.010 | -0.016 | 3.56 m/s | |
+| b3 | -0.001 | -0.001 | -0.062 | 3.50 m/s | 0.05 s |
+
+"Reaches the car": the first trace frame whose request is -4.0, after the check's t0.
+
+**Scored as written.**
+- P1 holds: in all six -4.0 steps (32 to 47 frames each) every ABS factor's lowest and the regen
+  slip control's lowest stay 1.0, and `abs_event` stays false.
+- P2 **fails**: a1's window starts at 3.71 m/s and a2's at 5.32, outside 2.9 to 3.6; the other
+  four are inside.
+- P3 is **ambiguous as written**: the prediction does not say which samples. On the judged
+  window (t at least 0.8 s) it holds: above 3.0 m/s the deficit is at most 0.011, 0.057 and
+  0.087, and it peaks at 0.467, 0.465 and 0.430 m/s^2 at v 1.91, 1.92 and 1.56. On the whole
+  step it fails: the brakes building at the step's start give deficits of 1.2 to 7.0 above 3
+  m/s. The window was chosen after the runs.
+- P4 **fails** on its as-shipped half: with regen off -4.0 is within +-0.10 (-0.040, -0.016,
+  -0.062) and -2.5 within +-0.05, but as shipped a2's -4.0 is 0.166, under 0.25.
+- P6 **fails**: the as-shipped span is 0.159 (at least 0.04 holds), the regen-off span 0.046,
+  not under 0.03.
+
+**Read after the runs.**
+- The cause stands. With regen off every brake step is within 0.06 of its request, and as
+  shipped the deficit sits in the fade band at M0's size. Neither ABS nor the slip control acts.
+- The spread is the command's arrival, which no prediction named. The trace shows the car
+  holding the accel +3.0 request for 0.05 to 0.45 s after the check's t0; in a2 it went on
+  accelerating to 7.29 m/s first. A later start puts more steady braking ahead of the fade into
+  the window, and the error falls with it: 0.325, 0.286 and 0.166 for 0.05, 0.10 and 0.45 s.
+  Where the delay arises is issue 223.
+- Four of the six runs exited 1 on the lidar's rate contract alone, every dynamics step passing;
+  recorded under issue 196's lidar rate item.
+
+**What follows.** The handover is the car's, a dip Autoware meets at every stop below 3 m/s. The
+user chose to plan a blending fix in sim_vehicle_ecu (plan first, no code); landing it is the
+user's decision on before-and-after numbers, and its runs need issue 223's spread controlled.

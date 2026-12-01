@@ -1886,3 +1886,13 @@ gone, and the lidar writes its prim at the pose after each substep, as before ai
 or an ego config whose lidar still names the key is refused by name, with why. The lag is lived
 with: each Isaac run's record is to carry the lag its physics rate implies (the next change).
 
+
+## The lidar rate drops: more data (241, 2026-12-01)
+
+Issue 222's M1 ran aib's `just vehicle-check` six times on host 241 (aib 9040d182, the default
+60 Hz with 8 substeps, 20 Hz frames) on a GPU 1 shared with two other users' processes (about
+14.5 GB of its 32 GB, `ps` at 16:48). Four of the six exited 1 on the lidar's rate contract alone,
+`/sensing/lidar/top/pointcloud_before_sync` at 14.2, 14.0, 15.1 and 13.9 Hz against at least 16.0
+(runs a2, a3, b1, b3); a1 and b2 passed it. Every dynamics step passed in all six. Like B2 and
+C1, unexplained; a GPU shared with other work is the one condition these runs add. NAS: `~/nas/
+home/2026-12-01 issue 222 M1 (241)/` (each run's `report.json`, `check.log`, `runner.log`).
