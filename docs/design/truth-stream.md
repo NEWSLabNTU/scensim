@@ -70,6 +70,13 @@ Superseded commands are expected whenever the stack's control rate exceeds the f
 (Autoware's control at 30 Hz against 20 frames a second): the latest wins, as on a real
 vehicle interface.
 
+`ssv2` is the bridge's reply to SSv2's status exchange, so it means different things per entity
+(issue 224). For a read-back entity (the managed ego) it is the simulator's pose, which SSv2 sets
+in that frame and evaluates with in the next tick: at frame f it is `sim_pose` at f - 1. For any
+other entity it echoes the pose SSv2 sent, which is what SSv2 evaluated with in that frame's
+tick. A storyboard condition logged at T so pairs the ego's `ssv2` at T - 2 steps with the
+others' at T - 1 step; an exit's event is logged a step earlier, so one step less each (`time-and-ticking.md`).
+
 An entity of role `model` (controller `model`: a pedestrian the world server moves on a
 behaviour model's kinematic commands, roadmap 092 K12) also has `cmd_frame`: the world's frame
 (a truth frame's `sim_frame`, as the tick gate's `DONE` names it) whose command moved it in the

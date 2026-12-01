@@ -1,10 +1,11 @@
 # 224: what SSv2's conditions see is offset from the trace, by a frame that depends on the condition
 
-**Status:** open; the cause is undetermined (corrected 2026-12-01 after step 1). An offset exists
-between what SSv2's conditions see and the gap trace, but its direction depends on the condition.
-**Severity:** medium until checked: a comparison that pairs the seats ego's trace pose with
-another entity's, or with the context log's frame, may be a frame off, in a direction not known
-in general. **Found:** 2026-12-01, 139,
+**Status:** explained (2026-12-01, step 2): both measurements follow from SSv2's tick order and
+the trace's meaning of `ssv2`, as `docs/design/time-and-ticking.md` already describes them; no new
+run is needed. What was missing was that our seats comparisons did not apply that pairing.
+**Severity:** low once applied: a comparison of a condition's value against the trace must pair
+the ego's `ssv2` at T - 0.10 with the other entities' at T - 0.05 (T the context stamp), and an
+exit's event at its own time. **Found:** 2026-12-01, 139,
 scoring 092's freespace seats check (the scoring is 139's host record; the numbers are
 below). Assigned: 139 (133).
 
@@ -119,13 +120,28 @@ For freespace values stamped T, that is the ego's `ssv2` at T - 0.10 and the wal
 T - 0.05: the alignment found, now derived from the code. In this pairing it is the trace's
 non-ego `ssv2` that is a frame behind what SSv2 evaluated with, not the ego's.
 
-**Not explained.** By the same reading, the ego-only ReachPosition's runningState should be
-stamped two steps after the ego's `ssv2` crossing, not the one step measured in both runs. z is
-not the cause: the 3D and 2D distances agree to 0.1 mm. Either an event's state reaches the
-context a tick before its condition values do, or that evaluation sees a fresher ego. The
-timebox is spent, so step 3 decides empirically.
+**ReachPosition, explained.** The success event's action is `exitSuccess`. An exit throws inside
+the evaluate, so its storyboard line is published before the step, at the evaluation's own time
+(`time-and-ticking.md`: "except an exit's"). Its stamp is therefore the evaluation's time tau,
+which sees the ego's `ssv2` at tau - one step: crossing 107.50, stamp 107.55; crossing 9.15, stamp
+9.20. That is what step 1 measured in both runs.
 
-## Check plan (predictions to be written before each step runs)
+**So one pairing explains both:**
+- an evaluation at tau sees the read-back ego's trace `ssv2` at tau - one step, and every other
+  entity's at tau;
+- a context line is stamped tau + one step, or tau for an exit's event.
+
+Step 1's predictions failed because they assumed one offset for everything. Steps 3 and 4 are
+not needed.
+
+**What changes:**
+- The freespace seats check's alignment is this pairing, read from the code. It is not a fit.
+- The gap-trace docs now say what `ssv2` means per entity (`truth-stream.md`).
+- The agreement replays (`agreement.ego_states`) take the ego's `sim_pose` at S + k, which is
+  its `ssv2` at S + k + 1. Whether S already accounts for that is left to the agreement table's
+  owner; their trigger offsets were 0 throughout.
+
+## Check plan (as written before step 1; steps 3 and 4 not needed)
 
 1. **On the data already held (CPU, no new run): done, above.** For each seats run with a managed ego and
    an ego-relative condition in its context log (K2.4 batch 1's `town01_ego_drive` and
