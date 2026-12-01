@@ -860,10 +860,12 @@ class Rows(unittest.TestCase):
         self.assertEqual(sorted(rows - IMPLEMENTED - subset.EXECUTOR_PENDING), [])
         self.assertEqual(sorted(IMPLEMENTED & subset.EXECUTOR_PENDING), [])
         self.assertEqual(sorted((IMPLEMENTED | subset.EXECUTOR_PENDING) - rows), [])
-        # the ego's routing is the policy's goal; another entity's is still pending
+        # the ego's routing is the policy's goal; a default vehicle's AcquirePositionAction
+        # runs (in the story), its AssignRouteAction is still pending
         from scensim_batch.storyboard import EGO_GOAL
         self.assertEqual(EGO_GOAL, subset.EGO_GOAL)
-        self.assertTrue(EGO_GOAL <= subset.EXECUTOR_PENDING)
+        self.assertIn("AcquirePositionAction", IMPLEMENTED)
+        self.assertIn("AssignRouteAction", subset.EXECUTOR_PENDING)
         text = DOCS.read_text()
         section = re.split(r"^## (?:\d+\. )?Executor pending$", text, maxsplit=1, flags=re.M)
         self.assertEqual(len(section), 2, "compilable-subset.md has no 'Executor pending' section")

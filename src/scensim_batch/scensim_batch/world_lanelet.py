@@ -29,6 +29,7 @@ track, is the same object):
 Differences from SSv2, named: the lanelet pose ignores the entity's bounding box (SSv2's
 matchToLane runs first for an entity with one) and its altitude check (the batch is 2D).
 """
+import heapq
 import json
 import math
 from pathlib import Path
@@ -136,6 +137,34 @@ class LaneletWorld:
                              "cost, map_export v4): a route to a goal needs it; export it again "
                              "(python3 -m scensim_batch.map_export)")
         return float(v)
+
+    def lane_path(self, from_lane, to_lane):
+        """SSv2's route to a goal: lanelet2's shortest path from `from_lane` to `to_lane`
+        without lane changes (route_planner.cpp 106-136, lanelet_wrapper.hpp 80-106:
+        getRoute(from, to, routing cost 0, allow_lane_change false).shortestPath()), over the
+        followers, each lanelet costing its routing_length (lanelet2's approximatedLength2d);
+        [] when there is none, [from_lane] when they are the same."""
+        a, b = int(from_lane), int(to_lane)
+        if a == b:
+            return [a]
+        dist, prev, todo = {a: 0.0}, {}, [(0.0, a)]
+        while todo:
+            d, u = heapq.heappop(todo)
+            if u == b:
+                break
+            if d > dist[u]:
+                continue
+            for v in self.lanelets[u].get("following") or []:
+                nd = d + self.routing_length(u)
+                if v not in dist or nd < dist[v]:
+                    dist[v], prev[v] = nd, u
+                    heapq.heappush(todo, (nd, v))
+        if b not in dist:
+            return []
+        path = [b]
+        while path[-1] != a:
+            path.append(prev[path[-1]])
+        return path[::-1]
 
     def following(self, lane, distance, include_self=True):
         """SSv2's followingLanelets(lane, distance): the straight follower first, else the

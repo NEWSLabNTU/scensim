@@ -231,11 +231,20 @@ running a row means moving it from one set to the other.
 
 | Pending | What it waits for |
 |---|---|
-| `AcquirePositionAction`, `AssignRouteAction` | routes on the world adapter's map, per slot |
+| `AssignRouteAction` | routes on the world adapter's map, per slot |
 | `RelativeClearanceCondition` | clearance along the route |
 | `TrafficSignalStateAction`, `TrafficSignalControllerAction` | signal phases per slot |
 | `RoadCondition` | friction as a per-slot material on the engine |
 | `scensim.fault` | the fault as a per-slot mask on the observation |
+
+`AcquirePositionAction` runs on default vehicles in the story (`NpcRouteAction`, roadmap
+092): it ends on its start tick; a goal on no lanelet ends the slot with outcome `error` and
+SSv2's message ("Goal of the vehicle entity should be on lane."); a vehicle off every lanelet
+gets no waypoint; the route is lanelet2's shortest path without lane changes
+(`world.lane_path`, by the export's `routing_length`), and where it is the default followers
+anyway (the goal on them, or unreachable) nothing changes. A route that turns off the default
+followers at a junction ends the slot as not ported until the batch keeps the plan through its
+route replanning. In Init, on another entity, it stays pending, and so does a pedestrian's.
 
 `FollowTrajectoryAction` runs on default vehicles and default pedestrians (a scalar follower
 per slot and actor, `scensim_batch.follow_trajectory`, held to a seats run every frame); on the

@@ -126,7 +126,7 @@ for _t in ("LaneOffsetAction", "LaneOffsetActionDynamics", "LaneOffsetTarget",
 # IMPLEMENTED) to every "batch" row and command, with none in both.
 EXECUTOR_PENDING_REASON = "batch executor pending (scensim_batch does not run it yet)"
 EXECUTOR_PENDING = frozenset("""
-AcquirePositionAction AssignRouteAction RelativeClearanceCondition
+AssignRouteAction RelativeClearanceCondition
 RoadCondition
 TrafficSignalControllerAction
 TrafficSignalStateAction scensim.fault
@@ -597,6 +597,9 @@ def _walk(el, where, v, in_init, entity):
             return
         v.add(cls, here, tag, reason, fix)
         if cls == BATCH and tag in EXECUTOR_PENDING:
+            v.add(CONDITIONAL, here, tag, EXECUTOR_PENDING_REASON)
+        if cls == BATCH and tag == "AcquirePositionAction" and init and not on_ego:
+            # another entity's, in the story: scensim_batch's NpcRouteAction; in Init, pending
             v.add(CONDITIONAL, here, tag, EXECUTOR_PENDING_REASON)
         if cls in (SEATS, DERIVED, UNIMPLEMENTED):
             return   # its contents are its own
