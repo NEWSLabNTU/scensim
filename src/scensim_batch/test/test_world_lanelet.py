@@ -224,6 +224,29 @@ class ExportFileTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "use_custom_centerline False"):
                 W.LaneletWorld.load(f)
 
+    def test_routing_length_is_read_and_its_absence_named(self):
+        """v4 carries lanelet2's routing cost per lanelet; a v3 export (before it) still loads,
+        and only a route to a goal, which needs that cost, refuses it by name."""
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            lane = {"centerline": [[0, 0, 0], [1, 0, 0], [2, 0, 0]], "following": [],
+                    "turn_direction": "else"}
+            doc = {"format": map_export.FORMAT, "version": 4,
+                   "centerline": map_export.LINE, "use_custom_centerline": True, "map": "map",
+                   "map_sha256": "0" * 64, "frame": "map",
+                   "lanelets": {"1": dict(lane, routing_length=2.5), "2": dict(lane)}}
+            f = d / "export.json"
+            f.write_text(json.dumps(doc))
+            w = W.LaneletWorld.load(f)
+            self.assertEqual(w.routing_length(1), 2.5)
+            with self.assertRaisesRegex(ValueError, "lanelet 2 has no routing_length"):
+                w.routing_length(2)
+            f.write_text(json.dumps(dict(doc, version=3, lanelets={"1": dict(lane)})))
+            w = W.LaneletWorld.load(f)
+            self.assertAlmostEqual(w.length(1), 2.0, delta=1e-9)
+            with self.assertRaisesRegex(ValueError, "no routing_length .*export it again"):
+                w.routing_length(1)
+
 
 TOWN01 = os.environ.get("SCENSIM_TEST_TOWN01_MAP", "")
 

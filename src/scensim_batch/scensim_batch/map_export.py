@@ -6,7 +6,7 @@ is not (Isaac's Python):
 
 The file (`FORMAT`, version `VERSION`) is JSON:
 
-    {"format": "scensim-batch-lanelet-map", "version": 3,
+    {"format": "scensim-batch-lanelet-map", "version": 4,
      "centerline": "ssv2-fine-2.0", "use_custom_centerline": true,
      "map": "<the map directory's name>", "map_sha256": "<map_digest(map dir)>",
      "frame": "map",
@@ -26,13 +26,19 @@ The file (`FORMAT`, version `VERSION`) is JSON:
          "adjacent_left": <id> | null,     # adjacentLeft(): beside it, changeable or not
          "adjacent_right": <id> | null,
          "speed_limit": 13.89,             # m/s, lanelet2's (Germany, vehicle; 50 km/h untagged)
-         "speed_limit_tagged": true}}}
+         "speed_limit_tagged": true,
+         "routing_length": 72.3}}}         # lanelet2's routing cost of the lanelet:
+                                           # geometry::approximatedLength2d, the left bound's
+                                           # 2D length over every tenth point (not the centre)
 
 The routing graph is lanelet2's for Germany's vehicle rules, as SSv2's VEHICLE graph. A
 lanelet's length and every query on its centreline are the adapter's (world_lanelet.py: SSv2's
 Catmull-Rom spline through these points), not the file's, so the file holds only what the map
-says. `map_sha256` is `map_digest`, over the files that decide the geometry; the adapter
-refuses an export whose digest is not the map's in use.
+says. `routing_length` is the exception: the cost lanelet2's routing graph gives a lanelet
+(RoutingCostDistance, approximatedLength2d), which a route to a goal (AcquirePositionAction)
+takes the shortest path by; it differs from the centre points' length by up to 200 m on Town01.
+`map_sha256` is `map_digest`, over the files that decide the geometry; the adapter refuses an
+export whose digest is not the map's in use.
 """
 import argparse
 import hashlib
@@ -43,8 +49,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 FORMAT = "scensim-batch-lanelet-map"
-VERSION = 3     # 2: `following`/`previous` in SSv2's order (a graph on the map as parsed);
-                # 3: SSv2's own centreline (issue 194)
+VERSION = 4     # 2: `following`/`previous` in SSv2's order (a graph on the map as parsed);
+                # 3: SSv2's own centreline (issue 194); 4: `routing_length` (lanelet2's cost)
 LINE = "ssv2-fine-2.0"          # the centre points' source: SSv2's generateFineCenterline, 2 m
 USE_CUSTOM_CENTERLINE = True    # scenario_test_runner's launch default, which scensim keeps
 RESOLUTION = 2.0                # m, LaneletLoader::overwriteLaneletsCenterline's
@@ -191,6 +197,7 @@ def topology_graph(map_dir):
 
 def export(map_dir):
     """The export of `map_dir` (a dict, FORMAT version VERSION)."""
+    import lanelet2
     from scensim_agent.adapters.simple_route import load_map
 
     d = Path(map_dir)
@@ -219,6 +226,7 @@ def export(map_dir):
             "adjacent_right": _id(graph.adjacentRight(ll)),
             "speed_limit": limit,
             "speed_limit_tagged": tagged,
+            "routing_length": float(lanelet2.geometry.approximatedLength2d(ll)),
         }
     return {"format": FORMAT, "version": VERSION, "centerline": LINE,
             "use_custom_centerline": USE_CUSTOM_CENTERLINE, "map": d.resolve().name,

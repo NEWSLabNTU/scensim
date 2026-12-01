@@ -134,5 +134,63 @@ class CentrePoints(unittest.TestCase):
             self.assertEqual(M.custom_centerlines(p), {11})
 
 
+
+def lanelet2_rule(left):
+    """lanelet2_core geometry/impl/Lanelet.h 174-185, approximatedLength2d, written out: the
+    left bound's 2D length over every `size // 10`-th point, and its last segment to the end."""
+    n = len(left)
+    step = max(1, n // 10)
+    length, i1, i2 = 0.0, 0, step
+    while i2 < n:
+        length += math.dist(left[i1][:2], left[i2][:2])
+        if i2 + step >= n:
+            length += math.dist(left[i2][:2], left[n - 1][:2])
+        i1, i2 = i1 + step, i2 + step
+    return length
+
+
+class RoutingLength(unittest.TestCase):
+    """The route to a goal is lanelet2's shortest path, which its routing graph costs by
+    approximatedLength2d (the left bound, every tenth point), not by SSv2's centre points
+    (roadmap 092, AcquirePositionAction on a default vehicle). The export carries it per
+    lanelet as `routing_length`, lanelet2's own call."""
+
+    def test_the_rule_written_out(self):
+        left = [(float(i), 0.0) for i in range(25)]         # 24 m, step 2
+        self.assertAlmostEqual(lanelet2_rule(left), 24.0)
+        self.assertAlmostEqual(lanelet2_rule([(0, 0), (3, 4)]), 5.0)
+        bent = [(0, 0), (1, 1), (2, 0)]                      # step 1: every point
+        self.assertAlmostEqual(lanelet2_rule(bent), 2 * math.sqrt(2))
+
+    def test_town01_carries_lanelet2s_cost(self):
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_follow_trajectory import TOWN01_DATASET
+        try:
+            import lanelet2
+            from scensim import assets, config
+            from scensim_agent.adapters.simple_route import load_map
+        except ImportError as e:
+            self.skipTest(f"no lanelet2 or scensim here ({e})")
+        name, commit, town = TOWN01_DATASET
+        cache = Path(config.host_settings()["cache"]).expanduser()
+        d = assets.commit_dir(cache, f"{assets.DEFAULT_NAMESPACE}/{name}", commit) / town
+        if not (d / "lanelet2_map.osm").is_file():
+            self.skipTest(f"{d} is not in the dataset cache")
+        doc = M.export(d)
+        self.assertEqual(doc["version"], 4)
+        lmap, _, _ = load_map(d)
+        for k, v in doc["lanelets"].items():
+            ll = lmap.laneletLayer[int(k)]
+            self.assertEqual(v["routing_length"], lanelet2.geometry.approximatedLength2d(ll), k)
+            self.assertAlmostEqual(v["routing_length"], lanelet2_rule(v["left_bound"]),
+                                   delta=1e-9, msg=k)
+        # 42569: its bounds run in opposite directions; the cost is its left bound's, as is
+        v = doc["lanelets"]["42569"]
+        self.assertAlmostEqual(v["routing_length"], 273.92, delta=0.01)
+        centre = sum(math.dist(a[:2], b[:2]) for a, b in zip(v["centerline"], v["centerline"][1:]))
+        self.assertGreater(v["routing_length"] - centre, 200.0)
+
+
 if __name__ == "__main__":
     unittest.main()
