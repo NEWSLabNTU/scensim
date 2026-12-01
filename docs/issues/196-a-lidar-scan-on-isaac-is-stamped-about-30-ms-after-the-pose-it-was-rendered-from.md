@@ -1852,3 +1852,30 @@ brake -4.0 on its bound at every setting, the low-speed margin at 60 Hz since is
 rate drops in B2 and C1, and issue 221 (host 118's Town01 crash). T1 at both rates runs on host 241
 for the record; it cannot change the recommendation.
 
+## T1 on host 241 scored: it fails as written on stale references, every verdict the same (243, 2026-12-01)
+
+**The runs** (241, 2026-12-01; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-12-01 issue 196 T1 on 241/,
+1642 files with t3's work directories added by 241, SHA256SUMS checked). scensim 357c98a0 (aib 2ba58927, scensim_isaac_world 8419f022) in a
+fresh worktree, built clean, with the Autoware overlay built and shown loaded (the running
+pose_instability_detector maps third_party/autoware_overlay); 241's GPU 1, an RTX 5090 on driver
+610.57.04. Three earlier tries are setup failures, not scored: the host's .env with retired names,
+a missing Isaac message binding (`scensim isaac msgs` built it, with the user's OK; the listing
+before and after differ only by the new package), and no overlay. The 40/12 side ran on local,
+uncommitted testbench edits (`physics_hz: 40`, an ego file with `vehicle: {physx_substeps: 12}`),
+reverted after. Every stack's world server logged its proof: "physx_substeps 8/8" and
+"frame_end_pose off (auto; 3 substeps a frame)" at 60 Hz, "12/12" and "on (auto; 2 ...)" at 40.
+
+**The results.** All six runs passed at both rates (town01_ego_drive, town02_ego_drive,
+town01_rear_contact, after_rain, mud_and_gravel, drive_to_goal), each with its physical_verdict
+judge passed. `t3.py compare` exited 1 at both rates, each suite "regressed" for one reason only:
+"judge physical_verdict passed, the reference absent", on every run (six problems a side). No
+verdict differs from the reference and no run is missing; the references (recorded at 36e4da4a)
+predate the physical_verdict judge.
+
+**Scored as written:** T1 **fails**: no suite passes its own compare rules, at either rate.
+
+**Read after the runs.** The failure is the references', not the rate's: compare reads the same at
+60 Hz and at 40 Hz with 12 substeps, and every verdict both sides have matches the reference. The
+four references need recording again with the judge (243 owns them; 133's OK first, on the release
+commit, as their rules say). The outcome of the 40 Hz study does not change: 60 Hz stays (V1b and D1).
+

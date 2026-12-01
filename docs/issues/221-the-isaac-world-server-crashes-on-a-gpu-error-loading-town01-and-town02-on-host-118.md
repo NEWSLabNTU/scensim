@@ -39,6 +39,11 @@ read "no results on this host" for all four. fixture_c170's scene (issue 196's D
 aib.runner run on a flat ground plane were fine on the same GPU. Whether host 241 runs them is the
 next data point (issue 196's T1 goes there).
 
+**Not on host 241** (2026-12-01). The same four suites, at the same scensim 357c98a0, started and
+passed on host 241 (an RTX 5090 on driver 610.57.04), Town01 and Town02 loaded on all eight stacks
+with no GPU crash (issue 196's T1). So it is host 118's: its RTX 4090 on driver 615.71.09, or
+something else of that host's, not the code or the towns' worlds.
+
 ## What it costs
 
 None of 243's Isaac T3 references (towns, rear_contact, road, rough) can be compared on 118. In
