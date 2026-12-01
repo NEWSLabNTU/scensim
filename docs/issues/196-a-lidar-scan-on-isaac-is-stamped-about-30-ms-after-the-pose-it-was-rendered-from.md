@@ -1665,3 +1665,38 @@ count and more when the physics step is longer, so that no vehicle substep excee
 reference.
 The plan measures the setup either way gives at 40 Hz; which one a default would use is decided
 with the results.
+
+## Does the frame-end pose work on fixture_c170? Predictions before the runs (243, 2026-12-01)
+
+**Why.** In the 40 Hz / 12-substep re-validation (above), D1 on fixture_c170's targets (step 3's
+proj196_hz40) read L +25.6 ms [25.4, 25.8], c +1.5 mm, with the world server's log showing
+"lidar top: frame_end_pose on (auto; 2 substeps a frame)" and "PhysX vehicle: physx_substeps 12/12":
+the lag of 40 Hz without the fix (24.9 ms). The fix's only measurement, 24.7 to 1.0 ms
+(FE_OFF_40 and FE_ON_40, above), was on target_a in the motion BVH pair's 40 Hz testbench (sha256
+abad91e0), at aib 51515a07 with the key set true. D1's prediction carried that result to a scene the
+fix was never measured on: an error of the plan, and D1 is scored as written all the same. The code
+is not the difference: with the key on, `FrameSubsteps.ahead()` and the lidar's write are the same
+in 51515a07 and today's aib; `auto` only decides `on` from 2 substeps a frame, which the log shows.
+The whole case for 40 Hz with 12 substeps is the lidar fix, so **the recommendation on it waits for
+these runs**, whatever the other checks show.
+
+**The runs** (118, at scensim 357c98a0, after the re-validation's runs; one each, read with fit196
+on target_a for (a) and (b), on fixture_c170's targets as D1 for (c)):
+- (a) FE_ON_40's testbench (abad91e0) at 40 Hz, the key `auto`, 8 PhysX vehicle substeps.
+- (b) the same with `vehicle: {physx_substeps: 12}`.
+- (c) proj196_hz40 (D1's scene) at 40 Hz, 8 substeps, the key forced true in the ego config
+  (`sensors: {top: {isaac: {frame_end_pose: true}}}`).
+Each run quotes its "lidar top: frame_end_pose ..." and "PhysX vehicle: physx_substeps ..." lines;
+a run without them is a setup failure and not scored.
+
+**Predictions** (the scene hypothesis):
+- F1: (a) L within 3 ms of 1.0 ms, as FE_ON_40.
+- F2: (b) L within 3 ms of (a)'s.
+- F3: (c) L within 3 ms of 24.9 ms, as D1's scene without the fix.
+
+**What each outcome means.** F1, F2 and F3 hold: the fix works on target_a's scene and not on
+fixture_c170's, whatever the substeps; 40 Hz buys the fix only on some scenes, and that goes to the
+user before any recommendation. F1 fails (about 25 ms): something since 51515a07 changed the cast,
+and the fix as landed works nowhere; diagnosis before anything else. F2 fails with F1 holding: the
+12 vehicle substeps undo the fix, which would rule out 40 Hz with 12. F3 fails with F1 holding (c
+near 1 ms): the scene is not it, and D12's lag comes from `auto` or the 12 substeps; (b) says which.
