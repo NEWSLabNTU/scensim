@@ -79,7 +79,21 @@ Both: fix the fork and reroute i6.
    first, reproducing this issue's numbers: the end of 29044, an overshoot of 0.317 m, no jump to
    39718. Then the scensim pin bump (and any component `deps/` pin of SSv2), one gate, and a
    push only after 133's go.
-2. i6 rerouted so that its ride's leg does not cross 29044's end. It is a scenario-file change,
-   pushed after 133's go.
+2. (Dropped the same day, below: i6 keeps its route.)
 3. Then i6 rerun on seats on the fixed pin. Its predictions go to the NAS before the run, and
-   it is scored as written.
+   it is scored as written. One prediction names the step past 29044's end: no jump, and the
+   pose stays continuous.
+
+**i6 keeps its route (the user's choice, 2026-12-02, relayed by 133).** Town01's routing graph
+(the lanelets' shared bound nodes) gives 29044 no successor at all: it is a dead end, and the
+ride's second vertex (`cyclist_turn`, scripts/demo_town01_sites.yaml) is its end, at the
+junction's entry. Every straight-through leg therefore crosses that end. The two reroutes:
+
+- (a) End the ride before 29044's end. The cyclist then stops at the junction's entry, in the
+  ego's right-turn path. That changes the incident: i6 is the pass on the ego's inside
+  (roadmaps 042 and 077).
+- (b) Move the line into the ego's lane 28958, which has a straight successor (39961). The
+  margin to the ego falls to about 0.1 m, the overlap roadmap 077 moved the line to avoid.
+
+With the fork fix, a step past 29044's end stays in the map frame, so the route is safe as it
+is.
