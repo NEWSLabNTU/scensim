@@ -524,7 +524,16 @@ class FollowTrajectory:
     per vertex, time None for an untimed one, already offset and scaled by the Timing;
     timing: "relative" or "absolute"; constraints: the entity's dynamic constraints (see the
     module docstring), None for the defaults; target_speed: the untimed target speed, None for
-    the current speed; start_time: the simulation time the action starts.
+    the current speed; start_time: the simulation time the action starts (base_time, for
+    relative timing); status_time: the entity's status time then, None for start_time.
+
+    SSv2's status time is not always the simulation time (scensim issue 225): startNpcLogic
+    stamps every entity with the time then (traffic_simulator entity_manager.cpp 45-51), and only
+    a behaviour that writes a status moves it (action_node.cpp 432 and 524, current + step;
+    follow_trajectory.cpp 560, status + step). An entity held by FollowLane's stopEntity, off
+    every lanelet, keeps its old time, and an action started on it reads base_time +
+    vertex.time - status.time (follow_trajectory.cpp 269-270): a first vertex at relative time 0
+    where it stands becomes a leg as long as it was held. The caller passes the entity's time.
 
     distance(a, b): SSv2's distance_along_lanelet, Euclidean by default. on_lanelet(position):
     whether the entity matches a lanelet there (velocity_from_speed then keeps its own pitch),
@@ -542,7 +551,7 @@ class FollowTrajectory:
 
     def __init__(self, kind, pose, speed, vertices, timing, constraints, target_speed,
                  start_time, step_time, closed=False, distance=None, on_lanelet=None,
-                 pitch=0.0):
+                 pitch=0.0, status_time=None):
         if timing not in ("relative", "absolute"):
             raise ValueError(f"timing {timing!r}")
         self.kind = kind
@@ -555,7 +564,9 @@ class FollowTrajectory:
         self.closed = closed
         self.base_time = start_time if timing == "relative" else math.nan
         x, y, z, yaw = pose
-        self.status = Status(x, y, z, yaw, pitch, speed, 0.0, start_time)
+        self.status = Status(x, y, z, yaw, pitch, speed, 0.0,
+                             start_time if status_time is None else status_time)
+        self.frame_time = start_time        # the simulation time of the next step
         nan = math.nan
         self.vertices = [(x, y, z, nan)] + [
             (v[0], v[1], v[2], nan if v[3] is None else float(v[3])) for v in vertices]
@@ -572,8 +583,9 @@ class FollowTrajectory:
             self._since_finished += 1
             self.done = self._since_finished >= COMPLETION_STEPS
             return self.pose()
-        if t is not None and abs(t - self.status.time) > self.step_time / 2:
-            raise ValueError(f"step at t={t}, the action's status is at {self.status.time}")
+        if t is not None and abs(t - self.frame_time) > self.step_time / 2:
+            raise ValueError(f"step at t={t}, the action's frame is at {self.frame_time}")
+        self.frame_time += self.step_time
         updated = self.make_updated_status(self.status)
         if updated is None:
             self.finished = True

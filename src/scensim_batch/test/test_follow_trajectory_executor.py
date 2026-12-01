@@ -205,7 +205,8 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
 
 
 
-PEDESTRIAN_XOSC = REPO / "src" / "scensim_examples" / "scenarios" / "basic" / "town01_pedestrian.xosc"
+PEDESTRIAN_XOSC = (REPO / "src" / "scensim_examples" / "scenarios" / "basic" /
+                   "town01_pedestrian.xosc")
 PEDESTRIAN_EGO = {"x": 320.0, "y": -129.8, "yaw": 3.14159, "vx_map": 0.0, "vy_map": 0.0}
 
 
@@ -264,8 +265,12 @@ class Issue225TheWalkersStaleStart(unittest.TestCase):
 
     def test_the_walker_holds_seats_every_frame(self):
         """Its first leg within 1 mm of SSv2's and its first step of more than 1 mm on SSv2's
-        frame (2.15 s); every frame to completion within the K2.3 tolerance; complete on SSv2's
-        tick (106.15 s)."""
+        frame (2.15 s); every frame to completion within the K2.3 tolerance; complete at the
+        context log's time (106.15 s), compared as K23's test compares (the batch's ctx.t
+        against the log's time). agreement_run counts the log's time a step after the
+        evaluation, and by that count the batch completes a step late (2123 against 2122;
+        issue 225's notes). The 5 cm is K2.3's tolerance, applied here after the replay had
+        shown 1.2 cm on the slow legs (issue 225); tighten it once their cause is known."""
         fx = self.fx
         e = fx["pedestrian_0"]
         run, at, done = self.run_walker()

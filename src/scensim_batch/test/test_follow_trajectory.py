@@ -159,7 +159,9 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
         self.assertEqual(self.first_move(frames, "port"), self.first_move(frames, "ssv2"))
 
     def test_the_whole_crossing_holds_ssv2s_walker(self):
-        """Every frame to its completion within the K2.3 tolerance (5 cm), Euclidean, no map."""
+        """Every frame to its completion within the K2.3 tolerance (5 cm), Euclidean, no map.
+        The 5 cm is K2.3's tolerance, applied here after the replay had shown 1.2 cm on the
+        slow legs (issue 225); tighten it once their cause is known."""
         for t, d, _, _ in self.replay(self.fx["pedestrian_0"]["status_time"]):
             self.assertLessEqual(d, POSITION_TOL, f"{d:.3f} m off at t={t}")
 

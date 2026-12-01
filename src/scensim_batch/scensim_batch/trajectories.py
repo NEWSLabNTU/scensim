@@ -17,7 +17,12 @@ ending only the slot it happens in (outcome "error", Storyboard.errors naming it
   (`stopEntity`), on one it walks the lane at its target speed: not ported, so its slot ends in
   an error. On or off is SSv2's lanelet match of its pose, crosswalks included;
 - an error SSv2 itself raises in the action (an arrival time it cannot keep, a controller
-  error) ends the slot the same way, with SSv2's message: SSv2 ends the scenario with it.
+  error) ends the slot the same way, with SSv2's message: SSv2 ends the scenario with it;
+- an action starts from the entity's SSv2 status time (scensim issue 225), which is not always
+  the simulation time: startNpcLogic stamps it (0.0, BatchRun's reset), a held pedestrian
+  (stopEntity) keeps it, and an action moves it a step per update and leaves it where it
+  ended. A default vehicle's lane following writes the current time each step
+  (action_node.cpp 432), so its action starts from the start time.
 
 Scalar Python per slot and actor: correct first; a torch form is its own item. A run with a
 pedestrian or a FollowTrajectoryAction therefore reads its slots on the host each step (a
@@ -59,6 +64,7 @@ class Trajectories:
         z = torch.zeros(n, p, dtype=torch.float64)
         self.px, self.py, self.pyaw, self.pv = z.clone(), z.clone(), z.clone(), z.clone()
         self.ptarget = torch.full((n, p), math.nan, dtype=torch.float64)
+        self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
         self.dt = None        # the step, from the first entity update (an action starts after it)
         world = run.world
         self._lanelets = all(hasattr(world, q) for q in ("nearby", "lanelet_pose", "lanelets",
@@ -79,6 +85,7 @@ class Trajectories:
         self.py = torch.where(m, c.y[:, cols], self.py)
         self.pyaw = torch.where(m, c.yaw[:, cols], self.pyaw)
         self.pv = torch.where(m, c.speed[:, cols], self.pv)
+        self.ptime = torch.where(m, torch.zeros_like(self.ptime), self.ptime)   # startNpcLogic
         set_ = c.speed_set[:, cols] if c.speed_set is not None else torch.zeros_like(m)
         self.ptarget = torch.where(m, torch.where(set_, c.speed[:, cols],
                                                   torch.full_like(self.pv, math.nan)),
@@ -102,6 +109,8 @@ class Trajectories:
                 self._error(k, f"{run.c.entities[i].name}: {e}")
                 continue
             self._write(out, k, i, x, y, yaw, f.status.speed)
+            if i in self.peds:
+                self.ptime[k, self.peds.index(i)] = f.status.time
             if f.done:
                 del self.active[key]
                 self.finished[key] = (f, owner)
@@ -143,16 +152,19 @@ class Trajectories:
             speed = float(run.vehicles.v[k, d])
             target = float(run.vehicles.target[k, d])
             constraints = _clamped_constraints(ent.performance)
+            status_time = None          # its lane following wrote the current time
         else:
             j = self.peds.index(i)
             speed, target = float(self.pv[k, j]), float(self.ptarget[k, j])
             constraints = None          # the controller's defaults, unclamped
+            status_time = float(self.ptime[k, j])
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
         distance = fta.lanelet_distance(run.world, kind) if self._lanelets else None
         f = fta.FollowTrajectory(
             kind=kind, pose=[x, y, 0.0, yaw], speed=speed, vertices=vertices, timing=timing,
             constraints=constraints, target_speed=None if math.isnan(target) else target,
-            start_time=t, step_time=self.dt, closed=closed, distance=distance)
+            start_time=t, step_time=self.dt, closed=closed, distance=distance,
+            status_time=status_time)
         self.finished.pop((k, i), None)
         self.active[(k, i)] = (f, owner)
 
