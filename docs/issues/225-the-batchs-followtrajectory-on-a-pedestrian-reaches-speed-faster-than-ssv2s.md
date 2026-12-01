@@ -1,8 +1,10 @@
 # 225: the batch's FollowTrajectory on a pedestrian reaches speed faster than SSv2's
 
-**Status:** fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the walker's
-stale status time, not a faster speed-up, and the batch now does the same. One case is
-recorded, not covered: a vehicle idling off every lanelet (below).
+**Status:** the start fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the
+walker's stale status time, not a faster speed-up, and the batch now does the same. Open: on
+the slow legs the batch's walker runs about one step behind SSv2's (3 mm at 78.50 s, below),
+which still moves freespace's lateral flip at 78.50 by one step. Recorded, not covered: a
+vehicle idling off every lanelet (below).
 **Severity:** medium: a walker on a timed trajectory is up to a second ahead of SSv2's in the
 batch, so any condition on it can fire early. **Found:** 2026-12-01, 139, checking 092's
 freespace replay pairing (133). Assigned: 243 (from 139, 2026-12-01).
@@ -41,6 +43,21 @@ with the pedestrian's behaviour parameters, not a vehicle's.
 three are on SSv2's documented pairing (224). The two that come from the walker's lateral position,
 lateral < 0.3 at 13.10 and 78.50, are about 1 s early in the batch. Freespace's test keeps those
 two as expected failures citing this issue; they come off when it is fixed.
+
+After the fix (1f44b239, 2026-12-01; 139 measured, 243 the walker): the flip at 13.10 matches
+seats, and its mark is off. The flip at 78.50 is still one step late. SSv2's lateral distance at
+the 78.50 stamp is 0.302745 m (0.299373 at 78.45), rising 3.37 mm a step. The batch's walker is
+3.0 mm behind SSv2's there (dy -3.13 to -2.91 mm over 77.8 to 79.4 s, dx 0; it walks at
+0.0675 m/s, so about one step), and stays under 0.3 for one step more. Freespace keeps 78.50 as
+an expected failure citing the residual (`test_the_lateral_flip_at_78_50_issue_225s_leg_residual`).
+Whoever fixes the residual removes that mark in the same commit.
+
+The residual's cause is open. It is within 0.5 mm on the first leg, peaks at 12.2 mm on the
+second (22.2 s) and 6.2 mm on the third (54.9 s), and changes sign three times. It is the same
+with Euclidean distance and the batch's lanelet distance, and z is offset alike on both sides.
+An unchecked hypothesis: the timed controller lands one step late on a slow leg (the third is
+3.5 m in 52 s). That would also fit walk_across's completion one step late
+([issue 226](226-agreement-run-and-k23s-tests-read-a-completestate-stamp-a-step-apart.md)).
 
 ## To do
 
