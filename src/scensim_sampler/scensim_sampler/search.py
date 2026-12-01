@@ -281,8 +281,9 @@ def draw_stage(spec, out, state, t, stage):
     for r in batch.records:
         # the scenario's path as the spec writes it, not this host's (not part of the identity,
         # but what a run's outcome.json names; 133)
+        # the record's own normaliser stays null (version 1): search.normaliser applies
         r = dict(r, search={"id": spec["id"], "generation": t, "stage": stage,
-                            "normaliser": norm},
+                            "normaliser": norm}, normaliser=None,
                  scenario=dict(r["scenario"], path=spec["scenario_as_written"]))
         r.pop("id")
         r["id"] = R.record_id(r)

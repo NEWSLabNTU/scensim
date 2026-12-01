@@ -34,6 +34,7 @@ base: {id: models/walker_dartout.yaml, sha256: f6ea...}            # or null
 proposal: {id: near_ttc_short, sha256: 8ea6...}                    # or null
 weight: 0.037
 log_weight: -3.297
+normaliser: null                  # 1 only when the weights are exact (section 5)
 search: null
 world: {name: town_street, hash: "stage:sha256:..."}               # optional until bound
 car: {name: tesla_model3, spec_hash: 9c1d...}                      # optional until bound
@@ -59,6 +60,7 @@ sampler: {name: scensim_sampler, version: 0.1.0, plugins: [importance], run_seed
 | `proposal` | `{id, sha256}` or null | the distribution it was drawn from instead of the base (purpose A, a rate) |
 | `weight` | number ≥ 0 | base density / proposal density at `values`; 1 without a proposal |
 | `log_weight` | number | its natural logarithm, which does not underflow; 0 without a proposal |
+| `normaliser` | `1` or null, optional | 1 when the sampler drew from a closed-form proposal on the base's support, so `weight` is the exact density ratio and the plain estimate applies (section 5); null elsewhere. Absent (a record drawn before it): null. Version 1 refuses 1 without a proposal and on a search's record |
 | `search` | `{id, generation, stage, normaliser}` or null | the search that drew it (purpose B, section 10): its id, the generation, the stage (`cross_entropy`, or `fresh` for the draws the rate is estimated from), and `normaliser`, Z_q / Z_b, the constraints' acceptance under the proposal over that under the base (1 without constraints), so `weight` times it is the exact density ratio. Null from a plain draw |
 | `world` | `{name, hash}` | the world it ran in. Written by the executor that binds it (the field is optional in a drawn record, required by `check --bound`) |
 | `car` | `{name, spec_hash}` | the car spec it ran with, by `sim_vehicle_spec`'s `spec_hash`; bound as `world` is |
@@ -127,7 +129,7 @@ weight 0. That truncates the proposal to the base's support, which is a constant
 cancels as above. **Do not use the weights unnormalised** unless the record says they are
 exact. A plain mean of w_i f_i, for a rare-event probability say, is biased by these constants.
 
-### The plain estimate, when the weights are exact (designed, not built; roadmap 092 K7)
+### The plain estimate, when the weights are exact (roadmap 092 K7)
 
 When the record carries `normaliser` (section 8), its weights are the exact density ratio of
 two normalised densities, and the rate is the plain mean:
@@ -143,8 +145,26 @@ rules:
 
 - **The sampler writes `normaliser`, never the study.** It is 1 only when the sampler itself drew
   from a closed-form proposal whose support is the base's: no constraint, no rejected draw, no
-  truncation, and no variable whose base is a lookup (an anchor-bound `street`, a derived
-  value). Anywhere else it is null, and the rate is self-normalised as above.
+  truncation, and no variable whose base is a lookup (an anchor-bound `street`, or a derived
+  value whose inputs include a lookup: a knob or an anchor). A derived value that is a pure
+  function of drawn values does not enter the density and does not disqualify. Anywhere else it
+  is null, and the rate is self-normalised as above. The sampler decides from the files, before
+  drawing, and conservatively (`scensim_sampler.plain`); `scensim-sample draw` names the first
+  rule that failed and its variable:
+  - the proposal's importance plugin alone; no constraint in the base; no `scensim.anchor`
+    binding and no knob profile in the scenario;
+  - each variable the proposal replaces is a plain variable (not `given`, not a mixture group)
+    with constant parameters, of the same family as the base's: continuous on continuous
+    (normal, lognormal, uniform, histogram; a histogram is a density, uniform within its bins),
+    the proposal's own support (its `range` as written) inside the base's, decided up front; a
+    discrete proposal (Poisson, categorical) only where the base has mass. A base histogram
+    with a gap between its bins gives null: that its proposal avoids the gap is not checked. A
+    constant qualifies only as the same constant on both sides (w = 1); a constant proposal on
+    a continuous base is refused, as any proposal that changes a variable's kind is, not null;
+  - a batch that rejects a draw anyway is null as a whole (the backstop).
+- **A search's records** keep `normaliser` null in version 1, conservatively: their own
+  `search.normaliser` applies, and the one-proposal rule below already keeps a search's stages
+  apart. The defensive mixture is the search's proposal when the plain path is wanted later.
 - **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
   it out biases p̂ when errors depend on the outcome or the weight. A cell with such runs gets
   p̂ over its judged runs and, beside it, the bracket over every draw (errors as passes, errors
@@ -152,11 +172,14 @@ rules:
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
-- **The estimand.** Over a cell's runs, p̂ estimates P(failure and the cell) under the base. The
-  report prints the conditional, P(failure | cell) = p̂ / P(cell), only when P(cell) is exact
-  under the base: a cell defined by base variables whose mass has a closed form. A proposal
+- **The estimand.** Over a cell's runs, p̂ estimates P(failure and the cell) under the base, and
+  the report says so (`estimand`). The conditional, P(failure | cell) = p̂ / P(cell), needs
+  P(cell) exact under the base: a cell defined by base variables whose mass has a closed form.
+  Nothing records that mass yet (section 9), so the report prints no conditional. A proposal
   drawn within the cell against the base conditioned on it needs that conditional base's own
   normaliser recorded.
+- **Small n.** Below 100 judged runs the plain normal interval can under-cover (0.91 to 0.94 at
+  n = 50, section 8); the cell says so (`small_n`).
 - **No failures.** p̂ is 0 and so is s; the interval falls back to the Wilson bound on Kish's
   effective count of the cell's weights, (Σ w)² / Σ w², conservative, as the self-normalised
   path does. `interval_method` names it.
@@ -392,7 +415,7 @@ another way, its recorded `normaliser` making `w` the exact density ratio, and t
 the plain path for it already.
 
 **The design** (it changes the record; K7 is 139's; 133 accepted the conditions, 2026-11-29;
-not built). Section 5 gives the rules: `normaliser` on a plain proposal draw, written by the
+built 2026-12-01, `scensim_sampler/test/test_plain.py`). Section 5 gives the rules: `normaliser` on a plain proposal draw, written by the
 sampler; the plain estimate for a cell whose runs share one proposal with `normaliser` 1; the
 bracket beside it when the cell has errors; the conditional only with an exact P(cell); and the
 delta interval with its warning for every other weighted cell, unchanged. The tests repeat
@@ -433,6 +456,9 @@ Each plain and delta interval cost 0.01 to 0.03 ms.
 - **Binding `world` and `car`.** The executors do this (roadmap 092 K2, K3).
 - **More than one fitted base per scenario.** A version 1 record names one, and the sampler
   refuses two.
+- **An exact P(cell)** for the plain estimate's conditional, P(failure | cell) (section 5): a
+  cell's closed-form mass under the base, recorded or declared. Until then the plain estimate is
+  of P(failure and the cell) only (roadmap 092 K7).
 
 ## 10. The search (purpose B)
 

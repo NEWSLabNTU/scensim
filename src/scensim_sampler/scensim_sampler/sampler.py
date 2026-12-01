@@ -16,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, anchors as A, record as R
+from . import __version__, anchors as A, plain as P, record as R
 from .dist import SpecError
 from .expr import ExprError
 from .plugins.importance import Importance
@@ -35,12 +35,15 @@ class SamplingError(ValueError):
 
 
 class Batch:
-    def __init__(self, records, rejected, rejected_why):
+    def __init__(self, records, rejected, rejected_why, normaliser=None, normaliser_why=None):
         self.records, self.rejected, self.rejected_why = records, rejected, rejected_why
+        # the records' `normaliser` (092 K7): 1, or None with why
+        self.normaliser, self.normaliser_why = normaliser, normaliser_why
 
     def summary(self):
         return {"records": len(self.records), "rejected": self.rejected,
-                "rejected_why": dict(self.rejected_why)}
+                "rejected_why": dict(self.rejected_why), "normaliser": self.normaliser,
+                "normaliser_why": self.normaliser_why}
 
 
 class Sampler:
@@ -143,6 +146,18 @@ class Sampler:
         if not R.CATEGORY.match(self.scenario.category):
             raise SpecError(f"{self.scenario.path}: scensim.category "
                             f"{self.scenario.category!r} is not R<family>.<category>.<subtype>")
+
+    # -- the normaliser (092 K7, sample-record.md section 5)
+
+    @property
+    def normaliser(self):
+        """1 when the weights are the exact density ratio (decided from the files, before any
+        draw), else None; `normaliser_why` names the first rule that failed."""
+        return P.rule(self)[0]
+
+    @property
+    def normaliser_why(self):
+        return P.rule(self)[1]
 
     @classmethod
     def from_file(cls, path, model=None, proposal=None, knobs=None, anchors=None):
@@ -294,6 +309,7 @@ class Sampler:
             "proposal": self.proposal,
             "weight": weight,
             "log_weight": float(log_w) if self.proposal is not None else 0.0,
+            "normaliser": self._normaliser,
             "search": None,
             "sampler": {"name": "scensim_sampler", "version": __version__,
                         "plugins": [p.name for p in self.plugins], "run_seed": int(run_seed),
@@ -315,12 +331,25 @@ class Sampler:
             raise SpecError("a run seed is required (--seed, or the Stochastic randomSeed)")
         if isinstance(seed, bool) or not isinstance(seed, int) or seed < 0:
             raise SpecError(f"the run seed is an integer >= 0, not {seed!r}")
+        self._normaliser, why = P.rule(self)
         if self.stochastic:
             n = self.runs if n is None else n
             if n is None:
                 raise SpecError("how many samples: give n (-n)")
-            return self._stochastic(n, seed)
-        return self._deterministic(n, seed)
+            batch = self._stochastic(n, seed)
+        else:
+            batch = self._deterministic(n, seed)
+        if self._normaliser == 1 and batch.rejected:
+            # the backstop: the rules said exact, yet a draw was rejected, which truncates the
+            # proposal by a constant not computed; the whole batch is not exact
+            why = (f"{batch.rejected} draws rejected ({', '.join(sorted(batch.rejected_why))}) "
+                   f"though the rules found the weights exact")
+            for r in batch.records:
+                r["normaliser"] = None
+                r["id"] = R.record_id(r)
+            self._normaliser = None
+        batch.normaliser, batch.normaliser_why = self._normaliser, why
+        return batch
 
     def _stochastic(self, n, seed):
         records, rejected, why_count = [], 0, {}

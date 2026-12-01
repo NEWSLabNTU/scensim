@@ -33,6 +33,10 @@ Z = 1.959963984540054   # 95 %
 # 0.90 or less
 DELTA_COVERAGE = "0.61-0.94 measured at nominal 95 %, lower with heavier weights"
 HEAVY = 0.1   # n_eff / n below this: "heavy weights, likely under-covers"
+# the plain estimate (092 K7, sample-record.md section 5): what it estimates, and the judged
+# count below which its normal interval was measured to under-cover (0.91-0.94 at n = 50)
+JOINT = "P(failure and cell) under the base (sample-record.md section 5)"
+SMALL_N = 100
 MISSING_SHOWN = 20
 
 
@@ -211,6 +215,11 @@ def _rate(rows, failure):
         return {"n": n, "failures": k,
                 "refused": "runs from more than one proposal or base: "
                            + ", ".join(sorted(f"{p}/{b}" for p, b in props))}
+    hashes = {(r.get("proposal") or {}).get("sha256") for r, _ in rows}
+    if len(hashes) > 1:
+        return {"n": n, "failures": k,
+                "refused": f"runs from more than one proposal: {next(iter(props))[0]} with "
+                           f"{len(hashes)} hashes"}
     stages = {json.dumps(r.get("search"), sort_keys=True) for r, _ in rows}
     s0 = rows[0][0].get("search")
     if len(stages) == 1 and s0 and s0.get("stage") == "fresh":
@@ -248,6 +257,80 @@ def _rate(rows, failure):
             "weighted": True, "n_eff": n_eff, "n_eff_share": n_eff / n,
             "heavy_weights": n_eff / n < HEAVY,
             "proposal": next(iter(props))[0], "approximate": True}
+
+
+def _plain_cell(rows):
+    """The plain path's condition (sample-record.md section 5): every draw of the cell, errors
+    and unbound runs too, from one proposal (one hash), with normaliser 1, not a search's."""
+    return (bool(rows)
+            and all(r.get("proposal") is not None and r.get("normaliser") == 1
+                    and r.get("search") is None for r, _ in rows)
+            and len({json.dumps([r["proposal"], r.get("base")], sort_keys=True)
+                     for r, _ in rows}) == 1)
+
+
+def _plain_mean(w, f):
+    """sum(w f) / n and its normal 95 % interval, p +- 1.96 s / sqrt(n), s the sample deviation
+    of w f; (p, (low, high) or None, clipped ends)."""
+    n = len(w)
+    y = [wi * fi for wi, fi in zip(w, f)]
+    p = sum(y) / n
+    if n < 2:
+        return p, None, []
+    s = math.sqrt(sum((v - p) ** 2 for v in y) / (n - 1))
+    lo, hi = p - Z * s / math.sqrt(n), p + Z * s / math.sqrt(n)
+    clipped = (["0"] if lo < 0 else []) + (["1"] if hi > 1 else [])
+    return p, (max(0.0, lo), min(1.0, hi)), clipped
+
+
+def _weight(r):
+    lw = float(r["log_weight"])
+    return math.exp(lw) if lw < 709 else math.inf
+
+
+def _plain_rate(judged, rows, failure):
+    """The plain estimate over a cell's judged runs, and beside it, when some draws have no
+    outcome (errors, seeds not applied), the bracket over every draw: those as passes, then as
+    failures (sample-record.md section 5; 092 K7)."""
+    w = [_weight(r) for r, _ in judged]
+    f = [1.0 if _failed(o, failure) else 0.0 for _, o in judged]
+    n, k = len(judged), int(sum(f))
+    out = {"n": n, "draws": len(rows), "failures": k, "weighted": True, "estimator": "plain",
+           "estimand": JOINT, "proposal": rows[0][0]["proposal"]["id"], "approximate": True,
+           "small_n": n < SMALL_N}
+    if n:
+        sw, sw2 = sum(w), sum(x * x for x in w)
+        n_eff = sw * sw / sw2 if sw2 > 0 else 0.0
+        p, iv, clipped = _plain_mean(w, f)
+        if k == 0:
+            # nothing seen: s is 0; Wilson on Kish's count of the judged weights, conservative
+            iv, method = wilson(0.0, n_eff), ("wilson-kish (no failures: an upper bound; the "
+                                              "plain estimate is 0)")
+        elif iv is None:
+            method = "plain: one judged run, no interval"
+        else:
+            method = ("plain (sum w f / n, normaliser 1; normal 95 %, approximate"
+                      + "".join(f"; clipped at {c}" for c in clipped) + ")")
+        out.update({"rate": p, "interval": iv, "interval_method": method, "n_eff": n_eff,
+                    "n_eff_share": n_eff / n, "heavy_weights": n_eff / n < HEAVY})
+    else:
+        out.update({"rate": None, "interval": None,
+                    "interval_method": "plain: no judged run", "n_eff": 0.0,
+                    "n_eff_share": None, "heavy_weights": False})
+    if len(rows) > n:
+        judged_ids = {id(o) for _, o in judged}
+        wa = [_weight(r) for r, _ in rows]
+        lo_f = [(1.0 if _failed(o, failure) else 0.0) if id(o) in judged_ids else 0.0
+                for _, o in rows]
+        hi_f = [(1.0 if _failed(o, failure) else 0.0) if id(o) in judged_ids else 1.0
+                for _, o in rows]
+        plo, ivlo, _ = _plain_mean(wa, lo_f)
+        phi, ivhi, _ = _plain_mean(wa, hi_f)
+        out["bracket"] = {"low": plo, "high": phi,
+                          "interval": None if ivlo is None else (ivlo[0], ivhi[1]),
+                          "note": "every draw: errors and unbound runs as passes (low), as "
+                                  "failures (high)"}
+    return out
 
 
 def report(items, catalogue=None, failure="verdict", t=None):
@@ -323,8 +406,16 @@ def report(items, catalogue=None, failure="verdict", t=None):
             errors = [o["run"] for _, o in rows if o["error"]]
             unseeded = [o["run"] for _, o in rows if not o["error"] and o["seeds_not_applied"]]
             judged = [(r, o) for r, o in rows if not o["error"] and not o["seeds_not_applied"]]
+            if _plain_cell(rows):
+                rate = _plain_rate(judged, rows, failure)
+            else:
+                rate = _rate(judged, failure)
+                if any(r.get("normaliser") == 1 for r, _ in rows):
+                    rate["normaliser_note"] = (
+                        "normaliser 1 on only some draws (or with a search or two proposals): "
+                        "the plain estimate needs it on every draw (sample-record.md section 5)")
             entry = {"category": c, "cell": dict(key), "runs": len(rows), "errors": len(errors),
-                     "seeds_not_applied": unseeded, **_rate(judged, failure)}
+                     "seeds_not_applied": unseeded, **rate}
             l3.append(entry)
 
     out = {"schema": SCHEMA, "failure": failure, "t": t,
@@ -439,7 +530,20 @@ def format_report(rep):
     rows = [["category", "cell", "runs", "judged", "failures", "rate", "interval", "note"]]
     for x in rep["layer3"]:
         cell = ",".join(f"{k}={v}" for k, v in x["cell"].items()) or "-"
-        note = x.get("refused") or (
+        if x.get("estimator") == "plain":
+            note = "plain" + (f", n_eff/n {x['n_eff_share']:.2f}"
+                              if x.get("n_eff_share") is not None else "")
+            if "upper bound" in x.get("interval_method", ""):
+                note += "; an upper bound"
+            if x["small_n"]:
+                note += f"; n < {SMALL_N}: may under-cover"
+            if x.get("bracket"):
+                b = x["bracket"]
+                note += (f"; bracket over every draw {_pct(b['low'])}-{_pct(b['high'])} "
+                         f"{_iv(b['interval'])}")
+        else:
+            note = None
+        note = note or x.get("refused") or (
             f"weighted, n_eff/n {x['n_eff_share']:.2f}"
             + ("; an upper bound" if "upper bound" in x.get("interval_method", "") else
                "; heavy weights: likely under-covers" if x.get("heavy_weights") else "")
@@ -451,6 +555,12 @@ def format_report(rep):
         rows.append([x["category"], cell, x["runs"], x["n"], x["failures"],
                      _pct(x.get("rate")), _iv(x.get("interval")), note])
     lines += _table(rows)
+    if any(x.get("estimator") == "plain" for x in rep["layer3"]):
+        lines.append(f"plain: sum(w f) / n where every draw has normaliser 1, its normal 95 % "
+                     f"interval; the rate estimates {JOINT}, not the rate given the cell")
+    for x in rep["layer3"]:
+        if x.get("normaliser_note"):
+            lines.append(f"  {x['category']} {x['cell']}: {x['normaliser_note']}")
     unseeded = [r for x in rep["layer3"] for r in x["seeds_not_applied"]]
     if unseeded:
         lines.append("seeds not applied (not in the rates): " + ", ".join(unseeded))

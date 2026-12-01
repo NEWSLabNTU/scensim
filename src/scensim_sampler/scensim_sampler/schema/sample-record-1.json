@@ -254,6 +254,18 @@
     "log_weight": {
       "type": "number"
     },
+    "normaliser": {
+      "description": "1 when the sampler drew from a closed-form proposal on the base's support, so weight is the exact density ratio and the plain estimate applies (sample-record.md section 5, roadmap 092 K7); null elsewhere. Absent: null (a record drawn before it).",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "integer",
+          "const": 1
+        }
+      ]
+    },
     "search": {
       "oneOf": [
         {

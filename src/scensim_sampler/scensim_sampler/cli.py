@@ -63,8 +63,10 @@ def draw(a):
     summ = batch.summary()
     why = "".join(f"\n  {n} x {w}" for w, n in sorted(summ["rejected_why"].items(),
                                                      key=lambda x: -x[1]))
+    nz = ("normaliser: 1 (the weights are exact: the plain estimate applies)"
+          if summ["normaliser"] == 1 else f"normaliser: null ({summ['normaliser_why']})")
     print(f"scensim-sample: {summ['records']} records to {a.output}, {summ['rejected']} "
-          f"draws rejected{why}", file=sys.stderr)
+          f"draws rejected{why}\n  {nz}", file=sys.stderr)
     return 0
 
 

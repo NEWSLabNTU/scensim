@@ -26,10 +26,11 @@ FAMILIES = {
 CATEGORY = re.compile(r"^(R[1-8])\.[a-z0-9_]+\.[a-z0-9_]+$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
 KEYS = ("record", "id", "scenario", "distribution", "category", "cell", "values", "derived",
-        "latent", "anchors", "anchor_source", "seeds", "base", "proposal", "weight", "log_weight", "search",
-        "world", "car", "sampler")
+        "latent", "anchors", "anchor_source", "seeds", "base", "proposal", "weight", "log_weight",
+        "normaliser", "search", "world", "car", "sampler")
+# normaliser (092 K7): optional, so a record drawn before it is still version 1 (absent = null)
 REQUIRED = tuple(k for k in KEYS if k not in ("world", "car", "latent", "anchors",
-                                                 "anchor_source"))
+                                                 "anchor_source", "normaliser"))
 UINT32 = 2 ** 32
 SCHEMA = Path(__file__).parent / "schema" / "sample-record-1.json"
 
@@ -212,6 +213,18 @@ def check(rec, scenario=None, bound=False):
                        "itself is not weighted)")
     elif rec.get("proposal") is not None and rec.get("base") is None:
         out.append("proposal: a proposal is weighted against a base, and base is null")
+    # normaliser (092 K7, sample-record.md section 5): 1 when the sampler drew from a closed-form
+    # proposal on the base's support, so the weights are the exact density ratio; else null.
+    # Version 1 also refuses it on a search's record, whose own search.normaliser applies
+    nz = rec.get("normaliser")
+    if nz is not None:
+        if isinstance(nz, bool) or nz != 1:
+            out.append(f"normaliser: 1 or null, not {nz!r}")
+        elif rec.get("proposal") is None:
+            out.append("normaliser: 1 only on a draw from a proposal (null without one)")
+        elif rec.get("search") is not None:
+            out.append("normaliser: null on a search's record (version 1; its "
+                       "search.normaliser carries the constants)")
     if "search" in rec and rec["search"] is not None:
         s = rec["search"]
         if (not isinstance(s, dict) or set(s) != {"id", "generation", "stage", "normaliser"}
