@@ -520,3 +520,47 @@ diagnostics, one gate; every stack rebuilds and restarts (the bridge refuses an 
 old spec); the four Isaac T3 references are re-recorded once more; the lead-brake studies before
 and after are not comparable. Not landing it leaves sim_vehicle_ecu's code in place, inert at
 0.0.
+
+## Landed (241, 2026-12-02)
+
+**The decision.** The user approved landing the lead ("Land it", via 133, 2026-12-01), with
+issue 223's diagnostics (118) in the same cascade, under one gate.
+
+**What landed**, each repository to its own main, tests first where code changed:
+
+| repository | commits |
+|---|---|
+| sim_vehicle_ecu | cdfb66da (tests), e87e9c4b (the lead), 5d1d3ca5 (today's car pinned on any Python) |
+| sim_vehicle_spec | c9566fe4 (tests), ff8bba47 (`brakes.blending.lead`, the Model 3's 0.10 s, regenerated) |
+| autoware_sim_vehicle | 118's 80a9d461 (223), add317f9 (spec bump, regenerated) |
+| autoware_isaac_bridge | 118's a327f4d7 (223), 4decc51a (test), 45e15c93 (deps, rig regenerated) |
+| autoware_carla_bridge | 0157552f (deps) |
+| scensim_carla_world | 1b262cca (deps) |
+| scensim_isaac_world | a5da08e0, 9b76c5aa (the per-spawn ECU trace), 90a65f8f (deps) |
+| scensim | 0e6d2111, the seven pins |
+
+The scensim pin commit was gated as 3400b55b on 18639283 ("gate ok ... build test check clean;
+Isaac lane ran (1144 tests)", 2026-12-02 00:30) and landed as 0e6d2111 on 9eadceb0 after a
+docs-only move (range-diff equal). Hashes: the Model 3's `spec_hash` 4d2bbaff to 4087f140 and
+its `isaac_physics_hash` moved; `physics_hash`, CARLA's physics and the pedal maps did not.
+
+**Two changes from the plan.**
+- sim_vehicle_spec does not refuse `brakes.blending` on a powertrain other than `ev`. The spec
+  does not police the other ev-only brake keys either (`dead_time`, `abs`; a test builds a
+  component powertrain on the Model 3's brakes), and sim_vehicle_ecu reads the lead only in
+  `ev`.
+- aib's test that the shipped spec's calibration is `Calibration()` now allows the lead: the
+  spec carries 0.10 s, the calibration's default stays 0.0, so a spec without the key keeps its
+  car.
+
+**What it means for what was measured before.**
+- Every stack must be rebuilt (both workspaces, from a clean environment) and restarted: the
+  bridge refuses an ego whose world server, agent and catalog name different specs.
+- The Isaac T3 references are recorded once more, on the new car.
+- **Lead-brake studies are not comparable across the landing** (scensim_batch's lead-brake
+  environment runs `EvBatch`, which now leads the fade): a policy trained or scored before
+  0e6d2111 braked a different car through 3 to 1 m/s.
+- Issue 196's and this issue's V1, M1, B2 to B4 numbers without the lead are the old car's.
+
+**Still open, not part of the fix.** The car overbrakes below about 1 m/s with or without the
+lead (B2, B3); the brakes trail Autoware's emergency ramp (the town01 stop above).
