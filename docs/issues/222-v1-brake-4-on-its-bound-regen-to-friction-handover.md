@@ -1,10 +1,10 @@
 # 222: V1 brake -4.0 on its bound: regen-to-friction handover
 
-**Status:** open; a desk reading and its predictions, committed before any run (241, number
-from 133, 2026-12-01). **Severity:** low. vehicle_check's brake -4.0 step reads 0.28 to 0.40
-m/s^2 against its 0.35 bound at the default 60 Hz, so it passes or fails by run, and issue 196
-could not score it. **Found:** 2026-12-01, in issue 196's 40 Hz / 12-substep re-validation
-(243).
+**Status:** open; predictions committed before any run, M0 scored (P5: three of four hold);
+M1 to run (241, number from 133, 2026-12-01). **Severity:** low. vehicle_check's brake -4.0
+step reads 0.28 to 0.40 m/s^2 against its 0.35 bound at the default 60 Hz, so it passes or
+fails by run, and issue 196 could not score it. **Found:** 2026-12-01, in issue 196's 40 Hz /
+12-substep re-validation (243).
 
 ## What is seen
 
@@ -89,3 +89,46 @@ change the car's braking for every stack and study; it is the user's decision, w
 before and after, and not part of this issue. P1 failing: ABS or the slip control acts, and
 the reading is wrong; re-plan. P2 to P4 failing with P1 holding: the window and the sampling
 are the suspect; re-plan from M0 (d) and the recorded samples.
+
+## M0, scored (241, 2026-12-01)
+
+**The run.** CPU only, after the predictions (56a51500). The real `Ecu` at sim_vehicle_ecu
+99505b05, its calibration from the spec as the Isaac body (`carla-0.9.16`, wheel radius 0.37 m),
+on a point-mass car at 480 Hz: no tire slip, no pitch, and exactly the road load the ECU
+expects. The check's own `plan`, `command`, `done` and `judge` (autoware_sim_vehicle
+7c4c721c) drive it and score it. The speed is sampled at 60 Hz and at 30 Hz; the brake command
+starts 0, 17, 33 or 50 ms into each step. NAS: `~/nas/home/2026-12-01 issue 222 M0 (241)/`
+(`m0.py`, `m0.json`, SHA256SUMS).
+
+Errors at 60 Hz, over the four command delays (30 Hz is within 0.01 of each):
+
+| case | brake -1.0 | brake -2.5 | brake -4.0 | -4.0 window's first v |
+|---|---|---|---|---|
+| (a) as shipped | 0.022 | 0.151 to 0.158 | 0.295 to 0.313 | 3.25 to 3.46 m/s |
+| (b) `regen_max_torque` 0 | 0.001 | 0.002 | 0.003 | 3.34 to 3.62 m/s |
+| (c) no brake dead time or lag | -0.001 | -0.060 to -0.062 | -0.137 to -0.141 | 2.99 to 3.15 m/s |
+| (d) as shipped, `SETTLE` 0.4 s | 0.020 | 0.111 to 0.116 | 0.177 to 0.188 | 4.84 to 5.06 m/s |
+
+**P5, scored as written: three of four hold.**
+- (a) holds: -2.5 at 0.151 to 0.158 against Isaac's 0.125 (at most 0.033 off), -4.0 at 0.295
+  to 0.313 against 0.320 (at most 0.025 off).
+- (b) holds: -4.0 at 0.003.
+- (c) **fails**: -4.0 at -0.14. It is under 0.10 only as a signed number; the check judges the
+  error's magnitude, and 0.14 is past 0.10.
+- (d) holds: -4.0 lower by 0.12 to 0.13.
+
+**What (c) corrects in the reading.** With the friction brakes instant, the car brakes more
+than asked across the fade: the motor's own torque lag (`motor_time_constant` 0.04 s) keeps
+regen above its faded target while the friction brakes already cover the whole gap. The
+handover's error is the difference of two lags, the hydraulics' (0.08 s dead time and 0.06 s
+lag) against the motor's (0.04 s), not the hydraulics' alone. The cause stands: with regen off,
+every step is within 0.003.
+
+**Read, not scored** (M1's predictions are scored on Isaac). In every case every ABS factor
+and the regen slip control's factor stayed 1.0 and `abs_event` stayed false (P1's desk
+counterpart), and (a)'s -4.0 window starts at 3.25 to 3.46 m/s (P2's). P6's spread is **not
+explained by M0**: the command delay moves -4.0 by at most 0.018, against 0.083 between two
+Isaac runs at the same setting. The candidates are what M0 leaves out: tire slip, pitch (the
+load moving between the axles), the vehicle interface's timing, and the reported speed's real
+stamps. M1's recorded samples and ECU states are to say which. The predictions stay as
+committed.
