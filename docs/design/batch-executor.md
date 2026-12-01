@@ -817,18 +817,22 @@ value at once, cast to the declared type with `boost::lexical_cast`
 storyboard traversal therefore sees the new value (`parameter_condition.cpp` 71-78, with
 `compare` at 35 by declared type).
 
-Today the batch folds a ParameterCondition at compile (`storyboard.py` 1312-1327, "fixed for the
-slot"). The change:
-- a parameter that a story SetAction targets becomes a per-slot tensor (float64 for the numeric
-  types, a value-id tensor for a string);
+Until now the batch folded a ParameterCondition at compile ("fixed for the slot"). The change:
+- a parameter that a story SetAction targets becomes a per-slot int64 tensor;
 - the SetAction writes it for the slots in its mask;
 - the condition reads it each evaluation.
 
 Parameters no story action targets stay folded, so every scenario that compiles today compiles to
 the same thing. Parity needs the batch's traversal order to be SSv2's, which K2.4 already holds:
 a set at story position k is seen by conditions after k in the same tick and by those before k on
-the next tick. A value `lexical_cast` would reject (e.g. "1.5" into an Integer) ends the slot as
-an error, as SSv2 does. ModifyAction stays refused until a scenario has one.
+the next tick.
+
+Built 2026-12-01 (`storyboard.ParameterSet`, `Storyboard.params`), integers only (133): the
+137 uses are all integers, so another declared type, a value that is not an integer, and a
+ModifyAction are refused by name rather than half-supporting `lexical_cast`. A set parameter's
+starting value is compiled in, so a start pool does not draw it per episode, and a slot's reset
+restores it. `test_parameter_action.py` checks the same-frame and next-frame reads against that
+order (red before).
 
 **AddEntityAction.** `AddEntityAction::operator()` (`add_entity_action.cpp` 48-183):
 - the entity must not already be added (`is_added`, 174-180; a second add is a SemanticError,

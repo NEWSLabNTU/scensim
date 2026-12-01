@@ -76,7 +76,8 @@ TABLE = {
     "StandStillCondition": (BATCH, PER_SLOT),
     "CollisionCondition": (BATCH, "contact per slot"),
     "StoryboardElementStateCondition": (BATCH, "the storyboard's state machine per slot"),
-    "ParameterCondition": (BATCH, "a parameter fixed for the slot (no mid-run set)"),
+    "ParameterCondition": (BATCH, "a parameter per slot (an integer a story sets: read each "
+                                  "evaluation)"),
     "TimeToCollisionCondition": (DERIVED, "SSv2 implements it only partly",
                                  "write it as a DistanceCondition on a parameter the sampler "
                                  "derives (speed x time to collision; scenario-description.md CS1)"),
@@ -94,12 +95,12 @@ TABLE = {
     # seats only
     "AddEntityAction": (SEATS, "a slot has a fixed set of entities"),
     "DeleteEntityAction": (SEATS, "a slot has a fixed set of entities"),
-    "ParameterAction": (SEATS, "sets a parameter mid-run; the batch's parameters are fixed per slot"),
-    "SetAction": (SEATS, "sets a parameter mid-run; the batch's parameters are fixed per slot"),
+    "ParameterAction": (BATCH, "sets an integer parameter per slot mid-run (SetAction only)"),
+    "SetAction": (BATCH, "sets an integer parameter per slot mid-run"),
     "ModifyAction": (SEATS, "modifies a parameter mid-run"),
     "AddValue": (SEATS, "modifies a parameter mid-run"),
     "Rule": (SEATS, "modifies a parameter mid-run"),
-    "ParameterSetAction": (SEATS, "sets a parameter mid-run"),
+    "ParameterSetAction": (BATCH, "sets an integer parameter per slot mid-run"),
     "ParameterModifyAction": (SEATS, "modifies a parameter mid-run"),
     "ControllerAction": (SEATS, "swaps or overrides a pilot mid-run"),
     "AssignControllerAction": (SEATS, "assigns a pilot mid-run"),

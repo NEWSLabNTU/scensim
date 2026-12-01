@@ -49,7 +49,7 @@ AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
 ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHeadwayCondition
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
-exitSuccess exitFailure : test
+exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
 """.split())
 # the ego's routing, compiled into the slot's route goal (the policy's task), not executed;
 # a default vehicle's AcquirePositionAction in the story runs (NpcRouteAction); its
@@ -251,6 +251,10 @@ class Storyboard:
         self.count = {id(x): torch.zeros(n, dtype=torch.int64) for x in self.nodes}
         self.latches = latches      # (node id, state name) -> [Latch]
         self.outcome = torch.zeros(n, dtype=torch.int8)     # OUTCOMES index
+        # the parameters a story's ParameterAction sets (092 section 13): name -> [N] int64,
+        # the current value and the declared one a reset restores (the compiler's dict: the
+        # ParameterConditions read it at each evaluation)
+        self.params, self.params0 = {}, {}
         self.test_log = []   # (t, slot, parameters): each test(...) command started, as SSv2
                              # logs it (TestCommand, custom_command_action.cpp 312-326)
         self.errors = {}     # slot -> why it ended in "error" (SSv2 behaviour not ported, or an
@@ -335,6 +339,8 @@ class Storyboard:
         for ls in self.latches.values():
             for latch in ls:
                 latch.reset(mask)
+        for k in self.params:
+            self.params[k] = torch.where(mask, self.params0[k], self.params[k])
         self.outcome = torch.where(mask, torch.zeros_like(self.outcome), self.outcome)
         self.stopped = self.stopped & ~mask
         for k in [k for k in self.errors if bool(mask[k])]:
@@ -596,6 +602,20 @@ class TestCommand(Instant):
         if any(mask):
             t = sb.ctx.t.tolist()
             sb.test_log.extend((t[k], k, self.parameters) for k, g in enumerate(mask) if g)
+
+
+class ParameterSet(Instant):
+    """A ParameterAction's SetAction on an integer parameter: SSv2's ParameterSetAction::start
+    writes it at once (parameter_set_action.cpp 37-61) and the action ends as it starts
+    (parameter_action.cpp 34); a ParameterCondition later in this frame's evaluation reads it."""
+
+    def __init__(self, n, name, values):
+        super().__init__(n)
+        self.name, self.values = name, values       # values [N] int64
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        sb.params[self.name] = torch.where(go, self.values, sb.params[self.name])
 
 
 class Exit(Instant):
@@ -1023,13 +1043,48 @@ class _Compiler:
         self.latches = {}
         self.pending_latches = []        # (Latch, kind, name, state, where), bound at the end
         self.names = {}
+        self.params = {}                 # name -> [N] int64: those a story's ParameterAction sets
+
+    def _integers(self, text, where):
+        """An attribute (literal or `$name`) as N integers, as boost::lexical_cast reads an
+        Integer; anything else is refused by name (the batch takes integer parameters only)."""
+        vals = self.i.P.value(text, where)
+        if not all(re.fullmatch(r"[+-]?[0-9]+", str(v).strip()) for v in vals):
+            bad = next(v for v in vals if not re.fullmatch(r"[+-]?[0-9]+", str(v).strip()))
+            raise StoryboardError(f"{where}: {str(bad)!r} is not an integer: the batch sets and "
+                                  f"compares integer parameters only")
+        return torch.tensor([int(str(v).strip()) for v in vals], dtype=torch.int64)
+
+    def _set_parameters(self, el):
+        """The parameters the stories' ParameterActions set: each must be a declared integer,
+        set by a SetAction; it becomes a per-slot tensor from its declared (or the slot's)
+        value. Its value is then compiled in, not drawn per episode (a start pool refuses it)."""
+        for story in el.findall("Story"):
+            for pa in story.iter("ParameterAction"):
+                name = pa.get("parameterRef")
+                where = f"/Storyboard/Story[@name={story.get('name')!r}]//ParameterAction[{name}]"
+                kind = next(iter(pa)).tag if len(pa) else "(empty)"
+                if kind != "SetAction":
+                    raise StoryboardError(f"{where}: {kind} on parameter {name!r}: the batch "
+                                          f"takes a SetAction only (run it on seats)")
+                if name not in self.i.P.declared:
+                    raise StoryboardError(f"{where}: parameter {name!r} is not declared")
+                ptype = self.i.P.declared[name][0]
+                if ptype != "integer":
+                    raise StoryboardError(f"{where}: parameter {name!r} is {ptype}: the batch "
+                                          f"sets integer parameters only (run it on seats)")
+                if name not in self.params:
+                    self.params[name] = self._integers("$" + name, where)
 
     # elements
     def storyboard(self, el):
+        self._set_parameters(el)
         stories = [self.story(s, "/Storyboard") for s in el.findall("Story")]
         stop = self.trigger(el.find("StopTrigger"), "/Storyboard/StopTrigger")
         root = Node("storyboard", "storyboard", stories, stop=stop)
         sb = Storyboard(root, self.n, self.latches)
+        sb.params = self.params             # the same dict the conditions read
+        sb.params0 = {k: v.clone() for k, v in self.params.items()}
         for latch, kind, name, state, where in self.pending_latches:
             x = sb.by_name(kind, name)
             if x is None:
@@ -1102,6 +1157,11 @@ class _Compiler:
         n = self.n
         g = el.find("GlobalAction")
         if g is not None:
+            pa = g.find("ParameterAction")
+            if pa is not None:              # checked by _set_parameters: a SetAction, integer
+                name = pa.get("parameterRef")
+                return ParameterSet(n, name, self._integers(
+                    pa.find("SetAction").get("value"), here + "/GlobalAction/ParameterAction"))
             env = g.find("EnvironmentAction")
             if env is not None:
                 from .compile import road_condition
@@ -1438,6 +1498,13 @@ class _Compiler:
         if c.tag == "SimulationTimeCondition":
             value = P.floats(c.get("value"), here + "@value")
             return lambda ctx: compare(rule, ctx.t, value, here)
+        if c.tag == "ParameterCondition" and c.get("parameterRef") in self.params:
+            # set mid-run: read at each evaluation, an Integer against Integer(value)
+            # (parameter_condition.cpp 35-78)
+            name = c.get("parameterRef")
+            ref = self._integers(c.get("value"), here + "@value")
+            params = self.params
+            return lambda ctx: compare(rule, params[name], ref, here)
         if c.tag == "ParameterCondition":
             name = c.get("parameterRef")
             vals = P.value("$" + name, here + "@parameterRef")

@@ -301,8 +301,9 @@ class Rows(unittest.TestCase):
         for construct, action in (
                 ("AddEntityAction", "<GlobalAction><EntityAction entityRef='x'><AddEntityAction/>"
                                     "</EntityAction></GlobalAction>"),
-                ("ParameterAction", "<GlobalAction><ParameterAction parameterRef='p'><SetAction "
-                                    "value='1'/></ParameterAction></GlobalAction>"),
+                ("ModifyAction", "<GlobalAction><ParameterAction parameterRef='p'><ModifyAction>"
+                                 "<Rule><AddValue value='1'/></Rule></ModifyAction>"
+                                 "</ParameterAction></GlobalAction>"),
                 ("ControllerAction", "<PrivateAction><ControllerAction><AssignControllerAction/>"
                                      "</ControllerAction></PrivateAction>"),
                 ("VisibilityAction", "<PrivateAction><VisibilityAction graphics='false'/>"

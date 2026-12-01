@@ -46,6 +46,7 @@ executor refuses.
 | StoryboardElementStateCondition; any number of Stories, Acts, Events and ConditionGroups; `maximumExecutionCount`; StopTrigger | the storyboard's state machine per slot, as masks |
 | a StoryboardElementStateCondition on a maneuver whose ManeuverGroup has `maximumExecutionCount` > 1 | executor pending: SSv2's ManeuverGroup::start puts its maneuvers back through startTransition on every execution and scensim_batch does not, so the condition would fire on SSv2's second execution and not in the batch (the batch compiler refuses it; the checker names the maneuver and its group's count) |
 | ParameterCondition; a ParameterAction in Init | a parameter fixed for the slot |
+| a story's ParameterAction SetAction on an `integer` parameter | a per-slot integer, set at once and read by each ParameterCondition at its evaluation (092 section 13); another type, a value that is not an integer, or a ModifyAction is refused by name |
 | TrafficSignalStateAction, TrafficSignalControllerAction | a per-slot signal state |
 | CustomCommandAction `exitSuccess`, `exitFailure`, `:` | the slot's end |
 | CustomCommandAction `test(...)` | SSv2's TestCommand: logs its parameters and ends; the batch logs them per slot (`Storyboard.test_log`). Any other command name is refused by name: SSv2 runs it as a command or a process, and the batch never does |
