@@ -59,7 +59,8 @@ class PastTheRoutesLength(unittest.TestCase):
         the northbound. Within 8 cm of seats' lead at every 20th step: the junction curves carry
         the lanelet-joint excess (092 K2.4 follow-up: 3.9 cm on the first curve, 6.3 and 7.7 cm
         on the two after 300 m, the same with one 700 m route and no re-plan); the ego, held far
-        behind, does not touch the lead."""
+        behind, does not touch the lead. The 8 cm bound covers that excess and is not a limit of
+        its own: it tightens to 5 cm when the per-lanelet spline lands."""
         errs = self.lead_errors()
         self.assertEqual(len(errs), len(self.fx["steps"]))
         worst = max(errs)

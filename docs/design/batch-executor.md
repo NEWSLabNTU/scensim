@@ -130,7 +130,8 @@ more than a lazy stretch covers.
 On the K2.4 lead the 150 m re-plans give exactly what one 700 m route gives. That lead is within
 3.9 cm of seats on the first junction curve and within 6.3 and 7.7 cm on the two after 300 m:
 the lanelet-joint excess, which moves by a few cm with where the spline is cut
-(`test_route_horizon.py`).
+(`test_route_horizon.py`). The test's 8 cm bound covers that excess and is not a limit of its
+own: it tightens to 5 cm when the per-lanelet spline lands.
 
 ## 3. Isaac Lab as an overlay (K2.0)
 
