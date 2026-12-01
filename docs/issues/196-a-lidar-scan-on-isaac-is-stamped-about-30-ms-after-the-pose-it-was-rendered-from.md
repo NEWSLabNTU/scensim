@@ -1775,3 +1775,47 @@ outcome means is read again here:
   not what it decides).
 - (b) differs from (a) only in the 12 substeps. With (a) near 1 ms, (b) near 25 ms puts it on them.
 
+## The frame-end runs (a) to (c) scored: the key does nothing at today's pins, even forced (243, 2026-12-01)
+
+**The runs** (118, 2026-12-01; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-12-01 issue 196 frame-end
+scene check (118)/, 579 files, SHA256SUMS checked). scensim 357c98a0 (aib 2ba58927,
+scensim_isaac_world 8419f022), rebuilt clean; each run a copy of proj196_hz40 (testbench
+abad91e0) with only its ego file added; motion BVH off (no ISAAC_KIT_ARGS); 118's GPU 0.
+
+| run | proof lines (the world server's log) | target_a: L, c | both targets: L |
+|---|---|---|---|
+| (a) `auto`, 8 substeps | frame_end_pose on (auto; 2 substeps a frame); physx_substeps 8/8 | +24.9 ms [24.4, 25.3], +7.6 mm | +24.8 ms |
+| (b) `auto`, 12 substeps | on (auto; 2 substeps a frame); 12/12 | +24.9 ms [24.6, 25.2], +6.4 mm | +25.0 ms |
+| (c) `true`, 8 substeps | on (the rig's; not yet counted substeps a frame); 8/8 | +25.5 ms [25.2, 25.8], +3.5 mm | +25.2 ms [25.0, 25.4] |
+
+(c)'s lidar line says "not yet counted": with the key forced, `on` is known before the first frame
+is counted, so the line is logged then. It is the key working as coded, not a missing proof.
+
+**Scored as written:** F1 **fails** ((a) +24.9 ms, not within 3 ms of 1.0); F2 holds ((b) +24.9,
+as (a)); F3 holds ((c) +25.2 on both targets, within 3 ms of 24.9).
+
+**What it shows** (read by the correction above). (c) is FE_ON_40's setup at today's pins, and the
+lag stays: the key does nothing now, forced or `auto`, at 8 substeps or 12. Yet between FE_ON_40's
+pins and today's the code the key runs through is the same: aib 51515a07 to 2ba58927 changed the
+key's default and its log line, and scensim_isaac_world 184a9431 to 8419f022 its default physics
+rate, which the testbench sets itself. FE_ON_40 ran on the same host (newslab-118-server, GPU 0, an
+RTX 4090 on driver 615.71.09), on the same testbench and target. Left: FE_ON_40's +1.0 ms does not
+reproduce (it ran once), or something else between its run and these changed the cast: scensim's
+own code from c16121ff to 357c98a0 (the stack, the bridge, how the testbench's ego config reaches
+the world server), something on the host outside the driver (Isaac's caches, another library), or
+the run setup (118's fe196.sh against fesc.sh).
+
+**By the plan's rules 40 Hz with 12 substeps is already "stay at 60 Hz"** (V1b and D1 failed). What
+follows decides only whether the `frame_end_pose` key does anything at all.
+
+**The reproduction, predictions before it** (118, under its user's OK): FE_OFF_40 and FE_ON_40 again
+at scensim c16121ff exactly (aib 51515a07, scensim_isaac_world 184a9431), with fe196.sh's setup
+unchanged, on the same host and GPU.
+- R1: FE_ON_40's target_a L within 3 ms of 1.0 ms.
+- R2: FE_OFF_40's target_a L within 3 ms of 24.7 ms.
+
+R1 fails (with R2 holding): FE_ON_40's result does not reproduce; the key is recorded as unproven,
+and the work on it stops. R1 holds: the fix worked at c16121ff and not at 357c98a0 on this host; a
+bisect of scensim's commits between them (the submodules held at FE_ON_40's pins), timeboxed to a
+few hours. R2 failing too would mean the host itself moved since 2026-11-30, and neither run reads.
+
