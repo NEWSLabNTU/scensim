@@ -532,6 +532,26 @@ class Instant(Action):
         self.done = self.done | go
 
 
+class RoadConditionAction(Instant):
+    """An EnvironmentAction with a RoadCondition: it ends as it starts, as SSv2's
+    (environment_action.cpp 36-38), and from that tick its slots run on its condition
+    (`BatchRun.road`, scensim_batch.road): the whole road state, replacing the last, as the
+    Isaac world server takes it. `states`: N `(surfaces.RoadCondition, the map)`, compiled."""
+
+    host = True     # the road state is per slot on the host: a lazy tick starts it only when
+                    # some slot goes (one sync), and a run without one makes none
+
+    def __init__(self, n, states):
+        super().__init__(n)
+        self.states = states
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        mask = go.tolist()
+        if any(mask):
+            sb.ctx.run.road.set(mask, self.states)
+
+
 class Exit(Instant):
     def __init__(self, n, outcome):
         super().__init__(n)
@@ -972,8 +992,15 @@ class _Compiler:
         n = self.n
         g = el.find("GlobalAction")
         if g is not None:
-            if g.find("EnvironmentAction") is not None:
-                return Instant(n)
+            env = g.find("EnvironmentAction")
+            if env is not None:
+                from .compile import road_condition
+                states = road_condition(env, here + "/GlobalAction/EnvironmentAction", self.i.P,
+                                        self.i.surface_maps, self.i.road_bases)
+                if states is None:
+                    return Instant(n)       # time of day, weather: the subset check's conditions
+                self.i.road_used = True
+                return RoadConditionAction(n, states)
             raise _pending(here, f"GlobalAction/{next(iter(g)).tag}")
         u = el.find("UserDefinedAction/CustomCommandAction")
         if u is not None:

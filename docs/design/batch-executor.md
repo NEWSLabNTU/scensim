@@ -603,3 +603,96 @@ VESC is the motor). Not MuSHR's, named: the torque constant (kt gear 1/60 N m/A,
 randomize_gains (its DC motor's gain) replaced by the speed loop's kp and ki times U[1/3, 5/3]
 per env. The env ages a command over its step's substeps, so a component reads each step's
 as a new message and never times out a held one.
+
+## 11. Road condition (092 K2.3's remainder; R1 built 2026-12-01)
+
+**What SSv2 does with it.** Nothing to its own entities. The interpreter's `EnvironmentAction`
+ends as it starts (`environment_action.cpp` 36-38) and its `start()` hands the `Environment`'s
+`RoadCondition` to the simulator as an `UpdateEnvironmentRequest` (105-116: the friction scale,
+the wetness, every property as a string; our fork, `managed-ego-unforked`). SSv2's default
+vehicles and pedestrians are placed by pose and never read it. So a road condition changes only
+what drives on physics: the ego, and any vehicle a pilot drives.
+
+**What the world servers do with it.** CARLA (`scensim_carla_world`, `road_condition.rs`): every
+vehicle's tire friction times `frictionScaleFactor` times asphalt's wet factor; zones refused.
+Isaac (`scensim_isaac_world.surface_layer`, off-road-surfaces.md): after each physics substep
+each ego wheel's friction and tyre stiffness for the next one, from the class under it (its
+collider's SimReady label's default, a zone over the point, a named map's zones), the
+condition's scale and wetness, standing water and, in a soil zone, the soil layer
+(`surfaces.WheelSurfaces.update`, `peak_mu`).
+
+**The batch's reference is Isaac.** Every Town01 scenario with a RoadCondition is an Isaac
+project (13: isaac_soil, isaac_verge, k9f_zones, road_physics), and engine A is aib's PhysX car,
+the car the Isaac world server drives, with the same per-wheel hooks (`Vehicle.contacts`,
+`wheel_states`, `set_wheel_friction`, `set_wheel_stiffness`). So the batch calls the Isaac world
+server's own rule (`scensim_isaac_world.surfaces`, plain numpy, no Isaac in it): one rule, two
+callers, as `scensim_batch.follow_trajectory` is SSv2's.
+
+**R1, the condition per slot** (compile and storyboard, no physics):
+
+- A `RoadCondition` in the Init or a Story's `EnvironmentAction` compiles per slot (its
+  parameters per slot, as any value), checked by `surfaces.road_condition` against the slot's
+  surface map: the map's own (none on Town01: every wheel on the reference class) or the one
+  `scensim.surface_map` names, from the testbench's `ground.<map>.surface_maps` (compile's
+  `surface_maps`). Its problems are a CompileError, as the world server's are a refused run.
+- `BatchRun.road`: per slot the condition in force (`surfaces.RoadCondition`, the map with its
+  zone overrides), the Init's before step 0, a Story's from the tick its action starts
+  (`RoadConditionAction`, an Instant: it ends as it starts, as in SSv2). A condition is the whole
+  road state: it replaces the last one, zones it does not name as the map has them.
+- Refused by name, each "batch pending": a soil zone (`soil: grid | closed_form`) in the map in
+  force and `scensim.ruts` (the soil layer: sinkage, resistance, ruts). TimeOfDay, Weather and
+  Fog stay as they are (a slot camera); an Environment from a catalog is refused.
+- Built (`scensim_batch.road`, `compile.road_condition`, `storyboard.RoadConditionAction`,
+  `BatchRun.road`). A Story's condition is checked against the slot's map in force at the Init
+  (a later `scensim.surface_map` after driving on soil is refused on seats anyway). Until R2, a
+  backend whose wheels do not take the condition (`applies_road`) refuses a scenario that sets
+  one, by name; TruthPlayback, which has no physics, carries it. The checker
+  (`subset.EXECUTOR_PENDING`) keeps RoadCondition pending until R2. `scensim_batch` depends on
+  `scensim_isaac_world` for the rule (package.xml), whose import loads no Isaac module
+  (`test_road_condition`).
+
+**R2, engine A's wheels.** After each substep, per car and wheel, as `SurfaceLayer.update` does:
+the contact point in the map frame (the car's frame less its slot's origin), the class there
+(`SurfaceMap.at`), `WheelSurfaces.update` for the friction and stiffness, written with the car's
+own setters. The one input the batch does not have is the label: the batch drives on a plane,
+not on SimReady's labelled meshes. A label raster exported once from the Isaac world (the
+`ground_labels` export beside `map_export`: the label under a downward ray every 0.25 m over the
+map's extent, the world USD's sha256 in it, refused when the world in use differs) gives
+`SurfaceMap.at` the label seats' wheel would have found. A slot with no map or a map whose
+classes do not depend on the label needs no raster.
+
+**R3, engine B.** Its tyre is Coulomb (section 5): each wheel's friction the same target
+(`peak_mu`) through its contact material, no stiffness and no past-the-peak fall, a named
+difference from A.
+
+**R4, the soil layer** (parked, 133, 2026-12-01; the estimate for that decision):
+
+- *Code.* The model is there and plain: `scensim_isaac_world.soil` (615 lines, numpy: the SCM
+  grid and the closed-form Wong-Reece wheel) and `soil_warp` (133, the grid's sweep as a CPU warp
+  kernel). What the batch adds is the surface layer's soil half per slot: a grid per slot and
+  zone (sparse 16 x 16 blocks, made where a wheel first stands), per wheel and substep the
+  traction limit into the friction, the resistance and the sidewall pressure as a force on the
+  body at the contact (engine A: a force per car, as `apply_force_at_pos`), and the plate under
+  each ego wheel at its rut (`SurfaceLayer.place`). About 300-500 lines and their tests. Ruts in
+  other vehicles' collision (`soil_tiles`, 491 lines, a re-cooked mesh per tile) are not needed:
+  the batch's other vehicles are SSv2's, placed by pose; rut sets (`scensim.ruts`) are a load of
+  the same grid.
+- *Device path.* Engine A is CPU physics (section 5), so the soil runs beside it on the CPU per
+  car and substep, at the seats' cost per wheel (the warp sweep is a few microseconds; to be
+  measured with N). Engine B on the GPU would need the grid on the device (a warp GPU kernel and
+  per-slot sparse blocks there): a separate item; B refuses a soil zone until then.
+- *Seats plan.* `town01_mud` (one zone) on Isaac with K2.4's scripted ego (replay_pilot), so the
+  batch replays the same commands: every wheel's sinkage, friction and resistance read back on
+  both, and the trajectory, section 8's way; then `town01_soil` (a rut set) and
+  `town01_mixed_ground`. Three seats runs on the GPU.
+
+**What it unblocks** (092's porting priority, Town01): R1 + R2 with the raster, the three without
+a soil zone, `town01_wet` (no map), `town01_zones` (zones and standing water) and `town01_verge`
+(label defaults); R4 the other seven (`town01_mud`, `_mud_curve`, `_snow`, `_soil`,
+`_mixed_ground`, road_physics' `after_rain` and `mud_and_gravel`). The agreement check is
+section 8's on Isaac: a seats run of `town01_wet` against the batch on engine A, every wheel's
+friction read back on both.
+
+**Tests first** (`test_road_condition.py`, CPU): town01_wet compiles with its condition per slot;
+a soil map is refused by name; the Story's condition takes effect on its action's tick; a
+wheel's friction is the Isaac layer's for the same ground, condition and speed.

@@ -13,6 +13,9 @@
 
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>scensim_sampler</exec_depend>
+  <!-- the road condition's rule (scensim_batch.road): the Isaac world server's surfaces
+       module, plain numpy, no Isaac Sim imported (test_road_condition checks) -->
+  <exec_depend>scensim_isaac_world</exec_depend>
   <test_depend>python3-pytest</test_depend>
 
   <export>

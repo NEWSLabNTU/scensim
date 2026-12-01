@@ -145,6 +145,19 @@ class BatchRun:
         self.vehicles = None
         self.first = None
         self.storyboard = compiled.storyboard
+        # the road condition in force per slot (092 K2.3, batch-executor.md section 11, R1): an
+        # engine with physics takes it to its wheels (`applies_road`); until it does, a run that
+        # sets one is refused there rather than run on the dry road unsaid. A played-back ego
+        # (TruthPlayback) has no physics: its motion is the recording's, on its road.
+        self.road = None             # a scenario without a road condition imports nothing of it
+        if compiled.road_used:
+            from . import road as roadmod
+            self.road = roadmod.SlotRoad(compiled.road_init or [roadmod.default()] * compiled.n)
+        if compiled.road_used and not getattr(backend, "applies_road", False):
+            raise ValueError(
+                f"{compiled.scenario}: a road condition, and the {type(backend).__name__} "
+                "engine does not apply one to its wheels yet (batch-executor.md section 11, R2 "
+                "for engine A, R3 for B)")
         from . import storyboard as sbmod
         self._sb = sbmod
         self.ctx = sbmod.Context(self)
@@ -228,6 +241,8 @@ class BatchRun:
                                           self.ctx.standstill)
         self.models.reset(mask)
         self.trajectories.reset(mask)
+        if c.road_used:                 # the road per slot is on the host (none: no sync)
+            self.road.reset(mask.tolist())
         if self.storyboard is not None:
             self.storyboard.reset(mask)
         # No storyboard evaluation here: SSv2's first is a step after startNpcLogic (its tick

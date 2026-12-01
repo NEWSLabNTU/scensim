@@ -21,6 +21,10 @@ import torch
 
 
 class TruthPlayback:
+    # no physics: the ego's motion is the recording's, on the recorded road, so a road
+    # condition has nothing to change here (BatchRun's check, scensim_batch.road)
+    applies_road = True
+
     def __init__(self, states, n=1):
         if not states:
             raise ValueError("TruthPlayback: no states to play")

@@ -29,7 +29,9 @@ import torch
 
 from scensim_sampler import subset
 
-PROVIDED = ("SSv2's default controller",)   # the conditions scensim_batch itself meets
+PROVIDED = ("SSv2's default controller",   # the conditions scensim_batch itself meets
+            "RoadCondition")              # carried per slot (`road`); an engine with physics
+                                          # refuses it until its wheels apply it (R2)
 
 
 class CompileError(ValueError):
@@ -70,6 +72,9 @@ class Compiled:
     storyboard: object = None        # storyboard.Storyboard (K2.3)
     goal_waypoints: list = None      # the ego's Init routing: [(x, y, yaw) [N]], the route goal
     records: list = field(default_factory=list)
+    road_init: list = None           # N (surfaces.RoadCondition, SurfaceMap): the Init's road
+                                     # condition per slot; None: none in the Init (the default)
+    road_used: bool = False          # the scenario sets a road condition (Init or Story)
 
     def index(self, name):
         return [e.name for e in self.entities].index(name)
@@ -351,10 +356,12 @@ def _model_spec(obj, name, where, P, records):
             "seeds": seeds}
 
 
-def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None):
+def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None,
+                     surface_maps=None):
     """The batch for `records` (N sample records, slot i = records[i]) of scenario `path`.
     `catalogs`: {catalog name: file or directory}, searched before the scenario's
-    CatalogLocations."""
+    CatalogLocations. `surface_maps`: {name: file}, the surface maps a RoadCondition's
+    `scensim.surface_map` can name (the testbench's `ground.<map>.surface_maps`)."""
     if not records:
         raise CompileError(f"{path}: no records (a batch of no slots)")
     v = subset.check(path)
@@ -460,8 +467,22 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
                         if ptype in ("double", "int", "unsignedInt", "unsignedShort")
                         and all(t is not None for t in nums) else list(vals))
     seeds = [(r.get("seeds") or {}).get("scenario") for r in records]
+    # the road condition (scensim_batch.road, which needs scensim_isaac_world) only when the
+    # scenario has one: a scenario without imports nothing of it
+    road_init, road_used = None, False
+    for k, ga in enumerate(root.findall("Storyboard/Init/Actions/GlobalAction")):
+        env = ga.find("EnvironmentAction")
+        if env is None:
+            continue
+        where = f"Storyboard/Init/Actions/GlobalAction[{k + 1}]/EnvironmentAction"
+        states = road_condition(env, where, P, surface_maps,
+                                [m for _, m in road_init] if road_init else None)
+        if states is not None:
+            road_init, road_used = states, True
     from . import storyboard as sbmod
     info = _StoryInfo(n, P, entities, world, names, x, y, yaw, placed)
+    info.surface_maps = surface_maps
+    info.road_bases = [m for _, m in road_init] if road_init else None
     sb_el = root.find("Storyboard")
     try:
         story = sbmod.compile_storyboard(sb_el, info) if sb_el is not None else None
@@ -470,7 +491,45 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     to = (lambda t: t.to(device))
     return Compiled(str(spath), n, entities, params, to(x), to(y), to(yaw), to(speed),
                     placed.to(device), speed_set.to(device), v, seeds, storyboard=story,
-                    records=list(records), goal_waypoints=goal)
+                    records=list(records), goal_waypoints=goal, road_init=road_init,
+                    road_used=road_used or info.road_used)
+
+
+def road_condition(env, where, P, surface_maps, bases):
+    """An EnvironmentAction's RoadCondition per slot: N `(surfaces.RoadCondition, the map)`
+    checked as the Isaac world server checks it (`road.check`) against each slot's map in force
+    `bases` (None: the world's own), or None when its Environment has none (time of day and
+    weather alone: the subset check's business). An Environment from a catalog is refused by
+    name; a RoadCondition without scensim_isaac_world importable is refused naming it."""
+    if env.find("Environment") is None:
+        raise CompileError(f"{where}: an Environment from a CatalogReference (not compiled yet)")
+    rc = env.find("Environment/RoadCondition")
+    if rc is None:
+        return None
+    here = where + "/Environment/RoadCondition"
+    try:
+        from . import road as roadmod
+    except ImportError as e:
+        raise CompileError(f"{here}: a road condition needs scensim_isaac_world (the Isaac world "
+                           f"server's surfaces rule, plain numpy: scensim_batch.road), which "
+                           f"does not import here: {e}") from None
+    scale = P.value(rc.get("frictionScaleFactor"), here + "/@frictionScaleFactor")
+    wet = (P.value(rc.get("wetness"), here + "/@wetness") if rc.get("wetness") is not None
+           else ["dry"] * P.n)
+    props = [{} for _ in range(P.n)]
+    for p in rc.findall("Properties/Property"):
+        vals = P.value(p.get("value"), f"{here}/Properties/Property[@name='{p.get('name')}']")
+        for k in range(P.n):
+            props[k][p.get("name")] = vals[k]
+    out = []
+    for k in range(P.n):
+        try:
+            out.append(roadmod.check(scale[k], wet[k], props[k], surface_maps,
+                                     bases[k] if bases else None,
+                                     f"{here} (slot {k})"))
+        except roadmod.RoadError as e:
+            raise CompileError(str(e)) from None
+    return out
 
 
 def _model_init_action(pa, sp, where, ref):
@@ -497,6 +556,8 @@ class _StoryInfo:
         self.n, self.P, self.entities, self.world = n, P, entities, world
         self.names, self.x, self.y, self.yaw, self.placed = names, x, y, yaw, placed
         self.defaults = [i for i, e in enumerate(entities) if e.role == "default"]
+        self.surface_maps, self.road_bases = None, None   # compile sets them (road)
+        self.road_used = False      # a Story's EnvironmentAction sets a road condition
 
     def index(self, name, where):
         if name not in self.names:
