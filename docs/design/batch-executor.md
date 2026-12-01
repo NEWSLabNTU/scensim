@@ -919,7 +919,7 @@ not landed yet.
 | subset | scenarios it unblocks | still needed |
 |---|---|---|
 | test + Parameter | i3 (no Add/Delete) | TrafficSignalStateAction |
-| test + Parameter | town01_simulator_autopilot (Parameter was its only refusal) | none known |
+| test + Parameter | town01_simulator_autopilot | AcquirePosition in Init on an NPC, and npc_autopilot's simulator autopilot (CARLA's Traffic Manager), which is not SSv2's default vehicle (checked 2026-12-01: Parameter was not its only refusal, as first read) |
 | all four | i6 (both copies) | none known |
 | all four | i2 | pedestrian and misc-object default behaviours with FollowTrajectory (to confirm at compile) |
 | all four | i1 | AcquirePosition on an NPC, freespace (branch) |
