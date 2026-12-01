@@ -62,7 +62,7 @@ def _mass(sampler, cell):
         kind, ref = src
         want = cell.get(a)
         if kind == "fixed":
-            if str(want) != str(ref):
+            if not _same(want, ref):
                 raise _Null(f"{a}: the scenario fixes {ref!r}, the cell has {want!r}: no mass")
             continue
         if kind in ("knob", "parameter"):
@@ -88,7 +88,14 @@ def _mass(sampler, cell):
         if hit:
             raise _Null(f"{a}: derived {ref} reads {hit[0]}, a lookup")
         drawn = {r for r in reads if r in entry}
-        if drawn and all(_discrete(entry[r]) for r in drawn):
+        if not drawn:
+            # a value of the scenario's parameters' defaults alone: the same in every draw
+            env = {k: v for k, (_t, v) in sc.parameters.items()}
+            if not _same(_derived(model, ref, env), want):
+                raise _Null(f"{a}: derived {ref} is {_derived(model, ref, env)!r} in every draw, "
+                            f"the cell has {want!r}: no mass")
+            continue
+        if all(_discrete(entry[r]) for r in drawn):
             derived_cats.append((a, ref, want))
             continue
         chain = _chain(x)
@@ -136,21 +143,36 @@ def _mass(sampler, cell):
                 break
         if p == 0.0:
             continue
-        if any(str(env[r]) != str(want) for _, r, want in cats):
+        if any(not _same(env[r], want) for _, r, want in cats):
             continue
-        if any(str(_derived(model, ref, env)) != str(want) for _, ref, want in derived_cats):
+        if any(not _same(_derived(model, ref, env), want) for _, ref, want in derived_cats):
             continue
         for _, e, lo, hi in chains:
             p *= _interval(e.dist, lo, hi, env)
         total += p
+    # one factor per Poisson variable, however many attributes read it (139's review)
+    by_var = {}
     for _, e, want in poisson:
+        by_var.setdefault(e.name, (e, []))[1].append(want)
+    for e, wants in by_var.values():
+        if any(not _same(w, wants[0]) for w in wants[1:]):
+            raise _Null(f"{e.name}: its attributes want {sorted(set(map(str, wants)))}: no mass")
         try:
-            total *= math.exp(e.dist.logpdf(int(want), {}))
+            k = float(wants[0])
+            total *= math.exp(e.dist.logpdf(int(k), {})) if k == int(k) else 0.0
         except (TypeError, ValueError):
             total = 0.0
     if not total > 0:
         raise _Null("the base gives this cell no mass")
     return total
+
+
+def _same(a, b):
+    """Two cell values alike: numbers as numbers (a drawn 1.0 and a cell "1"), else as text."""
+    try:
+        return float(a) == float(b)
+    except (TypeError, ValueError):
+        return str(a) == str(b)
 
 
 def _discrete(e):

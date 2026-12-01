@@ -206,8 +206,9 @@ rules:
   draw with `normaliser` 1 the sampler writes the base's probability of the record's cell, or
   null naming the first rule that failed and the attribute. A cell attribute's value comes,
   through the scenario's bindings, from a fixed value (mass 1), a drawn parameter (a
-  categorical, Poisson or constant variable), or a derived value: one over categorical variables
-  only, or an interval chain on one continuous variable (`"a" if x < t1 else ("b" if x < t2 else
+  categorical, Poisson or constant variable; one factor per variable however many attributes
+  read it), or a derived value: one of no drawn variable (the same in every draw: mass 1, or
+  none), one over categorical variables only, or an interval chain on one continuous variable (`"a" if x < t1 else ("b" if x < t2 else
   "c")`, `<` or `<=`, numeric thresholds increasing, string labels), whose mass is its CDF
   (normal, lognormal, uniform, histogram) within the variable's own range, the thresholds clipped
   to it. The attributes' joint is summed over every combination of the categorical variables
@@ -216,6 +217,7 @@ rules:
   combinations is null. Null also for a constraint in the base, an anchor binding, a derived
   value reading a lookup, a mixture group, a parameter reading a continuous variable, any other
   expression form, two attributes on one continuous variable, and a cell the base gives no mass.
+  Values compare as numbers when both read as numbers (a drawn 1.0 and a cell "1").
   It is not part of the record's identity: it follows from what the id already covers. The
   unweighted and self-normalised rates of the other paths already estimate the conditional;
   their rows are unchanged.
