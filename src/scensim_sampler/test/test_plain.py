@@ -455,16 +455,17 @@ class Exact(unittest.TestCase):
         self.assertIn("clipped at 0", r["interval_method"])
 
     def test_the_bracket_counts_every_draw(self):
-        # judged: w 0.5 x4, f 1, 1, 0, 1 (p over 4 judged = 1.5 / 4 = 0.375); one error of w 2
-        # and one unseeded run of w 1: every draw n = 6; errors as passes: 1.5 / 6 = 0.25;
-        # as failures: (1.5 + 2 + 1) / 6 = 0.75
+        # judged: w 0.5 x4, f 1, 1, 0, 1 (sum w f 1.5, sum w 2: the failure share r = 0.75); one
+        # error of w 2 and one unseeded run of w 1: every draw n = 6. p fills the two in at r:
+        # (1.5 + 3 (0.75)) / 6 = 0.625 (issue 232, 139). Errors as passes: 1.5 / 6 = 0.25; as
+        # failures: (1.5 + 2 + 1) / 6 = 0.75
         items = self.items([0.5] * 4, [1, 1, 0, 1])
         items.append((rec(log_weight=math.log(2.0)), out(error=True, run="e")))
         items.append((rec(log_weight=0.0), out(unseeded=True, run="s")))
         r = row(items)
         self.assertEqual(r["estimator"], "plain")
         self.assertEqual((r["n"], r["draws"]), (4, 6))
-        self.assertAlmostEqual(r["rate"], 0.375, places=12)
+        self.assertAlmostEqual(r["rate"], 0.625, places=12)
         self.assertAlmostEqual(r["bracket"]["low"], 0.25, places=12)
         self.assertAlmostEqual(r["bracket"]["high"], 0.75, places=12)
         lo, hi = r["bracket"]["interval"]
@@ -619,18 +620,39 @@ class Cells(unittest.TestCase):
         self.assertIn("clipped at 0", r["c2"]["interval_method"])
 
     def test_errors_stay_in_n_and_the_bracket_uses_it(self):
-        # the hand case plus an error in c2 of w = 4: 9 draws, 8 judged. The joints over the judged
-        # (section 5: p over the judged runs, the bracket beside it): c1 7 (4/7) / 8 = 0.5, c2
-        # 4 / 8 = 0.5. c2's bracket over all 9: the error as a pass 4 / 9, as a failure 8 / 9.
+        # the hand case plus an error in c2 of w = 4: N = 9. An error's cell is known, so it is
+        # filled in at its own cell's failure share r_c = sum_judged w f / sum_judged w (139):
+        # p_c = (sum_judged w f + sum_errors w r_c) / N. c1 has none: 7 (4/7) / 9 = 4/9, exactly
+        # its bracket. c2: r = 4 / 4 = 1, p = (4 + 4 (1)) / 9 = 8/9, its bracket's high end; the
+        # bracket over all 9: the error as a pass 4/9, as a failure 8/9.
         cells = [("c1", 4 / 7, True, False)] * 7 + [("c2", 4.0, True, False),
                                                     ("c2", 4.0, False, True)]
         r = self.rows(self.items(cells))
-        self.assertEqual((r["c1"]["batch_draws"], r["c1"]["batch_judged"]), (9, 8))
-        self.assertAlmostEqual(r["c1"]["rate"], 0.5, places=12)
-        self.assertAlmostEqual(r["c2"]["rate"], 0.5, places=12)
+        self.assertEqual(r["c1"]["batch_draws"], 9)
+        self.assertAlmostEqual(r["c1"]["rate"], 4 / 9, places=12)
+        self.assertAlmostEqual(r["c2"]["rate"], 8 / 9, places=12)
         self.assertAlmostEqual(r["c2"]["bracket"]["low"], 4 / 9, places=12)
         self.assertAlmostEqual(r["c2"]["bracket"]["high"], 8 / 9, places=12)
         self.assertNotIn("bracket", r["c1"])
+
+    def test_every_cells_rate_lies_in_its_bracket(self):
+        """low <= p <= high for every cell, over random batches with errors in some cells only
+        (dividing by the batch's judged draws put a cell without errors outside its own bracket;
+        139's review)."""
+        rng = np.random.default_rng(2320)
+        for _ in range(50):
+            cells = []
+            for _ in range(int(rng.integers(20, 120))):
+                c = str(rng.integers(0, 4))
+                cells.append((c, float(rng.uniform(0.05, 5.0)), bool(rng.random() < 0.3),
+                              bool(c in "02" and rng.random() < 0.2)))
+            for x in self.rows(self.items(cells)).values():
+                if x["rate"] is None:
+                    continue
+                lo, hi = (x["bracket"]["low"], x["bracket"]["high"]) if "bracket" in x else (
+                    x["rate"], x["rate"])
+                self.assertLessEqual(lo - 1e-12, x["rate"])
+                self.assertLessEqual(x["rate"], hi + 1e-12)
 
     def test_the_cells_joints_sum_to_the_batchs_estimate(self):
         """Pure arithmetic: sum over cells of (1/N) sum_cell w f = (1/N) sum_all w f."""
