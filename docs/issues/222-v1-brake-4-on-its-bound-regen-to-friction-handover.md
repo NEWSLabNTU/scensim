@@ -459,3 +459,64 @@ for that dart, issue 190's class, not the handover; whether the dip added to it 
 measured, since no band stop formed. The town drives' stops are mostly gentle (0.01 to 0.25
 commanded, errors within +-0.03 either way); one 7-frame stop in the lead arm's town01 commanded
 6.0 m/s^2 with +0.367 error, with no counterpart in the no-lead run; not looked into.
+
+## Post-hoc: the lead arm's 6 m/s^2 stop in town01 (241, 2026-12-01)
+
+Read after B4's scoring, from the traces and the run's timeline already recorded; no new run.
+The user will ask whether the lead caused it.
+
+- **What commanded it: Autoware's emergency stop (MRM).** The run's timeline shows mrm_handler
+  "EMERGENCY_STOP is operated." at wall 1796129194.4, then vehicle_cmd_gate "Emergency!", amid
+  the world server's slow steps (586 to 1188 ms a frame from sim 28.1 s; the host's load near
+  84) and the interpreter's "not powerful enough" warnings; it was cancelled later in the run.
+  In the ECU trace the command ramps from 0 to -6.0 m/s^2 in 0.5 s (-0.6 a frame, from sim 29.25
+  s, the car cruising at 4.17 m/s), the velocity target falling to 0, and holds -6.0 at
+  standstill: an emergency stop, not a planned one. The no-lead run had no emergency stop, so
+  there is nothing to set it against.
+- **ABS and regen.** Every ABS factor 1.0, the slip control's 1.0, no ABS event. Regen at its
+  cap (3514 N) until 2.9 m/s, then fading out to 0 by 0.8 m/s.
+- **Where the error sits.** The stop's 7 band frames (2.82 to 1.10 m/s) fall short of the -6.0
+  by 1.29, 0.72, 0.28, 0.14, 0.08, 0.03 and 0.03 m/s^2: the +0.367 is the first two frames, the
+  end of the 0.5 s ramp, where the friction pressure is still rising (816 of the 1107 N m asked
+  at 2.82 m/s, front axle) behind the hydraulics' 0.08 s dead time and 0.06 s lag. That lag is
+  the same with and without the lead; through the fade itself (2.3 to 1.1 m/s) the car is within
+  0.14 to 0.03 of the request. Within the handover window by speed, the error belongs to the
+  ramp's actuation lag, not to the handover; with the lead the friction brakes are asked for
+  more, earlier (regen as at v - 0.6 m/s), which can only shorten it.
+
+## Before and after, on one page (241, 2026-12-01)
+
+**What changes.** With the lead, the friction brakes take regen as it will be 0.10 s ahead (the
+hydraulics' 0.14 s lag less the motor's 0.04 s), so as regen fades out between 3 and 1 m/s the
+two hand over at once. Nothing else changes: not the motor's request, not ABS, ESC or traction
+control, not anything above 3.6 m/s.
+
+| measure | today's car (no lead) | with the lead 0.10 s | prediction |
+|---|---|---|---|
+| B1, desk: vehicle_check brake -1.0, -2.5, -4.0 | 0.022, 0.151 to 0.158, 0.295 to 0.313 | 0.005, 0.006, 0.007 to 0.008 | holds |
+| B2, Isaac vehicle_check (3 runs each), re-judged | -2.5: 0.129 to 0.143; -4.0: 0.278 to 0.371 | -2.5: -0.004 to 0.002; -4.0: -0.021, -0.115, -0.066 | fails as written (f2's -4.0) |
+| B3, dry emergency stop (8 m/s^2, no ABS) | decel 7.48 through 3 to 0.5 m/s; 8.31 m | 8.05; 8.27 m | fails as written (mean_decel) |
+| B3, split-mu brake and ESC lane change | identical | identical | holds |
+| B4, Autoware's i2 pedestrian stop (3 to 1 m/s) | +0.133 (one stop) | -0.011, -0.034 | halving holds; verdicts fail (o1) |
+
+**The two failures as written, and why (read, not shown).** B2's f2 overbrakes -4.0 by 0.115:
+its window reached nearer the stop, where the car overbrakes whether or not the lead is on. B3's
+`mean_decel` falls 6 %: the no-lead stop's last frame reads -17.97 m/s^2; without that frame the
+lead brakes harder (7.49 against 7.35), as asked. B4's verdict prediction fails on o1, the
+no-lead run, which struck the pedestrian: issue 190's class (Autoware late for a dart), not the
+handover.
+
+**What the lead does not fix, and what is open.** The car overbrakes below about 1 m/s with or
+without the lead or regen (B2 and B3 above): a near-stop behaviour of its own, open. Autoware's
+emergency stops ramp faster than the hydraulics follow (the town01 stop above): the same with or
+without the lead.
+
+**What landing it means** (the plan above). The lead becomes the spec key `brakes.blending.lead`
+(0.10 s for the Model 3, an onboard-computer key): the Model 3's `spec_hash` and
+`isaac_physics_hash` move, `physics_hash` and the pedal maps do not; CARLA is untouched (it runs
+no ECU). The cascade: sim_vehicle_spec, then autoware_sim_vehicle, aib, acb,
+scensim_carla_world, scensim_isaac_world and scensim's pins, together with issue 223's
+diagnostics, one gate; every stack rebuilds and restarts (the bridge refuses an ego naming the
+old spec); the four Isaac T3 references are re-recorded once more; the lead-brake studies before
+and after are not comparable. Not landing it leaves sim_vehicle_ecu's code in place, inert at
+0.0.
