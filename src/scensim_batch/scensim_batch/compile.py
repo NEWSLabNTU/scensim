@@ -80,6 +80,9 @@ class Compiled:
     road_init: list = None           # N (surfaces.RoadCondition, SurfaceMap): the Init's road
                                      # condition per slot; None: none in the Init (the default)
     road_used: bool = False          # the scenario sets a road condition (Init or Story)
+    present0: torch.Tensor = None    # [N, E] bool: present (and added) at reset; None: all. An
+                                     # entity only a story's AddEntityAction places starts absent
+                                     # (092 section 13; BatchRun.present, BatchRun.added)
 
     def index(self, name):
         return [e.name for e in self.entities].index(name)
@@ -490,6 +493,19 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             road_init, road_used = states, True
     from . import storyboard as sbmod
     info = _StoryInfo(n, P, entities, world, names, x, y, yaw, placed)
+    # the entities a story's AddEntityAction places and the Init does not: absent until added
+    # (SSv2: not in the entity manager, teleport_action.cpp 55-56); a DeleteEntityAction's
+    # entity may be absent too
+    for ea in root.iterfind("Storyboard/Story//EntityAction"):
+        ref = ea.get("entityRef")
+        if ref not in names:
+            continue
+        k = names.index(ref)
+        if ea.find("AddEntityAction") is not None and not bool(placed[:, k].any()):
+            info.absent_able.add(k)
+            info.added_only.add(k)
+        if ea.find("DeleteEntityAction") is not None:
+            info.absent_able.add(k)
     info.surface_maps = surface_maps
     info.road_bases = [m for _, m in road_init] if road_init else None
     sb_el = root.find("Storyboard")
@@ -497,11 +513,21 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         story = sbmod.compile_storyboard(sb_el, info) if sb_el is not None else None
     except sbmod.StoryboardError as e:
         raise CompileError(str(e)) from None
+    present0 = None
+    if info.absent_able:
+        # an added entity's reset pose is its add position, where its route is planned at
+        # reset; absent there
+        present0 = torch.ones(n, len(entities), dtype=torch.bool)
+        for k in info.added_only:
+            px, py, pyaw = (torch.as_tensor(t, dtype=torch.float64) for t in info.add_pose[k])
+            x[:, k], y[:, k], yaw[:, k] = px, py, pyaw
+            present0[:, k] = False
     to = (lambda t: t.to(device))
     return Compiled(str(spath), n, entities, params, to(x), to(y), to(yaw), to(speed),
                     placed.to(device), speed_set.to(device), v, seeds, storyboard=story,
                     records=list(records), goal_waypoints=goal, road_init=road_init,
-                    road_used=road_used or info.road_used)
+                    road_used=road_used or info.road_used,
+                    present0=None if present0 is None else present0.to(device))
 
 
 def road_condition(env, where, P, surface_maps, bases):
@@ -593,6 +619,9 @@ class _StoryInfo:
         self.defaults = [i for i, e in enumerate(entities) if e.role == "default"]
         self.surface_maps, self.road_bases = None, None   # compile sets them (road)
         self.road_used = False      # a Story's EnvironmentAction sets a road condition
+        self.absent_able = set()    # entity columns an Add or a Delete makes absent at times
+        self.added_only = set()     # those only a story's AddEntityAction places
+        self.add_pose = {}          # entity column -> its AddEntityAction's (x, y, yaw) [N]
 
     def index(self, name, where):
         if name not in self.names:

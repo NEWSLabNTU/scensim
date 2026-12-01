@@ -47,6 +47,8 @@ executor refuses.
 | a StoryboardElementStateCondition on a maneuver whose ManeuverGroup has `maximumExecutionCount` > 1 | executor pending: SSv2's ManeuverGroup::start puts its maneuvers back through startTransition on every execution and scensim_batch does not, so the condition would fire on SSv2's second execution and not in the batch (the batch compiler refuses it; the checker names the maneuver and its group's count) |
 | ParameterCondition; a ParameterAction in Init | a parameter fixed for the slot |
 | a story's ParameterAction SetAction on an `integer` parameter | a per-slot integer, set at once and read by each ParameterCondition at its evaluation (092 section 13); another type, a value that is not an integer, or a ModifyAction is refused by name |
+| a story's AddEntityAction (at a WorldPosition or LanePosition) | a per-slot presence mask (092 section 13): absent until added, a second add an error as SSv2's; a Relative position, or two adds of one entity at different positions, refused by name |
+| a story's DeleteEntityAction | the presence mask cleared; deleting an absent entity is a no-op, a SpeedCondition or a PrivateAction on a deleted entity an error, as SSv2's |
 | TrafficSignalStateAction, TrafficSignalControllerAction | a per-slot signal state |
 | CustomCommandAction `exitSuccess`, `exitFailure`, `:` | the slot's end |
 | CustomCommandAction `test(...)` | SSv2's TestCommand: logs its parameters and ends; the batch logs them per slot (`Storyboard.test_log`). Any other command name is refused by name: SSv2 runs it as a command or a process, and the batch never does |
@@ -90,7 +92,6 @@ check is now a rule: a batch or conditional row must be a construct SSv2 runs.
 
 | Constructs | Why |
 |---|---|
-| AddEntityAction, DeleteEntityAction | a slot has a fixed set of entities |
 | ParameterAction, ParameterSetAction, ParameterModifyAction after Init | a slot's parameters are fixed |
 | ControllerAction, AssignControllerAction, ActivateControllerAction, OverrideControllerValueAction (and its Brake, Throttle, Clutch, Gear, ParkingBrake, SteeringWheel) after Init | they swap or override a pilot mid-run |
 | VisibilityAction | it changes what an external pilot's sensors see |

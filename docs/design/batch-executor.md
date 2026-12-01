@@ -892,6 +892,16 @@ entity if it exists and returns false otherwise (`entity_manager.cpp` 378-381, `
   folded into the existing outcome tensor.
 - A slot ending as an error names SSv2's message (entity and cause), as issue 220's port does.
 
+Built 2026-12-01: `BatchRun.present` and `BatchRun.added` [N, E], `storyboard.AddEntity` and
+`DeleteEntity`, `Storyboard.fail` (the error, its message written at the next eager tick).
+An added entity's add position is compiled in as its reset pose, where its route is planned, so
+two adds of one entity at different positions are refused by name, as is a Relative position.
+The conditions whose absent reading is ported are SpeedCondition, ReachPositionCondition,
+CollisionCondition and RelativeDistanceCondition (not lane coordinates); any other condition or
+relative reference on an entity that can be absent is refused by name. A PrivateAction still
+running when its entity is deleted is not ported (it is not checked). `test_add_delete_entity.py`
+holds SSv2's cases (red before).
+
 **Sizes**, estimated in code plus tests:
 
 | piece | code | tests | risk |

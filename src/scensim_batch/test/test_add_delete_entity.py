@@ -1,0 +1,165 @@
+"""092 section 13: AddEntityAction and DeleteEntityAction in the batch, as SSv2 (red first).
+
+data/add_delete.xosc: `bob`, a default vehicle no Init action places, is added at SimulationTime
+> 1 and deleted at > 2, then deleted again at > 2.5. What the tests expect is SSv2's control flow
+(scenario_simulator_v2 7e98ecc4f), not the batch's output:
+
+- AddEntityAction::operator() (add_entity_action.cpp 48-183) spawns and teleports the entity and
+  sets the ScenarioObject's `is_added`, which nothing resets; an Add on an entity already added
+  throws SemanticError 'Applying action AddEntityAction to an entity "bob" that has already been
+  added.' (174-180), an error.
+- An entity not yet added is not in the entity manager: a ReachPositionCondition on it is NaN, so
+  false (simulator_core.hpp 123-161); a SpeedCondition on it is NaN, so false
+  (speed_condition.cpp 52, `isAdded`).
+- DeleteEntityAction is API::despawn (delete_entity_action.cpp 22-25), which erases the entity if
+  it exists and ignores the result: deleting twice, or deleting what was never added, is a no-op.
+- After a delete `is_added` stays true, so a SpeedCondition on the entity calls getEntity, which
+  throws 'Entity : "bob" does not exist.' (entity_manager.cpp 292-298), an error; so does a
+  PrivateAction started on a deleted entity or on one never added.
+- A ConditionGroup evaluates every condition, no short-circuit (condition_group.cpp 29), so a
+  condition that throws throws whatever its group's other conditions say.
+
+The section 13 design names the batch's presence mask `present` [N, E], read here per tick.
+"""
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from test_blind import batch_run  # noqa: E402
+from test_speed_profile_executor import DT, torch  # noqa: E402
+from test_follow_trajectory import town01_world  # noqa: E402
+from test_follow_trajectory_executor import cmds  # noqa: E402
+
+XOSC = HERE / "data" / "add_delete.xosc"
+ADD = ('<Action name="add_bob_{k}"><GlobalAction><EntityAction entityRef="bob"><AddEntityAction>'
+       '<Position><WorldPosition x="300.00" y="-129.51" z="0.30" h="3.14115" p="0" r="0" />'
+       '</Position></AddEntityAction></EntityAction></GlobalAction></Action>')
+DEL = ('<Action name="delete_bob_{k}"><GlobalAction><EntityAction entityRef="bob">'
+       '<DeleteEntityAction /></EntityAction></GlobalAction></Action>')
+SPEED = ('<Action name="speed_bob_{k}"><PrivateAction><LongitudinalAction><SpeedAction>'
+         '<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />'
+         '<SpeedActionTarget><AbsoluteTargetSpeed value="1" /></SpeedActionTarget>'
+         '</SpeedAction></LongitudinalAction></PrivateAction></Action>')
+LOG = '<Action name="log_{k}"><UserDefinedAction><CustomCommandAction type="test({k})" /></UserDefinedAction></Action>'
+
+
+def at(t):
+    return ('<StartTrigger><ConditionGroup><Condition name="c" delay="0" conditionEdge="none">'
+            f'<ByValueCondition><SimulationTimeCondition value="{t}" rule="greaterThan" />'
+            '</ByValueCondition></Condition></ConditionGroup></StartTrigger>')
+
+
+def speed_of_bob():
+    return ('<StartTrigger><ConditionGroup><Condition name="bob_fast" delay="0" conditionEdge="none">'
+            '<ByEntityCondition><TriggeringEntities triggeringEntitiesRule="any">'
+            '<EntityRef entityRef="bob" /></TriggeringEntities><EntityCondition>'
+            '<SpeedCondition value="5" rule="greaterThan" /></EntityCondition></ByEntityCondition>'
+            '</Condition></ConditionGroup></StartTrigger>')
+
+
+def group(name, actor, action, trigger):
+    return (f'<ManeuverGroup maximumExecutionCount="1" name="{name}"><Actors selectTriggeringEntities='
+            f'"false"><EntityRef entityRef="{actor}" /></Actors><Maneuver name="{name}_m">'
+            f'<Event name="{name}_e" priority="parallel">{action}{trigger}</Event></Maneuver>'
+            '</ManeuverGroup>')
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class AddDeleteAsSSv2(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def run_case(self, extra="", until=4.5):
+        """Steps the scenario with `extra` maneuver groups; (per tick (t, bob present),
+        error text or None, the tick it ended in as an error, the outcome)."""
+        import tempfile
+        text = XOSC.read_text().replace("<!--EXTRA-->", extra)
+        with tempfile.TemporaryDirectory() as tmp:
+            x = Path(tmp) / "case.xosc"
+            x.write_text(text)
+            c, run = batch_run(self.world, x)
+        bob = [e.name for e in c.entities].index("bob")
+        seen = []
+        for _ in range(int(round(until / DT))):
+            run.step(cmds(1), DT)
+            t = float(run.ctx.t[0])
+            seen.append((t, bool(run.present[0, bob])))
+            if run.storyboard.errors:
+                return seen, " ".join(map(str, run.storyboard.errors.values())), t, None
+            if run.outcome()[0] != "running":
+                break
+        return seen, None, None, run.outcome()[0]
+
+    def test_bob_is_absent_until_its_add_and_after_its_delete(self):
+        seen, err, _, outcome = self.run_case()
+        self.assertIsNone(err)
+        self.assertEqual(outcome, "success")          # the second delete is a no-op
+        first = next(t for t, p in seen if p)
+        last = max(t for t, p in seen if p)
+        self.assertGreaterEqual(first, 1.0)
+        self.assertLessEqual(first, 1.0 + 2 * DT)
+        self.assertGreaterEqual(last, 2.0 - DT)
+        self.assertLessEqual(last, 2.0 + 2 * DT)
+        self.assertTrue(all(p for t, p in seen if first <= t <= last))
+
+    def test_a_condition_on_bob_waits_for_its_add(self):
+        """bob_here (ReachPosition, 1 km tolerance) is NaN while bob is absent: the event it
+        starts does not run before the add."""
+        _, run = None, None
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            x = Path(tmp) / "case.xosc"
+            x.write_text(XOSC.read_text().replace("<!--EXTRA-->", ""))
+            _, run = batch_run(self.world, x)
+        cond = next(x for x in run.storyboard.conditions() if x.name == "bob_here")
+        fired = None
+        for _ in range(int(round(1.5 / DT))):
+            run.step(cmds(1), DT)
+            if fired is None and bool(cond.current[0]):
+                fired = float(run.ctx.t[0])
+        self.assertIsNotNone(fired)
+        self.assertGreaterEqual(fired, 1.0)
+
+    def test_a_delete_before_the_add_is_a_no_op(self):
+        _, err, _, outcome = self.run_case(group("early_delete", "bob", DEL.format(k=0), at(0.5)))
+        self.assertIsNone(err)
+        self.assertEqual(outcome, "success")
+
+    def test_a_second_add_is_an_error(self):
+        _, err, t, _ = self.run_case(group("again", "bob", ADD.format(k=2), at(1.5)))
+        self.assertIn('Applying action AddEntityAction to an entity "bob" that has already '
+                      'been added.', err or "")
+        self.assertAlmostEqual(t, 1.5, delta=2 * DT)
+
+    def test_an_add_after_the_delete_is_an_error(self):
+        _, err, t, _ = self.run_case(group("readd", "bob", ADD.format(k=3), at(3)))
+        self.assertIn("has already been added", err or "")
+        self.assertAlmostEqual(t, 3.0, delta=2 * DT)
+
+    def test_a_speed_condition_on_bob_is_false_while_absent_and_an_error_once_deleted(self):
+        _, err, t, _ = self.run_case(group("fast", "ego", LOG.format(k="fast"), speed_of_bob()))
+        self.assertIn('Entity : "bob" does not exist.', err or "")
+        self.assertGreaterEqual(t, 2.0)
+        self.assertLessEqual(t, 2.0 + 2 * DT)
+
+    def test_a_private_action_on_a_deleted_bob_is_an_error(self):
+        _, err, t, _ = self.run_case(group("late_speed", "bob", SPEED.format(k=3), at(3)))
+        self.assertIn('Entity : "bob" does not exist.', err or "")
+        self.assertAlmostEqual(t, 3.0, delta=2 * DT)
+
+    def test_a_private_action_on_bob_before_its_add_is_an_error(self):
+        _, err, t, _ = self.run_case(group("early_speed", "bob", SPEED.format(k=0), at(0.5)))
+        self.assertIn('Entity : "bob" does not exist.', err or "")
+        self.assertAlmostEqual(t, 0.5, delta=2 * DT)
+
+
+if __name__ == "__main__":
+    unittest.main()

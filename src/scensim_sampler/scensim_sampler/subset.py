@@ -92,9 +92,11 @@ TABLE = {
     "Wind": (CONDITIONAL, "a wind force model per slot"),
     "DomeFile": (CONDITIONAL, "a slot camera (a sky dome), and its render time"),
     "DomeImage": (CONDITIONAL, "a slot camera (a sky dome), and its render time"),
+    # entities that come and go (092 section 13)
+    "AddEntityAction": (BATCH, "a per-slot presence mask: absent until added, at a World or "
+                               "Lane position"),
+    "DeleteEntityAction": (BATCH, "a per-slot presence mask: absent once deleted"),
     # seats only
-    "AddEntityAction": (SEATS, "a slot has a fixed set of entities"),
-    "DeleteEntityAction": (SEATS, "a slot has a fixed set of entities"),
     "ParameterAction": (BATCH, "sets an integer parameter per slot mid-run (SetAction only)"),
     "SetAction": (BATCH, "sets an integer parameter per slot mid-run"),
     "ModifyAction": (SEATS, "modifies a parameter mid-run"),

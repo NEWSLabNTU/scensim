@@ -159,6 +159,17 @@ class BatchRun:
                 "engine does not apply one to its wheels yet (batch-executor.md section 11, R2 "
                 "for engine A, R3 for B)")
         self._oor = None           # SSv2's out-of-range ranges per default vehicle (_out_of_range)
+        # 092 section 13: each entity's presence per slot (in SSv2's entity manager) and the
+        # sticky `added` (the ScenarioObject's is_added, which a delete leaves set). An absent
+        # entity is not stepped, nor anyone's front entity, nor in a collision, and its frames
+        # are NaN. `comes_and_goes`: some entity can be absent (an Add or a Delete in a story);
+        # a scenario without one masks nothing
+        p0 = compiled.present0
+        self.present0 = (torch.ones(compiled.n, len(compiled.entities), dtype=torch.bool)
+                         if p0 is None else p0.clone())
+        self.present = self.present0.clone()
+        self.added = self.present0.clone()
+        self.comes_and_goes = p0 is not None
         from . import storyboard as sbmod
         self._sb = sbmod
         self.ctx = sbmod.Context(self)
@@ -225,6 +236,8 @@ class BatchRun:
             raise ValueError("an ego pre-roll steps every slot's physics: a reset of every "
                              "slot only")
         e = self.ego
+        self.present = torch.where(mask[:, None], self.present0, self.present)
+        self.added = torch.where(mask[:, None], self.present0, self.added)
         self.backend.reset(mask, c.x[:, e], c.y[:, e], c.yaw[:, e], c.speed[:, e])
         torch_component = getattr(self.component, "array_api_in_use", "numpy") == "torch"
         self.component.reset_batch(mask if torch_component else mask.cpu().numpy())
@@ -693,6 +706,9 @@ class BatchRun:
                       "yaw": yaw[:, others_idx].clone(), "v": v[:, others_idx].clone(),
                       "length": ego_len.expand(c.n, -1), "width": ego_wid.expand(c.n, -1),
                       "cx": ego_cx.expand(c.n, -1)}
+            if self.comes_and_goes:     # an absent entity is no one's front entity, not stepped
+                others["active"] = self.present[:, others_idx]
+                self.vehicles.active = self.present[:, self._others[4]]
             if npc_ego is not None:         # column 0 is the ego
                 for k in ("x", "y", "yaw", "v"):
                     others[k][:, 0] = npc_ego[k]
@@ -704,7 +720,37 @@ class BatchRun:
         if dt is not None:
             self.trajectories.update(out, dt)
         self.models.place(out)
+        if self.comes_and_goes:         # an absent entity's frames are NaN
+            for k in ("x", "y", "yaw", "v"):
+                out[k] = torch.where(self.present, out[k], torch.full_like(out[k], math.nan))
         return out
+
+    def spawn(self, mask, i):
+        """Entity i added in the slots of `mask` (storyboard.AddEntity): at its compiled pose
+        (its add position), at rest, a default vehicle's speed target, jobs and constraints
+        cleared (SSv2 spawns it with a new behaviour), its pose written into the storyboard's
+        view so a condition later in this tick reads it (SSv2's entity exists from the add)."""
+        c = self.c
+        px, py, pyaw = c.x[:, i], c.y[:, i], c.yaw[:, i]
+        if i in self.defaults and self.vehicles is not None:
+            veh = self.vehicles
+            d = self.defaults.index(i)
+            m = mask[:, None] & (torch.arange(veh.v.shape[1], device=mask.device) == d)[None, :]
+            for name in ("s", "v", "a", "jerk"):
+                setattr(veh, name, torch.where(m, torch.zeros_like(getattr(veh, name)),
+                                               getattr(veh, name)))
+            veh.target = torch.where(m, torch.full_like(veh.target, math.nan), veh.target)
+            veh.mode = torch.where(m, torch.zeros_like(veh.mode), veh.mode)
+            veh.lc = veh.lc & ~m
+            self._reset_constraints(m)
+            self.job = torch.where(m, torch.zeros_like(self.job), self.job)
+            self.vjob = torch.where(m, torch.zeros_like(self.vjob), self.vjob)
+            vx, vy, vyaw = veh.poses()
+            px, py, pyaw = vx[:, d], vy[:, d], vyaw[:, d]
+        view = self.ctx.obs
+        if view is not None:
+            for k, val in (("x", px), ("y", py), ("yaw", pyaw), ("v", torch.zeros_like(px))):
+                view[k][:, i] = torch.where(mask, val.to(view[k].dtype), view[k][:, i])
 
 
 

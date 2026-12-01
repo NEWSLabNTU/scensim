@@ -50,6 +50,7 @@ ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHead
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
 exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
+AddEntityAction DeleteEntityAction
 """.split())
 # the ego's routing, compiled into the slot's route goal (the policy's task), not executed;
 # a default vehicle's AcquirePositionAction in the story runs (NpcRouteAction); its
@@ -57,6 +58,12 @@ exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
 EGO_GOAL = frozenset(("AcquirePositionAction", "AssignRouteAction"))
 
 EPS = 2.220446049250313e-16          # std::numeric_limits<double>::epsilon()
+# the entity conditions whose reading of an absent entity is ported (092 section 13): NaN, so
+# false, where it is not added or was deleted (simulator_core.hpp 123-161, collision_condition.cpp
+# 57-62, relative_distance_condition.cpp 324), but a SpeedCondition on a deleted one, an error
+# (speed_condition.cpp 52). Any other condition on an entity that may be absent is refused.
+ABSENT_READERS = frozenset(("SpeedCondition", "ReachPositionCondition", "CollisionCondition",
+                            "RelativeDistanceCondition"))
 REACHED = 0.01                       # LongitudinalSpeedPlanner::isTargetSpeedReached's tolerance
 
 STANDBY, RUNNING, COMPLETE, STOPPING = 0, 1, 2, 3
@@ -135,6 +142,7 @@ class Condition:
 
     def evaluate(self, ctx, mask):
         """The condition for the slots in `mask` (others keep their value and history)."""
+        ctx.mask = mask        # the slots evaluated: a condition that throws in SSv2 fails them
         raw = self.fn(ctx).to(torch.bool)
         n = raw.shape[0]
         if self.current.shape[0] != n:
@@ -205,6 +213,7 @@ class Context:
         c = run.c
         self.n, self.e = c.n, len(c.entities)
         self.t = torch.zeros(self.n, dtype=torch.float64)
+        self.mask = None       # the slots the condition being evaluated is evaluated for
         self.standstill = torch.zeros(self.n, self.e, dtype=torch.float64)
         self.obs = None
 
@@ -259,6 +268,7 @@ class Storyboard:
                              # logs it (TestCommand, custom_command_action.cpp 312-326)
         self.errors = {}     # slot -> why it ended in "error" (SSv2 behaviour not ported, or an
                              # error SSv2 itself raises there, e.g. FollowTrajectoryAction's)
+        self._failed = []    # (mask, why): a lazy tick's errors (fail), named at the next check
         self.stopped = torch.zeros(n, dtype=torch.bool)     # the storyboard's StopTrigger fired
         self.ctx = None
         # a lazy tick (092 K2.2c, a device-resident run between its checks): no branch is
@@ -345,6 +355,7 @@ class Storyboard:
         self.stopped = self.stopped & ~mask
         for k in [k for k in self.errors if bool(mask[k])]:
             del self.errors[k]
+        self._failed = [(m & ~mask, why) for m, why in self._failed]
 
     def tick(self, ctx):
         """Evaluate the storyboard once for every live slot."""
@@ -362,6 +373,10 @@ class Storyboard:
 
     def check(self):
         """Raise what the lazy ticks since the last check would have (one host sync)."""
+        failed, self._failed = self._failed, []
+        for m, why in failed:
+            for k in torch.nonzero(m).flatten().tolist():
+                self.errors.setdefault(k, why)
         if self.overflow is not None and bool(self.overflow):
             raise StoryboardError("an element ran more than its executions in one tick (a "
                                   "lazy tick since the last check; rerun from the same seed "
@@ -393,6 +408,20 @@ class Storyboard:
                 self.errors[k] = why
         self.outcome = torch.where(mask, torch.full_like(self.outcome, OUTCOMES.index(outcome)),
                                    self.outcome)
+
+    def fail(self, mask, why):
+        """An error SSv2 throws in the slots of `mask` (a SemanticError, getEntity's "does not
+        exist"): each live one ends as an error naming `why`. The outcome is set on the device;
+        the message is written now on an eager tick (the one host read), at the next check on a
+        lazy one."""
+        mask = mask & (self.outcome == 0)
+        self.outcome = torch.where(mask, torch.full_like(self.outcome, OUTCOMES.index("error")),
+                                   self.outcome)
+        if self.lazy:
+            self._failed.append((mask, why))
+            return
+        for k in torch.nonzero(mask).flatten().tolist():
+            self.errors.setdefault(k, why)
 
     # --- SSv2's StoryboardElement::evaluate, per slot ----------------------------------------
 
@@ -507,10 +536,17 @@ class Storyboard:
             for ch in x.children:     # Event::start: its actions to startTransition, run again
                 self._start(ch, go)
         if x.action is not None:
+            go_a = go
+            for i, name in x.action.private:
+                # a PrivateAction on an entity not in the entity manager (never added, or
+                # deleted): its start reaches getEntity, which throws (entity_manager.cpp 292-298)
+                gone = go_a & ~self.ctx.run.present[:, i]
+                self.fail(gone, f'Entity : "{name}" does not exist.')
+                go_a = go_a & ~gone
             if not (x.action.host and self.lazy):
-                x.action.start(self, go)
-            elif id(x) not in self.settled and bool(go.any()):   # settled: go is empty
-                x.action.start(self, go)
+                x.action.start(self, go_a)
+            elif id(x) not in self.settled and bool(go_a.any()):   # settled: go is empty
+                x.action.start(self, go_a)
         self._set(x, RUNNING, go)
         self.count[id(x)] = torch.where(go, self.count[id(x)] + 1, self.count[id(x)])
         self._emit(x, "runningState", go)
@@ -541,6 +577,9 @@ class Action:
     # an action whose start computes on the host (a lane change's curve, a route goal's
     # route): a lazy tick starts it only when a slot does, at one sync (Storyboard._start)
     host = False
+    # the actors that may be absent, [(entity column, name)]: a PrivateAction's start on one
+    # absent is SSv2's "does not exist" error (Storyboard._start); set by the compiler
+    private = ()
 
     def __init__(self, n):
         self.done = torch.zeros(n, dtype=torch.bool)
@@ -616,6 +655,45 @@ class ParameterSet(Instant):
     def start(self, sb, go):
         super().start(sb, go)
         sb.params[self.name] = torch.where(go, self.values, sb.params[self.name])
+
+
+class AddEntity(Instant):
+    """SSv2's AddEntityAction (add_entity_action.cpp 48-183): where the entity was already added
+    (`BatchRun.added`, the sticky is_added) a SemanticError, an error; elsewhere it is added and
+    present, at its add position (the compile's pose for it: BatchRun.spawn), its controller the
+    compile's and, for a vehicle, its out-of-range job armed (it is stepped and checked from
+    now). Ends as it starts."""
+
+    def __init__(self, n, entity, name):
+        super().__init__(n)
+        self.entity, self.name = entity, name
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        run = sb.ctx.run
+        i = self.entity
+        again = go & run.added[:, i]
+        sb.fail(again, f'Applying action AddEntityAction to an entity "{self.name}" that has '
+                       'already been added.')
+        ok = go & ~again
+        run.added[:, i] = run.added[:, i] | ok
+        run.present[:, i] = run.present[:, i] | ok
+        run.spawn(ok, i)
+
+
+class DeleteEntity(Instant):
+    """SSv2's DeleteEntityAction, API::despawn (delete_entity_action.cpp 22-25): the entity is
+    no longer present; deleting one absent is a no-op, and `added` stays (a later add is an
+    error, a SpeedCondition on it is "does not exist"). Ends as it starts."""
+
+    def __init__(self, n, entity):
+        super().__init__(n)
+        self.entity = entity
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        run = sb.ctx.run
+        run.present[:, self.entity] = run.present[:, self.entity] & ~go
 
 
 class Exit(Instant):
@@ -1142,7 +1220,11 @@ class _Compiler:
 
     def action(self, el, where, actors):
         here = f"{where}/Action[@name='{el.get('name')}']"
-        return Node("action", el.get("name"), action=self.action_body(el, here, actors))
+        body = self.action_body(el, here, actors)
+        if el.find("PrivateAction") is not None:
+            body.private = [(k, a) for a in actors
+                            for k in [self.i.index(a, here)] if k in self.i.absent_able]
+        return Node("action", el.get("name"), action=body)
 
     def int_(self, text, where):
         reads = self.i.P.reads
@@ -1171,6 +1253,9 @@ class _Compiler:
                     return Instant(n)       # time of day, weather: the subset check's conditions
                 self.i.road_used = True
                 return RoadConditionAction(n, states)
+            ea = g.find("EntityAction")
+            if ea is not None:
+                return self.entity_action(ea, here + "/GlobalAction/EntityAction")
             raise _pending(here, f"GlobalAction/{next(iter(g)).tag}")
         u = el.find("UserDefinedAction/CustomCommandAction")
         if u is not None:
@@ -1219,6 +1304,51 @@ class _Compiler:
         raise _pending(here, "/".join(x.tag for x in (first, inner) if x is not None)
                        + " in the story")
 
+    def entity_action(self, el, here):
+        """An EntityAction: AddEntityAction or DeleteEntityAction on a default vehicle, a default
+        pedestrian or a prop (092 section 13). An Add's position is a WorldPosition or a
+        LanePosition, compiled in (fixed per slot): it is where the compile placed the entity
+        (compile_scenario), so every Add of an entity the Init does not place must agree."""
+        i = self.i
+        ref = el.get("entityRef")
+        idx = i.index(ref, here)
+        kind = next(iter(el), None)
+        tag = getattr(kind, "tag", "an empty EntityAction")
+        role = i.entities[idx].role
+        if role not in ("default", "pedestrian", "prop"):
+            raise _pending(here, f"{tag} on {ref!r}, a {role} entity")
+        if tag == "AddEntityAction":
+            pos = kind.find("Position")
+            first = next(iter(pos), None) if pos is not None else None
+            if first is None or first.tag not in ("WorldPosition", "LanePosition"):
+                raise _pending(here + "/AddEntityAction/Position",
+                               f"an AddEntityAction at a {getattr(first, 'tag', 'missing')} "
+                               "position")
+            where = here + "/AddEntityAction/Position"
+            reads = i.P.reads
+            pose = (reads.frame("fixed", lambda: tuple(i.position(pos, where)))
+                    if reads is not None else tuple(i.position(pos, where)))
+            if idx in i.add_pose:
+                old = i.add_pose[idx]
+                if not all(bool(torch.equal(torch.as_tensor(a, dtype=torch.float64),
+                                            torch.as_tensor(b, dtype=torch.float64)))
+                           for a, b in zip(old, pose)):
+                    raise _pending(here, f"AddEntityActions on {ref!r} at different positions "
+                                         "(the batch places an added entity at one)")
+            else:
+                i.add_pose[idx] = pose
+            return AddEntity(self.n, idx, ref)
+        if tag == "DeleteEntityAction":
+            return DeleteEntity(self.n, idx)
+        raise _pending(here, tag)
+
+    def _present_ref(self, idx, here, what):
+        """Refuse a reference to an entity that may be absent where the batch's reading of it
+        is not SSv2's (an absent entity is NaN or "does not exist" there, per construct)."""
+        if idx in self.i.absent_able:
+            raise _pending(here, f"{what} on {self.i.names[idx]!r}, an entity an "
+                                 "AddEntityAction or DeleteEntityAction makes absent at times")
+
     def lane_change(self, el, here, actors):
         i, P = self.i, self.i.P
         cols = []
@@ -1246,6 +1376,7 @@ class _Compiler:
         elif rel is not None:
             ref = rel.get("entityRef")
             ref_i = i.index(ref, here)
+            self._present_ref(ref_i, here, "a RelativeTargetLane")
             shift = P.floats(rel.get("value"), here + "/.../RelativeTargetLane@value")
 
             def target(ctx, k, lane, ref_i=ref_i, shift=shift):
@@ -1292,6 +1423,8 @@ class _Compiler:
             raise StoryboardError(f"{here}: followingMode {mode!r}")
         ref = el.get("entityRef")
         ref_i = i.index(ref, here) if ref else None
+        if ref_i is not None:
+            self._present_ref(ref_i, here, "a SpeedProfileAction's entityRef")
         if ref_i is not None and mode == "position":
             raise _pending(here, "an entityRef SpeedProfileAction in followingMode position "
                                  "(SSv2's relative LINEAR job)")
@@ -1366,6 +1499,7 @@ class _Compiler:
             if str(rel.get("continuous")).lower() == "true":
                 raise _pending(here, "a continuous RelativeTargetSpeed")
             ref = i.index(rel.get("entityRef"), here)
+            self._present_ref(ref, here, "a RelativeTargetSpeed")
             val = P.floats(rel.get("value"), here + "/.../RelativeTargetSpeed@value")
             kind = rel.get("speedTargetValueType")
             if kind not in ("delta", "factor"):
@@ -1547,7 +1681,13 @@ class _Compiler:
             raise StoryboardError(f"{here}: triggeringEntitiesRule {rule!r}")
         ents = [i.index(r.get("entityRef"), here) for r in te.findall("EntityRef")]
         c = next(iter(be.find("EntityCondition")))
-        per = self.entity_condition(c, f"{here}/EntityCondition/{c.tag}")
+        cw = f"{here}/EntityCondition/{c.tag}"
+        if c.tag not in ABSENT_READERS or (
+                c.tag == "RelativeDistanceCondition"
+                and (c.get("coordinateSystem") or "entity") == "lane"):
+            for e in ents:
+                self._present_ref(e, cw, f"a {c.tag}")
+        per = self.entity_condition(c, cw)
 
         def fn(ctx):
             vals = torch.stack([per(ctx, e) for e in ents], -1)
@@ -1563,12 +1703,26 @@ class _Compiler:
             raise _pending(here, "a direction")
         if tag == "SpeedCondition":
             value = P.floats(c.get("value"), here + "@value")
-            return lambda ctx, e: compare(rule, ctx.col("v", e), value, here)
+            absent = i.absent_able
+            ent_names = i.names
+
+            def speed(ctx, e):
+                if e in absent:
+                    # not added: NaN, false (speed_condition.cpp 52, isAdded); added and since
+                    # deleted: isAdded holds, getEntity throws (entity_manager.cpp 292-298)
+                    run = ctx.run
+                    gone = run.added[:, e] & ~run.present[:, e]
+                    if ctx.mask is not None:
+                        gone = gone & ctx.mask
+                    ctx.storyboard.fail(gone, f'Entity : "{ent_names[e]}" does not exist.')
+                return compare(rule, ctx.col("v", e), value, here)
+            return speed
         if tag == "AccelerationCondition":
             value = P.floats(c.get("value"), here + "@value")
             return lambda ctx, e: compare(rule, ctx.accel(e), value, here)
         if tag == "RelativeSpeedCondition":
             ref = i.index(c.get("entityRef"), here)
+            self._present_ref(ref, here, "a RelativeSpeedCondition")
             value = P.floats(c.get("value"), here + "@value")
             return lambda ctx, e: compare(rule, ctx.col("v", e) - ctx.col("v", ref), value, here)
         if tag == "StandStillCondition":
@@ -1586,6 +1740,7 @@ class _Compiler:
             # reference's frame; behind it (x <= 0), -x over the triggering entity's speed (NaN,
             # 0 / 0, as +inf); ahead, NaN. freespace and alongRoute are read and not used.
             ref = i.index(c.get("entityRef"), here)
+            self._present_ref(ref, here, "a TimeHeadwayCondition")
             value = P.floats(c.get("value"), here + "@value")
 
             def headway(ctx, e, ref=ref):
@@ -1616,6 +1771,8 @@ class _Compiler:
             return self.freespace(c, here, rule, kind, value)
         if c.tag == "RelativeDistanceCondition":
             ref = i.index(c.get("entityRef"), here)
+            if cs == "lane":
+                self._present_ref(ref, here, "a lane-coordinate RelativeDistanceCondition")
             other = lambda ctx: (ctx.col("x", ref), ctx.col("y", ref))     # noqa: E731
         else:
             if kind != "euclidianDistance" and kind != "cartesianDistance":
@@ -1819,7 +1976,9 @@ def overlap(ctx, a, b):
             rb = (pb * ax[:, None]).sum(-1)
             sep = sep | (ra.max(-1).values < rb.min(-1).values) | \
                 (rb.max(-1).values < ra.min(-1).values)
-    return ~sep
+    # an absent entity's pose is NaN (092 section 13): no overlap, as SSv2's checkCollision
+    # needs both entities (api.cpp 427-437); every comparison above is false on NaN
+    return ~sep & torch.isfinite(pa).all(-1).all(-1) & torch.isfinite(pb).all(-1).all(-1)
 
 
 def _corners(ctx, i, ent):
