@@ -1,8 +1,10 @@
-# 224: the managed ego's trace pose is not the pose SSv2 evaluated with in that frame
+# 224: what SSv2's conditions see is offset from the trace, by a frame that depends on the condition
 
-**Status:** open (a record and a check plan). **Severity:** medium until checked: every
-comparison that takes the seats ego's pose from the gap trace at the context log's frame may be
-one to three frames off for the ego and not for the other entities. **Found:** 2026-12-01, 139,
+**Status:** open; the cause is undetermined (corrected 2026-12-01 after step 1). An offset exists
+between what SSv2's conditions see and the gap trace, but its direction depends on the condition.
+**Severity:** medium until checked: a comparison that pairs the seats ego's trace pose with
+another entity's, or with the context log's frame, may be a frame off, in a direction not known
+in general. **Found:** 2026-12-01, 139,
 scoring 092's freespace seats check (the scoring is 139's host record; the numbers are
 below). Assigned: 139 (133).
 
@@ -35,16 +37,8 @@ print's rounding) and 1.1e-4 m (lateral) on all 2150 frames **only** when the fr
 | `ssv2` t | t | 0.42 m | 0.19 m |
 | `sim_pose` t - 0.10 | t - 0.05 | 0.21 m | 0.11 m |
 
-Two offsets, then:
-
-1. The context log stamps a frame one step after the frame SSv2 evaluated in. That is K2.3's
-   known step, and the walker's `ssv2` pose at t - 0.05 is the one SSv2 used.
-2. In that same frame, the ego pose SSv2 used is in the trace one frame earlier (`ssv2`) or two
-   frames earlier (`sim_pose`) than the walker's.
-
-For the ego, the trace's `ssv2` field lags its `sim_pose` by one frame. That is consistent with
-SSv2 learning a managed ego's pose from the simulator a frame after the simulator has it. Why
-SSv2 evaluated with a pose one frame older still is not known. Neither part is read in code yet.
+At the time this looked like one finding, "the managed ego's trace pose lags". Step 1 below
+showed that reading is wrong.
 
 The fit was found after the run, and the predictions said "the same frame" (P1 failed as
 written). This record is the finding, not a confirmation.
@@ -71,9 +65,39 @@ Inside the batch there is one clock. Its freespace condition is computed on the 
 poses in its own frame, so the offset does not enter the batch's own result. It enters only
 where the batch is judged against seats through the trace, which is the decision below.
 
+## Step 1 (2026-12-01): ego-only conditions on held runs
+
+Predictions were written first (host 139's record). The data: an ego-only ReachPositionCondition
+(goal reached, tolerance 5 m) in two held seats runs. The stamp is that event's runningState in
+context.jsonl.
+
+| run | ego | stamp | ego `sim_pose` first < 5 m | ego `ssv2` first < 5 m | stamp less crossing (`sim_pose` / `ssv2`) |
+|---|---|---|---|---|---|
+| K2.4 rows batch 1, `town01_ego_drive` | BasicAgent | 9.20 | 9.10 (4.647; 9.05: 5.025) | 9.15 | 2 / 1 frames |
+| 092 freespace, `town01_pedestrian` | Autoware | 107.55 | 107.45 (4.998; 107.40: 5.157) | 107.50 | 2 / 1 frames |
+
+The predictions said 3 and 2 frames: both failed. The same count for both autopilots held. In
+both runs the trace's ego `ssv2` at frame f equals its `sim_pose` (less `origin_offset`) at f - 1.
+
+**The contradiction.** Call E the frame SSv2 evaluated in, the stamp less one step (K2.3).
+
+- An ego-only ReachPosition at E sees the ego's `ssv2` at E.
+- The freespace RelativeDistanceCondition at E fits only with the ego's `ssv2` at E - 1 and the
+  walker's `ssv2` at E.
+- The other reading with the same relative offset, the ego at E and the walker at E + 1, does
+  not fit: 0.21 m longitudinal.
+
+The bag's `time` and context.jsonl's stamp are one clock: the success event is 107.55 in both.
+Both conditions read the entity's `getMapPose()`: freespace through `boundingBoxRelativePose`,
+simulator_core.hpp 251-265; ReachPosition through `makeNativeRelativeWorldPosition`, 137-148. So
+the difference is not in the conditions' code.
+
+So: an offset exists between what conditions see and the trace, but its direction depends on the
+condition, and the cause is undetermined.
+
 ## Check plan (predictions to be written before each step runs)
 
-1. **On the data already held (CPU, no new run).** For each seats run with a managed ego and
+1. **On the data already held (CPU, no new run): done, above.** For each seats run with a managed ego and
    an ego-relative condition in its context log (K2.4 batch 1's `town01_ego_drive` and
    `town01_follow_to_goal`, the k219 runs, K10 and K12's cs1 runs):
    - find the frame at which the ego's trace pose crosses that condition's threshold, from
@@ -82,10 +106,11 @@ where the batch is judged against seats through the trace, which is the decision
    Prediction to write: the stamp is 3 frames after the `sim_pose` crossing and 2 after the
    `ssv2` one, in every run with a managed ego (Autoware or BasicAgent), and the walker or NPC
    lag is 1 frame.
-2. **Read the code path.** How SSv2 receives a managed ego's pose and in which frame its
-   conditions read it (the bridge's UpdateEntityStatus for the ego, SSv2's `onUpdate` order),
-   and what the gap trace's `ssv2` and `sim_pose` fields are stamped with. This should explain
-   the two offsets. A cause found here, not in step 1, decides the fix.
+2. **Read the code path, timeboxed to a few hours (133).** When within a frame the managed ego's
+   status is replaced (the bridge's UpdateEntityStatus reply against the storyboard's
+   evaluation); whether an event's StartTrigger is evaluated in the frame its runningState is
+   stamped; what the gap trace's `ssv2` and `sim_pose` are stamped with. If it is still open
+   after the timebox, step 3 decides empirically.
 3. **The agreement convention.** Re-run one K2.4 row with the ego delayed by 1, 2 and 3 frames
    in `ego_states` and see which trigger offsets and outcomes move. Prediction to write per row.
 4. **One new seats run only if 1-3 leave it open.** A scenario with a non-freespace
