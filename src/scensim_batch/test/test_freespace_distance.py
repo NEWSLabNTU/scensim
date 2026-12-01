@@ -55,9 +55,28 @@ class ClosestPointsAsSSv2(unittest.TestCase):
         """test_bounding_box.cpp 167-187: a unit box and a 1 x 10 one at (1.1, 0); 0.1 apart.
         The first minimum is the second pass's: the unit box's front-left corner (0.5, 0.5) on
         the long box's rear edge at (0.6, 0.5); the front-right corner ties and is not kept.
-        The edge's x is transformPoint's -0.5 + 1.1 (0.6000000000000001), not 0.6."""
+        The expected value is SSv2's arithmetic written out in its operation order, not the
+        batch's output: transformPoint (transform.cpp 65-82) rotates, row by row m00*x + m01*y
+        + m02*z, then adds the position; pointToSegmentProjection (bounding_box.cpp 101-119)
+        adds v * (c1 / c2) to the segment's start; boundingBoxRelativePose (pose.cpp 263-281)
+        takes each point relative to the triggering pose (getRelativePose: less its position,
+        through its inverse rotation, here the identity), then the first less the second."""
         lon, lat = offset(pose(0, 0), UNIT, pose(1.1, 0), (1.0, 10.0, 0.0, 0.0))
-        self.assertEqual(lon, 0.5 - (-0.5 + 1.1))
+        # the unit box's front-left corner (0.5, 0.5, up 0.0), pose (0, 0), yaw 0
+        first_x = (1.0 * 0.5 + 0.0 * 0.5 + 0.0 * 0.0) + 0.0
+        # the long box's rear-left (-0.5, 5.0) to rear-right (-0.5, -5.0), pose (1.1, 0), yaw 0
+        a_x = (1.0 * -0.5 + 0.0 * 5.0 + 0.0 * 0.0) + 1.1
+        b_x = (1.0 * -0.5 + 0.0 * -5.0 + 0.0 * 0.0) + 1.1
+        a_y = (0.0 * -0.5 + 1.0 * 5.0 + 0.0 * 0.0) + 0.0
+        b_y = (0.0 * -0.5 + 1.0 * -5.0 + 0.0 * 0.0) + 0.0
+        v_x, v_y = b_x - a_x, b_y - a_y
+        w_x, w_y = first_x - a_x, 0.5 - a_y
+        c1 = w_x * v_x + w_y * v_y
+        c2 = v_x * v_x + v_y * v_y
+        second_x = a_x + v_x * (c1 / c2)
+        want = (first_x - 0.0) - (second_x - 0.0)
+        self.assertEqual(want, -0.10000000000000009)    # not 0.5 - 0.6
+        self.assertEqual(lon, want)
         self.assertEqual(lat, 0.0)
 
     def test_overlapping_boxes_have_no_distance(self):
