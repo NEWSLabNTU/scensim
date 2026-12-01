@@ -203,7 +203,7 @@ def bind(record, rec, prov, pilots):
     out["id"] = ss.record_id(out)
     keys = ("record", "id", "scenario", "distribution", "category", "cell", "values", "derived",
             "latent", "anchors", "anchor_source", "seeds", "base", "proposal", "weight", "log_weight",
-            "normaliser", "search", "world", "car", "sampler")
+            "normaliser", "cell_mass", "search", "world", "car", "sampler")
     return {k: out[k] for k in keys if k in out}, notes
 
 

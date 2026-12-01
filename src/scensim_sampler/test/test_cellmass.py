@@ -215,14 +215,18 @@ class Mass(unittest.TestCase):
                          "continuous")
 
     def test_too_many_categorical_ancestors_is_null(self):
-        # six categoricals of 10 values each, read by one derived value: 10^6 combinations
+        # five parameters of 10 values each and wet of 2, read by one derived value: 2 x 10^5
         d2 = Dir(cells="many", fixed="")
         try:
-            cats = "".join("  - {name: c%d, categorical: {%s}}\n"
-                           % (i, ", ".join(f"v{j}: 0.1" for j in range(10))) for i in range(6))
-            d2.write("m.yaml", HEADER + "variables:\n" + cats
-                     + "  - {name: speed, normal: {mean: 0, sd: 1}}\n"
-                     "derived: {many: '\"x\" if c0 == c1 and c2 == c3 and c4 == c5 else \"y\"'}\n")
+            ten = lambda name, f: "  - {name: %s, categorical: {%s}}\n" % (  # noqa: E731
+                name, ", ".join(f"{f(j)}: 0.1" for j in range(10)))
+            d2.write("m.yaml", HEADER + "variables:\n" + ten("kind", lambda j: f"k{j}")
+                     + ten("surface", lambda j: f"k{j}") + ten("light", lambda j: f"l{j}")
+                     + ten("lanes", lambda j: j) + ten("gap", lambda j: float(j))
+                     + "  - {name: wet, categorical: {true: 0.5, false: 0.5}}\n"
+                     "  - {name: speed, normal: {mean: 0, sd: 1}}\n"
+                     "derived: {many: '\"x\" if kind == surface and light != lanes and "
+                     "gap >= 0 and wet else \"y\"'}\n")
             d2.write("q.yaml", PROPOSAL)
             s = Sampler.from_file(d2.path / "s.xosc", model=d2.path / "m.yaml",
                                   proposal=d2.path / "q.yaml")

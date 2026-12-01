@@ -10,13 +10,14 @@ independent streams: the draw, the scenario's seed, the world's and the pilots'.
 therefore the same whichever other samples are drawn, and a record names S and i.
 """
 import itertools
+import json
 import math
 import platform
 from pathlib import Path
 
 import numpy as np
 
-from . import __version__, anchors as A, plain as P, record as R
+from . import __version__, anchors as A, cellmass as CM, plain as P, record as R
 from .dist import SpecError
 from .expr import ExprError
 from .plugins.importance import Importance
@@ -158,6 +159,14 @@ class Sampler:
     @property
     def normaliser_why(self):
         return P.rule(self)[1]
+
+    def cell_mass(self, cell):
+        """(the base's exact P(cell), None) or (None, why) (092 K7, scensim_sampler.cellmass)."""
+        memo = self.__dict__.setdefault("_cell_masses", {})
+        key = json.dumps(cell, sort_keys=True, default=str)
+        if key not in memo:
+            memo[key] = CM.mass(self, cell)
+        return memo[key]
 
     @classmethod
     def from_file(cls, path, model=None, proposal=None, knobs=None, anchors=None):
@@ -310,11 +319,15 @@ class Sampler:
             "weight": weight,
             "log_weight": float(log_w) if self.proposal is not None else 0.0,
             "normaliser": self._normaliser,
+            # the base's exact P(cell), on a draw whose weights are exact (092 K7)
+            **({"cell_mass": None} if self._normaliser == 1 else {}),
             "search": None,
             "sampler": {"name": "scensim_sampler", "version": __version__,
                         "plugins": [p.name for p in self.plugins], "run_seed": int(run_seed),
                         "index": int(index), "env": ENV},
         }
+        if "cell_mass" in rec:
+            rec["cell_mass"] = self.cell_mass(rec["cell"])[0]
         rec["id"] = R.record_id(rec)
         return {k: rec[k] for k in R.KEYS if k in rec}
 
@@ -346,6 +359,7 @@ class Sampler:
                    f"though the rules found the weights exact")
             for r in batch.records:
                 r["normaliser"] = None
+                r.pop("cell_mass", None)
                 r["id"] = R.record_id(r)
             self._normaliser = None
         batch.normaliser, batch.normaliser_why = self._normaliser, why

@@ -254,6 +254,19 @@
     "log_weight": {
       "type": "number"
     },
+    "cell_mass": {
+      "description": "The base's exact probability of the record's cell, written by the sampler on a draw with normaliser 1 when it has a closed form (sample-record.md sections 5 and 9, roadmap 092 K7); null elsewhere. Not part of the id: it is derived from what the id covers.",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        }
+      ]
+    },
     "normaliser": {
       "description": "1 when the sampler drew from a closed-form proposal on the base's support, so weight is the exact density ratio and the plain estimate applies (sample-record.md section 5, roadmap 092 K7); null elsewhere. Absent: null (a record drawn before it).",
       "oneOf": [

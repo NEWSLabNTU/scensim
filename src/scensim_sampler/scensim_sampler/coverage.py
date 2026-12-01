@@ -36,6 +36,7 @@ HEAVY = 0.1   # n_eff / n below this: "heavy weights, likely under-covers"
 # the plain estimate (092 K7, sample-record.md section 5): what it estimates, and the judged
 # count below which its normal interval was measured to under-cover (0.91-0.94 at n = 50)
 JOINT = "P(failure and cell) under the base (sample-record.md section 5)"
+COND = "P(failure | cell) under the base (sample-record.md section 5)"
 SMALL_N = 100
 MISSING_SHOWN = 20
 
@@ -363,6 +364,40 @@ def _plain_rate(judged, rows, failure, batch):
     return out
 
 
+def _conditional(rate, rows, category, cell):
+    """The conditional P(failure | cell) = the plain joint / the base's exact P(cell), where every
+    draw of the cell carries the sampler's cell_mass (092 K7); its interval and bracket are the
+    joint's over the same exact mass, clipped at 1."""
+    masses = {r.get("cell_mass") for r, _ in rows}
+    if None in masses or len(masses) != 1:
+        if len(masses - {None}) > 1:
+            raise CoverageError(f"{category} {cell}: its records carry different cell_mass "
+                                f"({', '.join(sorted(str(m) for m in masses - {None}))}); "
+                                f"one cell has one mass")
+        return {"conditional_note": "no conditional: cell_mass not exact on every draw of the "
+                                    "cell (the sampler names why)"}
+    m = masses.pop()
+    if rate.get("rate") is None:
+        return {"conditional_note": "no conditional: no judged run in the cell"}
+    out = {"estimand": COND, "mass": m, "rate": min(1.0, rate["rate"] / m)}
+    iv = rate.get("interval")
+    method = "the joint's interval over the exact mass"
+    if iv is not None:
+        hi = iv[1] / m
+        if hi > 1:
+            method += "; clipped at 1"
+        out["interval"] = (iv[0] / m, min(1.0, hi))
+    else:
+        out["interval"] = None
+    out["interval_method"] = method
+    if rate.get("bracket"):
+        b = rate["bracket"]
+        out["bracket"] = {"low": min(1.0, b["low"] / m), "high": min(1.0, b["high"] / m),
+                          "interval": None if b["interval"] is None else
+                          (b["interval"][0] / m, min(1.0, b["interval"][1] / m))}
+    return {"conditional": out}
+
+
 def report(items, catalogue=None, failure="verdict", t=None):
     """The coverage report as a dict (schema scensim.coverage/1)."""
     if failure not in FAILURE:
@@ -439,6 +474,7 @@ def report(items, catalogue=None, failure="verdict", t=None):
             judged = [(r, o) for r, o in rows if not o["error"] and not o["seeds_not_applied"]]
             if _plain_cell(rows):
                 rate = _plain_rate(judged, rows, failure, batches[_plain_key(rows[0][0])])
+                rate.update(_conditional(rate, rows, c, dict(key)))
             else:
                 rate = _rate(judged, failure)
                 if any(r.get("normaliser") == 1 for r, _ in rows):
@@ -568,6 +604,10 @@ def format_report(rep):
                 note += "; an upper bound"
             if x["small_n"]:
                 note += f"; n < {SMALL_N}: may under-cover"
+            if x.get("conditional"):
+                k = x["conditional"]
+                note += (f"; given the cell {_pct(k['rate'])} {_iv(k['interval'])} "
+                         f"(mass {k['mass']:.4g})")
             if x.get("bracket"):
                 b = x["bracket"]
                 note += (f"; bracket over every draw {_pct(b['low'])}-{_pct(b['high'])} "
@@ -587,8 +627,11 @@ def format_report(rep):
                      _pct(x.get("rate")), _iv(x.get("interval")), note])
     lines += _table(rows)
     if any(x.get("estimator") == "plain" for x in rep["layer3"]):
-        lines.append(f"plain: sum(w f) / n where every draw has normaliser 1, its normal 95 % "
+        lines.append(f"plain: sum(w f) / the batch's draws where every draw has normaliser 1, "
+                     f"its normal 95 % "
                      f"interval; the rate estimates {JOINT}, not the rate given the cell")
+        if any(x.get("conditional") for x in rep["layer3"]):
+            lines.append(f"  given the cell: {COND}, the joint over the base's exact P(cell)")
     for x in rep["layer3"]:
         if x.get("normaliser_note"):
             lines.append(f"  {x['category']} {x['cell']}: {x['normaliser_note']}")

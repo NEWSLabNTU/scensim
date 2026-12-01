@@ -27,10 +27,10 @@ CATEGORY = re.compile(r"^(R[1-8])\.[a-z0-9_]+\.[a-z0-9_]+$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
 KEYS = ("record", "id", "scenario", "distribution", "category", "cell", "values", "derived",
         "latent", "anchors", "anchor_source", "seeds", "base", "proposal", "weight", "log_weight",
-        "normaliser", "search", "world", "car", "sampler")
+        "normaliser", "cell_mass", "search", "world", "car", "sampler")
 # normaliser (092 K7): optional, so a record drawn before it is still version 1 (absent = null)
 REQUIRED = tuple(k for k in KEYS if k not in ("world", "car", "latent", "anchors",
-                                                 "anchor_source", "normaliser"))
+                                                 "anchor_source", "normaliser", "cell_mass"))
 UINT32 = 2 ** 32
 SCHEMA = Path(__file__).parent / "schema" / "sample-record-1.json"
 
@@ -49,7 +49,9 @@ def record_id(rec):
     the distribution file (where a file was is not what it was: its sha256 is), and without
     sampler.env (the host that drew it is not what was drawn). Nothing else is left out: a
     parameter or knob named `path` is a value like any other."""
-    body = {k: v for k, v in rec.items() if k != "id"}
+    # cell_mass (092 K7) is derived from what the id already covers (the base, the scenario's
+    # cell bindings), so it is left out: a record keeps its id with or without it
+    body = {k: v for k, v in rec.items() if k not in ("id", "cell_mass")}
     for k in FILE_REFS:
         if isinstance(body.get(k), dict):
             body[k] = {x: y for x, y in body[k].items() if x != "path"}
@@ -216,6 +218,9 @@ def check(rec, scenario=None, bound=False):
     # normaliser (092 K7, sample-record.md section 5): 1 when the sampler drew from a closed-form
     # proposal on the base's support, so the weights are the exact density ratio; else null.
     # Version 1 also refuses it on a search's record, whose own search.normaliser applies
+    cm = rec.get("cell_mass")
+    if cm is not None and (isinstance(cm, bool) or not _number(cm) or not 0 < cm <= 1):
+        out.append(f"cell_mass: a number in (0, 1] or null, not {cm!r}")
     nz = rec.get("normaliser")
     if nz is not None:
         if isinstance(nz, bool) or nz != 1:

@@ -61,6 +61,7 @@ sampler: {name: scensim_sampler, version: 0.1.0, plugins: [importance], run_seed
 | `weight` | number ≥ 0 | base density / proposal density at `values`; 1 without a proposal |
 | `log_weight` | number | its natural logarithm, which does not underflow; 0 without a proposal |
 | `normaliser` | `1` or null, optional | 1 when the sampler drew from a closed-form proposal on the base's support, so `weight` is the exact density ratio and the plain estimate applies (section 5); null elsewhere. Absent (a record drawn before it): null. Version 1 refuses 1 without a proposal and on a search's record. It is part of the identity (section 2), so the same files and seed drawn after 2026-12-01 give other ids than before: compare such records by `values` and `seeds`, not by `id` |
+| `cell_mass` | number in (0, 1] or null, optional | the base's exact probability of the record's cell, written by the sampler on a draw with `normaliser` 1 when it has a closed form (section 5); null elsewhere, absent on other draws. Not part of the identity (section 2): it follows from the base and the scenario's cell bindings, which the id covers |
 | `search` | `{id, generation, stage, normaliser}` or null | the search that drew it (purpose B, section 10): its id, the generation, the stage (`cross_entropy`, or `fresh` for the draws the rate is estimated from), and `normaliser`, Z_q / Z_b, the constraints' acceptance under the proposal over that under the base (1 without constraints), so `weight` times it is the exact density ratio. Null from a plain draw |
 | `world` | `{name, hash}` | the world it ran in. Written by the executor that binds it (the field is optional in a drawn record, required by `check --bound`) |
 | `car` | `{name, spec_hash}` | the car spec it ran with, by `sim_vehicle_spec`'s `spec_hash`; bound as `world` is |
@@ -195,9 +196,29 @@ rules:
 - **The estimand.** Over a cell's runs, with n the batch's draws, p̂ estimates P(failure and the
   cell) under the base, and the report says so (`estimand`). The conditional, P(failure | cell) = p̂ / P(cell), needs
   P(cell) exact under the base: a cell defined by base variables whose mass has a closed form.
-  Nothing records that mass yet (section 9), so the report prints no conditional. A proposal
-  drawn within the cell against the base conditioned on it needs that conditional base's own
-  normaliser recorded.
+  The sampler records that mass as `cell_mass` (below), and the report then prints the
+  conditional beside the joint (`conditional`: the joint, its interval and its bracket over the
+  exact mass, clipped at 1 and named), labelled P(failure | cell); where a cell's records lack an
+  exact mass it says so instead (`conditional_note`), and records of one cell with different
+  masses are refused, naming the cell. A proposal drawn within the cell against the base
+  conditioned on it needs that conditional base's own normaliser recorded.
+- **The exact P(cell), `cell_mass`** (`scensim_sampler.cellmass`; 139's review, 2026-12-02). On a
+  draw with `normaliser` 1 the sampler writes the base's probability of the record's cell, or
+  null naming the first rule that failed and the attribute. A cell attribute's value comes,
+  through the scenario's bindings, from a fixed value (mass 1), a drawn parameter (a
+  categorical, Poisson or constant variable), or a derived value: one over categorical variables
+  only, or an interval chain on one continuous variable (`"a" if x < t1 else ("b" if x < t2 else
+  "c")`, `<` or `<=`, numeric thresholds increasing, string labels), whose mass is its CDF
+  (normal, lognormal, uniform, histogram) within the variable's own range, the thresholds clipped
+  to it. The attributes' joint is summed over every combination of the categorical variables
+  they depend on (a given's parent, a parameter expression's names, a derived value's), so two
+  attributes sharing an ancestor are not multiplied as if independent; more than 10^5
+  combinations is null. Null also for a constraint in the base, an anchor binding, a derived
+  value reading a lookup, a mixture group, a parameter reading a continuous variable, any other
+  expression form, two attributes on one continuous variable, and a cell the base gives no mass.
+  It is not part of the record's identity: it follows from what the id already covers. The
+  unweighted and self-normalised rates of the other paths already estimate the conditional;
+  their rows are unchanged.
 - **Small n.** Below 100 judged runs the plain normal interval can under-cover (0.91 to 0.94 at
   n = 50, section 8); the cell says so (`small_n`).
 - **No failures.** p̂ is 0 and so is s; the interval falls back to the Wilson bound on Kish's
@@ -479,9 +500,9 @@ Each plain and delta interval cost 0.01 to 0.03 ms.
 - **Binding `world` and `car`.** The executors do this (roadmap 092 K2, K3).
 - **More than one fitted base per scenario.** A version 1 record names one, and the sampler
   refuses two.
-- **An exact P(cell)** for the plain estimate's conditional, P(failure | cell) (section 5): a
-  cell's closed-form mass under the base, recorded or declared. Until then the plain estimate is
-  of P(failure and the cell) only (roadmap 092 K7).
+- **An exact P(cell) for more forms** (roadmap 092 K7): mixture groups (a multivariate CDF),
+  expressions over several continuous variables, a declared `bins` form if a scenario needs one
+  the interval-chain parser refuses, and labelling the non-plain rows' estimand.
 
 ## 10. The search (purpose B)
 
