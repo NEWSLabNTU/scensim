@@ -128,6 +128,27 @@ class AddDeleteAsSSv2(unittest.TestCase):
         self.assertIsNotNone(fired)
         self.assertGreaterEqual(fired, 1.0)
 
+    def test_the_closest_gap_has_no_gap_to_an_absent_entity(self):
+        """score.ClosestGap (092 K11f) measures the ego's gap to the entities in the scene: bob,
+        absent before its add, is in no gap (the seats gap trace has no frame of it), so the
+        slot's closest gap stays unset until the add and is then bob's clearance, not 0
+        (243, 2026-12-02: a NaN box read as touching)."""
+        import tempfile
+        from scensim_batch import score as S
+        with tempfile.TemporaryDirectory() as tmp:
+            x = Path(tmp) / "case.xosc"
+            x.write_text(XOSC.read_text().replace("<!--EXTRA-->", ""))
+            _, run = batch_run(self.world, x)
+        cg = S.ClosestGap(run)
+        cg.begin(run.reset())
+        while float(run.ctx.t[0]) < 0.9:
+            cg.record(run.step(cmds(1), DT))
+        self.assertEqual(float(cg.best[0]), float("inf"))
+        self.assertEqual(int(cg.best_entity[0]), -1)
+        while float(run.ctx.t[0]) < 1.5:
+            cg.record(run.step(cmds(1), DT))
+        self.assertGreater(float(cg.best[0]), 1.0)      # bob is 5 m ahead in the other lane
+
     def test_a_delete_before_the_add_is_a_no_op(self):
         _, err, _, outcome = self.run_case(group("early_delete", "bob", DEL.format(k=0), at(0.5)))
         self.assertIsNone(err)

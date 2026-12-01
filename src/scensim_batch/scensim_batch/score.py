@@ -138,6 +138,10 @@ class ClosestGap:
         ctx = _Frame(self.run, obs)
         for i in self.others:
             d = signed_distance(ego, self._box(obs, i)).detach().cpu().to(torch.float64)
+            # an absent entity (092 section 13: its frames are NaN) is in no gap; signed_distance
+            # reads a NaN box as touching (0)
+            absent = torch.isnan(obs["x"][:, i]).detach().cpu()
+            d = torch.where(absent, torch.full_like(d, float("inf")), d)
             up = self.open & (d < self.best)
             self.best = torch.where(up, d, self.best)
             self.best_entity = torch.where(up, torch.full_like(self.best_entity, i),
