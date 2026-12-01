@@ -654,6 +654,25 @@ class Cells(unittest.TestCase):
                 self.assertLessEqual(lo - 1e-12, x["rate"])
                 self.assertLessEqual(x["rate"], hi + 1e-12)
 
+    def test_two_categories_on_one_proposal_are_two_batches(self):
+        """A batch is one scenario's, so one category's: two categories drawn from the same
+        proposal file and base count their own N each (139's review). Category A: 3 draws of
+        w = 1, f = 1, 1, 0: p = 2/3. Category B: 1 draw of w = 1, f = 1: p = 1. Pooled, N = 4 gave
+        2/4 and 1/4."""
+        items = []
+        for i, (cat, f) in enumerate((("R1.rear_end.lead_brakes", True),
+                                      ("R1.rear_end.lead_brakes", True),
+                                      ("R1.rear_end.lead_brakes", False),
+                                      ("R2.walker_crossing.dart_out", True))):
+            r = rec(log_weight=0.0)
+            r["category"] = cat
+            items.append((r, out(failed=f, run=str(i))))
+        rows = {x["category"]: x for x in cov.report(items)["layer3"]}
+        self.assertAlmostEqual(rows["R1.rear_end.lead_brakes"]["rate"], 2 / 3, places=12)
+        self.assertEqual(rows["R1.rear_end.lead_brakes"]["batch_draws"], 3)
+        self.assertAlmostEqual(rows["R2.walker_crossing.dart_out"]["rate"], 1.0, places=12)
+        self.assertEqual(rows["R2.walker_crossing.dart_out"]["batch_draws"], 1)
+
     def test_the_cells_joints_sum_to_the_batchs_estimate(self):
         """Pure arithmetic: sum over cells of (1/N) sum_cell w f = (1/N) sum_all w f."""
         rng = np.random.default_rng(232)
