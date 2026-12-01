@@ -247,7 +247,11 @@ gets no waypoint; the route is lanelet2's shortest path without lane changes
 (`world.lane_path`, by the export's `routing_length`), and where it is the default followers
 anyway (the goal on them, or unreachable) nothing changes. A route that turns off the default
 followers at a junction ends the slot as not ported until the batch keeps the plan through its
-route replanning. In Init, on another entity, it stays pending, and so does a pedestrian's.
+route replanning. In Init it is the same action, started on each slot's first tick, before
+the story's first evaluation (`Storyboard.start_init`; a masked reset starts it again for the
+reset slots); a TeleportAction after it in the same Init Private is refused by name, since
+SSv2 would re-place the vehicle after its route was asked for. On a pedestrian or another
+role it stays pending, in Init and in the story.
 
 `FollowTrajectoryAction` runs on default vehicles and default pedestrians (a scalar follower
 per slot and actor, `scensim_batch.follow_trajectory`, held to a seats run every frame); on the

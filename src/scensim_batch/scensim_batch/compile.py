@@ -433,6 +433,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     placed = torch.zeros(n, e, dtype=torch.bool)
     speed_set = torch.zeros(n, e, dtype=torch.bool)
     goal = None
+    init_routes = []     # (entity index, goal (x, y, yaw) [N]): a default vehicle's Init route
+    routed = {}          # entity index -> where its Init AcquirePositionAction is
 
     for pr in root.findall("Storyboard/Init/Actions/Private"):
         ref = pr.get("entityRef")
@@ -445,6 +447,12 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             sp = pa.find("LongitudinalAction/SpeedAction/SpeedActionTarget/AbsoluteTargetSpeed")
             if entities[i].role == "model" and pos is None:
                 _model_init_action(pa, sp, where, ref)
+            if pos is not None and i in routed:
+                # SSv2 applies Init's actions in document order: this teleport re-places the
+                # vehicle after its route was asked for, which is not modelled
+                raise CompileError(f"{where}: a TeleportAction after the Init "
+                                   f"AcquirePositionAction of {ref!r} ({routed[i]}; batch "
+                                   "executor pending: put the TeleportAction first)")
             if pos is not None:
                 px, py, pyaw = _position(pos, where, P, world, names, x, y, yaw, placed)
                 x[:, i], y[:, i], yaw[:, i] = px, py, pyaw
@@ -457,6 +465,18 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             elif pa.find("RoutingAction") is not None:
                 from . import storyboard as sbmod
                 ra = next(iter(pa.find("RoutingAction")))
+                if ra.tag == "AcquirePositionAction" and entities[i].role == "default":
+                    # SSv2's default vehicle: the story form's NpcRouteAction, started on each
+                    # slot's first tick (storyboard.Storyboard.start_init)
+                    try:
+                        [g] = sbmod.routing_waypoints(
+                            ra, f"{where}/RoutingAction/{ra.tag}",
+                            lambda p_, w_: _position(p_, w_, P, world, names, x, y, yaw, placed))
+                    except sbmod.StoryboardError as err:
+                        raise CompileError(str(err)) from None
+                    init_routes.append((i, g))
+                    routed[i] = where
+                    continue
                 if ra.tag not in sbmod.EGO_GOAL or entities[i].role != "ego":
                     raise CompileError(f"{where}: RoutingAction/{ra.tag} on {ref!r} (batch "
                                        "executor pending)")
@@ -507,6 +527,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         if ea.find("DeleteEntityAction") is not None:
             info.absent_able.add(k)
     info.surface_maps = surface_maps
+    info.init_routes = init_routes
     info.road_bases = [m for _, m in road_init] if road_init else None
     sb_el = root.find("Storyboard")
     try:
@@ -622,6 +643,7 @@ class _StoryInfo:
         self.absent_able = set()    # entity columns an Add or a Delete makes absent at times
         self.added_only = set()     # those only a story's AddEntityAction places
         self.add_pose = {}          # entity column -> its AddEntityAction's (x, y, yaw) [N]
+        self.init_routes = []       # compile sets them: Init's AcquirePositionActions
 
     def index(self, name, where):
         if name not in self.names:

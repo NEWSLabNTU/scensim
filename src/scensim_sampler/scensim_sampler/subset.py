@@ -604,9 +604,6 @@ def _walk(el, where, v, in_init, entity):
         v.add(cls, here, tag, reason, fix)
         if cls == BATCH and tag in EXECUTOR_PENDING:
             v.add(CONDITIONAL, here, tag, EXECUTOR_PENDING_REASON)
-        if cls == BATCH and tag == "AcquirePositionAction" and init and not on_ego:
-            # another entity's, in the story: scensim_batch's NpcRouteAction; in Init, pending
-            v.add(CONDITIONAL, here, tag, EXECUTOR_PENDING_REASON)
         if cls in (SEATS, DERIVED, UNIMPLEMENTED):
             return   # its contents are its own
     else:

@@ -635,12 +635,16 @@ class RouteGoal(unittest.TestCase):
         v = subset.check(ego)
         self.assertTrue(v.compiles)
         self.assertFalse(any("AcquirePositionAction" in x for x in v.conditions), v.conditions)
-        npc_ = with_init(case(story(event("e", exit_(":"), time_trigger(1)))), "lead", acquire(60))
+        npc_ = case(story(event("e", exit_(":"), time_trigger(1))))
+        text = Path(npc_).read_text()       # after the lead's Init teleport, in its own Private
+        at = text.index("</Actions>", text.index("<Init>"))
+        Path(npc_).write_text(text[:at] + '<Private entityRef="lead">' + acquire(60)
+                              + "</Private>" + text[at:])
+        # a default vehicle's, in Init: run by the storyboard (start_init), not pending
         v = subset.check(npc_)
-        self.assertTrue(any(x.startswith("AcquirePositionAction: batch executor pending")
-                            for x in v.conditions), v.conditions)
-        with self.assertRaisesRegex(C.CompileError, "AcquirePositionAction: batch executor pending"):
-            C.compile_scenario(npc_, [{"values": {}}], StraightWorld(), provides=NIGHT)
+        self.assertFalse(any("AcquirePositionAction" in x for x in v.conditions), v.conditions)
+        c = C.compile_scenario(npc_, [{"values": {}}], StraightWorld(), provides=NIGHT)
+        self.assertEqual([a.names for a in c.storyboard.init_actions], [["lead"]])
         traj = ('<PrivateAction><RoutingAction><FollowTrajectoryAction><TrajectoryRef/>'
                 '</FollowTrajectoryAction></RoutingAction></PrivateAction>')
         st = story(event("t", traj, time_trigger(1))).replace(

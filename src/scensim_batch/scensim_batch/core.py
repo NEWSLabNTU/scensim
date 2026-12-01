@@ -273,6 +273,8 @@ class BatchRun:
         # NPC logic) and as SSv2's own NPCs first move (issue 165)
         self.models.decide_at_reset(st, self.obs, mask, self.model_dt)
         self.ctx.obs = self.obs
+        if self.storyboard is not None:
+            self.storyboard.start_init(self.ctx, mask)
         self.route.reset(mask)
         if self.c.goal_waypoints:
             self.route.set(mask, self.c.goal_waypoints)

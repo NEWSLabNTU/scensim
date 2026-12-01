@@ -53,8 +53,8 @@ exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
 AddEntityAction DeleteEntityAction
 """.split())
 # the ego's routing, compiled into the slot's route goal (the policy's task), not executed;
-# a default vehicle's AcquirePositionAction in the story runs (NpcRouteAction); its
-# AssignRouteAction, and either in Init, are executor pending (scensim_sampler.subset)
+# a default vehicle's AcquirePositionAction runs, in the story or in Init (NpcRouteAction,
+# Storyboard.start_init); its AssignRouteAction is executor pending (scensim_sampler.subset)
 EGO_GOAL = frozenset(("AcquirePositionAction", "AssignRouteAction"))
 
 EPS = 2.220446049250313e-16          # std::numeric_limits<double>::epsilon()
@@ -292,6 +292,9 @@ class Storyboard:
         # compiled in, and the recompute of every tensor a live parameter made
         self.params_live, self.params_fixed = set(), set()
         self._rebinds, self._declared = [], {}
+        # Init's actions that run in the storyboard (compile_storyboard sets them): a default
+        # vehicle's AcquirePositionAction (NpcRouteAction), started by start_init
+        self.init_actions = []
 
     def rebind(self, records, ids):
         """Slots `ids` take `records` (one each, in order) as their parameters: every tensor the
@@ -356,6 +359,18 @@ class Storyboard:
         for k in [k for k in self.errors if bool(mask[k])]:
             del self.errors[k]
         self._failed = [(m & ~mask, why) for m, why in self._failed]
+
+    def start_init(self, ctx, mask):
+        """Init's actions for the slots in `mask`, at their reset: SSv2 runs Init before the
+        story's first evaluation. Outside `_start` and its absent-entity check: an entity Init
+        routes is one Init placed, so present here."""
+        if not self.init_actions:
+            return
+        self.ctx = ctx
+        go = mask & (self.outcome == 0)
+        for a in self.init_actions:
+            a.reset(mask)
+            a.start(self, go)
 
     def tick(self, ctx):
         """Evaluate the storyboard once for every live slot."""
@@ -1163,6 +1178,9 @@ class _Compiler:
         sb = Storyboard(root, self.n, self.latches)
         sb.params = self.params             # the same dict the conditions read
         sb.params0 = {k: v.clone() for k, v in self.params.items()}
+        i = self.i
+        sb.init_actions = [NpcRouteAction(self.n, [i.defaults.index(e)], [e], [i.names[e]], g)
+                           for e, g in getattr(i, "init_routes", ())]
         for latch, kind, name, state, where in self.pending_latches:
             x = sb.by_name(kind, name)
             if x is None:
