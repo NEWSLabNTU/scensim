@@ -98,6 +98,15 @@ as `scensim`.
 - `quality` and `args`: the effective [`carla:` settings](project-file.md#carla);
 - `applied`: false when the stack did not start that CARLA, so they did not apply.
 
+`provenance.isaac` is the lag of the Isaac lidar behind its pose that the run's physics rate
+implies (Isaac only). The RTX lidar casts from the pose before a frame's first physics substep,
+while its scan is stamped at the frame end ([issue 196](../issues/196-a-lidar-scan-on-isaac-is-stamped-about-30-ms-after-the-pose-it-was-rendered-from.md)).
+It holds `physics_hz`, `substeps_per_frame` (each SSv2 frame split into steps no longer than
+one over the rate), `lidar_lag_s`, which is (substeps a frame - 1) / `physics_hz`, and `basis`.
+The lag is computed, not measured: the formula matched the lag measured at 20, 40 and 60 Hz
+under 20 Hz frames within 1 ms, and `basis` says "extrapolated" for any other rate or frame. At the default 60 Hz and 20 frames a second it is 33.3 ms, about 0.37 m at 40 km/h.
+A result that compares lidar points with the truth should allow for it.
+
 `provenance.not_applied` is, per car, what its spec says that the simulator did not apply
 (roadmap 091 W24), from the car's generated CARLA file. On CARLA, that is a `body.contact`,
 because CARLA has no per-actor physics material. On CARLA 1.0 it is also what Chaos keeps from

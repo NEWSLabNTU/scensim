@@ -303,3 +303,35 @@ def test_provenance_names_the_carla_world_servers_map_props(tmp_path):
     own.write_text("map_props: [\n")
     assert world.carla_world_settings(rec, share=share) == {"map_props": None}
     assert world.carla_world_settings({"simulator": "isaac"}, share=share) == {}
+
+
+def test_provenance_names_the_isaac_lidars_lag():
+    """Issue 196: the RTX lidar casts from the pose before a frame's first physics substep, (n -
+    1) substeps before the frame end its scan is stamped at. The lag is lived with, not
+    corrected, so each Isaac run records it, computed from its physics rate and SSv2's frame:
+    (substeps a frame - 1) / physics_hz."""
+    import math
+
+    def rec(sim_args, simulator="isaac"):
+        return {"simulator": simulator, "launch_args": {"sim_args": sim_args}}
+    lag = world.isaac_lidar_lag(rec("state_dir:=/x"), 20)          # the world server's default
+    assert lag["physics_hz"] == 60.0 and lag["substeps_per_frame"] == 3
+    assert math.isclose(lag["lidar_lag_s"], 2 / 60) and "issue 196" in lag["basis"]
+    for hz, n in ((20, 1), (40, 2), (60, 3), (240, 12)):
+        lag = world.isaac_lidar_lag(rec(f"physics_hz:={hz} state_dir:=/x"), 20)
+        assert lag["substeps_per_frame"] == n
+        assert math.isclose(lag["lidar_lag_s"], (n - 1) / hz)
+    assert world.isaac_lidar_lag(rec("physics_hz:=60"), 100)["substeps_per_frame"] == 1
+    # measured at 20, 40 and 60 Hz under 20 Hz frames; any other pair is an extrapolation
+    for hz, fr, measured in ((20, 20, True), (40, 20, True), (60, 20, True), (240, 20, False),
+                             (30, 20, False), (60, 100, False)):
+        basis = world.isaac_lidar_lag(rec(f"physics_hz:={hz}"), fr)["basis"]
+        assert ("extrapolated" in basis) is not measured, (hz, fr, basis)
+        assert "measured at 20, 40 and 60 Hz" in basis
+    assert world.isaac_lidar_lag(rec("", simulator="carla"), 20) == {}
+
+
+def test_a_run_records_the_isaac_lidars_lag():
+    src = (Path(world.__file__).parent / "run.py").read_text()
+    assert 'prov["isaac"] = worldmod.isaac_lidar_lag(rec, settings.get("frame_rate", ssv2mod.DEFAULTS["frame_rate"]))' in src
+

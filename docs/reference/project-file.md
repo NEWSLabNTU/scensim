@@ -482,7 +482,7 @@ isaac:
 | `ego` | the ego's config for the world server: `default` (the Tesla rig), `none` (a kinematic box), or a file of the testbench. Default: `default` when a pilot has a vehicle side, else `none` |
 | `render` | `auto` (a window when a display is set), `window`, `headless` |
 | `follow` | with a window: `true` chases the ego, `editor` keeps Isaac's editor around the chase |
-| `physics_hz` | physics steps per simulated second; each SSv2 step is split into steps no longer than one over this |
+| `physics_hz` | physics steps per simulated second; each SSv2 step is split into steps no longer than one over this. The lidar's scans lag its pose by (substeps a frame - 1) over this, 33.3 ms at the default; a run records it as `provenance.isaac` ([Results and logs](results-and-logs.md)) |
 | `preload` | maps the world server loads at start beside the stack's first; a run on one of them moves the pilots there instead of being refused. Each must be fetched |
 | `wheels_topic` | `false` turns `/scensim/wheels` off |
 | `wheel_query` | how the ego's PhysX wheels find the ground. `raycast` (the default): one ray down each wheel's centre. `sweep`: the wheel's cylinder, which climbs a sharp curb the raycast cannot (issue 077). With `sweep` the suspension's PhysX travel is 2.5 times the real one and a bump stop holds the wheel at the real one. It changes the car on soil (issue 077's open item), so it is for scenarios that leave the road over a curb or a step |

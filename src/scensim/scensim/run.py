@@ -2192,6 +2192,9 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     world_server = worldmod.carla_world_settings(rec)
     if world_server:
         prov["world_server"] = world_server
+    if rec.get("simulator") == "isaac":
+        # the lidar's lag its physics rate implies, lived with (issue 196)
+        prov["isaac"] = worldmod.isaac_lidar_lag(rec, settings.get("frame_rate", ssv2mod.DEFAULTS["frame_rate"]))
     if ctx.testbench:
         prov["testbench"] = dict(ctx.testbench)   # its name and workspace (081 step 3)
     sample_block = replay_block = None

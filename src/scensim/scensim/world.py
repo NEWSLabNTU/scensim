@@ -375,6 +375,37 @@ def named(text, what) -> dict:
 MAP_PROPS_DEFAULT = "frozen"
 
 
+ISAAC_LAG_BASIS = ("scensim issue 196: the RTX lidar casts from the pose before a frame's first "
+                   "physics substep, (substeps a frame - 1) / physics_hz before the frame end its "
+                   "scan is stamped at; computed, not measured. The formula matched the lag "
+                   "measured at 20, 40 and 60 Hz under 20 Hz frames within 1 ms")
+ISAAC_LAG_MEASURED = {(20.0, 20.0), (40.0, 20.0), (60.0, 20.0)}  # (physics_hz, frame_rate)
+
+
+def isaac_lidar_lag(rec: dict, frame_rate: float) -> dict:
+    """The Isaac lidar's lag behind its pose that a run's physics rate implies, for its
+    provenance (issue 196: lived with, not corrected): ``{"physics_hz", "substeps_per_frame",
+    "lidar_lag_s", "basis"}``. The bridge splits each SSv2 frame (1 / ``frame_rate`` s) into
+    physics steps no longer than 1 / physics_hz, ``physics_hz:=`` in the stack's sim_args, else
+    the world server's default. Empty for another simulator."""
+    import math
+    if (rec or {}).get("simulator") != "isaac":
+        return {}
+    try:
+        hz = named((rec.get("launch_args") or {}).get("sim_args", ""), "sim_args").get("physics_hz")
+    except ValueError:
+        hz = None
+    if hz is None:
+        from scensim import component
+        hz = component.ISAAC_PHYSICS_HZ
+    hz = float(hz)
+    n = max(1, math.ceil(hz / float(frame_rate) - 1e-9))
+    basis = ISAAC_LAG_BASIS + ("" if (hz, float(frame_rate)) in ISAAC_LAG_MEASURED else
+                               f"; extrapolated at {hz:g} Hz under {float(frame_rate):g} Hz frames")
+    return {"physics_hz": hz, "substeps_per_frame": n, "lidar_lag_s": (n - 1) / hz,
+            "basis": basis}
+
+
 def carla_world_settings(rec: dict, share=None) -> dict:
     """The CARLA world server's settings that change results, for a run's provenance:
     ``{"map_props": ...}`` (roadmap 077 G58) from the config file the stack gave it
