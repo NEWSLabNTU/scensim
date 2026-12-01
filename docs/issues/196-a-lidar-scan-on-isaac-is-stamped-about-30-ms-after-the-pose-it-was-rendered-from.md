@@ -1700,3 +1700,60 @@ user before any recommendation. F1 fails (about 25 ms): something since 51515a07
 and the fix as landed works nowhere; diagnosis before anything else. F2 fails with F1 holding: the
 12 vehicle substeps undo the fix, which would rule out 40 Hz with 12. F3 fails with F1 holding (c
 near 1 ms): the scene is not it, and D12's lag comes from `auto` or the 12 substeps; (b) says which.
+
+## 40 Hz with 12 vehicle substeps, scored: V1 and D1 fail, E1 to E3 and the cost hold (243, 2026-12-01)
+
+**The runs** (118, 2026-12-01; NAS, autoveh/logs/2026 SSv2 on CARLA/2026-11-30 issue 196 40Hz-12
+revalidation (118)/, 583 files, SHA256SUMS checked). One build: scensim 357c98a0 (aib 2ba58927,
+scensim_isaac_world 8419f022), aib built in its own workspace, every run under `env -i` on GPU 0. The
+40/12 side set its substeps through an ego config's `vehicle: {physx_substeps: 12}` (the plan's
+spec copy would have changed spec_hash, which the bridge refuses); each ego file differs from aib's
+`ego.yaml` in its `rig:` line and that key alone. Every run's proof of its substeps, read back from
+the built PhysX vehicle ("PhysX vehicle: physx_substeps 8/8" or "12/12"): V1 and the cost from the
+runner's log, E1 to E3 from Kit's log (manoeuvres.py's own log has no INFO lines), D1 from the world
+server's log.
+
+| check | 60 Hz, 8 substeps | 40 Hz, 12 substeps |
+|---|---|---|
+| V1, longitudinal errors, two runs (accel +1, brake -1, accel +2, brake -2.5, accel +3, brake -4) | -0.003, 0.013, -0.005, 0.126, -0.008, 0.278 / -0.003, 0.013, -0.003, 0.124, -0.008, 0.361 | -0.003, 0.015, -0.005, 0.140, 0.001, 0.300 / -0.003, 0.016, -0.003, 0.153, -0.008, 0.395 |
+| E1 dry brake: mean_decel, distance_m, heading | 7.71, 8.31, 0.0 | 7.08, 8.36, 0.0 |
+| E2 split brake: heading, sideways_m, distance_m | -4.37, -0.148, 10.95 | -4.12, -0.141, 11.10 |
+| E3 lane change with ESC: max_path_error_m, peak_sideslip | 0.70, +2.407 | 0.67, -2.391 |
+| D1 fixture_c170, both targets: L, c | +33.6 ms [33.4, 33.8], +2.3 mm | +25.6 ms [25.4, 25.8], +1.5 mm |
+| cost, three runs: real-time factor; p90 frame time | 1.639, 1.620, 1.629; 35.3, 37.0, 36.5 ms | 1.826, 1.823, 1.859; 33.9, 33.3, 31.7 ms |
+
+**Scored as written:**
+- V1a holds: every step but brake -4.0 passes in all four runs, the contract and the six steering
+  steps included.
+- V1b **fails**: each 40 Hz longitudinal error is within 0.05 of the two 60 Hz runs' mean but brake
+  -4.0 in the second 40 Hz run, 0.395 against 0.320 (0.075 off).
+- E1 holds: mean_decel 7.71 and 7.08 (at least 4.0), distance +0.6 %, heading 0.0 at both.
+- E2 holds: heading 0.25 degrees apart, sideways 0.007 m apart, distance +1.4 %.
+- E3 holds: completes at both, the path error 0.03 m apart, the peak sideslip's magnitude 0.016
+  degrees apart.
+- D1 **fails**: at 40 Hz L is +25.6 ms, not within 3 ms of 0 (c +1.5 mm is within 10 mm); at 60 Hz L
+  +33.6 ms is within 28 to 40 ms. The world server's log shows "lidar top: frame_end_pose on (auto; 2
+  substeps a frame)": the fix was on and the lag stayed. The prediction carried target_a's result to a
+  scene the fix was never measured on (the section before), an error of the plan.
+- T1: not run. Every suite failed to start on host 118 at 60 Hz (issue 221), so none ran at 40 Hz;
+  a setup failure, not scored. It is to run on host 241, at both rates.
+- The cost holds: the median real-time factor at 40 Hz is 1.12 times 60 Hz's (1.826 against 1.629),
+  and the median p90 frame time 0.91 times (33.3 against 36.5 ms); every 40 Hz run is better than
+  every 60 Hz run on both.
+
+**Read after the runs.**
+- V1b fails on brake -4.0 alone, the step that sits on its bound at every setting (above). The two
+  60 Hz runs alone differ on it by 0.083, more than V1b's 0.05: the bound was tighter than the step's
+  own run-to-run spread. Every other longitudinal step is within 0.03 of 60 Hz.
+- E1's 40 Hz stop decelerates 8 % less on average (7.08 against 7.71 m/s2) over the same distance
+  within 0.6 %, and its dry peak sideslip is 1.6 degrees against 0.05: within E1's bounds, noted.
+- D1's lag at 40 Hz with the fix on equals 40 Hz without it: on fixture_c170 the fix did nothing.
+- 40 Hz with 12 substeps is cheaper than 60 Hz with 8, not dearer: fewer render frames are not the
+  saving (both render 20 a second); fewer physics steps a second outside the vehicle (40 against
+  60) are the likely one.
+
+**What it leads to, by the plan's rules.** V1 failing and D1 failing each lead to staying at 60 Hz.
+As 133 noted, the whole case for 40 Hz with 12 substeps is the lidar fix: the recommendation waits
+for runs (a) to (c), which say whether the fix works on any scene but target_a's, and goes to the
+user with them. Until then the default stays 60 Hz with 8 substeps.
+

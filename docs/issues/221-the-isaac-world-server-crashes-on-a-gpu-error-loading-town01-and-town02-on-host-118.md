@@ -30,10 +30,19 @@ scensim_isaac_world/err` on 118) has, both times:
 in the same session (issue 196's D1, two runs on fixture_c170's scene), so it is not every Isaac
 world on 118; whether it is the towns' worlds alone is not yet known.
 
+**Then every Town01 suite** (118, the same session and build). All four of 243's Isaac T3 suites
+failed to start the same way at 60 Hz, `scensim_isaac_world` exiting 139 on the same GPU crash
+while loading Town01: towns (about 652 s), rear_contact (about 60 s), road (about 44 s), rough (about
+60 s; road and rough also load isaac-road-physics-stages' road_town). Each err log is under
+`scensim-logs/<project>/stacks/2026-12-01T11-*/.../scensim_isaac_world/err` on 118. `t3.py compare`
+read "no results on this host" for all four. fixture_c170's scene (issue 196's D1) and every
+aib.runner run on a flat ground plane were fine on the same GPU. Whether host 241 runs them is the
+next data point (issue 196's T1 goes there).
+
 ## What it costs
 
-isaac_basic's T3 references (towns, rear_contact) cannot be compared on 118. In issue 196's
-re-validation both suites are setup failures at both rates and are not scored.
+None of 243's Isaac T3 references (towns, rear_contact, road, rough) can be compared on 118. In
+issue 196's re-validation all four are setup failures and are not scored.
 
 ## Next
 
