@@ -490,9 +490,12 @@ class Paths(unittest.TestCase):
         """Report rows for a fixture of normaliser-null cells (a weighted cell with an error and
         an unseeded run, a weighted cell with no failure, an unweighted cell), against main's at
         45e9d5db: the sha256 of each row's JSON (sort_keys), its floats to 12 significant digits,
-        and of the text report. Byte for byte on one interpreter; the rounding is because
-        numpy 1.21 (the host's Python) and 2.3 (Isaac's) differ in the last bits of the same
-        arithmetic."""
+        and of the text report. The expected hashes are main's: computed by coverage.py at
+        45e9d5db, in both interpreters, not by this code. Why 12 digits: the row is byte for
+        byte the same on one interpreter, but numpy 1.21 (the host's Python) and numpy 2.3
+        (Isaac's, the gate's Isaac-Python lane) differ in the last bits of the same arithmetic,
+        the dry cell's rate 0.02536064805529181 against 0.025360648055291795, a relative drift
+        near 1e-15, not a change of path."""
         rng = np.random.default_rng(5)
         x = rng.normal(2.0, 1.0, 400)
         lw = (-0.5 * x ** 2) - (-0.5 * (x - 2.0) ** 2)
