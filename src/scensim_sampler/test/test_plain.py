@@ -581,6 +581,99 @@ GOLDEN_ROWS = ["3fc4c1b22c8ef6830e96e714dedc98c57e7ed5f26b3ba4ca6690862151adfb02
                "caef05cd5ac00dde3655adecd5ebbeb8c05aa9a88824751443f5d99226319788"]
 
 
+class Cells(unittest.TestCase):
+    """Issue 232: a batch's draws from one proposal spread over its cells, and the joint
+    P(failure and cell) is (1 / N) sum_i w_i f_i 1[cell_i = c] over all N of them, never the
+    cell's own draws (that estimates P(F, c) / q(c)). Hand values from the formulas (139's case)."""
+
+    @staticmethod
+    def items(cells):
+        """cells: [(cell, weight, failed, error)]."""
+        return [(rec(log_weight=math.log(w), cell={"surface": c}),
+                 out(failed=f, error=e, run=str(i))) for i, (c, w, f, e) in enumerate(cells)]
+
+    def rows(self, items):
+        return {r["cell"]["surface"]: r for r in cov.report(items)["layer3"]}
+
+    def test_139s_hand_case(self):
+        # base P(c1) = 0.5, the proposal 0.875: 7 draws in c1 (w = 0.5 / 0.875 = 4/7), 1 in c2
+        # (w = 0.5 / 0.125 = 4), all failures. N = 8. The joint in c1 is 7 (4/7) / 8 = 0.5, in c2
+        # 4 / 8 = 0.5; they sum to 1 = P(failure). (Dividing by the cell's draws gave 4/7 and 4.)
+        r = self.rows(self.items([("c1", 4 / 7, True, False)] * 7 + [("c2", 4.0, True, False)]))
+        self.assertAlmostEqual(r["c1"]["rate"], 0.5, places=12)
+        self.assertAlmostEqual(r["c2"]["rate"], 0.5, places=12)
+        self.assertEqual((r["c1"]["batch_draws"], r["c2"]["batch_draws"]), (8, 8))
+        self.assertEqual((r["c1"]["n"], r["c2"]["n"]), (7, 1))
+        for c in ("c1", "c2"):
+            self.assertEqual(r[c]["estimand"], JOINT)
+
+    def test_the_interval_is_over_the_batchs_draws(self):
+        # y = w f 1[cell = c] over the 8 draws. c1: y = 4/7 x7 and 0: mean 0.5; squares
+        # 7 (1/14)^2 + 0.25 = 2/7, s^2 = (2/7) / 7, se = sqrt(s^2 / 8) = 1/14. c2: y = 0 x7 and 4:
+        # mean 0.5; squares 7 (0.25) + 12.25 = 14, s^2 = 2, se = 0.5: 0.5 -+ 0.98, clipped at 0.
+        r = self.rows(self.items([("c1", 4 / 7, True, False)] * 7 + [("c2", 4.0, True, False)]))
+        self.assertAlmostEqual(r["c1"]["interval"][0], 0.5 - Z / 14, places=12)
+        self.assertAlmostEqual(r["c1"]["interval"][1], 0.5 + Z / 14, places=12)
+        self.assertEqual(r["c2"]["interval"][0], 0.0)
+        self.assertAlmostEqual(r["c2"]["interval"][1], min(1.0, 0.5 + Z * 0.5), places=12)
+        self.assertIn("clipped at 0", r["c2"]["interval_method"])
+
+    def test_errors_stay_in_n_and_the_bracket_uses_it(self):
+        # the hand case plus an error in c2 of w = 4: N = 9. Judged joints: c1 7 (4/7) / 9 = 4/9,
+        # c2 4 / 9. c2's bracket over the 9: the error as a pass 4 / 9, as a failure 8 / 9.
+        cells = [("c1", 4 / 7, True, False)] * 7 + [("c2", 4.0, True, False),
+                                                    ("c2", 4.0, False, True)]
+        r = self.rows(self.items(cells))
+        self.assertEqual(r["c1"]["batch_draws"], 9)
+        self.assertAlmostEqual(r["c1"]["rate"], 4 / 9, places=12)
+        self.assertAlmostEqual(r["c2"]["rate"], 4 / 9, places=12)
+        self.assertAlmostEqual(r["c2"]["bracket"]["low"], 4 / 9, places=12)
+        self.assertAlmostEqual(r["c2"]["bracket"]["high"], 8 / 9, places=12)
+        self.assertNotIn("bracket", r["c1"])
+
+    def test_the_cells_joints_sum_to_the_batchs_estimate(self):
+        """Pure arithmetic: sum over cells of (1/N) sum_cell w f = (1/N) sum_all w f."""
+        rng = np.random.default_rng(232)
+        cells = [(str(rng.integers(0, 3)), float(rng.uniform(0.1, 3.0)), bool(rng.random() < 0.3),
+                  False) for _ in range(300)]
+        r = self.rows(self.items(cells))
+        total = sum(w * f for _, w, f, _ in cells) / len(cells)
+        self.assertAlmostEqual(sum(x["rate"] for x in r.values()), total, places=12)
+
+    def sim(self, q_c, seed):
+        """The simulation of issue 232: failure x > 2, the base x ~ N(0, 1) drawn from N(2.5, 1);
+        a cell variable c, independent of x, base P(c) = 0.3, drawn with probability q_c."""
+        rng = np.random.default_rng(seed)
+        n = 20000
+        x = rng.normal(2.5, 1.0, n)
+        c = rng.random(n) < q_c
+        lw = (-0.5 * x ** 2) - (-0.5 * (x - 2.5) ** 2) + np.where(
+            c, math.log(0.3 / q_c), math.log(0.7 / (1 - q_c)))
+        items = [(rec(log_weight=float(w), cell={"surface": "c" if ci else "not_c"}),
+                  out(failed=bool(xi > 2), run=str(i)))
+                 for i, (xi, ci, w) in enumerate(zip(x, c, lw))]
+        return self.rows(items)
+
+    def test_a_proposal_that_moves_the_cell_variable(self):
+        # q(c) = 0.8 against the base's 0.3: the joints are 0.3 p and 0.7 p, p = P(x > 2)
+        p = truth(2.0)
+        r = self.sim(0.8, seed=2321)
+        for cell, mass in (("c", 0.3), ("not_c", 0.7)):
+            x = r[cell]
+            self.assertEqual(x["estimand"], JOINT)
+            self.assertGreater(x["interval"][1], p * mass)
+            self.assertLess(x["interval"][0], p * mass)
+            self.assertLess(abs(x["rate"] - p * mass), 0.15 * p * mass, cell)
+
+    def test_a_proposal_that_leaves_the_cell_variable_as_the_base(self):
+        # q(c) = 0.3, the base's: the joints are still 0.3 p and 0.7 p, not p (the conditional)
+        p = truth(2.0)
+        r = self.sim(0.3, seed=2322)
+        for cell, mass in (("c", 0.3), ("not_c", 0.7)):
+            self.assertLess(abs(r[cell]["rate"] - p * mass), 0.15 * p * mass, cell)
+            self.assertGreater(abs(r[cell]["rate"] - p), 0.2 * p, cell)
+
+
 class Rows(unittest.TestCase):
     """Section 8's rows on the plain path, 200 repetitions each, seeds named. Each row's
     measured coverage (2000 repetitions) is in the comment."""
