@@ -222,6 +222,16 @@ class StartPool:
         execution count, a parameter condition: Storyboard.params_fixed): a reset could not
         give a slot its record's value. The parameters it reads live (its conditions' and
         actions' values, its positions) a reset sets per slot (Storyboard.rebind; 094 P4)."""
+        # 092 K8 gap 3: an optional entity's presence is compiled per slot (Compiled.present0),
+        # and a reset does not write a record's into it yet: refused by name
+        from scensim_sampler import subset as subsetmod
+        ents = ET.parse(self.scenario).getroot().findall("Entities/ScenarioObject")
+        present = {(subsetmod.present_property(o).get("value") or "").strip().lstrip("$")
+                   for o in ents if subsetmod.present_property(o) is not None} & self.sampled
+        if present:
+            raise PoolError(f"{self.scenario.name}: a record sets {', '.join(sorted(present))}, "
+                            f"which {subsetmod.PRESENT} reads: a reset does not set an optional "
+                            "entity's presence per record yet (compile the records as slots)")
         if storyboard is None:
             return
         # a backstop (243): every $name in the storyboard's text the compile read some other

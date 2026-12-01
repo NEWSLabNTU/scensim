@@ -1365,7 +1365,8 @@ class _Compiler:
         is not SSv2's (an absent entity is NaN or "does not exist" there, per construct)."""
         if idx in self.i.absent_able:
             raise _pending(here, f"{what} on {self.i.names[idx]!r}, an entity an "
-                                 "AddEntityAction or DeleteEntityAction makes absent at times")
+                                 "AddEntityAction, a DeleteEntityAction or scensim.present "
+                                 "makes absent at times")
 
     def lane_change(self, el, here, actors):
         i, P = self.i, self.i.P

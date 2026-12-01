@@ -513,6 +513,19 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             road_init, road_used = states, True
     from . import storyboard as sbmod
     info = _StoryInfo(n, P, entities, world, names, x, y, yaw, placed)
+    # 092 K8 gap 3: an optional entity (scensim.present = $<boolean>), absent where its
+    # parameter is false, as SSv2's never-added entity; the checker has refused every other form
+    present = {}
+    for obj in root.findall("Entities/ScenarioObject"):
+        prop = subset.present_property(obj)
+        if prop is None or obj.get("name") not in names:
+            continue
+        k = names.index(obj.get("name"))
+        where = f"Entities/ScenarioObject[@name='{obj.get('name')}']/.../{subset.PRESENT}"
+        present[k] = torch.tensor([str(t).strip().lower() in ("true", "1")
+                                   for t in P.value(prop.get("value"), where)],
+                                  dtype=torch.bool)
+        info.absent_able.add(k)
     # the entities a story's AddEntityAction places and the Init does not: absent until added
     # (SSv2: not in the entity manager, teleport_action.cpp 55-56); a DeleteEntityAction's
     # entity may be absent too
@@ -539,6 +552,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         # an added entity's reset pose is its add position, where its route is planned at
         # reset; absent there
         present0 = torch.ones(n, len(entities), dtype=torch.bool)
+        for k, here in present.items():
+            present0[:, k] = here
         for k in info.added_only:
             px, py, pyaw = (torch.as_tensor(t, dtype=torch.float64) for t in info.add_pose[k])
             x[:, k], y[:, k], yaw[:, k] = px, py, pyaw

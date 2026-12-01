@@ -317,6 +317,70 @@ def _true(value):
     return str(value).strip().lower() == "true"
 
 
+# 092 K8 gap 3 (scenario-description.md section 2a, item 3): an optional entity, absent where
+# its boolean parameter is false: SSv2 never adds it (seats: its Init Privates dropped), the
+# batch masks it (section 13's presence masks)
+PRESENT = "scensim.present"
+PRESENT_REASON = "a per-slot presence mask (section 13's): absent where the parameter is false"
+PRESENT_KINDS = ("Vehicle", "Pedestrian", "MiscObject")
+
+
+def present_property(obj):
+    """The `scensim.present` Property of a ScenarioObject's own Vehicle, Pedestrian or
+    MiscObject, or None."""
+    for kind in PRESENT_KINDS:
+        for p in obj.findall(f"{kind}/Properties/Property"):
+            if p.get("name") == PRESENT:
+                return p
+    return None
+
+
+def _present(root, obj, where, v, types):
+    """The checker's rules on an optional entity (roadmap 092, "K8 gap 3")."""
+    p = present_property(obj)
+    if p is None:
+        return
+    name = obj.get("name")
+    here = f"{where}/.../Property[@name='{PRESENT}']"
+    value = (p.get("value") or "").strip()
+
+    def refuse(at, what, reason):
+        v.add(UNIMPLEMENTED, at, what, f"{PRESENT}: {reason}")
+
+    if name in v.egos:
+        refuse(here, f"{PRESENT} on {name!r}", "not on the ego (the batch's policy is in every "
+                                                "slot; seats' autopilot is always spawned)")
+        return
+    if not value.startswith("$"):
+        refuse(here, f"{PRESENT} = {value!r}", "its value is a $<parameter> declared boolean")
+        return
+    if types.get(value[1:]) != "boolean":
+        refuse(here, f"{PRESENT} = {value!r}", f"the parameter {value[1:]!r} must be declared "
+                                                "boolean")
+        return
+    init = [pr for pr in root.findall("Storyboard/Init/Actions/Private")
+            if pr.get("entityRef") == name]
+    if not any(pr.find("PrivateAction/TeleportAction") is not None for pr in init):
+        refuse(here, f"{PRESENT} on {name!r}", f"{name!r} has no Init TeleportAction, so there "
+                                                "is nothing to leave out")
+    for ea in root.iterfind("Storyboard/Story//EntityAction"):
+        if ea.get("entityRef") != name:
+            continue
+        for tag in ("AddEntityAction", "DeleteEntityAction"):
+            if ea.find(tag) is not None:
+                refuse(f"/OpenSCENARIO/Storyboard/.../EntityAction[@entityRef='{name}']",
+                       f"{tag} on {name!r}", "an Add or Delete on an optional entity (two "
+                                             "presence sources are not modelled)")
+    for el in root.iterfind("Storyboard/Init//*"):
+        if el.get("entityRef") == name and el.tag.startswith("Relative") and \
+                el.tag.endswith("Position"):
+            refuse(f"/OpenSCENARIO/Storyboard/Init/.../{el.tag}[@entityRef='{name}']",
+                   f"{el.tag} relative to {name!r}",
+                   "an Init position relative to an optional entity (SSv2 fails on it where "
+                   "the entity is never added; the batch would place it silently)")
+    v.add(BATCH, here, PRESENT, PRESENT_REASON)
+
+
 # --- checking -------------------------------------------------------------------------------
 
 class Verdict:
@@ -429,9 +493,12 @@ def check(path, ego="policy"):
                   f"the pilot's map variant (bound to {prop.get('value')})",
                   "a pilot's map variant is loaded by a seats pilot; no batched policy takes a "
                   "map yet")
+    types = {pd.get("name"): pd.get("parameterType")
+             for pd in root.findall("ParameterDeclarations/ParameterDeclaration")}
     for obj in root.findall("Entities/ScenarioObject"):
         where = f"/OpenSCENARIO/Entities/{_step(obj)}"
         _entity_class(obj, where, v, declared, values)
+        _present(root, obj, where, v, types)
         if obj.get("name") in egos:
             if ego == "seats":
                 v.add(SEATS, where + "/ObjectController", "the ego's autopilot",

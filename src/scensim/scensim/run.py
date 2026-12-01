@@ -1794,6 +1794,14 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         # issue 189: every run keeps its scenario beside contacts/, for the contact judge and
         # whoever judges the run again; SSv2 still runs the source (its relative paths)
         copy = layoutsmod.keep_source(Path(spec.scenario), run_dir)
+    # 092 K8 gap 3: an optional entity absent in this run (scensim.present): its Init Privates
+    # dropped from the run's copy, which SSv2 then runs
+    from scensim import present as presentmod   # noqa: PLC0415
+    try:
+        copy, scenario_file = presentmod.for_run(copy, spec.parameters, scenario_file)
+    except presentmod.PresentError as e:
+        shutil.rmtree(run_dir, ignore_errors=True)
+        raise Refused(f"{Path(spec.scenario).name}: {e}") from None
     ssv2_argv = (ctx.scenario_command or scenario_argv)(rec, spec, run_dir, scenario_file)
     resolved = {
         "run_id": run_id,

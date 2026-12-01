@@ -1,0 +1,166 @@
+<?xml version="1.0"?>
+
+<!--
+	092 K8 gap 3 (test only): `carol`, a default vehicle with scensim.present = $carol_here, stands
+	on Town01's westbound lane 6583 (x 300); `dave` stands on the same spot, so the two overlap
+	while carol is present. Each watcher event logs one reading of carol: ReachPosition (1 km
+	tolerance), SpeedCondition < 1, CollisionCondition with carol on either side, and a
+	RelativeDistanceCondition from the ego (< 1 km). Where carol_here is false carol is never added
+	(SSv2: no Init teleport), and every reading is NaN or false. EXTRA marks where a test inserts
+	the events of a case. Success at > 1.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-12-02T00:00:00+00:00" description="092 K8 gap 3: scensim.present" revMajor="1" revMinor="2" />
+	<ParameterDeclarations>
+		<ParameterDeclaration name="carol_here" parameterType="boolean" value="true" />
+	</ParameterDeclarations>
+	<CatalogLocations>
+		<VehicleCatalog>
+			<Directory path="$(env SCENSIM_VEHICLES)" />
+		</VehicleCatalog>
+	</CatalogLocations>
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<CatalogReference catalogName="vehicles" entryName="tesla_model3">
+				<ParameterAssignments>
+					<ParameterAssignment parameterRef="maxSpeed" value="50" />
+					<ParameterAssignment parameterRef="maxAcceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxDeceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxSteering" value="0.5" />
+				</ParameterAssignments>
+			</CatalogReference>
+			<ObjectController><Controller name="Autoware"><Properties>
+				<Property name="maxJerk" value="1.5" /><Property name="minJerk" value="-1.5" />
+			</Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="carol">
+			<Vehicle name="carol" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties>
+					<Property name="scensim.present" value="$carol_here" />
+				</Properties>
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="dave">
+			<Vehicle name="dave" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="ego">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="305.00" y="-133.50" z="0.30" h="0.0" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><RoutingAction><AcquirePositionAction><Position>
+						<WorldPosition x="320.00" y="-133.50" z="0.00" h="0.0" p="0" r="0" />
+					</Position></AcquirePositionAction></RoutingAction></PrivateAction>
+				</Private>
+				<Private entityRef="carol">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="300.00" y="-129.51" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0.0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+				<Private entityRef="dave">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="300.00" y="-129.51" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0.0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="present">
+			<Act name="act">
+				<ManeuverGroup maximumExecutionCount="1" name="watch">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="watch_m">
+						<Event name="carol_reach" priority="parallel">
+							<Action name="carol_reach_log"><UserDefinedAction><CustomCommandAction type="test(carol, reach)" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="carol_reach_c" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="carol" /></TriggeringEntities>
+								<EntityCondition><ReachPositionCondition tolerance="1000"><Position>
+									<WorldPosition x="300.00" y="-129.51" z="0.30" h="3.14115" p="0" r="0" />
+								</Position></ReachPositionCondition></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="carol_slow" priority="parallel">
+							<Action name="carol_slow_log"><UserDefinedAction><CustomCommandAction type="test(carol, slow)" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="carol_slow_c" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="carol" /></TriggeringEntities>
+								<EntityCondition><SpeedCondition value="1" rule="lessThan" /></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="dave_hits_carol" priority="parallel">
+							<Action name="dave_hits_carol_log"><UserDefinedAction><CustomCommandAction type="test(dave, carol)" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="dave_hits_carol_c" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="dave" /></TriggeringEntities>
+								<EntityCondition><CollisionCondition><EntityRef entityRef="carol" /></CollisionCondition></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="carol_hits_dave" priority="parallel">
+							<Action name="carol_hits_dave_log"><UserDefinedAction><CustomCommandAction type="test(carol, dave)" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="carol_hits_dave_c" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="carol" /></TriggeringEntities>
+								<EntityCondition><CollisionCondition><EntityRef entityRef="dave" /></CollisionCondition></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="ego_near_carol" priority="parallel">
+							<Action name="ego_near_carol_log"><UserDefinedAction><CustomCommandAction type="test(ego, carol)" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="ego_near_carol_c" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+								<EntityCondition><RelativeDistanceCondition entityRef="carol" relativeDistanceType="euclidianDistance" coordinateSystem="entity" freespace="false" value="1000" rule="lessThan" /></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+<!--EXTRA-->
+				<ManeuverGroup maximumExecutionCount="1" name="end_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="end_group_m">
+						<Event name="time_up" priority="parallel">
+							<Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="time_up_t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger><ConditionGroup><Condition name="act_start" delay="0" conditionEdge="none"><ByValueCondition>
+					<SimulationTimeCondition value="0" rule="greaterThan" />
+				</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>
