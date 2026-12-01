@@ -71,13 +71,15 @@ class LaneletWorld:
             raise ValueError(f"{path}: exported with lanelet2's centreline (v{doc['version']}); "
                              "SSv2 uses its own 2 m line (issue 194): export it again "
                              "(python3 -m scensim_batch.map_export)")
-        if (doc.get("version") != map_export.VERSION or doc.get("centerline") != map_export.LINE
+        if (doc.get("version") not in (3, map_export.VERSION)
+                or doc.get("centerline") != map_export.LINE
                 or doc.get("use_custom_centerline") != map_export.USE_CUSTOM_CENTERLINE):
             raise ValueError(f"{path}: a v{doc.get('version')} export with centre line "
                              f"{doc.get('centerline')!r} (use_custom_centerline "
-                             f"{doc.get('use_custom_centerline')}), not v{map_export.VERSION} "
-                             f"{map_export.LINE!r} ({map_export.USE_CUSTOM_CENTERLINE}): export "
-                             "it again (python3 -m scensim_batch.map_export)")
+                             f"{doc.get('use_custom_centerline')}), not v3 or "
+                             f"v{map_export.VERSION} {map_export.LINE!r} "
+                             f"({map_export.USE_CUSTOM_CENTERLINE}): export it again "
+                             "(python3 -m scensim_batch.map_export)")
         want = map_sha256 or (map_export.map_digest(map_dir) if map_dir is not None else None)
         if want is not None and doc["map_sha256"] != want:
             raise ValueError(f"{path}: exported from map {doc['map']} {doc['map_sha256'][:12]}, "
@@ -122,6 +124,18 @@ class LaneletWorld:
 
     def length(self, lane):
         return self.spline(lane).length
+
+    def routing_length(self, lane):
+        """lanelet2's routing cost of `lane` (approximatedLength2d), which a route to a goal is
+        the shortest path by: the export's `routing_length` (v4). A v3 export has none, and a
+        route is refused by name rather than taken on the centre points' length, which differs
+        by up to 200 m on Town01."""
+        v = self.lanelets[int(lane)].get("routing_length")
+        if v is None:
+            raise ValueError(f"lanelet {int(lane)} has no routing_length (lanelet2's routing "
+                             "cost, map_export v4): a route to a goal needs it; export it again "
+                             "(python3 -m scensim_batch.map_export)")
+        return float(v)
 
     def following(self, lane, distance, include_self=True):
         """SSv2's followingLanelets(lane, distance): the straight follower first, else the

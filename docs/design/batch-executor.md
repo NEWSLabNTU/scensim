@@ -413,11 +413,15 @@ export of the map, since lanelet2 is not in Isaac's Python:
     world = LaneletWorld.load("town01_map.json", map_dir=<the map in use>)
 
 The export (`map_export.py`'s docstring is its specification; format
-`scensim-batch-lanelet-map` v1) holds what the map says: per lanelet its centre points
-(lanelet2's `centerline()`, a two-point one given its midpoint, as SSv2's cache does), bounds,
-subtype, turn direction, the vehicle routing graph's followers, predecessors, lane-change
-neighbours and adjacent lanelets (Germany's vehicle rules, SSv2's VEHICLE graph), and the
-speed limit; and `map_sha256`, over the map's `lanelet2_map.osm` and `map_projector_info.yaml`.
+`scensim-batch-lanelet-map` v4) holds what the map says: per lanelet its centre points (SSv2's
+own 2 m line, or the lanelet's custom centreline, a two-point one given its midpoint, as SSv2's
+cache does; issue 194), bounds, subtype, turn direction, the vehicle routing graph's followers,
+predecessors, lane-change neighbours and adjacent lanelets (Germany's vehicle rules, SSv2's
+VEHICLE graph), the speed limit, and `routing_length`, the cost lanelet2's routing graph gives
+it (`approximatedLength2d`, the left bound's 2D length over every tenth point), by which a
+route to a goal is the shortest path (roadmap 092, AcquirePositionAction on a default vehicle;
+a v3 export without it still loads, and a route on it is refused by name); and `map_sha256`,
+over the map's `lanelet2_map.osm` and `map_projector_info.yaml`.
 `load` refuses an export whose digest is not the map's in use, so a stale export is never
 used silently.
 
