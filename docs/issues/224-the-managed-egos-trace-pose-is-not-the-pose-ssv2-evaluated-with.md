@@ -95,6 +95,36 @@ the difference is not in the conditions' code.
 So: an offset exists between what conditions see and the trace, but its direction depends on the
 condition, and the cause is undetermined.
 
+## Step 2 (2026-12-01, the code, timeboxed): the freespace pairing explained, ReachPosition not
+
+- **The interpreter's tick** is evaluate, then `SimulatorCore::update()` (updateFrame and the
+  clock), then `publishCurrentContext`, whose `time` is the clock after the update
+  (openscenario_interpreter.cpp 186-196, 343-358). So a context message stamped T carries the
+  evaluation of the tick at T - one step: K2.3's step.
+- **updateFrame** first exchanges statuses with the simulator. The ego's pose is set from the
+  reply (`setMapPose`); any other entity's whole status comes from the reply too. Only then does
+  it move the NPCs and the walker by their behaviour (traffic_simulator api.cpp 198-233, 91-123).
+- **The trace's `ssv2` is the bridge's reply, not SSv2's request** (scenario_world_bridge
+  `backend/remote/mod.rs` 2563-2598). For the read-back ego it is the simulator's pose, which
+  SSv2 sets in that frame's updateFrame. For any other entity it is the echo of what SSv2 sent,
+  its pose before that frame's entity update.
+
+So an evaluation in the tick at tau sees:
+
+- the ego as the previous tick's updateFrame set it: trace `ssv2` at tau - one step;
+- the walker as the previous tick's entity update moved it, echoed in this tick's request: trace
+  `ssv2` at tau.
+
+For freespace values stamped T, that is the ego's `ssv2` at T - 0.10 and the walker's at
+T - 0.05: the alignment found, now derived from the code. In this pairing it is the trace's
+non-ego `ssv2` that is a frame behind what SSv2 evaluated with, not the ego's.
+
+**Not explained.** By the same reading, the ego-only ReachPosition's runningState should be
+stamped two steps after the ego's `ssv2` crossing, not the one step measured in both runs. z is
+not the cause: the 3D and 2D distances agree to 0.1 mm. Either an event's state reaches the
+context a tick before its condition values do, or that evaluation sees a fresher ego. The
+timebox is spent, so step 3 decides empirically.
+
 ## Check plan (predictions to be written before each step runs)
 
 1. **On the data already held (CPU, no new run): done, above.** For each seats run with a managed ego and
@@ -106,7 +136,7 @@ condition, and the cause is undetermined.
    Prediction to write: the stamp is 3 frames after the `sim_pose` crossing and 2 after the
    `ssv2` one, in every run with a managed ego (Autoware or BasicAgent), and the walker or NPC
    lag is 1 frame.
-2. **Read the code path, timeboxed to a few hours (133).** When within a frame the managed ego's
+2. **Read the code path, timeboxed to a few hours (133): done, above (one case open).** When within a frame the managed ego's
    status is replaced (the bridge's UpdateEntityStatus reply against the storyboard's
    evaluation); whether an event's StartTrigger is evaluated in the frame its runningState is
    stamped; what the gap trace's `ssv2` and `sim_pose` are stamped with. If it is still open
