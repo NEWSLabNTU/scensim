@@ -3315,6 +3315,123 @@ step 8's v3 row): the lead 3.957 -> 3.932 cm max, 0.991 -> 0.886 cm RMS (its joi
 unchanged); the follower 2.460 -> 1.049 cm max, 2.275 -> 0.479 cm RMS, steps over 2 cm 600 -> 0;
 outcomes and element offsets unchanged (batch-executor.md section 8; NAS `092-k24-spawn/139`).
 
+## K2.3's remainder: AcquirePositionAction on a default vehicle (design, 2026-12-01, 243; no code yet)
+
+The demo's incidents i1, i4, i5, i7 and i8 and the tour give AcquirePositionAction to NPCs; the
+batch refuses it on any entity but the ego (`storyboard.py` 1019-1029, executor pending). This
+section reads SSv2's handling (scenario_simulator_v2 bacd9865), sizes the batch's gap and
+names the red tests. Seats runs come only after predictions.
+
+### What SSv2 does
+
+- **The action.** `AcquirePositionAction::start` calls the entity's `requestAcquirePosition`
+  with the position and a route option (openscenario_interpreter
+  `syntax/acquire_position_action.cpp` 32-98; `simulator_core.hpp` 311-314). It is
+  `accomplished` and `endsImmediately` at once, with an empty `run` (its header, 42-46): the
+  action completes on its start tick, whatever the vehicle does next.
+- **The request** (traffic_simulator `entity/vehicle_entity.cpp` 178-200). The request becomes
+  FOLLOW_LANE, which ends a FollowTrajectory or a lane change in progress. A world position is
+  matched to a lanelet with the goal's own heading, crosswalks excluded, and an unmatched goal
+  throws `Goal of the vehicle entity should be on lane.`, a semantic error that ends the
+  scenario. The waypoint is queued only when the vehicle is on a lanelet then; off one, only the
+  goal poses (published for display) are set.
+- **The route** (`behavior/route_planner.cpp` 25-136). Each update, `getRouteLanelets(100)`
+  (the default horizon, `vehicle_entity.hpp` 94) asks the planner. The planner routes from the
+  vehicle's lanelet to the waypoint's with `allow_lane_change = false`. That is lanelet2's
+  shortest path by lanelet length with routing cost 0 (`lanelet_wrapper.hpp` 80-106), cached,
+  and an empty route when the goal cannot be reached without a lane change. The route is
+  replanned only when the vehicle's lanelet leaves it.
+- **Lane choice.** On the route, the route lanelets ahead are taken to 100 m, and past the
+  route's last lanelet the default followers, the straight one first (`lanelet_wrapper/route.cpp`
+  62-140). With no route, or an empty one, the default followers are taken from the current
+  lanelet. So the route decides the turn at each junction up to the goal, and nothing changes
+  lanes.
+- **Arrival.** When the vehicle is on the goal's lanelet at or past the goal's s (the
+  comparison takes the same lanelet and s, `data_type/lanelet_pose.hpp` 63-80), the waypoint is
+  popped and the route cancelled (`cancelWaypoint`, `updateRoute` 108-114). The vehicle drives
+  on along the default followers at its target speed. **It does not stop at the goal.** A goal
+  it cannot route to is popped when it happens onto the goal's lanelet at or past that s, and
+  until then it follows the defaults.
+- **FollowLane and the horizon.** FollowLane drives the route lanelets as it does the defaults:
+  the same speed limit, front entity and stop behaviours, on the lanelets the planner returns.
+  The 100 m horizon only bounds the lanelets passed each update. The route itself runs to the
+  goal, and 139's replanning past half a route (ac954a9b) is the batch's form of that each-update
+  horizon.
+
+### How the demo uses it
+
+Every NPC use (20) is a WorldPosition goal on the main road. 19 of the 20 follow an AddEntityAction
+in the same event, before which the actor does not exist. Computed against lanelet2's own
+routing graph on Town01 (the oracle below):
+
+| use | rows | the route against the default followers |
+|---|---|---|
+| i1's lead (i1 and the tour) | 2 | **differs**: lanelet2 goes 33476, 37233, 9379 (a turn onto the main road); the straight-first followers go 33476, 37014, 8194 and miss the goal |
+| the tour's s_stem_1 | 1 | **differs**: 29825, 38203, 11783, 23145, 13397; straight-first goes 29825, 38704, 10732 |
+| i4 (x2, twice), i5 (x2, twice), i8, the tour's a_west1, a_bottom, b_east, n_stem, x_57w (x2), g_close | 16 | the same lanelets: the goal is on the start lanelet or on its straight-first followers |
+| i7's cut-in car | 1 | after its FollowTrajectoryAction (no AddEntity in the event) |
+
+So the action changes the driving of three rows, all through the turn at a junction. The other
+16 need the action only to compile and to complete on SSv2's tick. i7 needs one more thing:
+after an FTA, SSv2 lane-follows on the route the FTA set (`vehicle_entity.cpp` 241-254). The
+batch refuses that today (`trajectories.ROUTE_NOT_PORTED`), and an AcquirePosition after the FTA
+replaces that route with its own, so i7 is unblocked only once the post-FTA lane following is
+ported as well.
+
+### The batch's gap, and its size
+
+1. **storyboard.py** (the RoutingAction branch, 243's): an `NpcRouteAction(Instant)` for
+   AcquirePositionAction (and AssignRouteAction's waypoints, the same queue) on default vehicles.
+   At start, per slot: match the goal (world.lanelet_pose with the goal's heading, no
+   crosswalks); end the slot as an error naming SSv2's message when it matches nothing; when the
+   vehicle is on a lanelet, set its planned lanelets; complete on the start tick. About 60 lines.
+   A default pedestrian's AcquirePosition is a different request (it walks along the lanelets)
+   and stays executor pending.
+2. **world_lanelet.py**: `lane_path(from_lane, to_lane)`, lanelet2's shortest path by length
+   without lane changes over `following`, or [] when there is none. This is a new function, and
+   about 30 lines.
+3. **The route** (139's code: world_lanelet `route_chain`, npc `_extend_routes`,
+   core `_reset_vehicles`). A vehicle with a plan gets a route chain made of the plan from its
+   current lanelet, then the straight-first followers. `_extend_routes` must keep following the
+   plan past the current lanelet: today it rebuilds the chain straight-first from the current
+   lanelet, which would drop a turn more than half a route ahead. The plan is dropped on arrival
+   (the goal's lanelet, s at or past the goal's); the lanelets do not change then, since the
+   plan's tail is straight-first already. This is about 30 lines in 139's files, coordinated with
+   139 (Add's `present` mask runs through the same loops).
+4. **Not ported, named:** the post-FTA lane following (i7), and a pedestrian's AcquirePosition.
+
+The size is small to medium: about 120 lines of code and four test files' worth of cases. It
+compiles the three rows whose driving it changes and the 16 it does not. It unblocks the
+incidents only together with 139's bundle (AddEntity, DeleteEntity, ParameterAction,
+CustomCommand), which every incident also needs.
+
+### Red tests, from SSv2's flow (written before the code)
+
+The oracle is lanelet2 itself: `load_map(Town01)`'s routing graph, `getRoute(from, to, 0,
+False).shortestPath()`, which is what SSv2 calls. It is independent of the batch's `following`.
+A scenario per case puts a default vehicle where the incident's AddEntity does (an Init
+teleport, so the tests need no AddEntity), gives it a speed and the AcquirePosition, and runs
+BatchRun on Town01 with the ego held away.
+
+- **T1, the turn (i1's lead):** the lanelets the vehicle drives, matched each step, are
+  lanelet2's path 33476, 37233, 9379 up to the goal, and the vehicle passes within 0.5 m of the
+  goal's lanelet centre at the goal's s. It is red today: compile refuses the action.
+- **T2, a long route (s_stem_1):** the five-lanelet path, and longer than half a route, so a
+  replan happens before its last turn. The replanned chain keeps the plan.
+- **T3, a goal on the default path (i4's oncoming car):** every pose bit-identical to the same
+  scenario without the action. The action only completes, on its start tick.
+- **T4, unreachable without a lane change:** a goal on the adjacent lane. The vehicle follows
+  the defaults, changes no lane, and the slot runs on.
+- **T5, a goal off every lanelet:** the slot ends, outcome error, with SSv2's message. The other
+  slots run on.
+- **T6, arrival:** past the goal's s the vehicle keeps its target speed (no stop), and its
+  lanelets are the straight-first followers.
+- **T7, the action's tick:** completeState on its start tick, as the ego's GoalAction.
+
+Seats runs come after the code, with predictions written first: i1's lead in isolation (the
+incident without its other events), against its gap trace, for the turn and the timing.
+
+
 ## SSv2 quirks copied for parity (2026-12-01, 243; one row per quirk)
 
 The batch copies what SSv2 does, including behaviour a scenario author would read as a bug, so
