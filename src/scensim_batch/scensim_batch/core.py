@@ -374,7 +374,16 @@ class BatchRun:
     def _reset_vehicles(self, mask):
         c, d = self.c, self.defaults
         x, y, yaw = c.x[:, d], c.y[:, d], c.yaw[:, d]
-        pts = self.world.route(x, y, yaw, self.route_length, self.points)   # [N, D, P, 2]
+        chains = None
+        if hasattr(self.world, "route_chain"):      # each route's lanelets too (npc's re-plan)
+            out = [[self.world.route_chain(float(x[k, j]), float(y[k, j]), float(yaw[k, j]),
+                                           self.route_length, self.points)
+                    for j in range(x.shape[1])] for k in range(x.shape[0])]
+            pts = torch.tensor([[r for r, _ in row] for row in out], dtype=torch.float64)
+            pts = pts.reshape(*x.shape, self.points, 2)
+            chains = [[ids for _, ids in row] for row in out]
+        else:
+            pts = self.world.route(x, y, yaw, self.route_length, self.points)   # [N, D, P, 2]
         # world.route samples SSv2's spline at equal arc length: a smooth route on that length
         routes = npc.Routes(pts.to(torch.float64),
                             spacing=self.route_length / max(self.points - 1, 1))
@@ -401,6 +410,7 @@ class BatchRun:
         # at the route's speed limit
         fresh.set_target_speed(c.speed[:, d], c.speed_set[:, d])
         fresh.world, fresh.route_length = self.world, self.route_length
+        fresh.chains = chains
         # each vehicle's Performance (compile's, inf where absent or with no Vehicle): SSv2
         # clamps its constraints to it (npc.DefaultVehicles.limits)
         perf = [c.entities[i].performance or {} for i in d]

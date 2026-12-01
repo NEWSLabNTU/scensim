@@ -198,8 +198,16 @@ class LaneletWorld:
             out.append(self._route(xi, yi, hi, float(length), int(points)))
         return torch.tensor(out, dtype=torch.float64).reshape(*shape, int(points), 2)
 
-    def _route(self, x, y, yaw, length, points):
-        lp = self.lanelet_pose(x, y, yaw)
+    def route_chain(self, x, y, yaw, length, points, lanes=None):
+        """One pose's route as `route`'s ([points, 2], a list) and the lanelets it follows.
+        `lanes`: match the pose only on these (a route's own lanelets: SSv2 canonicalizes an
+        entity's pose against its route's lanelets, so a pose where junction lanelets overlap
+        stays on the one it is driving)."""
+        return self._route(float(x), float(y), float(yaw), float(length), int(points),
+                           lanes=lanes, chain=True)
+
+    def _route(self, x, y, yaw, length, points, lanes=None, chain=False):
+        lp = self.lanelet_pose(x, y, yaw, lanes=lanes)
         if lp is None:
             raise ValueError(f"({x:.2f}, {y:.2f}, yaw {yaw:.3f}) is on no lanelet: no route")
         lane, s0, _ = lp
@@ -215,7 +223,8 @@ class LaneletWorld:
         # (the joined spline is not the lanelet's near the joints)
         sj = sp.s_value(x, y, yaw, MATCHING_DISTANCE)
         s0 = s0 if sj is None else sj
-        return [list(sp.point(s0 + length * i / max(points - 1, 1))[:2]) for i in range(points)]
+        pts = [list(sp.point(s0 + length * i / max(points - 1, 1))[:2]) for i in range(points)]
+        return (pts, ids) if chain else pts
 
     def speed_limit(self, x, y):
         x = torch.as_tensor(x, dtype=torch.float64)

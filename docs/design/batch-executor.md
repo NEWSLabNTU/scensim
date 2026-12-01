@@ -107,10 +107,30 @@ distance would remove the loop: the distance from (v, a) to 0 is fixed per const
 a table over (v, a), or computing it only when a front candidate lies within the horizon,
 bounds it (a gap, for K2.5).
 
-**A route ends.** A vehicle's route is a fixed length of centreline from where Init places it
-(`BatchRun(route_length=)`, 300 m by default). Past its end the vehicle holds the end pose, and
-entities beyond it project onto the end, where SSv2 would continue along the following
-lanelets. The world adapter's routes must cover the episode (K2.3).
+**A route ends; the vehicle re-plans** (fixed 2026-12-01). A vehicle's route is a fixed length
+of centreline (`BatchRun(route_length=)`, 300 m by default). Until 2026-12-01 it was planned
+once, from where Init placed the vehicle, and a vehicle past its end held the end pose: this
+section said the routes must cover the episode, and nothing checked it. K2.4 batch 1's
+`town01_follow_to_goal` found it: its lead (4 m/s, 120 s) froze at 75 s, 300 m, while seats'
+drove on through two junctions.
+
+SSv2 has no such horizon. Each frame its route planner takes the lanelets following the
+entity's current one (`route_planner.cpp` 40-64; with no route, `route.cpp` 113-140
+followingLanelets: the first "straight" next lanelet, else the first next). `world.route`'s
+`following` already made that choice. So a vehicle past half its route now gets a new one, of
+the same length, from its current lanelet pose (`DefaultVehicles._extend_routes`).
+
+The pose is matched only on the lanelets of the route it is driving (`world.route_chain(...,
+lanes=)`), as SSv2 canonicalizes an entity's pose against its route's lanelets. Matched on any
+lanelet, a re-plan inside a junction took the overlapping turn and left by 228 m.
+
+A re-plan happens on eager steps only, so a lazy stretch makes no sync; half a route, 150 m, is
+more than a lazy stretch covers.
+
+On the K2.4 lead the 150 m re-plans give exactly what one 700 m route gives. That lead is within
+3.9 cm of seats on the first junction curve and within 6.3 and 7.7 cm on the two after 300 m:
+the lanelet-joint excess, which moves by a few cm with where the spline is cut
+(`test_route_horizon.py`).
 
 ## 3. Isaac Lab as an overlay (K2.0)
 

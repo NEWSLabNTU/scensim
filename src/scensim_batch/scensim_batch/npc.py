@@ -277,6 +277,9 @@ class DefaultVehicles:
         self.lc_len, self.lc_s, self.lc_v, self.lc_to_s = z.clone(), z.clone(), z.clone(), z.clone()
         self.lc_to_lane = [[None] * s0.shape[1] for _ in range(s0.shape[0])]
         self.world, self.route_length, self.route_points = None, 300.0, 61
+        # each route's lanelets [N][E] (a world with route_chain), else None: a re-plan
+        # matches the vehicle's pose on them only
+        self.chains = None
 
     def limits(self):
         """The constraints the planner uses: `c` clamped to [0, performance], as SSv2 stores
@@ -325,12 +328,52 @@ class DefaultVehicles:
             px, py, ph = self.world.lane_pose([lane], torch.tensor([s_new], dtype=torch.float64),
                                               torch.zeros(1, dtype=torch.float64))
             px, py, ph = (torch.as_tensor(q, dtype=torch.float64).reshape(1) for q in (px, py, ph))
-            route = self.world.route(px, py, ph, self.route_length, pts.shape[-2])   # [1, P, 2]
+            if self.chains is not None and hasattr(self.world, "route_chain"):
+                route, ids = self.world.route_chain(float(px), float(py), float(ph),
+                                                    self.route_length, pts.shape[-2],
+                                                    lanes=[lane])
+                self.chains[k][d] = ids
+            else:
+                route = self.world.route(px, py, ph, self.route_length, pts.shape[-2])
             pts[k, d] = torch.as_tensor(route, dtype=pts.dtype).reshape(pts.shape[-2], 2)
             self.s[k, d] = 0.0
             self.offset[k, d] = 0.0      # SSv2 puts it on the target lanelet at offset 0
         self.routes = Routes(pts, spacing=self.routes.spacing)   # world.route's samples again
         self.lc = self.lc & ~done
+
+    # where a re-plan happens (m along the route); None: half the route. A test's knob, to put
+    # re-plans inside a junction
+    replan_s = None
+
+    def _extend_routes(self):
+        """SSv2's lane following has no horizon: each frame its route planner takes the
+        lanelets following the entity's current one (traffic_simulator route_planner.cpp 40-64;
+        with no route, lanelet_wrapper route.cpp 113-140: the first "straight" next lanelet,
+        else the first, which world.route's `following` copies). A vehicle's route here is
+        world.route's `route_length` from where it was planned, so a vehicle past half of it
+        gets a new one from its current lanelet pose (offset 0, as the route is), s 0 on it:
+        the same lanelets SSv2 takes from there. Checked on eager steps only (a lazy step makes
+        no sync); half a route, 150 m, is more than a lazy stretch covers."""
+        if self.world is None or self.lazy:
+            return
+        at = self.route_length / 2.0 if self.replan_s is None else self.replan_s
+        far = self.active & ~self.lc & (self.s > at)
+        if not bool(far.any()):
+            return
+        x, y, yaw = self.routes.pose(self.s)
+        pts = self.routes.points.clone()
+        for k, d in torch.nonzero(far).tolist():
+            q = [float(v[k, d]) for v in (x, y, yaw)]
+            if self.chains is not None and hasattr(self.world, "route_chain"):
+                route, ids = self.world.route_chain(*q, self.route_length, pts.shape[-2],
+                                                    lanes=self.chains[k][d])
+                self.chains[k][d] = ids
+            else:
+                route = self.world.route(*[torch.tensor([v], dtype=torch.float64) for v in q],
+                                         self.route_length, pts.shape[-2])
+            pts[k, d] = torch.as_tensor(route, dtype=pts.dtype).reshape(pts.shape[-2], 2)
+            self.s[k, d] = 0.0
+        self.routes = Routes(pts, spacing=self.routes.spacing)
 
     def front(self, others=None):
         """Distance to the front entity on each vehicle's path, inf where none: SSv2's
@@ -440,6 +483,7 @@ class DefaultVehicles:
         on = self.active & ~self.lc      # a lane-changing vehicle runs LaneChange instead
         self._lane_change_step(dt)
         self.s = torch.where(on, self.s + ds, self.s)
+        self._extend_routes()
         self.v, self.a, self.jerk = (torch.where(on, v1, self.v), torch.where(on, a1, self.a),
                                      torch.where(on, j1, self.jerk))
         # a lane change is the root's other branch: the tree starts over after it
