@@ -152,6 +152,8 @@ COMMANDS = {
     "exitFailure": (BATCH, "the slot's end, failure"),
     "scensim.fault": (BATCH, "a fault as a per-slot tensor mask (scenario-description.md CS4)"),
     ":": (BATCH, "does nothing"),
+    "test": (BATCH, "logs its parameters and ends (SSv2's TestCommand); the batch logs them per "
+                    "slot"),
 }
 
 # world knobs (ParameterDeclarations named world.<knob>, bound by the world interface)
@@ -560,9 +562,10 @@ def _walk(el, where, v, in_init, entity):
     if tag == "CustomCommandAction":
         t = (el.get("type") or "").strip()
         key = t.split("(")[0].strip()
-        cls, reason = COMMANDS.get(key, (SEATS, "a command run as a process on seats; only "
-                                                "exitSuccess, exitFailure and scensim.fault "
-                                                "compile"))
+        cls, reason = COMMANDS.get(key, (SEATS, f"command {key!r}: SSv2 runs it as a command "
+                                                f"or a process; the batch never runs one "
+                                                f"(exitSuccess, exitFailure, scensim.fault, : "
+                                                f"and test(...) compile)"))
         v.add(cls, here, f"CustomCommandAction {t or '(empty)'}", reason)
         if cls == BATCH and key in EXECUTOR_PENDING:
             v.add(CONDITIONAL, here, f"CustomCommandAction {key}", EXECUTOR_PENDING_REASON)

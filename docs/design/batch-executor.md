@@ -806,7 +806,8 @@ and like every CustomCommand it ends at once (`accomplished` and `endsImmediatel
 `custom_command_action.hpp` 187-189). In the batch it is an `Instant`. The batch also records
 (slot, tick, parameters) in the run's event log, because the incident judge reads those lines from
 SSv2's log. The checker's `COMMANDS` (`subset.py` 150-155) gains `test` (BATCH). Any other name
-stays SEATS (a process).
+stays SEATS and is refused by name, including names in SSv2's table such as `printParameter`:
+the batch never runs a command or a process (133, 2026-12-01). Built 2026-12-01.
 
 **ParameterAction.** Only `SetAction` occurs (137 across the refused scenarios; integer values
 1 and 2). `ParameterAction` dispatches to `ParameterSetAction` or `ParameterModifyAction`

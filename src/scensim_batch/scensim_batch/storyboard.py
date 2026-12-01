@@ -35,6 +35,7 @@ A tick evaluates the whole storyboard for every live slot, at the slot's simulat
 the state the last step left (SSv2 evaluates the storyboard, then updates the entities).
 """
 import math
+import re
 
 import torch
 
@@ -48,7 +49,7 @@ AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
 ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHeadwayCondition
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
-exitSuccess exitFailure :
+exitSuccess exitFailure : test
 """.split())
 # the ego's routing, compiled into the slot's route goal (the policy's task), not executed;
 # a default vehicle's AcquirePositionAction in the story runs (NpcRouteAction); its
@@ -70,6 +71,29 @@ class StoryboardError(ValueError):
 
 def _pending(where, what):
     return StoryboardError(f"{where}: {what} (batch executor pending)")
+
+
+# SSv2's FunctionCallExpression (openscenario_interpreter regex/function_call_expression.hpp
+# 36-55): a CustomCommandAction type `name(arg, "quoted, arg", ...)`; std::regex's \w is ASCII
+_CALL = re.compile(r'([\w@]+)(\(((?:(?:[^\("\s,\)]+|\"[^"]*\"),?\s*)*)\))?', re.ASCII)
+_ARG = re.compile(r'([^\("\s,\)]+|\"[^"]*\"),?\s*', re.ASCII)
+
+
+def function_call(type_):
+    """(name, parameters) as SSv2's makeCustomCommand reads a CustomCommandAction type (the
+    whole type must match, std::regex_match; parameters as splitParameters captures them, quotes
+    kept), or None where SSv2 would fork-exec the type as a process."""
+    m = _CALL.fullmatch(type_)
+    if m is None:
+        return None
+    return m.group(1), tuple(_ARG.findall(m.group(3) or ""))
+
+
+def _no_process(where, type_):
+    return StoryboardError(
+        f"{where}: CustomCommandAction {type_!r}: SSv2 runs it as a command or a process; the "
+        f"batch never runs one and takes exitSuccess, exitFailure, : and test(...) only (run "
+        f"it on seats)")
 
 
 # --- rules ----------------------------------------------------------------------------------
@@ -227,6 +251,8 @@ class Storyboard:
         self.count = {id(x): torch.zeros(n, dtype=torch.int64) for x in self.nodes}
         self.latches = latches      # (node id, state name) -> [Latch]
         self.outcome = torch.zeros(n, dtype=torch.int8)     # OUTCOMES index
+        self.test_log = []   # (t, slot, parameters): each test(...) command started, as SSv2
+                             # logs it (TestCommand, custom_command_action.cpp 312-326)
         self.errors = {}     # slot -> why it ended in "error" (SSv2 behaviour not ported, or an
                              # error SSv2 itself raises there, e.g. FollowTrajectoryAction's)
         self.stopped = torch.zeros(n, dtype=torch.bool)     # the storyboard's StopTrigger fired
@@ -552,6 +578,24 @@ class RoadConditionAction(Instant):
         mask = go.tolist()
         if any(mask):
             sb.ctx.run.road.set(mask, self.states)
+
+
+class TestCommand(Instant):
+    """SSv2's `test(...)` command (custom_command_action.cpp 312-326): it logs its parameters
+    and ends as it starts. The batch logs them to `Storyboard.test_log` per slot."""
+
+    host = True     # the log is the host's: a lazy tick syncs only when some slot starts it
+
+    def __init__(self, n, parameters):
+        super().__init__(n)
+        self.parameters = parameters
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        mask = go.tolist()
+        if any(mask):
+            t = sb.ctx.t.tolist()
+            sb.test_log.extend((t[k], k, self.parameters) for k, g in enumerate(mask) if g)
 
 
 class Exit(Instant):
@@ -1078,7 +1122,10 @@ class _Compiler:
                 return Exit(n, "failure")
             if key == ":":
                 return Instant(n)
-            raise _pending(here, f"CustomCommandAction {key}")
+            call = function_call(t)
+            if call is not None and call[0] == "test":
+                return TestCommand(n, call[1])
+            raise _no_process(here, t)
         p = el.find("PrivateAction")
         if p is None:
             raise _pending(here, next(iter(el)).tag if len(el) else "an empty Action")

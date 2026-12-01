@@ -48,6 +48,7 @@ executor refuses.
 | ParameterCondition; a ParameterAction in Init | a parameter fixed for the slot |
 | TrafficSignalStateAction, TrafficSignalControllerAction | a per-slot signal state |
 | CustomCommandAction `exitSuccess`, `exitFailure`, `:` | the slot's end |
+| CustomCommandAction `test(...)` | SSv2's TestCommand: logs its parameters and ends; the batch logs them per slot (`Storyboard.test_log`). Any other command name is refused by name: SSv2 runs it as a command or a process, and the batch never does |
 | CustomCommandAction `scensim.fault` | a tensor mask over the sensor for the duration (CS4) |
 
 **derived**
