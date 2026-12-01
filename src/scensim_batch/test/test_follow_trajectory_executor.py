@@ -121,7 +121,10 @@ class K23InTheBatch(unittest.TestCase):
         self.assertAlmostEqual(float(run.vehicles.offset[0, d]), 3.13e-3, delta=1e-4)
 
     def test_each_action_completes_on_seats_tick(self):
-        """completeState on the tick SSv2's context log records it (9.95 and 16.65 s)."""
+        """completeState on SSv2's tick: the evaluation a step before the context line that
+        records it (9.95 and 16.65 s), as every storyboard line (issue 226: SSv2's
+        FollowTrajectoryAction completes in its evaluate, two evaluations after the update
+        where makeUpdatedStatus returns nullopt, which is one batch step)."""
         from scensim_batch.storyboard import COMPLETE
         _, run, _ = run_k23(self.world, steps=1)
         sb = run.storyboard
@@ -134,7 +137,7 @@ class K23InTheBatch(unittest.TestCase):
                     seen[n] = float(run.ctx.t[0])
         for n in nodes:
             self.assertIn(n, seen, f"{n}_path never completed")
-            self.assertAlmostEqual(seen[n], self.fx["done"][n], delta=DT / 2, msg=n)
+            self.assertAlmostEqual(seen[n], self.fx["done"][n] - DT, delta=DT / 2, msg=n)
         self.assertEqual(run.outcome(), ["running"])     # its exit is at 20 s
         self.assertEqual(run.storyboard.errors, {})
 
@@ -265,11 +268,9 @@ class Issue225TheWalkersStaleStart(unittest.TestCase):
 
     def test_the_walker_holds_seats_every_frame(self):
         """Its first leg within 1 mm of SSv2's and its first step of more than 1 mm on SSv2's
-        frame (2.15 s); every frame to completion within the K2.3 tolerance; complete at the
-        context log's time (106.15 s), compared as K23's test compares (the batch's ctx.t
-        against the log's time). agreement_run counts the log's time a step after the
-        evaluation, and by that count the batch completes a step late (2123 against 2122;
-        issue 225's notes). The 5 cm is K2.3's tolerance, applied here after the replay had
+        frame (2.15 s); every frame to completion within the K2.3 tolerance; complete in the
+        evaluation a step before the context line (106.15 s), as agreement_run counts it
+        (step 2122; issue 226). The 5 cm is K2.3's tolerance, applied here after the replay had
         shown 1.2 cm on the slow legs (issue 225); tighten it once their cause is known."""
         fx = self.fx
         e = fx["pedestrian_0"]
@@ -286,7 +287,7 @@ class Issue225TheWalkersStaleStart(unittest.TestCase):
                     moved[side] = t
         self.assertEqual(moved["batch"], moved["ssv2"])
         self.assertIsNotNone(done, "walk_across never completed")
-        self.assertAlmostEqual(done, fx["done"], delta=DT / 2)
+        self.assertAlmostEqual(done, fx["done"] - DT, delta=DT / 2)
         self.assertEqual(run.storyboard.errors, {})
 
 

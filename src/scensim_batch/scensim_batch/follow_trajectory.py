@@ -61,7 +61,7 @@ STEP_TIME_TOLERANCE = 1e-6             # ::step_time_tolerance
 PREDICTED_DISTANCE_TOLERANCE = 1.0     # ::predicted_distance_tolerance
 NUMBER_OF_ACCELERATION_CANDIDATES = 30  # ::number_of_acceleration_candidates
 SIZE_T_MAX = float(2 ** 64 - 1)
-COMPLETION_STEPS = 2    # from nullopt to the storyboard's completeState (FollowTrajectory)
+COMPLETION_STEPS = 1    # from nullopt to the storyboard's completeState (issue 226)
 
 DEFAULT_CONSTRAINTS = {"max_acceleration": 10.0, "max_acceleration_rate": 3.0,
                        "max_deceleration": 10.0, "max_deceleration_rate": 3.0,
@@ -541,12 +541,16 @@ class FollowTrajectory:
 
     `finished` is set on the step where makeUpdatedStatus returns nullopt (the behaviour node
     returns SUCCESS, the pose stays). `done` is set COMPLETION_STEPS steps later, on the tick
-    SSv2's storyboard puts the action in its completeState: the interpreter evaluates the
-    storyboard before the entities update, and FollowTrajectoryAction::accomplished reads the
+    SSv2's storyboard puts the action in its completeState (issue 226). SSv2's frame evaluates
+    the storyboard, then updates the entities; FollowTrajectoryAction::accomplished reads the
     actor's current behaviour from the behaviour tree's last tick (follow_trajectory_action.cpp
-    53-68, as storyboard.py's LaneChangeAction notes), so on the tick after nullopt it still
-    reads follow_polyline_trajectory and on the next it does not; running, endTransition and
-    completeState then pass in that one evaluation (storyboard_element.hpp 267-285).
+    53-68). A node's SUCCESS does not change the current action (transition_event.cpp), so the
+    evaluation right after the nullopt update still reads follow_polyline_trajectory; the next
+    update ticks the tree with the request reset, and the evaluation after it completes the
+    action (running, endTransition and completeState in that one evaluation,
+    storyboard_element.hpp 267-285). The batch's step updates the entities and then evaluates
+    at the new time, so its nullopt step already is SSv2's first evaluation after nullopt, and
+    the completion is one step after it.
     """
 
     def __init__(self, kind, pose, speed, vertices, timing, constraints, target_speed,

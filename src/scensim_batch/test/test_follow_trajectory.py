@@ -78,7 +78,9 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
             if done_at is None and action.done:
                 done_at = t
         self.assertIsNotNone(done_at, f"{name} never completed")
-        self.assertAlmostEqual(done_at, fx["done"][name], delta=fx["step_time"] / 2)
+        # completeState in the evaluation a step before its context line (issue 226)
+        self.assertAlmostEqual(done_at, fx["done"][name] - fx["step_time"],
+                               delta=fx["step_time"] / 2)
         return worst_pos, worst_yaw
 
     def test_a_timed_polyline_holds_ssv2s_car_every_frame(self):
