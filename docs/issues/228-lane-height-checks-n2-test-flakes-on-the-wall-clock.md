@@ -1,7 +1,7 @@
 # 228: lane_height_check's n2 test flakes on the wall clock
 
-**Status:** open. The fix, a wider limit or a different measurement, is for
-autoware_sim_vehicle's owner (118, number from 133, 2026-12-01). **Severity:** low. A gate can
+**Status:** fixed 2026-12-02: n2 counts frames behind, not seconds (autoware_sim_vehicle
+c0cb0d70, red 4fcebb20; pins scensim eceda389; 118, number from 133, 2026-12-01). **Severity:** low. A gate can
 fail on a component nobody changed. That cost one gate of K7 (roadmap 092) on 2026-12-01.
 **Found:** 2026-12-01, in the full gate of 94524aa0 (092 K7, which does not touch
 autoware_sim_vehicle).
@@ -45,7 +45,59 @@ Each solo run used the gate tree at 94524aa0 with Autoware 1.5.0 and the tree's 
 under `env -i`. The second series logged every `np.median` the test took, through a pytest
 plug-in that wrapped `numpy.median`.
 
-## What the fix might be (left open)
+## What the age was made of (2026-12-02)
+
+A probe copy of n2 wrapped the node's step and logged, for each output, the wait (its cloud's
+publish to the step's start), the step and the delivery:
+
+| condition | publish period | median age | wait | step | delivery | frames behind, median / max |
+|---|---|---|---|---|---|---|
+| load 7 | 0.053-0.054 s | 0.101-0.114 s | 0.031-0.041 s | 0.071 s | < 1 ms | 1-2 / 3-4 |
+| 48-96 busy loops, load 16-44 | 0.060-0.070 s | 0.107-0.124 s | 0.035-0.052 s | 0.071 s | < 1 ms | 1 / 2 |
+| 192 busy loops, load 67-133 | 0.078-0.098 s | 0.136-0.154 s | | 0.071 s | < 1 ms | 1 / 2 |
+| a backed-up queue (depth 10, reliable), load 60 | | 0.53-0.57 s | | | | 8-9 / 11 |
+
+The node's step and delivery do not change with load; the whole test process slows (its
+publish loop and the node's executor alike), so the age in seconds grows while the outputs stay
+as few frames behind. A slower publish loop alone does not reproduce it: with the loop slower
+than the 70 ms frame the node is idle when each cloud comes, and the age stays about 71 ms.
+(The 15-17-output runs in the table above lost outputs on the way to the test's peer; the node
+had published them.)
+
+## The fix
+
+`assert_keeps_up` bounds the frames behind, the clouds the test published after an output's
+cloud and before receiving it: median 2 or fewer, 6 at most. Its docstring gives the basis: the
+cloud waits less than one publish period (the node takes the newest, depth 1) and its frame
+takes 70 ms, under 1.4 periods at 20 Hz; jitter was seen up to 4. A backed-up queue gives 8 to
+9 at the median. The seconds limit is gone; the output count and pose_age checks stay.
+
+- **n2b** (red before the fix: "output 0.180 s old" to "0.205 s old"): n2 with the publish
+  period and the frame both stretched by 2, as a loaded host stretches the whole process. The
+  node keeps up, so the check passes.
+- **n2c**: the backed-up queue must fail the check. Its frame is 150 ms: at load 127 the test's
+  loop once slowed past the 70 ms frame and no backlog formed.
+
+Checked: n2, n2b and n2c 7 of 7 at load 11-20 and 4 of 4 under 192 busy loops (load 140), and
+the gate of eceda389.
+
+The load probe, for a manual check (not in `just test`: it loads the whole host). It starts N
+busy loops in its own process group for S seconds; stop it early with `kill -TERM -<pid>`:
+
+```bash
+#!/bin/bash
+# N busy loops in this process group, for $2 seconds
+for i in $(seq $1); do (end=$((SECONDS+$2)); while [ $SECONDS -lt $end ]; do :; done) & done; wait
+```
+
+```bash
+setsid ./hog.sh 192 60 & H=$!
+python3 -m pytest -q src/autoware_sim_vehicle/test/test_lane_height_check.py -k n2   # Autoware sourced
+kill -TERM -$H
+```
+
+## What the fix might have been (before 2026-12-02)
+
 
 - **The limit.** The docstring says "at most about two frames old": two frames at 20 Hz is
   0.10 s, plus a 70 ms frame is 0.17 s. Against that, 0.15 is tight, and the measured medians
