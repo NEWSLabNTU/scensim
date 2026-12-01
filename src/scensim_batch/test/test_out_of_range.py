@@ -62,5 +62,65 @@ class OutOfRange(unittest.TestCase):
         self.assertIn("jerk", msg)
 
 
+FORCING = HERE / "data" / "seats_k220_forcing.json"
+K219_DIR = K219.parent
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class TheForcingSetAsSeats(unittest.TestCase):
+    """Issue 220's forcing set ran on seats (data/seats_k220_forcing.json: each run's junit
+    message and the frame it ended in). The batch ends each slot as an error on the same check,
+    the same value and range, and the same frame: the jerk below minJerk -1.5 and the
+    acceleration past the Performance when tim's SpeedAction starts, the jerk above maxJerk -1 at
+    the first update."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        cls.fx = json.loads(FORCING.read_text())["runs"]
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def ended(self, name):
+        _, run = batch_run(self.world, K219_DIR / f"{name}.xosc")
+        if run.storyboard.errors:
+            return float(run.ctx.t[0]), " ".join(map(str, run.storyboard.errors.values()))
+        for _ in range(int(round(3.0 / DT))):
+            run.step(cmds(1), DT)
+            if run.storyboard.errors:
+                return float(run.ctx.t[0]), " ".join(map(str, run.storyboard.errors.values()))
+        return None, None
+
+    def check(self, name):
+        import math
+        import re
+        want = self.fx[name]
+        t, msg = self.ended(name)
+        self.assertIsNotNone(t, f"{name}: no error in 3 s")
+        self.assertAlmostEqual(t, want["tick"], delta=DT / 2, msg=name)
+        m = re.search(r"Entity: tim - current (\w+) \(which is ([^)]*)\) is out of range "
+                      r"\(which is \[([^,]*), ([^\]]*)\]\)", msg)
+        self.assertIsNotNone(m, msg)
+        self.assertEqual(m.group(1), want["quantity"])
+        self.assertAlmostEqual(float(m.group(2)), want["value"], delta=1e-6)
+        for got, w in zip((m.group(3), m.group(4)), want["range"]):
+            if w is None:          # SSv2 prints +/- the largest double; the batch +/- inf
+                self.assertTrue(math.isinf(float(got)), msg)
+            else:
+                self.assertEqual(float(got), w)
+
+    def test_min_jerk_at_tim_speeds_start(self):
+        self.check("k220_tim_minjerk_m1p5")
+
+    def test_max_jerk_at_the_first_update(self):
+        self.check("k220_tim_maxjerk_m1")
+
+    def test_a_stepped_speed_past_performance_fails_the_acceleration_check(self):
+        self.check("k220_tim_maxspeed_4_step")
+
+
 if __name__ == "__main__":
     unittest.main()

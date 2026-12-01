@@ -1,0 +1,41 @@
+{
+ "source": "issue 220's forcing set on seats: host 118, scensim 0f8650e2, CARLA 0.9.16, SSv2 bacd9865; each run's junit message (entity_base.cpp's SpecificationViolation) and the frame it ended in, as the batch's tick (the frame tim_speed starts: the passing runs' context stamp 1.05 less one step, K2.3; the first update after the Init's add: 0.00)",
+ "runs": {
+  "k220_tim_minjerk_m1p5": {
+   "run": "2026-12-01T17-13-37_k220_tim_minjerk_m1p5_r0",
+   "junit": "Entity: tim - current jerk (which is -20) is out of range (which is [-1.5, 1.79769e+308])",
+   "quantity": "jerk",
+   "value": -20.0,
+   "range": [
+    -1.5,
+    null
+   ],
+   "tick": 1.0,
+   "xosc_sha256": "890da7c9bf61b27f94dd9f7fa2f55de9f49585251c9ebcb663a740e187ac4cce"
+  },
+  "k220_tim_maxjerk_m1": {
+   "run": "2026-12-01T17-13-56_k220_tim_maxjerk_m1_r0",
+   "junit": "Entity: tim - current jerk (which is 0) is out of range (which is [-1.79769e+308, -1])",
+   "quantity": "jerk",
+   "value": 0.0,
+   "range": [
+    null,
+    -1.0
+   ],
+   "tick": 0.0,
+   "xosc_sha256": "ad87abc05eff13189c9b0b8d7dc6cc66c47b2329303966731db5a6ea0dba02c4"
+  },
+  "k220_tim_maxspeed_4_step": {
+   "run": "2026-12-01T17-14-12_k220_tim_maxspeed_4_step_r0",
+   "junit": "Entity: tim - current acceleration (which is -20) is out of range (which is [-8, 3])",
+   "quantity": "acceleration",
+   "value": -20.0,
+   "range": [
+    -8.0,
+    3.0
+   ],
+   "tick": 1.0,
+   "xosc_sha256": "3e47867725b549af9faf3296927e5f103b3a3060cdef2b2ca01da30928f30a9b"
+  }
+ }
+}
