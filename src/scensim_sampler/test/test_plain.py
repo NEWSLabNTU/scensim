@@ -486,10 +486,13 @@ class Paths(unittest.TestCase):
         self.assertNotEqual(r.get("estimator"), "plain")
         self.assertIn("plain likelihood ratio", r["interval_method"])
 
-    def test_cells_without_the_normaliser_are_byte_identical_to_main(self):
+    def test_cells_without_the_normaliser_are_as_on_main(self):
         """Report rows for a fixture of normaliser-null cells (a weighted cell with an error and
         an unseeded run, a weighted cell with no failure, an unweighted cell), against main's at
-        45e9d5db: the sha256 of each row's JSON (sort_keys) and of the text report."""
+        45e9d5db: the sha256 of each row's JSON (sort_keys), its floats to 12 significant digits,
+        and of the text report. Byte for byte on one interpreter; the rounding is because
+        numpy 1.21 (the host's Python) and 2.3 (Isaac's) differ in the last bits of the same
+        arithmetic."""
         rng = np.random.default_rng(5)
         x = rng.normal(2.0, 1.0, 400)
         lw = (-0.5 * x ** 2) - (-0.5 * (x - 2.0) ** 2)
@@ -505,14 +508,27 @@ class Paths(unittest.TestCase):
         for it in items:
             it[0]["proposal"] = it[0]["proposal"] and {"id": "q", "sha256": "0" * 64}
         rep = cov.report(items)
-        got = [hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest()
+        got = [hashlib.sha256(json.dumps(_round(r), sort_keys=True).encode()).hexdigest()
                for r in rep["layer3"]]
-        self.assertEqual(got, [
-            "73c0870372f16374991595eed301b94b82a5568acaf5d15116983c5427477185",
-            "eb2e046db07aa05c6d967037ca0cb2b03fc3ecfb89f5ed3b7268432572ca8673",
-            "f5422290d37a63a0e042f38cd453b8bcd79ce2a9b127a3cafdbe95dedd42064a"])
+        self.assertEqual(got, GOLDEN_ROWS)
         self.assertEqual(hashlib.sha256(cov.format_report(rep).encode()).hexdigest(),
                          "b5cf324a630671c98310c5bddeff288c79637104cc7ae17645532eacd6b761d3")
+
+
+def _round(v):
+    if isinstance(v, float):
+        return float(f"{v:.12g}")
+    if isinstance(v, dict):
+        return {k: _round(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_round(x) for x in v]
+    return v
+
+
+# main's rows at 45e9d5db, computed by main's coverage.py in both interpreters (they agree)
+GOLDEN_ROWS = ["3fc4c1b22c8ef6830e96e714dedc98c57e7ed5f26b3ba4ca6690862151adfb02",
+               "6434b708959f415f85902ce13fd47b8de19236d13923c40111cf559806a465ba",
+               "caef05cd5ac00dde3655adecd5ebbeb8c05aa9a88824751443f5d99226319788"]
 
 
 class Rows(unittest.TestCase):
