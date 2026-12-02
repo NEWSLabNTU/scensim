@@ -585,6 +585,67 @@ def test_gate_clean_dir_refuses_a_directory_that_is_no_worktree(tmp_path):
     assert (stray / "keep.txt").read_text() == "mine\n"
 
 
+# --- a pipe into grep -q under pipefail (issue 242) ------------------------------------------
+
+def padded_git(tmp_path):
+    """A `git` whose `worktree list --porcelain` prints the real list, then 2 MB more: a reader
+    that stops at its match leaves it writing, and it dies of SIGPIPE (141)."""
+    import shutil
+    real = shutil.which("git")
+    b = tmp_path / "bin"
+    b.mkdir()
+    (b / "git").write_text(f"""#!/bin/bash
+if [ "$1 $2 $3" = "worktree list --porcelain" ]; then
+    "{real}" "$@" || exit
+    yes "worktree /nonexistent/padding" | head -c 2000000
+    exit $?
+fi
+exec "{real}" "$@"
+""")
+    (b / "git").chmod(0o755)
+    return b
+
+
+def test_gate_clean_dir_finds_its_worktree_in_a_long_list(tmp_path):
+    """The match comes first and git is still writing when grep -q exits; under pipefail the
+    pipe then failed with git's 141 and gate_clean refused a registered worktree."""
+    r, root, sha = repo_with_submodule(tmp_path)
+    d = sub_gate(r, root, sha, name=f"gate-{sha[:8]}-2")
+    env = dict(ENV, SCENSIM_GATE_ROOT=str(root),
+               PATH=f"{padded_git(tmp_path)}:{os.environ['PATH']}")
+    p = subprocess.run(["bash", str(CLEAN), sha, f"dir:={d}"], cwd=r, capture_output=True,
+                       text=True, env=env)
+    assert "is not a worktree of this repository" not in p.stdout, p.stdout + p.stderr
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert not d.exists()
+
+
+def under_pipefail():
+    """The shell scripts under scripts/ that set pipefail, and stack_up.bash, which carla_up.sh
+    and isaac_up.sh source after setting it."""
+    here = Path(__file__).resolve().parent
+    out = [f for f in sorted(here.rglob("*.sh")) + sorted(here.rglob("*.bash"))
+           if "pipefail" in f.read_text()]
+    return out + [here / "stack_up.bash"]
+
+
+def test_no_pipe_into_an_early_exit_reader_under_pipefail():
+    """`cmd | grep -q`, `| grep -m`, `| head` stop reading early; under pipefail the writer's
+    SIGPIPE becomes the pipe's status (issue 242). Search a captured string instead, or read to
+    the end (`sed -n 1p`). A pipe whose status is thrown away with `|| true` is left alone."""
+    import re
+    early = re.compile(r"(?<!\|)\|(?!\|)\s*(grep\b[^|]*\s-[A-Za-z]*[qm]|head\b)")
+    found = []
+    for f in under_pipefail():
+        for n, line in enumerate(f.read_text().splitlines(), 1):
+            code = line.split(" #", 1)[0]
+            if code.lstrip().startswith("#") or "|| true" in code or "<(" in code:
+                continue
+            if early.search(code):
+                found.append(f"{f.name}:{n}: {code.strip()}")
+    assert not found, "\n".join(found)
+
+
 # --- gate_clean.sh: a gate stopped early, and an unlanded gate (issue 191's sixth follow-up) --
 
 def bare_with(tmp_path, name, files, sub=None):
