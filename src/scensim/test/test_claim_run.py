@@ -208,6 +208,28 @@ def test_resume_continues_the_stream(tmp_path):
     assert state == "holds" and len(ls) == 59 and [x["index"] for x in ls] == list(range(59))
 
 
+def test_a_run_ended_before_its_line_is_judged_not_rerun(tmp_path):
+    """The stream stopped after draw 20's run and before its line: resuming judges that run
+    as it is and does not run the draw again."""
+    d = opened(tmp_path)
+    spec = claim.load_opened(d)
+    runner = FakeRunner(spec)
+    n = {"runs": 0}
+
+    def stops_after_run_21(*a, **k):
+        runner(*a, **k)
+        n["runs"] += 1
+        if n["runs"] == 21:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        claim_run.run_claim(d, ctx_for(tmp_path), runner=stops_after_run_21, draw=fake_draw())
+    assert len(lines(d)) == 20
+    state = claim_run.run_claim(d, ctx_for(tmp_path), runner=runner, draw=fake_draw())
+    assert state == "holds" and len(lines(d)) == 59
+    assert len(runner.calls) == 59          # draw 20 ran once
+
+
 def test_a_finished_claim_is_not_run_again(tmp_path):
     state, ls, runner, d = run(tmp_path)
     n = len(runner.calls)
@@ -255,3 +277,17 @@ def test_step2_stream_acceptance(tmp_path):
     (tmp_path / "b").mkdir()
     state, ls, _, _ = run(tmp_path / "b", kinds={37: "fail"})
     assert state == "not_shown" and len(counted(ls)) == 38 and ls[-1]["state"] == "not_shown"
+
+
+def test_the_command_opens_and_refuses_an_unopened_claim(tmp_path, monkeypatch, capsys):
+    from scensim import cli, config
+    assert "claim" in cli.COMMANDS
+    p = tmp_path / "claim.yaml"
+    p.write_text(SPEC)
+    monkeypatch.setattr(config, "find_project", lambda start=None: tmp_path)
+    out = io.StringIO()
+    assert claim_run.main(["open", str(p)], out=out) == 0
+    assert (tmp_path / "claims" / "simple_p05" / claim.SPEC_FILE).is_file()
+    assert claim_run.main(["open", str(p)], out=io.StringIO()) == 2      # opened once only
+    assert claim_run.main(["run", "nothing_here"], out=io.StringIO()) == 2
+    assert "not opened" in capsys.readouterr().err

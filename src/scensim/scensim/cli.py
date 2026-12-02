@@ -9,6 +9,7 @@ import sys
 # command: (module, its entry, what it does), in the order `scensim --help` lists them
 COMMANDS = {
     "run": ("scensim.run", "cli", "run a testbench, a suite or a scenario"),
+    "claim": ("scensim.claim_run", "main", "open a claim and run its stream (testing framework)"),
     "runs": ("scensim.runs", "main", "list, show and explain past runs"),
     "stack": ("scensim.stack_cli", "main", "start, stop or list a testbench's stack"),
     "testbench": ("scensim.testbench_cli", "main", "new, list and check testbenches"),
