@@ -48,4 +48,6 @@ add pose, and bob's observation at the add's step is that pose.
 
 ## Status
 
-Open (139's branch job-233-add-visible).
+Fixed 2026-12-02 (c0fc7fba, gate ok on 64f5517b). On i6's replay against the 09-17-27 seats run,
+the cyclist's ride now runs from the add's step: 363 frames match seats to 1.1e-6 m. The replay
+then stops at the ride's end on another refusal (batch-executor.md section 13).

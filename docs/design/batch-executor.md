@@ -1002,3 +1002,23 @@ note above). SSv2's AddEntityAction spawns and teleports at once.
 
 So i6's batch side next needs an entity added in a step to be visible to the private actions that
 start in that step.
+
+**i6 with issue 233's fix, scored (2026-12-02).** The replay was agreement_run with the ego from
+truth at main c0fc7fba, against the same seats run (09-17-27). The predictions (R1-R4) were fixed
+on the NAS before it. The ride now runs: on all 363 frames from the add (718) to the last before
+the delete (1080), the cyclist matches seats to 1.1e-6 m and 7e-6 rad, through 29044's end and
+the stop. The batch then ends in an error at 1081, the step whose evaluation completes the ride
+and deletes the cyclist. The refusal of lane following after a trajectory ends (trajectories.py,
+`ROUTE_NOT_PORTED`) fires in that step's update, before the evaluation. SSv2 evaluates first, so
+it never has an update with the cyclist present and its trajectory done (issue 226's order puts
+one update in that gap).
+
+| prediction | score |
+|---|---|
+| R1 no error, outcome passed | failed: the refusal at 1081 |
+| R2 the cyclist within 5 cm and 0.01 rad of seats on 718-1080 | held: 1.1e-6 m, 7e-6 rad, all 363 frames |
+| R3 every transition at offset 0, none missing | failed as written: all shared at offset 0; the completion, i6_end, the delete and goal_reached missing |
+| R4 present 718-1080, absent from 1081 | failed as written at the end: present 718-1080; still present at 1081, where the slot ended |
+
+So the refusal needs SSv2's order: it applies only to an update after the evaluation that sees
+the completion, and only to an entity still present there.
