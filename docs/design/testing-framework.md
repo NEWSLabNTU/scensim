@@ -479,9 +479,10 @@ Section 9 answers the seven items this section listed at 7dfff5f9. What remains:
 
 1. **The per-cell cap at small counts.** At a 2 % cap and the 5-draw minimum, one harness
    error in a cell of fewer than 50 draws is over the cap (1 in 5 is 20 %), so a single error
-   voids the claim there. With a few hundred runs spread over cells, most cells are that small. A per-cell
-   test (the cell's harness rate's Clopper-Pearson lower bound above the cap, say) would void
-   only cells that demonstrably break the harness. Left as written until the user corrects it.
+   voids the claim there. With a few hundred runs spread over cells, most cells are that small.
+   A per-cell test (the cell's harness rate's Clopper-Pearson lower bound above the cap, say)
+   would void only cells that demonstrably break the harness. Left as written until the user
+   corrects it.
 2. **The gate's false voids.** At level 0.05 the exchangeability gate voids about 1 in 20 claims
    that were valid, each costing a full rerun (about 10 hours at p₀ = 0.01). A lower level
    halves that at a loss of power against a degrading stack.
