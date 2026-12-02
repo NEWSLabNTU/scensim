@@ -465,7 +465,11 @@ fn a_server_that_reads_back_and_tracks_is_believed() {
     // A logic start the server held back is counted, and named in the contact report's row
     // (scensim issue 246).
     assert_eq!(s.start_held, 1);
-    let row = b.tracking_rows().into_iter().find(|r| r.name == "npc").unwrap();
+    let row = b
+        .tracking_rows()
+        .into_iter()
+        .find(|r| r.name == "npc")
+        .unwrap();
     assert_eq!(row.start_held, 1);
     // The simulator's own id names it.
     assert_eq!(b.entities["npc"].sim_id, 1002);
