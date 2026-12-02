@@ -112,7 +112,7 @@ class EngineRow(unittest.TestCase):
             mock.patch.object(A, "taken_commands", return_value=[None]),
             mock.patch.object(A, "seats_poses", return_value={"ego": []}),
             mock.patch.object(A, "BatchRecorder", Recorder),
-            mock.patch.object(A, "compare", return_value={"outcome": {"agree": True}}),
+            mock.patch.object(A, "compare", side_effect=self.compared),
         ]
         for p in patches:
             p.start()
@@ -122,6 +122,17 @@ class EngineRow(unittest.TestCase):
                 "--ego", "ego.yaml", "--commands", "c.json", "--out", str(out), *extra]
         ar.main(argv)
         return json.loads(out.read_text())
+
+    def compared(self, seats, batch):
+        self.seats = seats
+        return {"outcome": {"agree": True}}
+
+    def test_the_engine_path_gives_the_seats_frame_base(self):
+        """Issue 239's frame offset on the engine path too (139's review of issue-175-agree):
+        the seats truth's frame of the batch's frame 0, its first frame (0 here) + S (1)."""
+        with tempfile.TemporaryDirectory() as d:
+            self.run_main(d)
+        self.assertEqual(self.seats.get("frame_base"), 1)
 
     def test_an_engine_run_reaches_its_row(self):
         with tempfile.TemporaryDirectory() as d:
