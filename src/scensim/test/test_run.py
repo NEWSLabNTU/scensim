@@ -19,10 +19,6 @@ import yaml
 from scensim import (api, assets, project, record as recordmod, results, run, seat, ssv2,
                      stack, timeline)
 
-# issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
-# cores); a stopwatch assertion must hold with it added
-LOAD_SLACK = 2.0
-
 SCENSIM_ROOT = Path(__file__).resolve().parents[1]
 
 FAKE_SSV2 = textwrap.dedent('''\
@@ -1796,12 +1792,14 @@ def test_a_stopped_stack_with_an_error_is_refused_at_once(tmp_path):
     rec = {"stack_id": "s1", "state": "stopped", "error": "pilot ego is not coming up: x",
            "fingerprint": {}, "proc": str(tmp_path / "proc")}
     import unittest.mock as m
+    def waited(s):   # issue 237: the path, not a stopwatch
+        raise AssertionError(f"check_stack waited ({s} s) for a stack that had stopped")
+
     with m.patch.object(stack, "fingerprint_diff", lambda *a, **k: []), \
-            m.patch.object(stack, "fingerprint", lambda *a, **k: {}):
-        t = time.time()
+            m.patch.object(stack, "fingerprint", lambda *a, **k: {}), \
+            m.patch.object(run.time, "sleep", waited):
         with pytest.raises(run.Refused, match="the stack s1 stopped: pilot ego is not coming up: x"):
             run.check_stack(rec, tmp_path, wait=600)
-        assert time.time() - t + LOAD_SLACK < 2
 
 
 ATTACHED = JUDGED.replace(

@@ -8,10 +8,6 @@ from _ceiling import ceiling
 
 from scensim import groups, stack
 
-# issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
-# cores); a stopwatch assertion must hold with it added
-LOAD_SLACK = 2.0
-
 # a launcher that exits at once on SIGINT, leaving a child that ignores SIGINT and SIGTERM
 LEADER = r"""
 import os, signal, subprocess, sys, time
@@ -43,12 +39,22 @@ def test_a_child_the_leader_leaves_behind_is_stopped(tmp_path):
     assert time.time() - t0 < 1.0 + 10.0 + 5.0 + 2.0  # SIGINT, SIGTERM, SIGKILL
 
 
-def test_a_group_already_gone_is_nothing_to_stop(tmp_path):
+def test_a_group_already_gone_is_nothing_to_stop(tmp_path, monkeypatch):
+    """No signal and no wait (issue 237: the path, not a stopwatch)."""
     proc = stack.start_process([sys.executable, "-c", "pass"], dict(os.environ), tmp_path / "l")
     proc.wait()
-    t0 = time.time()
+    signalled, slept = [], []
+    killpg = os.killpg
+
+    def signal_or_probe(pid, sig):   # signal 0 is group_alive's probe: the real one
+        if sig == 0:
+            return killpg(pid, sig)
+        signalled.append(sig)
+
+    monkeypatch.setattr(stack.os, "killpg", signal_or_probe)
+    monkeypatch.setattr(stack.time, "sleep", slept.append)
     stack.stop_processes([proc], grace=5.0)
-    assert time.time() - t0 + LOAD_SLACK < 1.0
+    assert signalled == [] and slept == []
 
 
 def test_a_launcher_gets_sigint_at_its_default_whatever_started_swb(tmp_path):
