@@ -248,7 +248,9 @@ Autoware 1.5.0 is a binary install we do not rebuild. Fixes it lacks are carried
 `scripts/autoware_overlay.bash` at its pinned commit (sparse: only the listed package dirs),
 builds them against `/opt/autoware/1.5.0` into `third_party/autoware_overlay/`
 (git-ignored), and `just ego-av` / `ego-isaac` / `bg-av` / the scenario precheck source it
-right after Autoware. On by default when built; `autoware_overlay:=false` runs stock. Today
+right after Autoware. Required by default: without it, or without its stamp, an Autoware
+ego or pilot is refused with the command that builds it (issue 235: stock Autoware's
+pose_instability_detector crashed runs); `autoware_overlay:=false` runs stock on purpose. Today
 it holds three packages. `blind_spot` (fork `autoware_universe`, branch
 `csb/pose-instability-empty-clip-0.48.0` = tag 0.48.0 + autoware_universe#13509 + the next
 fix) has the right-turn ego passage fix. `pose_instability_detector` (same branch) no longer
