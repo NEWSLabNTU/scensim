@@ -1,7 +1,8 @@
 # 235: the run error rate is too high for a claim
 
-**Status:** open (243, assigned by 133, 2026-12-02): the counts are below; root-causing the
-largest reasons from the logs comes next, CPU only, with no fixes yet. **Severity:** high. A
+**Status:** open (243, assigned by 133, 2026-12-02): the two largest causes are found (below),
+CPU only, from 241's logs. The code fix for the live one (Autoware refused without its fix
+overlay) and issue 236 are gated after the testing framework lands; the rest is open. **Severity:** high. A
 claim counts a pilot error as a failure and voids on harness errors over its cap (2 % by
 default; testing-framework.md section 2.4), so at today's rates no Autoware-on-Isaac claim can
 pass. **Found:** 2026-12-02, testing-framework.md section 3.
@@ -47,8 +48,80 @@ the rate per period (errors over all runs of the period, which the file does not
 it. The errors after 11-18 are the pose_instability_detector exits (4), one reset failure, and
 k13_platoon's bring-up (9, on 11-25).
 
+## Rates by week and by commit
+
+241's per-run list (`runs.csv`, 210 runs, every result.json of the window, with each run's
+commit) gives the denominators. Error rates by ISO week:
+
+| Week | Autoware on Isaac: runs, pilot, harness | All runs: runs, error rate |
+|---|---|---|
+| 2026-W46 | 3, 0, 1 | 3, 33.3 % |
+| 2026-W47 | 60, 30.0 %, 18.3 % | 121, 33.9 % |
+| 2026-W48 | 1, 0, 0 | 47, 25.5 % (k13_platoon's bring-up: 2 pilot, 7 harness, 3 unattributed) |
+| 2026-W49 | 34, 8.8 % (the 3 pose_instability_detector exits), 0 | 39, 7.7 % |
+
+No reason stopped at a commit: for each that ended, the next comparable runs were on the same
+commit as its last error. The errors came in bursts on fresh stacks (below).
+
+## Cause 1: pose_instability_detector, stock Autoware (4 runs, the live pilot reason)
+
+All 4 runs (i195_draws 2026-11-27T10-21-12; isaac_basic 2026-12-01T14-24-44 and 14-26-19;
+isaac_road_physics 2026-12-01T14-30-32) end in the node's err with issue 027's crash:
+
+    terminate called after throwing an instance of 'std::runtime_error'
+      what():  cannot store a negative time point in rclcpp::Time
+
+and both stacks' pilot consoles (isaac_basic 2026-12-01T14-22-13_seat0, i195_draws
+2026-11-27T10-20-34_seat0) say "WARNING: Autoware overlay not built; running stock Autoware":
+the workspaces those stacks ran (241's scensim-t1, scensim-i195) had no overlay, which carries
+issue 027's fix (scensim-i195's was built 48 min after its crash, without a stamp). The runs are
+correctly pilot errors: the system under test ran without its carried fix. The provenance did
+not say so (issue 236).
+
+**Fix (decided by 133's user, 2026-12-02):** an Autoware ego or pilot is refused when the
+overlay is not built or has no stamp, naming `just build-autoware-overlay`; stock Autoware
+runs only with `autoware_overlay:=false`. Built and tested; gated after the testing framework.
+
+## Cause 2: the 2026-11-16 bursts, a fresh Isaac stack's first run (about 35 of the 57)
+
+Three windows hold most errors: 27887107 (11-16 17:23-18:52, 11 of 15 runs errored), b844a24b
+(22:05-23:09, 12 of 17), 45b8e0fd (23:30 to 01:48, 5 of 15), mostly t3_isaac. Each stack's
+`events.jsonl` with its runs in order (241's copy, verified against its manifest): the first run
+on a fresh stack hit the engage timeout (Autoware INITIALIZING past SSv2's wait, about 140 s),
+the next often failed `change_to_stop`, and later runs passed.
+
+The localization logs of a failing stack (t3_isaac 2026-11-16T22-25-36_seat0) show why.
+Autoware was fully loaded (its last composable at 22:25:56) before the world (22:27:45) and the
+run (22:27:46). The pose initializer's first NDT align ran from 22:28:17 to 22:29:54 (97 s);
+EKF was activated and at once deactivated, and a second align followed (106 s, to 22:31:40):
+the agent rejecting the align's heading and retrying (issue 195's 0.2 rad acceptance). SSv2's
+engage wait ended first. Later aligns on the same stack took 22-24 s.
+
+The condition is gone today. The first align of a fresh Isaac stack in W49 (isaac_basic
+2026-12-01T20-41-08_seat0 and 2026-12-02T00-53-05_seat0, both starts of each) took 14.1 and
+39.2 s, later ones 1.6 to 10.0 s; and 0 of 43 first runs on the 49 Isaac stacks of 2026-11-27
+to 12-02 hit the engage timeout (an upper 95 % bound of 3/43, 7 %; 3.7 % over the 81 comparable
+runs after the last one). The ego still reports ready before the world (by up to 130 s), so the
+ordering was not the cause; what made the first align slow on 11-16 (a cold world's first lidar
+scans, most likely) is not in these logs. Issue 195's yaw prior (2026-11-28) makes the retries
+rarer still. No fix is made for it; if a first align nears the engage wait again, the fix is a
+stack that is ready only once the ego's localization is initialized after the world.
+
+The failed frames, ZMQ timeouts and spawn refusals of these windows sit on the same stacks,
+after a stuck run; they are not examined further here.
+
+## Counted apart
+
+k13_platoon (9) and multi_pilot (5, of which 4 NPC pilots down) are bring-up projects, not claim
+targets: their errors are counted apart, with no fix.
+
+## For the testing framework
+
+A burst like 11-16's never reaches the exchangeability gate: errored runs are left out of its
+scalar, so the harness cap is what voids such a window (testing-framework.md section 2.4).
+
 ## To do
 
-1. The runs per period and project (the denominators), to tell a fixed reason from a rare one.
-2. For each reason, largest first: the cause from the runs' logs, with log lines and run ids,
-   and a fix candidate. CPU only; no fix and no stack run before 133 has the ranked list.
+1. Land the refusal and issue 236 (after the testing framework).
+2. The harness reasons of the 11-16 windows (failed frame, ZMQ, spawn), if a claim's harness
+   rate needs them, from the same logs.
