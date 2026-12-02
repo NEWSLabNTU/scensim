@@ -172,8 +172,10 @@ Owner 241. Depends on task 1.
 
 **Interfaces.**
 - Consumes: task 1's `parse`, `robustness`, `catalogue`.
-- Produces: `resolve(scenario_names: list[str], suite: list) -> Resolved`, in
-  `requirements.py`, where `Resolved(requirements: tuple, sha256: str, overrides: list[dict])`;
+- Produces: `resolve(scenario_names: list[str], suite: list, goal: list[float] | None = None)
+  -> Resolved`, in `requirements.py`, where `Resolved(requirements: tuple, sha256: str,
+  overrides: list[dict])`; `goal` (the run's goal, x and y) is merged as `args.goal` into every
+  `goal_distance` predicate that has none, and a `reach_goal` left without one is refused;
   the result block `requirements: {sha256, overrides: [{name, scenario, suite}],
   items: {name: {kind, robustness, passed}}}`.
 - The scenario declares names in its `FileHeader` property `scensim.requirements` (comma
@@ -185,6 +187,8 @@ Owner 241. Depends on task 1.
      resolved τ is 3.0 and `overrides == [{"name": "ttc_min", "scenario": ..., "suite": ...}]`.
    - `test_resolved_hash_stable`: the same inputs give the same `sha256`; a changed threshold
      gives another.
+   - `test_goal_injected_into_reach_goal`: `resolve(["reach_goal"], [], goal=[120.0, -5.0])`
+     gives `args.goal == [120.0, -5.0]`; a suite's own goal is kept; no goal is refused.
    - `test_result_block_validates`: a `RunResult` with the block passes `results.validate`; a
      block missing `robustness` is a problem.
 2. Run: expect FAIL.
