@@ -374,10 +374,12 @@ on seats, so the scenario the batch explores must name a map a seat can load.
 records cannot be confirmed. Task 6 runs on its Town01 twin, `scenarios/projects/k12_commanded/
 scenarios/cs1_town01_k11d.xosc` (the same cell attributes and variables, plus `street`), with
 the batch's world exported from Town01 and the seats testbench a copy of k12_commanded whose ego
-is the simple pilot in aeb_ttc mode on the truth (`source: truth_debug`, Tutorial 11): the batch's
-own policy, so that confirm tests the same policy, not perception (`source: lidar` would test the
-transfer to a perceiving pilot instead). Its runs are marked debug, which a confirm run, never
-part of a claim, allows. The straight-world runs made first (r1, r2) stay batch-only results.
+is the simple pilot in aeb_ttc mode on the car's top lidar (`source: lidar`, Tutorial 11). The
+user's rule (2026-12-03): no ground truth in the autopilot; it uses the simulated vehicle's
+sensors, so `source: truth_debug` is not used. Confirm therefore tests whether the batch's
+failures carry over to a perceiving pilot (Tutorial 11's lidar column: 13 of 14 agreed), and the
+predictions name that carry-over rate. The straight-world runs made first (r1, r2) stay
+batch-only results.
 
 **Steps.**
 1. On the batch, with the surrogate pilot (`aeb_ttc` point mass): explore the walker dart-out
