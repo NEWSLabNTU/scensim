@@ -104,8 +104,25 @@ scensim_autoware_overlay_build() {
 scensim_autoware_overlay_say() {
     echo "scensim: autoware overlay: $*" >&2
 }
+# Source the Autoware overlay for an autoware ego or pilot. $1: overlay dir; $2: true (default)
+# or false, a recipe's autoware_overlay:= argument; $3: "warn" only for a caller that needs the
+# overlay's environment but starts no Autoware (the scenario precheck). Issue 235: an overlay
+# that is not built, or has no stamp, is refused (return 1) unless autoware_overlay:=false asks
+# for stock Autoware; stock Autoware's pose_instability_detector crashed 4 runs (issue 027).
+scensim_autoware_overlay_refuse() {
+    local dir="$1" why="$2"
+    echo "[ERROR] scensim: the Autoware overlay in $dir $why; refusing to start Autoware" \
+         "without its fixes (blind_spot, NDT's step reversal, pose_instability_detector:" \
+         "docs/issues/002, 027, 235)." >&2
+    echo "[ERROR]   Build it: just build-autoware-overlay (or ros2 run scensim autoware" \
+         "overlay). To run stock Autoware on purpose: autoware_overlay:=false." >&2
+}
 scensim_autoware_overlay_source() {
-    local dir="$1"
+    local dir="$1" mode="${3:-}"
+    case "$mode" in
+        ""|warn) ;;
+        *) echo "[just] scensim_autoware_overlay_source: mode $mode is not warn" >&2; exit 2 ;;
+    esac
     case "${2:-true}" in
         0|false|off)
             echo "[just] autoware_overlay:=false: stock Autoware packages, no overlay" >&2
@@ -124,6 +141,10 @@ scensim_autoware_overlay_source() {
         return 0
     fi
     if [ ! -f "$dir/install/local_setup.bash" ]; then
+        if [ "$mode" != warn ]; then
+            scensim_autoware_overlay_refuse "$dir" "is not built"
+            return 1
+        fi
         echo "[just] WARNING: Autoware overlay not built; running stock Autoware, which has" >&2
         echo "[just]   the blind_spot right-turn bug (autoware_universe#13509) and NDT's" >&2
         echo "[just]   two-point cycle (an emergency stop now and then, docs/issues/002)," >&2
@@ -142,6 +163,15 @@ scensim_autoware_overlay_source() {
         echo "[just] WARNING: the Autoware overlay's stamp has the old name and is not read;" \
              "move it: mv $dir/install/.swb_overlay_rev" \
              "$dir/install/.scensim_overlay_rev" >&2
+        if [ "$mode" != warn ]; then
+            scensim_autoware_overlay_refuse "$dir" "has no stamp (.scensim_overlay_rev)"
+            return 1
+        fi
+    elif [ -z "$built" ] && [ "$mode" != warn ]; then
+        # built, but not by build-autoware-overlay, or interrupted: its commits are unknown
+        scensim_autoware_overlay_refuse "$dir" "has no stamp (.scensim_overlay_rev), so its" \
+            "commits are unknown"
+        return 1
     elif [ "$built" != "$pinned" ]; then
         echo "[just] WARNING: Autoware overlay built from ${built:-unknown commits}," >&2
         echo "[just]   pinned $pinned: ros2 run scensim autoware overlay (or just build-autoware-overlay)" >&2

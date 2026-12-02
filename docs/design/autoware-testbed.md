@@ -19,7 +19,10 @@ They are built once, in a few minutes:
 scensim autoware overlay
 ```
 
-Without them a stack runs stock Autoware and its log says so. With CenterPoint as the
+Without them an Autoware ego or pilot is refused, with the command that builds them
+(issue 235: stock Autoware's pose_instability_detector crashed runs, issue 027); stock
+Autoware runs only on purpose, with `autoware_overlay:=false` (the host settings'
+`autoware.use_overlay: false`). With CenterPoint as the
 lidar detector, Autoware 1.5.0 also needs TensorRT 10.8.0 (below). The default detector,
 `clustering`, needs neither. The fixes are for Autoware 1.5.0: with another release the
 overlay is not sourced, and the pilot's log says so.

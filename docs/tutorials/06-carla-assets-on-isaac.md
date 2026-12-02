@@ -248,7 +248,7 @@ testbench.
 | `assets fetch` stops with `HTTP Error 429`, then waits and retries | Hugging Face limits anonymous downloads; `hf auth login` with a free account's token raises the limit |
 | The world server never says ready | the first load compiles materials: wait, and watch its log (the stack's `proc/simulator/` directory, or play_launch's web interface); `hello --wait` shows whether it answers |
 | The world server dies or hangs out of memory | it needs the GPU and about 17.5 GB of RAM to itself: close other GPU work; on two GPUs pick one with the host setting `gpu:` |
-| A run ends in an error naming `pose_instability_detector` (exit code -6) | stock Autoware's [issue 027](../issues/027-pose-instability-detector-negative-time.md): build the overlay (`scensim autoware overlay`), stop the stack and start it again |
+| The ego's Autoware does not start: "the Autoware overlay ... is not built" (or "has no stamp") | the overlay's fixes are required, among them [issue 027](../issues/027-pose-instability-detector-negative-time.md)'s: build it (`scensim autoware overlay`), then start the stack again |
 | `refused: the scenario is on map ..., the stack's Isaac world on ...` | the Isaac stack serves one world: stop it (`scensim stack <testbench> --stop`) and run the scenario again |
 
 More: [Troubleshooting, Isaac Sim](../reference/troubleshooting.md#isaac-sim).

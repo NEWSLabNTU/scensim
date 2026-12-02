@@ -10,7 +10,8 @@
 # and pose_instability fixes); 3. CUDA NDT, when built (its CUDA libraries first); 4. acb's and
 # this workspace's installs; 5. the pilot's own workspaces (`overlays:`, G60), in order;
 # 6. TensorRT 10.8.0 first on LD_LIBRARY_PATH, after every setup that rewrites it. A missing
-# piece warns, as the developer recipes do, and the pilot starts.
+# piece warns, as the developer recipes do, and the pilot starts, except the overlay: without it
+# (or without its stamp) the pilot is refused unless <overlay on> is false (issue 235).
 # no set -e: a setup script that returns non-zero must not stop the pilot
 ws="$1" setup="$2" overlay="$3" overlay_on="$4" ndt="$5" trt="$6"
 shift 6
@@ -32,7 +33,9 @@ done
 # shellcheck disable=SC1090
 source "$setup"
 source "$ws/scripts/autoware_overlay.bash"
-scensim_autoware_overlay_source "${overlay:-$ws/third_party/autoware_overlay}" "$overlay_on"
+# a refused overlay (not built, no stamp) ends the pilot before Autoware starts (issue 235)
+scensim_autoware_overlay_source "${overlay:-$ws/third_party/autoware_overlay}" "$overlay_on" \
+    || exit 3
 ndt="${ndt:-$ws/third_party/cuda_ndt_matcher}"
 if [ -f "$ndt/install/setup.bash" ]; then
     source "$ndt/install/setup.bash"

@@ -3,8 +3,10 @@
 ``overlay`` builds the Autoware packages this workspace carries with fixes Autoware 1.5.0
 lacks (roadmap 042: the blind_spot right turn, NDT's step reversal, pose_instability_detector's
 negative time) into the directory an autoware pilot sources them from: the host settings'
-``autoware.overlay``, else ``<workspace>/third_party/autoware_overlay``. Without it a stack
-runs stock Autoware and says so.
+``autoware.overlay``, else ``<workspace>/third_party/autoware_overlay``. Without it, or with
+one that has no stamp, an autoware pilot is refused with the command that builds it; stock
+Autoware runs only when asked for (the host settings' ``autoware.use_overlay: false``, a
+recipe's ``autoware_overlay:=false``; issue 235).
 
 ``tensorrt`` fetches the TensorRT runtime Autoware 1.5.0 was compiled against (10.8.0) into
 ``autoware.tensorrt_lib``, else ``<workspace>/third_party/tensorrt/lib``, so CenterPoint's

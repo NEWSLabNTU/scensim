@@ -261,8 +261,10 @@ build: _check-setuptools _check-colcon-cargo-ros2
 
 # Fetch the Autoware fixes 1.5.0 lacks (the fork commits pinned in
 # scripts/autoware_overlay.bash, only the packages listed there) and build them into
-# third_party/autoware_overlay against Autoware alone (roadmap 042). `just ego-av`, `just
-# bg-av` and the scenario precheck source the result after Autoware (AUTOWARE_OVERLAY=0: off).
+# third_party/autoware_overlay against Autoware alone (roadmap 042). `just run`, `ego-av`,
+# `ego-isaac`, `bg-av` and a project stack's autoware pilots source the result after Autoware,
+# and refuse to start Autoware without it (issue 235); `autoware_overlay:=false` runs stock
+# Autoware on purpose. The scenario precheck sources it when it is there.
 # Stop the ego stack first if it runs: it has the old libraries loaded.
 #
 # Build the Autoware fix overlay (blind_spot, autoware_universe#13509; NDT's step, issue 002)
@@ -1362,7 +1364,9 @@ _require-ego-stack:
     set -e
     source "{{autoware_setup}}"
     source "{{project}}/scripts/autoware_overlay.bash"
-    scensim_autoware_overlay_source "{{autoware_overlay_dir}}" true
+    # warn: the precheck only borrows the overlay's environment; the ego it checks was refused
+    # (or not) when it started (issue 235)
+    scensim_autoware_overlay_source "{{autoware_overlay_dir}}" true warn
     if [ -f "{{cuda_ndt_dir}}/install/setup.bash" ]; then source "{{cuda_ndt_dir}}/install/setup.bash"
         # its CUDA libraries first: cudarc dlopens libnvrtc.so by name (build-cuda-ndt)
         [ -s "{{cuda_ndt_dir}}/install/.scensim_cuda_path" ] && export LD_LIBRARY_PATH="$(cat "{{cuda_ndt_dir}}/install/.scensim_cuda_path")/lib64:${LD_LIBRARY_PATH:-}"; fi
