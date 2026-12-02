@@ -1,7 +1,10 @@
 # 244: the batch refuses a pilot map variant
 
-**Status:** open (243, assigned by 133, 2026-12-02): diagnosed (below); the fix waits on 133's
-choice. **Severity:** low. 092's replay survey (R1): `agreement_run --ego-from-truth` refuses
+**Status:** open (243, assigned by 133, 2026-12-02): diagnosed (below); 133 chose option B
+the same day, with conditions: explicit (set only by agreement_run --ego-from-truth, every
+binding listed in the row), a policy compile unchanged, the premise (no batch model or NPC
+reads the binding) a test, and the prediction first (NAS 092-replay-survey/243/prediction-244.md,
+sha256 e64def3d...). The works layout is issue 245. **Severity:** low. 092's replay survey (R1): `agreement_run --ego-from-truth` refuses
 both k9_cs3 scenarios, cs3_layout (18 runs) and cs3_stale_map (10), at compile.
 **Found:** 2026-12-02, 092's replay survey.
 
@@ -46,7 +49,7 @@ from a copy of the scenario, the compiler refuses next:
 
 - **A. Refuse by design** (as issue 238's no-ego): R1 out of scope; both scenarios stay
   unmeasured.
-- **B. An ego-from-truth compile (proposed).** `subset.check(..., ego="truth")`, used only by
+- **B. An ego-from-truth compile (chosen).** `subset.check(..., ego="truth")`, used only by
   `agreement_run --ego-from-truth`: bindings that reach only the ego's inputs (the pilot map
   variant, the illumination knob and TimeOfDay, `pilot.*` parameters) become notes, recorded in
   the row as played back; a policy compile refuses them as today. cs3_stale_map's 10 runs
