@@ -1,7 +1,7 @@
 # 246: a model car's "stopped" comes a step later in the batch than on seats
 
-**Status:** open (243, assigned by 133, 2026-12-02): diagnosed (below); the fix waits on 133's
-choice. **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
+**Status:** open (243, assigned by 133, 2026-12-02): option A (measure first) run, a third
+cause found (below); the fix waits on 133's choice. D is rejected (133). **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
 decides `stopped` at step 291 on seats and 292 in the batch, in both survey runs, while its
 `follow` at 0 agrees and its pose stays within 0.4 m. **Found:** 2026-12-02, scoring issue
 175's prediction (its P3, a miss).
@@ -51,3 +51,31 @@ Two things at the hand-over, both on the seats side, both in each run's truth:
   kinematically until the first command (scensim_carla_world). Changes seats, needs seats runs.
 - **D. Accept it:** a one-step tolerance on a model's event timing in the agreement. Not
   proposed: it would hide an ordering bug of the 226/233/234 kind.
+
+
+## Option A's result (2026-12-02; prediction on the NAS before it, 092-replay-survey/243/
+prediction-246a.md, sha256 c3ca0863...; rows in exp246/)
+
+The batch alone, the follower's hand-over changed from an experiment script (no repo change),
+both runs, which gave identical numbers:
+
+| variant | `stopped` (seats 291) | follower's largest pose error | v at 291, seats / batch |
+|---|---|---|---|
+| base | 292 | 0.400 m | 0.0616 / 0.0666 |
+| D1 (0.4 m ahead at reset) | 291 | 0.305 m | 0.0616 / 0.0596 |
+| D2 (the seats coast at steps 1-3) | 292 | 0.400 m | 0.0616 / 0.0746 |
+| D1 + D2 | 292 | 0.044 m | 0.0616 / 0.0671 |
+
+Scored as written: 1 (base 292) hit; 2 (D1 + D2 at 291 within 0.05 m) **missed**: within 0.044
+m but still 292; 3 (neither alone within 0.05 m) hit. D1 alone lands on 291 only by placing the
+follower 0.3 m wrong.
+
+So D1 and D2 are the whole of the pose error (with both, the two sides agree to 0.2 mm through
+step 160), and not the stop. A third difference appears as the lead brakes (steps 170 to 240):
+
+- **D3, the leader's velocity.** The seats follower reads the lead's velocity from the truth,
+  CARLA's measured velocity of a body SSv2 moves; the batch's reads SSv2's own speed. While the
+  lead brakes the measured one runs about 0.01 m/s below SSv2's (step 170: 7.7504 against 7.76;
+  200: 3.0656 against 3.0675) and lags it at the stop (220: 0.021 against 0). The follower's IDM
+  answer to the closing speed differs with it: the batch decelerates more at 200 (-0.026 m/s)
+  and less at 240 (+0.017), and is 0.005 m/s faster from 280 to the stop.
