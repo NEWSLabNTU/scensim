@@ -110,8 +110,12 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
 
 
 STALE_FIXTURE = Path(__file__).resolve().parent / "data" / "seats_225_pedestrian_stale_start.json"
-# the stale-start crossing's tolerance: see test_the_whole_crossing_holds_ssv2s_walker
-CROSSING_TOL = 1e-5
+# SSv2's walker on our fork (issue 225): the harness's poses, rounded to 1e-9 m
+FORK_FIXTURE = Path(__file__).resolve().parent / "data" / "ssv2_fork_225_pedestrian_after_clamp.json"
+# the stale-start crossing's tolerance against FORK_FIXTURE: its 1e-9 rounding allows 0.7 nm; 1 um
+# is three orders above that, while a step's difference in the slow legs' chatter (0.1 mm and up)
+# still fails
+CROSSING_TOL = 1e-6
 
 
 class StaleStatusTimeAgainstSSv2(unittest.TestCase):
@@ -127,7 +131,7 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
     def setUpClass(cls):
         cls.fx = json.loads(STALE_FIXTURE.read_text())
 
-    def replay(self, status_time):
+    def replay(self, status_time, poses=None):
         from scensim_batch import follow_trajectory as fta
         fx = self.fx
         e = fx["pedestrian_0"]
@@ -139,7 +143,7 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
             timing=e["timing"], constraints=e["constraints"], target_speed=e["target_speed"],
             start_time=fx["action_start"] - dt, step_time=dt, status_time=status_time)
         out = []
-        for t, want in zip(fx["t"], e["poses"]):
+        for t, want in zip(fx["t"], poses or e["poses"]):
             x, y, z, yaw = action.step()
             out.append((t, math.dist((x, y), want[:2]), (x, y), want))
         return out
@@ -162,14 +166,15 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
         self.assertLessEqual(worst[1], 1e-3, f"{worst[1]:.4f} m off at t={worst[0]}")
         self.assertEqual(self.first_move(frames, "port"), self.first_move(frames, "ssv2"))
 
-    def test_the_whole_crossing_holds_ssv2s_walker(self):
-        """Every frame to its completion within 10 um, Euclidean, no map. The fixture's poses
-        are rounded to 1e-6 m per coordinate, so it cannot tell positions closer than
-        sqrt(2) * 0.5e-6 = 0.71 um apart; the port is that close on every frame (0.707 um worst,
-        at 1.15 s) since it casts as SSv2's build does (issue 225's slow-leg residual, 1.2 cm
-        before). 10 um is 14 times that bound: a margin for the last bits of the arithmetic,
-        while a step's difference in the slow legs' chatter (0.1 mm and up) still fails."""
-        for t, d, _, _ in self.replay(self.fx["pedestrian_0"]["status_time"]):
+    def test_the_whole_crossing_holds_the_fork_ssv2s_walker(self):
+        """Every frame to its completion within CROSSING_TOL of SSv2's walker as our SSv2 fork
+        drives it (b0fc6569, the clamp; data/ssv2_fork_225_pedestrian_after_clamp.json, SSv2's own
+        makeUpdatedStatus over this crossing on the fork's library), Euclidean, no map. The seats
+        run above came from the upstream build, whose wrap made the walker dither on its first
+        vertex and lag about 3 mm on the slow legs; the fork's walker stands still there."""
+        ref = json.loads(FORK_FIXTURE.read_text())
+        for t, d, _, _ in self.replay(self.fx["pedestrian_0"]["status_time"],
+                                      ref["pedestrian_0"]["poses"]):
             self.assertLessEqual(d, CROSSING_TOL, f"{d * 1e6:.3f} um off at t={t}")
 
     def test_the_fixture_is_the_stale_start(self):
@@ -183,29 +188,28 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
 
 
 class TheControllerAtRestOnItsWaypoint(unittest.TestCase):
-    """scensim issue 225's slow-leg residual. SSv2's FollowWaypointController::getAcceleration on
-    the Town01 pedestrian's stale-start wait: at rest, within 1.88e-4 m of its timed waypoint.
-    Every candidate overshoots, so getPredictedWaypointArrivalState rounds a negative constant-
-    speed time, and roundTimeToFullStepsWithTolerance's static_cast<std::size_t> of a negative
-    double wraps on SSv2's x86-64 gcc build: the candidate looks 9.2e17 s late and the controller
-    takes its maximum acceleration. The expected values are SSv2's own, from its installed
-    libtraffic_simulator (the r246 build) called with these inputs (constraints 50/10/3/10/3,
-    step 0.05, no braking): (remaining_time, remaining_distance, accel) -> acceleration."""
+    """scensim issue 225. SSv2's FollowWaypointController::getAcceleration on the Town01
+    pedestrian's stale-start wait: at rest, within 1.88e-4 m of its timed waypoint. Every
+    candidate overshoots, so getPredictedWaypointArrivalState rounds a negative constant-speed
+    time. Upstream converts it to std::size_t, undefined behaviour that wraps on x86-64 gcc and
+    gave the maximum acceleration; our SSv2 fork clamps the step count at zero (b0fc6569), and the
+    entity stays at rest. The expected values are the fork's own, from its libtraffic_simulator
+    called with these inputs (scripts/ssv2_harness/ctl.cpp; constraints 50/10/3/10/3, step 0.05,
+    no braking): (remaining_time, remaining_distance, accel) -> acceleration."""
 
     BASE = 1.0000000000000142     # the walker's base_time at its stale status time 0.0
     ROWS = [
-        (BASE, 0.0, 0.0, 0.15000000000000002),
-        (BASE, 0.0, 0.15, 0.30000000000000004),
-        (BASE, 1e-08, 0.0, 0.15000000000000002),
-        (BASE, 1e-06, 0.15, 0.30000000000000004),
-        (BASE - 0.2, 0.0, 0.0, 0.15000000000000002),
-        (BASE - 0.2, 1e-06, 0.0, 0.15000000000000002),
-        (BASE - 0.4, 1e-08, 0.15, 0.30000000000000004),
+        (BASE, 0.0, 0.0, 0.0),
+        (BASE, 0.0, 0.15, 0.0),
+        (BASE, 1e-08, 0.0, 0.0),
+        (BASE, 1e-06, 0.15, 0.0),
+        (BASE - 0.2, 0.0, 0.0, 0.0),
+        (BASE - 0.2, 1e-06, 0.0, 0.0),
+        (BASE - 0.4, 1e-08, 0.15, 0.0),
         (BASE - 0.4, 1.88e-4, 0.0, 0.15000000000000002),
         (BASE - 0.6, 1.88e-4, 0.0, 0.010000000000000002),
-        (BASE - 0.8, 0.0, 0.0, 0.15000000000000002),
+        (BASE - 0.8, 0.0, 0.0, 0.0),
         (BASE - 0.8, 1.88e-4, 0.15, 0.020000000000000004),
-        # agreed before the wrap was ported: no candidate overshoots by a whole step
         (BASE, 1.88e-4, 0.0, 0.0),
         (BASE - 0.2, 1.88e-4, 0.15, 0.0),
     ]
@@ -218,14 +222,13 @@ class TheControllerAtRestOnItsWaypoint(unittest.TestCase):
                 got = c.acceleration(rt, d, fta.Status(0, 0, 0, 0, 0, 0.0, a, 0.0))
                 self.assertAlmostEqual(got, want, places=12)
 
-    def test_a_negative_time_wraps_as_a_size_t(self):
-        """-1 step and below wrap to 2**64 - k steps; above -1 the cast truncates to 0."""
+    def test_a_negative_time_is_zero_steps(self):
+        """The fork's clamp: any negative time rounds to zero steps (the tolerance alone)."""
         from scensim_batch import follow_trajectory as fta
         c = fta.FollowWaypointController(dict(fta.DEFAULT_CONSTRAINTS), 0.05, False)
         tol = fta.STEP_TIME_TOLERANCE
-        self.assertAlmostEqual(c.round_time_to_full_steps_with_tolerance(-0.04, tol), tol)
-        self.assertGreater(c.round_time_to_full_steps_with_tolerance(-0.05, tol), 9e17)
-        self.assertGreater(c.round_time_to_full_steps_with_tolerance(-3.0, tol), 9e17)
+        for t in (-0.04, -0.05, -3.0):
+            self.assertEqual(c.round_time_to_full_steps_with_tolerance(t, tol), tol, t)
 
 
 class TheTurnTowardTheTargetVertex(unittest.TestCase):
