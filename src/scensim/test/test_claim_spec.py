@@ -128,3 +128,37 @@ def test_step2_refusals(tmp_path):
         claim.check_system(s, *run_of(s, swb="0123abcd"))
     assert "scensim" in str(e.value) and "0123abcd" in str(e.value)
     assert claim.check_system(s, *run_of(s)) == s.system
+
+
+def test_isaac_version_is_read_from_its_install(tmp_path):
+    """Two Isaac builds are two systems (133, 2026-12-02): the version comes from the isaacsim
+    package in the install's venv; None when there is none."""
+    from scensim import isaac
+    assert isaac.version(tmp_path) is None
+    d = tmp_path / "venv/lib/python3.12/site-packages/isaacsim-6.2.0.0.dist-info"
+    d.mkdir(parents=True)
+    (d / "METADATA").write_text("Metadata-Version: 2.1\nName: isaacsim\nVersion: 6.2.0.0\n")
+    assert isaac.version(tmp_path) == "6.2.0.0"
+    assert isaac.version("") is None
+
+
+def test_an_isaac_run_names_its_version(tmp_path):
+    s = claim.load_spec(spec_file(tmp_path))
+    result, sample = run_of(s)
+    result["provenance"] = {"swb": s.system["scensim"], "simulator": "isaac",
+                            "isaac": {"physics_hz": 120, "version": "6.2.0.0"}}
+    assert claim.system_under_test(result, sample)["simulator"] == {"name": "isaac",
+                                                                    "version": "6.2.0.0"}
+
+
+def test_an_unknown_simulator_version_is_refused(tmp_path):
+    """A version of None would make every build of a simulator one system."""
+    text = SPEC.replace("simulator: {name: carla, version: 0.9.16}",
+                        "simulator: {name: isaac, version: null}")
+    with pytest.raises(claim.ClaimRefused, match="simulator version unknown"):
+        claim.load_spec(spec_file(tmp_path, text))
+    s = claim.load_spec(spec_file(tmp_path))
+    result, sample = run_of(s)
+    result["provenance"]["carla"] = {}
+    with pytest.raises(claim.ClaimRefused, match="simulator version unknown"):
+        claim.check_system(s, result, sample)

@@ -36,6 +36,7 @@ SYSTEM_KEYS = ("pilot", "car", "world", "simulator", "scensim")
 SPEC_FILE = "spec.json"
 SHA_FILE = "spec.sha256"
 EGO = "ego"
+UNKNOWN_VERSION = "simulator version unknown"
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 
 
@@ -130,6 +131,11 @@ def problems(spec: dict) -> list:
                                f"{', '.join(SYSTEM_KEYS)})")
             for k in sorted(set(system) - set(SYSTEM_KEYS)):
                 out.append(f"system.{k}: not a part of the system under test")
+            sim = system.get("simulator")
+            if "simulator" in system and not (isinstance(sim, dict) and sim.get("name")
+                                              and sim.get("version")):
+                out.append(f"system.simulator: {sim!r}: {UNKNOWN_VERSION} (a claim names the "
+                           "simulator and its version: two builds are two systems)")
     return out
 
 
@@ -186,7 +192,8 @@ def system_under_test(result: dict, sample: dict) -> dict:
     prov = result.get("provenance") or {}
     pilot = (result.get("pilots") or {}).get(EGO) or {}
     sim = prov.get("simulator")
-    version = (prov.get("carla") or {}).get("version") if sim == "carla" else None
+    version = ((prov.get("carla") or {}).get("version") if sim == "carla"
+               else (prov.get("isaac") or {}).get("version") if sim == "isaac" else None)
     return {
         "pilot": {"kind": pilot.get("kind"),
                   "overlays": (prov.get("overlays") or {}).get(EGO),
@@ -207,6 +214,9 @@ def check_system(spec: ClaimSpec, result: dict, sample: dict) -> dict:
     """A run's system under test, refused (naming each part, the claim's and the run's) when it
     is not the claim's: such a run is not counted (testing-framework.md section 2.2)."""
     sut = system_under_test(result, sample)
+    if not sut["simulator"].get("version"):
+        raise ClaimRefused(f"claim {spec.id}: the run's {UNKNOWN_VERSION} "
+                           f"({sut['simulator'].get('name')!r}); it is not counted")
     diff = same_system(spec.system, sut)
     if diff:
         raise ClaimRefused(f"claim {spec.id}: the run's system under test is not the claim's: "
