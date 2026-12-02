@@ -399,11 +399,13 @@ def test_a_second_sigint_hurries_the_stop_and_never_abandons_it(tmp_path):
         p.send_signal(signal.SIGINT)               # the step takes 60 s to stop on SIGINT
         time.sleep(1)
         p.send_signal(signal.SIGINT)               # Ctrl-C again: on to SIGTERM, not abandoned
-        code = p.wait(timeout=30)
+        code = p.wait(timeout=120)                 # liveness only; the bound is below
     finally:
         if p.poll() is None:
             p.kill()
-    assert code == 130 and time.time() - t0 < 30
+    # the step's own SIGINT stop takes 60 s: on to SIGTERM at once, so at most half of it, with a
+    # loaded host's slack (src/scensim/test/_ceiling.py's LOAD_SLACK; issue 237, rule 2)
+    assert code == 130 and time.time() - t0 + 2.0 < 60 / 2
     assert not _alive(stack), "the stack the step started is still up"
 
 

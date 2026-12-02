@@ -2,7 +2,7 @@
 named with how it exited, its last stderr line and Kit's crash dump, from either launcher's
 logs (play_launch's play_launch.log and node/<name>/err.<k>; ros2 launch's console.log)."""
 import pytest
-from _ceiling import ceiling
+from _ceiling import LOAD_SLACK, ceiling
 
 from scensim import crashloop, run
 
@@ -224,7 +224,8 @@ def test_wait_started_ends_at_once_on_a_world_server_that_exits_0(tmp_path, monk
     t0 = time.time()
     with pytest.raises(run.StackFailed, match=f"{server} exited 0 during the stack's start") as e:
         run.wait_started(started, tmp_path, {"logs": str(tmp_path)}, timeout=60)
-    assert time.time() - t0 < 5
+    # the reason is the path; the time only guards the 60 s wait (issue 237, rule 2)
+    assert time.time() - t0 + LOAD_SLACK < 60 / 2
     assert "ImportError: stub world server cannot start" in str(e.value)
 
 

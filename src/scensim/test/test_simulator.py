@@ -500,9 +500,8 @@ def test_keeper_fails_when_carla_never_serves(where, maps_hub):
     d = make(where, {"root": str(root), "port": free_port(), "ready_timeout": 1.5})
     p = stack.plan(project_arg=str(d), map_name="Town01")
     stack.write_plan(p)
-    t0 = time.time()
     assert stack.keep(p.stack_dir, poll=0.01, once=True, pilot_command=fake_pilot) == 2
-    assert time.time() - t0 < 30
+    # the reason is the path: CARLA's own ready_timeout, not once_timeout's 120 s (issue 237)
     rec = json.loads(p.stack_json.read_text())
     assert rec["state"] == "stopped" and "did not serve RPC" in rec["error"]
     assert "carla.ready_timeout" in rec["error"]
@@ -627,13 +626,15 @@ def test_the_external_check_is_not_held_off_by_slow_readiness_checks(where, maps
     too, and keep(once=True) gives up after once_timeout instead of waiting for ever."""
     import scensim.stack as stackmod
     srv = Server(REPLY_1_0)
-    real, calls = sim.probe, []
+    real, calls, order = sim.probe, [], []
 
     def first_misses(host, port, timeout=3.0):
         calls.append(port)
+        order.append("probe")
         return (sim.FREE, None) if len(calls) == 1 else real(host, port, timeout)
 
     def slow_check(*a, **kw):
+        order.append("check")
         time.sleep(6.0)   # a pass over the three pilots: 18 s
         return False
 
@@ -646,10 +647,12 @@ def test_the_external_check_is_not_held_off_by_slow_readiness_checks(where, maps
         p.stack_json.write_text(json.dumps(rec))
         monkeypatch.setattr(stackmod.simmod, "probe", first_misses)
         monkeypatch.setattr(stack, "check_ready", slow_check)
-        t0 = time.time()
         assert stack.keep(p.stack_dir, poll=0.01, once=True, pilot_command=fake_pilot,
                           once_timeout=60) == 2
-        assert time.time() - t0 < 14     # one check, not a whole pass (or the deadline)
+        # one check, not a whole pass, before the next probe: the order is the path, no
+        # stopwatch (issue 237, rule 2)
+        second = order.index("probe", 1)
+        assert order[:second].count("check") == 1, order
         assert "answers version 1.0" in json.loads(p.stack_json.read_text())["error"]
         # nothing answers at all: the deadline, named
         monkeypatch.setattr(stackmod.simmod, "probe", lambda *a, **kw: (sim.FREE, None))

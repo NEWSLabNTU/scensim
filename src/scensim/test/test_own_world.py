@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from _ceiling import ceiling
+from _ceiling import LOAD_SLACK, ceiling
 
 import pytest
 
@@ -182,7 +182,9 @@ def test_a_missing_check_tool_is_not_blamed_on_an_own_server(tmp_path):
     got = own_world.conformance_findings(
         ["w", "s"], 5599, check=NO_PACKAGE, start_timeout=60,
         command=[sys.executable, "-c", "import time; time.sleep(30)"])
-    assert time.time() - started < 20       # no wait for a Hello that cannot be asked
+    # no wait for a Hello that cannot be asked: the server it started sleeps 30 s, so at most half
+    # of that, with the slack (issue 237, rule 2)
+    assert time.time() - started + LOAD_SLACK < 30 / 2
     assert len(got) == 1 and got[0].host and got[0].file == "world.server"
     assert "the probe did not run (Package 'scensim_world_check' not found)" in got[0].what
     assert got[0].fix == own_world.NO_TOOL_FIX
