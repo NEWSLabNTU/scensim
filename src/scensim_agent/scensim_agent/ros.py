@@ -22,6 +22,14 @@ POSE_TYPES = ("geometry_msgs/msg/Pose", "geometry_msgs/msg/PoseStamped",
               "geometry_msgs/msg/PoseWithCovarianceStamped", "nav_msgs/msg/Odometry")
 
 
+def init(**kwargs):
+    """`rclpy.init` with rclpy's signal handlers off: its SIGTERM handler shuts the context down
+    without ending the process, so an agent (or a test) would outlive a SIGTERM (issue 156).
+    SIGINT stays Python's (KeyboardInterrupt)."""
+    from rclpy.signals import SignalHandlerOptions
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO, **kwargs)
+
+
 class RosNode:
     """Mixin: `self.node`, spun by a multi-threaded executor on a daemon thread."""
 
@@ -29,7 +37,7 @@ class RosNode:
 
     def start_node(self, name, namespace=""):
         if not rclpy.ok():
-            rclpy.init()
+            init()
         self.node = rclpy.create_node(name, namespace=namespace)
         self._executor = MultiThreadedExecutor(num_threads=4)
         self._executor.add_node(self.node)

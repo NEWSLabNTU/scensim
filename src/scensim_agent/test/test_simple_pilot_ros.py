@@ -26,6 +26,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy  # noqa: E402
 
 from scensim_agent import Episode  # noqa: E402
 from scensim_agent import protocol as P  # noqa: E402
+from scensim_agent import ros  # noqa: E402
 from scensim_agent.adapters.simple_pilot import SimplePilotAgent, pose_dict  # noqa: E402
 
 ODOM = "/test_simple_pilot/odom"
@@ -37,7 +38,7 @@ class FakeBridge:
 
     def __init__(self):
         if not rclpy.ok():
-            rclpy.init()
+            ros.init()   # rclpy's signal handlers off (issue 156)
         self.node = rclpy.create_node("test_simple_pilot_bridge")
         self.x = 0.0
         self.controls, self.gears, self.turns, self.hazards = [], [], [], []

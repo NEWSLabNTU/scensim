@@ -20,6 +20,7 @@ from rclpy.executors import MultiThreadedExecutor  # noqa: E402
 from tier4_rtc_msgs.msg import CooperateResponse, CooperateStatus, CooperateStatusArray  # noqa: E402,E501
 from tier4_rtc_msgs.srv import AutoMode, AutoModeWithModule, CooperateCommands  # noqa: E402
 
+from scensim_agent import ros  # noqa: E402
 from scensim_agent.adapters import autoware_ros  # noqa: E402
 from scensim_agent.adapters.autoware_ros import AutowarePort  # noqa: E402
 
@@ -114,7 +115,7 @@ class Logger:
 @pytest.fixture
 def make():
     if not rclpy.ok():
-        rclpy.init()
+        ros.init()   # rclpy's signal handlers off (issue 156)
     made = []
 
     def build(**kw):
