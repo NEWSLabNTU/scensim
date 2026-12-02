@@ -1,10 +1,11 @@
 # 225: the batch's FollowTrajectory on a pedestrian reaches speed faster than SSv2's
 
 **Status:** the start fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the
-walker's stale status time, not a faster speed-up, and the batch now does the same. Open: on
-the slow legs the batch's walker runs about one step behind SSv2's (3 mm at 78.50 s, below),
-which still moves freespace's lateral flip at 78.50 by one step. Recorded, not covered: a
-vehicle idling off every lanelet (below).
+walker's stale status time, not a faster speed-up, and the batch now does the same. The slow
+legs' lag fixed on branch issue-225-sizet (243, 2026-12-03): SSv2's controller casts a negative
+step count to `std::size_t`, undefined behaviour that wraps on its build, and the port now does
+the same; the crossing holds SSv2's walker to 0.7 um and freespace's 78.50 flip lands on SSv2's
+step (below). Recorded, not covered: a vehicle idling off every lanelet (below).
 **Severity:** medium: a walker on a timed trajectory is up to a second ahead of SSv2's in the
 batch, so any condition on it can fire early. **Found:** 2026-12-01, 139, checking 092's
 freespace replay pairing (133). Assigned: 243 (from 139, 2026-12-01).
@@ -61,6 +62,10 @@ An unchecked hypothesis: the timed controller lands one step late on a slow leg 
 
 ### The residual, located and parked (243, 2026-12-01; timeboxed, CPU only)
 
+Corrected 2026-12-03 (next section): the distance source named here was wrong. SSv2's
+controller picks 0.15 at a distance of 0 too; the difference is in its time rounding, which the
+branch-for-branch check below read as written rather than as compiled.
+
 Where it starts. The port and SSv2 agree step for step, acceleration to 1e-3 m/s^2, until two
 steps: 15.20 s on the second leg and 54.50 s on the third. At each, the port's controller picks
 the acceleration one candidate below SSv2's (-0.112 against +0.038 m/s^2, and -0.225 against
@@ -97,6 +102,74 @@ matching on Town01's crosswalks), not one deterministic offset. Freespace's 78.5
 expected failure (`test_the_lateral_flip_at_78_50_issue_225s_leg_residual`) for this reason:
 the slow legs' near-tie, flipped by the wait's dither, whose distance source is unported.
 
+### The residual's cause: a size_t cast of a negative time (243, 2026-12-03)
+
+Method. A C++ harness linked against the r246 build's `libtraffic_simulator` calls SSv2's own
+`FollowWaypointController::getAcceleration` (constraints 50/10/3/10/3, step 0.05 s, no braking)
+on the inputs of the wait: at rest, within 0.188 mm of the timed vertex, 1.0 to 0.2 s left. On
+120 rows it and the port's `acceleration()` differed on 40, every one at speed 0 with the
+distance under 1.88e-4 m: SSv2 returns 0.15 (0.30 with 0.15 already applied), the port 0. A
+distance of exactly 0 gives SSv2's 0.15 too, so the distance chain is not the source.
+
+Cause. `roundTimeToFullStepsWithTolerance` (`follow_waypoint_controller.cpp` 109) computes
+`static_cast<std::size_t>(remaining_time_source / step_time)`. `getPredictedWaypointArrivalState`
+calls it with the constant-speed time `(remaining_distance - traveled) / speed`, which is
+negative when a candidate overshoots the waypoint. Converting a negative double to an unsigned
+type is undefined behaviour. The library's code is `cvttsd2si`: a truncation to int64, read as
+uint64. Above -1 step the cast gives 0, as the port's `int()` did; at -1 step and below it gives
+2**64 - k steps, 9.2e17 s. That candidate's time difference is then about -9e17 s, at or below
+-step_time, and `getAcceleration` returns its maximum acceleration.
+
+Effect. In the wait (1.05 to 2.00 s) the walker stands on its vertex. SSv2's candidates all
+overshoot, so the controller accelerates (+0.1875 mm in the zero vector's direction, x), turns
+back, and dithers about 0.2 mm; from 1.65 s it creeps the last 0.21 mm at about 0.57 mm/s and
+reaches the vertex at 2.00 s moving (about 5.8e-4 m/s). The port stood still. That speed shifts
+the first timed leg's cruise by 0.4 mm/s, and the slow legs' bang-bang chatter (+-0.15 m/s^2)
+amplifies it: seeds 1e-5 m/s apart move the later legs by up to 10 mm either way, which made
+12.2 mm on leg 2 and 3.0 mm at 78.50 s.
+
+Fix (branch issue-225-sizet). `_size_t_cast` in `follow_trajectory.py` mirrors the pinned
+build, not the code's intent. Red test first: `TheControllerAtRestOnItsWaypoint`, SSv2's
+accelerations from the harness (8 of its 13 rows failed on main). After it, every frame of the
+stale-start crossing is within 0.707 um of SSv2's, the fixture's own rounding (1e-6 m per
+coordinate, at most 0.71 um); `test_the_whole_crossing_holds_ssv2s_walker` goes from 5 cm to
+10 um (14 times that bound, while one step's difference in the chatter, 0.1 mm and up, still
+fails). Freespace's 78.50 flip lands on SSv2's step and is no longer an expected failure. The
+scensim_batch suite: 455 passed against main f4813423's 452, the same three environment
+failures on both. Our SSv2 fork is unchanged: fixing the cast there changes the seats' NPC
+behaviour, a separate decision.
+
+#### Upstream: a draft SSv2 issue (not posted; posting needs the user's OK)
+
+> **FollowWaypointController: `static_cast<std::size_t>` of a negative time is undefined
+> behaviour and makes an entity at rest on its waypoint accelerate**
+>
+> `FollowWaypointController::roundTimeToFullStepsWithTolerance`
+> (`simulation/traffic_simulator/src/behavior/follow_waypoint_controller.cpp`) does
+> `static_cast<std::size_t>(remaining_time_source / step_time)`. It is reached with a negative
+> argument from `getPredictedWaypointArrivalState`, where the constant-speed time
+> `(remaining_distance - predicted_status.traveled_distance) / const_speed_value` is negative
+> whenever the candidate's first steps already pass the waypoint. Converting a negative
+> floating value to an unsigned integer is undefined behaviour ([conv.fpint]). With GCC on
+> x86-64 the conversion is `cvttsd2si`, so values of -1 step and below become
+> `2^64 - k` steps (about 9.2e17 s at 0.05 s), the candidate's time difference becomes about
+> -9e17 s, and `getAcceleration` returns `local_max_acceleration`.
+>
+> Reproduction: a `FollowWaypointController` with max acceleration 10, acceleration rate 3,
+> deceleration 10, deceleration rate 3, max speed 50, step 0.05 s, `with_braking` false;
+> `getAcceleration(0.8, 0.0, status)` with speed 0 and acceleration 0 returns 0.15, the
+> maximum, for an entity already on its waypoint with 0.8 s to spare. In a scenario: a
+> pedestrian whose FollowTrajectoryAction starts with time left before its first timed vertex
+> while it stands on it accelerates away from the vertex, turns back and dithers (about 0.2
+> mm) until the vertex's time, and reaches it moving; on slow legs that residual speed changes
+> later candidate choices.
+>
+> Suggested fix: treat a negative time as zero steps before the cast, for example
+> `std::max(0.0, remaining_time_source / step_time)`, or reject a candidate whose
+> constant-speed distance is negative in `getPredictedWaypointArrivalState`. Either makes the
+> result independent of the compiler; which behaviour is intended for an overshooting
+> candidate is the maintainers' call.
+
 ## To do
 
 1. Read SSv2's pedestrian path: the FollowTrajectory on a pedestrian, its behaviour parameters,
@@ -104,6 +177,8 @@ the slow legs' near-tie, flipped by the wait's dither, whose distance source is 
    compare with this run's trace.
 2. Port the difference. The test is this run's walker trace, within 5 cm every frame, and
    freespace's two marked flips passing.
+3. Done 2026-12-03 (branch issue-225-sizet): the slow legs' lag, above. Left: the upstream
+   issue, drafted above, posted once the user agrees.
 
 ## Taken over (243, 2026-12-01): the cause is SSv2's stale status time, not acceleration
 
