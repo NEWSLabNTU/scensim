@@ -443,6 +443,50 @@ def acquire(seat: Seat, project=None, lock_dir=None) -> Lock:
     return Lock(seat, fd, path, info)
 
 
+# ------------------------------------------------------------------- zenoh router lock
+
+class RouterTaken(RuntimeError):
+    """A zenoh router and domain another live stack holds (roadmap 096 A)."""
+
+    def __init__(self, router: str, domain: int, holder: dict):
+        self.router, self.domain, self.holder = router, domain, holder or {}
+        super().__init__(f"zenoh router {router}, domain {domain} is held by "
+                         f"{describe_holder(self.holder)}: one stack per router and domain")
+
+
+def router_lock_path(router: str, domain: int, lock_dir=None) -> Path:
+    safe = "".join(c if c.isalnum() or c == "." else "_" for c in str(router))
+    while "__" in safe:
+        safe = safe.replace("__", "_")
+    return _lock_dir(lock_dir) / f"zenoh-{safe.strip('_')}-{int(domain)}.lock"
+
+
+def acquire_router(router: str, domain: int, project=None, lock_dir=None) -> "Lock":
+    """Hold zenoh ``router``'s ``domain`` for this process (a pilot on a fixed zenoh domain
+    shares the router's graph with any other stack on it); RouterTaken when one holds it."""
+    ensure_lock_dir(lock_dir)
+    path = router_lock_path(router, domain, lock_dir)
+    fd = _open_lock(path, create=True)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        info = _read(fd)
+        os.close(fd)
+        if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+            raise RouterTaken(router, domain, info) from None
+        raise
+    info = {"user": getpass.getuser(), "pid": os.getpid(), "host": socket.gethostname(),
+            "project": str(project) if project is not None else "",
+            "since": datetime.datetime.now().astimezone().isoformat(timespec="seconds")}
+    try:
+        os.ftruncate(fd, 0)
+        os.lseek(fd, 0, os.SEEK_SET)
+        os.write(fd, json.dumps(info).encode())
+    except OSError:
+        pass
+    return Lock(None, fd, path, info)
+
+
 # ---------------------------------------------------------------------------- env
 
 def cyclone_profile(settings: dict = None) -> Path:
