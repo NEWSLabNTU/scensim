@@ -13,10 +13,6 @@ import pytest
 
 import _dds_domain   # a domain of this run's own, on localhost (issue 155)
 
-# issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
-# cores); a stopwatch assertion must hold with it added
-LOAD_SLACK = 2.0
-
 
 def ceiling(base=120.0):
     """How long to wait for a child to get ready: at least `base` s, longer on a loaded host
@@ -67,14 +63,31 @@ def test_the_agent_ends_cleanly_on_a_stop_signal(tmp_path, sig):
 
 
 def test_a_stuck_step_costs_the_budget_and_no_more():
-    stuck = threading.Event()
-    done = []
-    t0 = time.time()
-    ok = vehicle_agent.close_in_order([("fine", lambda: done.append("fine")),
-                                       ("stuck", lambda: stuck.wait(30)),
-                                       ("never", lambda: done.append("never"))], budget=0.5)
-    assert ok is False and done == ["fine"]
-    assert time.time() - t0 + LOAD_SLACK < 1.5
+    """It returns with the stuck step still running and says so (issue 237: the path, not a
+    stopwatch); the step ends only when the test releases it."""
+    release = threading.Event()
+    done, errors = [], []
+
+    def stuck():
+        release.wait(30)
+        done.append("stuck")
+
+    class Log:
+        def warning(self, m):
+            pass
+
+        def error(self, m):
+            errors.append(m)
+
+    try:
+        ok = vehicle_agent.close_in_order([("fine", lambda: done.append("fine")),
+                                           ("stuck", stuck),
+                                           ("never", lambda: done.append("never"))],
+                                          budget=0.5, log=Log())
+        assert ok is False and done == ["fine"]
+        assert errors == ["close: still in stuck after 0.5 s; exiting without it"]
+    finally:
+        release.set()
 
 
 def test_a_failing_step_does_not_stop_the_ones_after_it():
