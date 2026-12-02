@@ -986,3 +986,19 @@ past 29044's end and matches 39718 backward. lanelet2 changes lanes only to `lef
 which Town01 has none of, so neither way has a route, and SSv2 takes the Euclidean distance.
 `lanelet_distance` now routes as SSv2 does, with lane changes and lanelet_wrapper's arithmetic at
 each one. The teleport is issue 231's.
+
+**i6 with issue 230's fix: J7-J9, scored (2026-12-02).** The replay was agreement_run with the
+ego from truth at main 98e2d00e, against the same seats run (09-17-27). The predictions were
+fixed on the NAS before it. The lane-change refusal is gone. The batch still ends one step after
+the ride starts, with a ControllerError whose remaining distance is NaN. The cyclist is added in
+the step its ride starts, and FollowTrajectory reads its pose before the add has set it (the I4
+note above). SSv2's AddEntityAction spawns and teleports at once.
+
+| prediction | score |
+|---|---|
+| J7 no error, outcome passed, goal_reached at offset 0 | failed: error at 719 |
+| J8 the cyclist within 5 cm and 0.01 rad of seats on every frame 719-1080 | failed as written: held on 719 (3.6e-5 m), the rest missing |
+| J9 every transition at offset 0, and the batch has all of seats' | failed as written: all shared transitions at offset 0; the ride's completion, i6_end, the delete and goal_reached missing |
+
+So i6's batch side next needs an entity added in a step to be visible to the private actions that
+start in that step.
