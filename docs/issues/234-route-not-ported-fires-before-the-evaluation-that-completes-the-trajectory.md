@@ -47,4 +47,6 @@ completion. After it the run succeeds, and bob is absent from the completion's s
 
 ## Status
 
-Open (139's branch job-234-route-refusal).
+Fixed 2026-12-02 (a59589c1, the stacked gate ok on 50891f0a). The i6 replay against the 09-17-27
+seats run then agrees end to end: the outcome passed on both sides, every transition at offset 0,
+and the cyclist within 1.1e-6 m (batch-executor.md section 13).

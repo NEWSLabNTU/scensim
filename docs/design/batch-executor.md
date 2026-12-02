@@ -1022,3 +1022,14 @@ one update in that gap).
 
 So the refusal needs SSv2's order: it applies only to an update after the evaluation that sees
 the completion, and only to an entity still present there.
+
+**i6 with issue 234's fix: the batch agrees with seats (2026-12-02).** The replay was
+agreement_run with the ego from truth at main a59589c1, against the same seats run (09-17-27). The
+predictions (Q1-Q5) were fixed on the NAS before it, and all five held. The batch runs i6 to the
+end with no error, and its outcome is seats' (passed, agree). Every storyboard transition is at
+offset 0 and none is missing: the add and the ride's start at 718; the ride's completion, i6_end
+and the delete at 1081; goal_reached at 1305. The cyclist is within 1.1e-6 m and 7e-6 rad of seats
+on all 363 frames (718-1080), with a largest step of 0.375 m. It is present from 718 through 1080
+and absent from 1081. i6 needed issues 226 (completion stamping), 230 (lane-change routes), 231
+(the SSv2 fork's lanelet transition), 233 (an added entity in its own tick) and 234 (the
+lane-following refusal after the completing evaluation).
