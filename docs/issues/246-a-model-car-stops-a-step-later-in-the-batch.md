@@ -1,7 +1,8 @@
 # 246: a model car's "stopped" comes a step later in the batch than on seats
 
-**Status:** open (243, assigned by 133, 2026-12-02): explained by experiment (options A and A2,
-below); a fix proposed per difference for 133, no code. D is rejected (133). **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
+**Status:** open (243, assigned by 133, 2026-12-02): explained by experiment (options A, A2 and
+A3, below): two differences, D1 and D3. 133 chose the world server's fix for both (scope below);
+D is rejected (133). **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
 decides `stopped` at step 291 on seats and 292 in the batch, in both survey runs, while its
 `follow` at 0 agrees and its pose stays within 0.4 m. **Found:** 2026-12-02, scoring issue
 175's prediction (its P3, a miss).
@@ -37,7 +38,9 @@ Two things at the hand-over, both on the seats side, both in each run's truth:
 - **D2, a coast before the first command.** From S the seats body loses about 0.03 m/s a frame
   (8.0, 7.961, 7.933, 7.917) and first speeds up at S + 4: a COMMANDED body coasts until its
   model's first command lands (issue 175's "Since issue 204"). The batch's follows its model's
-  command from step 1 (8.039, 8.076, 8.113).
+  command from step 1 (8.039, 8.076, 8.113). Option A3 (below) shows this is not a coast: the
+  COMMANDED body holds its start speed until the first command. The follower brakes, on the
+  lead's measured speed at the start (D3).
 
 ## Options (for 133)
 
@@ -117,3 +120,34 @@ D3's body tracking) and a seats-runner part (D2's reset decision), with a seats 
 platoon_town01 on CARLA before and after, 10 runs each, predictions first (the follower's
 `stopped` step equal to the batch's in every run after, and its largest pose error at most 0.05
 m).
+
+## Option A3's result (2026-12-02; prediction 092-replay-survey/243/prediction-246a3.md, sha256
+4f9fea15..., before it; rows in exp246/)
+
+Reading scensim_carla_world for the fix, the COMMANDED body already holds its start speed until
+the model's first command (commanded.rs: `coast` keeps v, no drag). In the seats truth the lead's
+measured velocity at S, S + 1, S + 2 is 0.832, 1.663, 2.495 m/s (7.881 at S + 3), while SSv2 has
+it at 8.0 from S + 1: the lead's body starts from rest and trails SSv2's pose, so the follower
+brakes on a lead it sees nearly at rest. D2 is D3 at the start. Option A's harness with D1 and
+D3, without D2:
+
+| variant | `stopped` (seats 291) | follower's largest pose error | v at 291, seats / batch |
+|---|---|---|---|
+| D1 + D3 | **291** | **0.0074 m** | 0.0616 / 0.0609 |
+
+Both runs alike. The prediction (291 within 0.05 m, both runs) **hit**.
+
+## The fix (133, 2026-12-02)
+
+D1 and D3, both in scensim_carla_world; no seats-runner change (the reset decision was D2's).
+
+- **D1:** INITIAL_SPEED does not move the COMMANDED body in the step into S; it first moves at
+  S + 1, as SSv2's own NPCs.
+- **D3:** an SSv2-driven body keeps its physics (roadmap 023's contact response): it starts at
+  SSv2's twist at its logic start, and the tracking adds feed-forward, so its measured velocity
+  is within 0.01 m/s of SSv2's while braking and at the stop, and its pose within a stated bound
+  (the conformance test pins both). A kinematic fallback is not automatic: if the test cannot
+  pass with physics, the choice goes back to 133.
+
+Then platoon_town01 on CARLA, 10 runs before and 10 after, and one existing CARLA NPC scenario
+(i6) as a regression, predictions on the NAS first.
