@@ -34,12 +34,20 @@ say() { echo "[carla-up] $*" >&2; }
 source "$here/scripts/stack_up.bash"
 health="$here/src/autoware_carla_bridge/scripts/carla_health.py"
 carla_line=""
+# The check runs with the server's own Python client (issue 253), as the stack's pilots do
+# (simulator.python_client): SCENSIM_CARLA_PYTHON when given, else the wheel of the CARLA at
+# CARLA_DIR unpacked by scensim; nothing when this python3's client is that release.
+client="${SCENSIM_CARLA_PYTHON:-}"
+if [ -z "$client" ]; then
+    client=$(python3 -m scensim.simulator client --root "${CARLA_DIR:-$HOME/Downloads/CARLA_0.9.16}" \
+        2>/dev/null) || client=""
+fi
 # The check's verdict, its own last line kept in carla_line (issue 253: it once went to
 # /dev/null, and a missing carla module read as "CARLA down"): 0 healthy; 1 no answer, CARLA
 # is not up; 2 anything else, which starting CARLA cannot fix.
 carla_check() {
     local out rc=0
-    out=$("$health" --port "$carla_port" 2>&1) || rc=$?
+    out=$(PYTHONPATH="$client${client:+${PYTHONPATH:+:}}${PYTHONPATH:-}" "$health" --port "$carla_port" 2>&1) || rc=$?
     carla_line=${out##*$'\n'}
     [ "$rc" = 0 ] && return 0
     [[ "$carla_line" == *"no answer from"* ]] && return 1
