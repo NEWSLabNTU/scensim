@@ -1872,7 +1872,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         "stack": {k: rec.get(k) for k in ("stack_id", "simulator", "map", "seat", "domains",
                                            "ports", "fingerprint", "gnss_yaw_source")},
         "pilots": {p["entity"]: {"kind": p["kind"], "lifetime": p.get("lifetime", "stack"),
-                                 "domain": p["domain"]} for p in pilots},
+                                 **stackmod.pilot_middleware(p)} for p in pilots},
         "run_pilots": {p["entity"]: e for p, e in run_pilots},
         "logging": lg,
         "ssv2": {"argv": ssv2_argv, "variants": variants, "settings": settings,
@@ -2295,6 +2295,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         pilots={p["entity"]: {"kind": p["kind"], "vehicle": p.get("vehicle"),
                               "inputs": p.get("inputs") or [],
                               "lifetime": p.get("lifetime", "stack"),
+                              # its RMW, domain and router (roadmap 096 A)
+                              **stackmod.pilot_middleware(p),
                               # how far its launch had loaded at the run's end (issue 065), so an
                               # audit needs no stack logs; None for a pilot with no console
                               "composables": timeline.composables_state(
