@@ -13,6 +13,10 @@ import pytest
 
 import _dds_domain   # a domain of this run's own, on localhost (issue 155)
 
+# issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
+# cores); a stopwatch assertion must hold with it added
+LOAD_SLACK = 2.0
+
 
 def ceiling(base=120.0):
     """How long to wait for a child to get ready: at least `base` s, longer on a loaded host
@@ -70,7 +74,7 @@ def test_a_stuck_step_costs_the_budget_and_no_more():
                                        ("stuck", lambda: stuck.wait(30)),
                                        ("never", lambda: done.append("never"))], budget=0.5)
     assert ok is False and done == ["fine"]
-    assert time.time() - t0 < 1.5
+    assert time.time() - t0 + LOAD_SLACK < 1.5
 
 
 def test_a_failing_step_does_not_stop_the_ones_after_it():
