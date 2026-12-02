@@ -66,6 +66,24 @@ class InitSpeed(unittest.TestCase):
         with self.assertRaisesRegex(A.NoAgreement, r"follower.*S \+ 3"):
             A.init_speed_check(compiled(), tr, S)
 
+    def test_a_model_that_ramps_from_s_is_taken(self):
+        """139's review: a model that speeds up (or brakes) right after S is not a reset; only
+        a drop toward rest is (below half the Init speed). 0.4 m/s a frame from S."""
+        tr = trace([0.0, 0.0, 0.0, 8.0, 8.4, 8.8, 9.2, 9.6, 10.0])
+        got = A.init_speed_check(compiled(), tr, S)
+        self.assertEqual(got["follower"]["seats"], [8.0, 8.4, 8.8, 9.2, 9.6, 10.0])
+
+    def test_a_drop_toward_rest_is_named_a_reset(self):
+        tr = trace([0.0, 0.0, 0.0, 8.0, 8.0, 8.0, 0.0, 0.5, 1.0])
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*0\.000 m/s at S \+ 3.*reset"):
+            A.init_speed_check(compiled(), tr, S)
+
+    def test_a_reverse_init_speed_is_its_magnitude(self):
+        """139's review: the truth's speed is a magnitude; a reverse Init speed (-3 m/s) is
+        compared by its size."""
+        got = A.init_speed_check(compiled(init=-3.0), trace([0.0] * 3 + [3.0] * 7), S)
+        self.assertEqual(got["follower"]["init"], -3.0)
+
     def test_an_entity_missing_from_the_truth_is_refused(self):
         tr = trace([None] * 10)
         with self.assertRaisesRegex(A.NoAgreement, r"follower.*not in the seats truth"):
