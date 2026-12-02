@@ -35,3 +35,17 @@ Compare like with like, component by component:
 The prediction, on the NAS before the run (092-replay-survey/243/prediction-239.md, sha256
 68794b41...): all 29 usable k11c runs agree on both components, and the 9 runs that agreed in
 the survey still agree.
+
+## The prediction's score (2026-12-02, code at 9736c0f4, before issue 243 and the unknown storyboard)
+
+Scored as written; claim 2 stays a miss (133). Rows and score on the NAS,
+092-replay-survey/243/score-239.json and rows-239/ (SHA256SUMS-239).
+
+1. **Hit.** All 29 usable k11c runs agree on the storyboard and on box_gap: on s76 both sides'
+   box_gap fails on the walker.
+2. **Miss: 5 of 9.** The i6 09-17-27 run ended in a TraceError reading the batch's truth export,
+   NaN poses of the cyclist before its add (issue 243, found here). The three k23 runs' NAS
+   bundles hold result.json but no junit.xml, so their seats storyboard could not be read and
+   counted as a disagreement; it is now unknown (None), which still is not an agreement.
+
+A rerun after these fixes is a new observation, with its own prediction first.
