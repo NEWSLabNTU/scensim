@@ -45,22 +45,22 @@ class ZeroFailure(unittest.TestCase):
 
     def test_zero_failure_stops(self):
         t = Test("zero_failure", 0.01, 0.05, None)
-        states = [t.step(False) for _ in range(299)]
+        states = [t.step("passed") for _ in range(299)]
         self.assertEqual(states[:-1], ["open"] * 298)
         self.assertEqual(states[-1], "holds")
-        self.assertEqual(t.step(False), "holds")
-        self.assertEqual(t.step(True), "holds")
+        self.assertEqual(t.step("passed"), "holds")
+        self.assertEqual(t.step("failed"), "holds")
 
         t = Test("zero_failure", 0.01, 0.05, None)
         for _ in range(10):
-            self.assertEqual(t.step(False), "open")
-        self.assertEqual(t.step(True), "not_shown")
+            self.assertEqual(t.step("passed"), "open")
+        self.assertEqual(t.step("failed"), "not_shown")
         for f in (False, True, False):
-            self.assertEqual(t.step(f), "not_shown")
+            self.assertEqual(t.step("failed" if f else "passed"), "not_shown")
 
     def test_zero_failure_with_one_cell(self):
         t = Test("zero_failure", 0.01, family_alpha(0.05, 1), None)
-        states = [t.step(False) for _ in range(368)]
+        states = [t.step("passed") for _ in range(368)]
         self.assertEqual(states.index("holds"), 367)
 
     def test_zero_failure_refuses_a_budget(self):
@@ -98,13 +98,49 @@ class Mixture(unittest.TestCase):
 
     def test_mixture_holds_and_budget(self):
         t = Test("mixture", 0.01, 0.05, 1000)
-        states = [t.step(False) for _ in range(449)]
+        states = [t.step("passed") for _ in range(449)]
         self.assertEqual(states.index("holds"), 448)
         t = Test("mixture", 0.01, 0.05, 300)
-        states = [t.step(False) for _ in range(300)]
+        states = [t.step("passed") for _ in range(300)]
         self.assertEqual(states[-1], "not_shown")
         self.assertEqual(states[:-1], ["open"] * 299)
-        self.assertEqual(t.step(False), "not_shown")
+        self.assertEqual(t.step("passed"), "not_shown")
+
+    def test_unattributed_by_verdict(self):
+        # counted by verdict (spec section 2.4): an unattributed error is a failure toward holds
+        # and a pass toward refuted, so input of only those neither holds nor refutes
+        t = Test("mixture", 0.05, 0.05, 2000)
+        states = [t.step("unattributed") for _ in range(2000)]
+        self.assertNotIn("holds", states)
+        self.assertNotIn("refuted", states)
+        self.assertEqual(states[-1], "not_shown")
+        # only pilot errors at p0 0.05: refuted (at once: e = (1 + p0) / (2 p0) = 10.5 after
+        # one, then more)
+        t = Test("mixture", 0.05, 0.05, 2000)
+        states = [t.step("pilot") for _ in range(20)]
+        self.assertIn("refuted", states)
+        self.assertNotIn("holds", states)
+        # one of each on run 1 at p0 0.01: a pilot error refutes (e = 50.5), an unattributed
+        # one does not
+        t = Test("mixture", 0.01, 0.05, 1000)
+        self.assertEqual(t.step("pilot"), "refuted")
+        t = Test("mixture", 0.01, 0.05, 1000)
+        self.assertEqual(t.step("unattributed"), "open")
+        # a judged failure counts on both sides, as a pilot error does
+        t = Test("mixture", 0.01, 0.05, 1000)
+        self.assertEqual(t.step("failed"), "refuted")
+
+    def test_zero_failure_any_failure_class(self):
+        for o in ("failed", "pilot", "unattributed"):
+            t = Test("zero_failure", 0.05, 0.05, None)
+            self.assertEqual(t.step("passed"), "open")
+            self.assertEqual(t.step(o), "not_shown", o)
+
+    def test_unknown_outcome_refused(self):
+        t = Test("mixture", 0.05, 0.05, 100)
+        for o in (True, "error", "harness", None):
+            with self.assertRaises(ValueError):
+                t.step(o)
 
     def test_mixture_needs_a_budget(self):
         with self.assertRaises(ValueError):
@@ -121,10 +157,10 @@ class Mixture(unittest.TestCase):
         i = 0
         while out == "open":
             i += 1
-            out = t.step(i % 5 == 0)
+            out = t.step("failed" if i % 5 == 0 else "passed")
         self.assertEqual(out, "refuted")
         self.assertLess(i, 100)
-        self.assertEqual(t.step(False), "refuted")
+        self.assertEqual(t.step("passed"), "refuted")
 
 
 class Step4Acceptance(unittest.TestCase):
@@ -137,7 +173,7 @@ class Step4Acceptance(unittest.TestCase):
         # alone would refute: the mirror is 50.5 after 1 run with 1 failure, 22.1 after 10)
         for k, want in ((1, 683), (2, 882)):
             t = Test("mixture", 0.01, 0.05, 2000)
-            states = [t.step(i in (49, 99)[:k]) for i in range(want)]
+            states = [t.step("failed" if i in (49, 99)[:k] else "passed") for i in range(want)]
             self.assertEqual(states.index("holds"), want - 1, k)
 
         # 10^4 simulated claims at true p = p0 = 0.05 (seed 0): the share that hold is at most
@@ -163,7 +199,8 @@ class Step4Acceptance(unittest.TestCase):
             zt, mt = Test("zero_failure", p0, alpha, None), Test("mixture", p0, alpha, budget)
             zs = ms = "open"
             for f in fails[r]:
-                zs, ms = zt.step(bool(f)), mt.step(bool(f))
+                o = "failed" if f else "passed"
+                zs, ms = zt.step(o), mt.step(o)
             self.assertEqual(zs == "holds", not fails[r, :n0].any(), r)
             hit = np.nonzero((le[r] >= math.log(20)) | (lr[r] >= math.log(20)))[0]
             if hit.size == 0:
