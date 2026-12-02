@@ -1,6 +1,6 @@
 # 244: the batch refuses a pilot map variant
 
-**Status:** open (243, assigned by 133, 2026-12-02): diagnosed (below); 133 chose option B
+**Status:** fixed 2026-12-02 (243, assigned by 133): diagnosed (below); 133 chose option B
 the same day, with conditions: explicit (set only by agreement_run --ego-from-truth, every
 binding listed in the row), a policy compile unchanged, the premise (no batch model or NPC
 reads the binding) a test, and the prediction first (NAS 092-replay-survey/243/prediction-244.md,
@@ -71,3 +71,16 @@ Tests: src/scensim_sampler/test/test_subset_ego_truth.py (the four played back b
 policy and a seats compile unchanged; a world knob stays the world's; world.illumination too;
 the mode named) and src/scensim_batch/test/test_ego_truth_inputs.py (the premise; the mode
 passed by compile_scenario and set by agreement_run's from_truth), red first.
+
+## The prediction's score (2026-12-02, code at 88d60806)
+
+Scored as written, all three hit (NAS 092-replay-survey/243/score-244.json, rows-244/,
+SHA256SUMS-244; the stripped-property experiment in exp244/):
+
+1. **10 of 10** cs3_stale_map jobs compile and reach a row, each listing `scensim.pilot_map`
+   and the illumination knob as played back.
+2. **8 of 8** jobs judged on seats (passed or failed) agree on the outcome.
+3. Both seats-error jobs (the illumination profile's read-back) disagree, as predicted.
+
+Not predicted, reported: every entity within 0.5 m of its seats pose in all 10, every trigger
+offset 0. cs3_layout stays out (issue 245).
