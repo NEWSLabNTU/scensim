@@ -74,7 +74,11 @@ WS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 
 def ego_av_launch_args(tmp_path, *args):
-    """The launch arguments `just ego-av <args>` hands play_launch, through a stub play_launch
+    return recipe_launch_args(tmp_path, "ego-av", *args)
+
+
+def recipe_launch_args(tmp_path, recipe, *args):
+    """The launch arguments `just <recipe> <args>` hands play_launch, through a stub play_launch
     (no CARLA: --no-deps skips _require-carla; no Autoware: an empty AUTOWARE_SETUP)."""
     import shutil
     import subprocess
@@ -93,7 +97,7 @@ def ego_av_launch_args(tmp_path, *args):
     # the recipes' 0-57 check (scensim_check_domains)
     for var in ("ROS_DOMAIN_ID", "EGO_ROS_DOMAIN_ID", "SCENARIO_ROS_DOMAIN_ID", "BG_ROS_DOMAIN_ID"):
         env.pop(var, None)
-    p = subprocess.run(["just", "--no-deps", "-f", os.path.join(WS, "justfile"), "ego-av",
+    p = subprocess.run(["just", "--no-deps", "-f", os.path.join(WS, "justfile"), recipe,
                         "autoware_overlay:=false", *args],
                        env=env, cwd=WS, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
@@ -121,3 +125,30 @@ def test_ego_av_an_explicit_carla_physics_wins(tmp_path):
     args = ego_av_launch_args(tmp_path, "carla_physics:=/elsewhere/carla_physics.yaml")
     assert args["carla_physics"] == "/elsewhere/carla_physics.yaml"
     assert ego_av_launch_args(tmp_path / "b", "carla_physics:=none")["carla_physics"] == "none"
+
+
+# Issue 259: `just bg-av` beside `just run`. The world server puts the spec's physics on the
+# background AV's car too, and since issue 247 part 2 acb refuses a hero on the spec's physics
+# when told none: bg-av must hand acb the stack's physics, as ego-av does.
+def bg_av_launch_args(tmp_path, *args):
+    return recipe_launch_args(tmp_path, "bg-av", *args)
+
+
+def test_bg_av_hands_acb_the_spec_physics_by_default(tmp_path):
+    assert bg_av_launch_args(tmp_path)["carla_physics"] == spec_file()
+
+
+def test_bg_av_vehicle_physics_none_keeps_the_blueprint(tmp_path):
+    assert bg_av_launch_args(tmp_path, "vehicle_physics:=none")["carla_physics"] == "none"
+
+
+def test_bg_av_an_explicit_carla_physics_wins(tmp_path):
+    args = bg_av_launch_args(tmp_path, "carla_physics:=/elsewhere/carla_physics.yaml")
+    assert args["carla_physics"] == "/elsewhere/carla_physics.yaml"
+    assert bg_av_launch_args(tmp_path / "b", "carla_physics:=none")["carla_physics"] == "none"
+
+
+def test_bg_av_a_physics_file_given_is_handed_on(tmp_path):
+    f = tmp_path / "mine.yaml"
+    f.write_text("")
+    assert bg_av_launch_args(tmp_path, f"vehicle_physics:={f}")["carla_physics"] == str(f)
