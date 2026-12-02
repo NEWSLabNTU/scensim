@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- T9's acceptance distribution: ego_max_speed from an ACCEPTANCE BASE (models/acceptance_speed.yaml),
+     declared, not naturalistic. A rate under it is not a real-world rate. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-12-02T00:00:00" author="scensim"
+              description="town01_ego_drive_acceptance: the ego's max speed from the acceptance base"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="town01_ego_drive_acceptance.xosc"/>
+    <Stochastic numberOfTestRuns="59" randomSeed="9">
+      <StochasticDistribution parameterName="ego_max_speed">
+        <UserDefinedDistribution type="scensim.sampler:joint">models/acceptance_speed.yaml</UserDefinedDistribution>
+      </StochasticDistribution>
+    </Stochastic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>

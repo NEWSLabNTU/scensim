@@ -1,0 +1,19 @@
+# ACCEPTANCE BASE, DECLARED, NOT NATURALISTIC.
+# Testing framework T9's claim acceptance (plan task 9, step 6; 133, 2026-12-02): the simple
+# pilot on town01_ego_drive's route, alone, its speed cap drawn from this declared distribution
+# so the claim stream has a base to draw from. It is not fitted from any data and describes no
+# real traffic: a rate estimated under it is not a real-world rate, and a claim that holds under
+# it says nothing about any road.
+#
+# ego_max_speed (m/s) is the ego's maxSpeed, which reaches the simple pilot as SSv2's velocity
+# limit; the pilot also keeps the map's limits and its own curve and goal speeds, so where the
+# map's limit is lower the draw has no effect there. A normal around 7 m/s (about 25 km/h),
+# truncated to [5, 9].
+model: 1
+header:
+  name: acceptance_speed
+  dataset: "none: an acceptance base, declared, not naturalistic (T9's claim acceptance)"
+  version: "0"
+  licence: CC0-1.0
+variables:
+  - {name: ego_max_speed, normal: {mean: 7.0, sd: 1.0}, range: [5.0, 9.0]}

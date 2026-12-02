@@ -1,0 +1,3 @@
+# The acceptance scenario once at its default speed (7 m/s): the stack and route check before a claim.
+scenarios: [scenarios/town01_ego_drive_acceptance.xosc]
+expect: {}
