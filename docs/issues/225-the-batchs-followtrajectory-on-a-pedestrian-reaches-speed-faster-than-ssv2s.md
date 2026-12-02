@@ -2,10 +2,11 @@
 
 **Status:** the start fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the
 walker's stale status time, not a faster speed-up, and the batch now does the same. The slow
-legs' lag fixed on branch issue-225-sizet (243, 2026-12-03): SSv2's controller casts a negative
-step count to `std::size_t`, undefined behaviour that wraps on its build, and the port now does
-the same; the crossing holds SSv2's walker to 0.7 um and freespace's 78.50 flip lands on SSv2's
-step (below). Recorded, not covered: a vehicle idling off every lanelet (below).
+legs' lag: SSv2's controller casts a negative step count to `std::size_t`, undefined behaviour
+that wraps on its build. The port first mirrored the wrap (landed with stack 8); by the user's
+decision (2026-12-03) our SSv2 fork now clamps it (scenario_simulator_v2 b0fc6569, branch
+issue-225-fork here) and the port follows the fork, to 0.5 nm on the crossing (below).
+Recorded, not covered: a vehicle idling off every lanelet (below).
 **Severity:** medium: a walker on a timed trajectory is up to a second ahead of SSv2's in the
 batch, so any condition on it can fire early. **Found:** 2026-12-01, 139, checking 092's
 freespace replay pairing (133). Assigned: 243 (from 139, 2026-12-01).
@@ -136,10 +137,13 @@ coordinate, at most 0.71 um); `test_the_whole_crossing_holds_ssv2s_walker` goes 
 10 um (14 times that bound, while one step's difference in the chatter, 0.1 mm and up, still
 fails). Freespace's 78.50 flip lands on SSv2's step and is no longer an expected failure. The
 scensim_batch suite: 455 passed against main f4813423's 452, the same three environment
-failures on both. Our SSv2 fork is unchanged: fixing the cast there changes the seats' NPC
-behaviour, a separate decision.
+failures on both. Superseded the same day: the user chose to fix the cast in our SSv2 fork, and
+the port follows it (next section).
 
-#### Upstream: a draft SSv2 issue (not posted; posting needs the user's OK)
+#### Upstream: the text for the user's pull request (not posted)
+
+The user sends the upstream pull request (the fork commit cherry-picked onto upstream master);
+this is its text.
 
 > **FollowWaypointController: `static_cast<std::size_t>` of a negative time is undefined
 > behaviour and makes an entity at rest on its waypoint accelerate**
@@ -170,6 +174,54 @@ behaviour, a separate decision.
 > result independent of the compiler; which behaviour is intended for an overshooting
 > candidate is the maintainers' call.
 
+### The user's decision: the fork clamps, the port follows (2026-12-03, through 133)
+
+The user decided to fix the undefined behaviour in our SSv2 fork, not to post it upstream (the
+user sends an upstream pull request later). This changes the seats' NPC behaviour, so the batch
+port follows the fork, and the earlier agreement results below were measured against upstream's
+behaviour.
+
+The fork. scenario_simulator_v2 b0fc6569 (branch issue-225-size-t-clamp, one commit on
+managed-ego-unforked b57db6cd, which moves to it when this lands): `std::max(0.0,
+remaining_time_source / step_time)` before the conversion, and a gtest
+(`test_follow_waypoint_controller`) that an entity at rest on its timed waypoint, 1.0 to 0.2 s
+early, is not given the maximum acceleration. The gtest failed on the upstream library (0.15 at
+all five times) and passed on the fork's.
+
+The fork's SSv2. `scripts/ssv2_harness/traj.cpp` steps SSv2's own `makeUpdatedStatus` over the
+crossing as the pedestrian FollowPolylineTrajectoryAction drives it (Town01, the stale status
+time). On the upstream library it reproduces the seats walker to 0.706 um, the seats fixture's
+own rounding; on the fork's library its walker is the new reference
+(`data/ssv2_fork_225_pedestrian_after_clamp.json`). That walker stands still through the wait
+(first move at 2.05 s), and on the slow legs it is where the port was before it mirrored the
+wrap: 12.161 mm from the seats walker at worst (22.2 s), 3.03 mm behind it at 78.50.
+
+The port. `_steps` clamps as the fork does. Red first: 11 failures on the port that mirrored the
+wrap. After it the crossing holds the fork's walker to 0.5 nm (the reference's 1e-9 rounding;
+tolerance 1 um), and `TheControllerAtRestOnItsWaypoint` holds the fork's own accelerations
+(`scripts/ssv2_harness/ctl.cpp`).
+
+What it changes in the agreement results (all recorded on upstream SSv2):
+
+- `data/seats_225_pedestrian_stale_start.json` (118's seats run): the port is now up to 12.2 mm
+  from it on legs 2 and 3; its first-leg and first-move tests still hold (0.505 mm).
+- `data/seats_town01_pedestrian_freespace.json`: the walker's lateral flip at 78.50 moves to
+  78.55 on the fork. Computed offline: the lateral condition on the seats ego and the fork's
+  walker, with the pairing that reproduces the seats stamps from the seats walker (13.10 and
+  78.50), gives 13.10 and 78.55. The batch now flips at 78.50, a step before it. 13.10 and the
+  longitudinal flips (82.0, 84.0) are unchanged.
+- K2.3 (`data/seats_k23_follow_trajectory.json`): its tracker showed the same dither, recorded as
+  unported; the port never had it, and the fork drops it too. Its tests are unchanged.
+- Any seats run with an NPC FollowTrajectoryAction can change wherever a candidate overshoots
+  its waypoint (an entity at rest on a timed vertex with time to spare, as here). The scenarios
+  with the action, not checked one by one: town01_pedestrian, the demo incidents i2, i6 and i7,
+  town01_tour, first_drive's pedestrian_crossing, k23, k9f_zones' goal_stop, isaac_soil's
+  mud_right and mud_stop. Their T3 references
+  (`scenarios/t3-references/basic/town01.csv`, `demo/cut_in_rear.csv`, `demo/i6_centerpoint.csv`,
+  `demo/incidents.csv`, `demo/tour.csv`, `set050/default.csv`, `set050_tour/tour.csv`) were
+  recorded on upstream. The change is below a millimetre at such a start and a few millimetres
+  on a slow leg, so their outcomes are expected to hold; the next T3 run on the fork checks them.
+
 ## To do
 
 1. Read SSv2's pedestrian path: the FollowTrajectory on a pedestrian, its behaviour parameters,
@@ -177,8 +229,9 @@ behaviour, a separate decision.
    compare with this run's trace.
 2. Port the difference. The test is this run's walker trace, within 5 cm every frame, and
    freespace's two marked flips passing.
-3. Done 2026-12-03 (branch issue-225-sizet): the slow legs' lag, above. Left: the upstream
-   issue, drafted above, posted once the user agrees.
+3. Done 2026-12-03: the slow legs' lag, above, first mirrored (stack 8), then fixed in our SSv2
+   fork with the port following it (branch issue-225-fork). Left: the user's upstream pull
+   request (its text above); the T3 references named above, rechecked on the next T3 run.
 
 ## Taken over (243, 2026-12-01): the cause is SSv2's stale status time, not acceleration
 
