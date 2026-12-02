@@ -6,7 +6,9 @@ written in the format `scensim-sample search next` (K11) and `explore next` read
     scensim search run <dir> [--testbench T] [--seat N] [--requirement NAME ...]
                        [--descriptor KIND:SOURCE ...] [--map-dir DIR]
 
-`<dir>` is a K11 search directory (scensim-sample search init). Its current stage is the last
+`<dir>` is a K11 search directory (scensim-sample search init), or a cell of an explore
+(`<out>/cells/c<i>/`, as `scensim-sample explore next` names it), whose descriptors are then
+the explore spec's, by its names. Its current stage is the last
 generation's records file, `g<t>.jsonl` or `fresh.jsonl`; the runs are linked under
 `<dir>/<stage>.runs/` by their keys (run_suite's suite directory, so a stage stopped half way
 resumes and runs only what has no result), and the outcomes go to `<dir>/<stage>.out.jsonl`,
@@ -98,6 +100,32 @@ def check_descriptors(descriptors) -> list:
                                    f"{', '.join(BEHAVIOURS)})")
         out.append({"name": name, "kind": kind, "source": source})
     return out
+
+
+def explore_spec_of(d):
+    """The spec of the explore whose cell `d` is (task 3: `<out>/cells/c<i>/`, its state
+    `<out>/explore.json` naming the spec), or None for a search of its own."""
+    d = Path(d).resolve()
+    state = d.parent.parent / "explore.json"
+    if d.parent.name != "cells" or not state.is_file():
+        return None
+    import yaml
+    spec = (state.parent / json.loads(state.read_text())["spec"]).resolve()
+    return spec, yaml.safe_load(spec.read_text()) or {}
+
+
+def descriptors_for(d, given) -> list:
+    """The descriptors to write: an explore cell's are the explore spec's, by its names (any
+    given as well is refused); a search of its own takes those given."""
+    found = explore_spec_of(d)
+    if found is None:
+        return check_descriptors(given or [])
+    spec, doc = found
+    if given:
+        raise SearchSeatsError(f"{d} is a cell of the explore {spec}; its descriptors are the "
+                               f"explore's, so drop --descriptor")
+    return check_descriptors([{k: x.get(k) for k in ("name", "kind", "source")}
+                              for x in doc.get("descriptors") or []])
 
 
 def current_stage(d) -> tuple:
@@ -357,7 +385,7 @@ def main(argv=None, out=None) -> int:
     try:
         names = args.requirement or ["no_contact"]
         scales = check_scales({n: reqmod.parse(n).scale for n in names})
-        descriptors = check_descriptors(args.descriptor or [])
+        descriptors = descriptors_for(args.dir, args.descriptor)
         project, start = args.project, False
         if args.testbench:
             found = runmod.open_testbench(args.testbench, args.logs)
