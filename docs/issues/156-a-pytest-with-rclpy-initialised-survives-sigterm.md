@@ -45,9 +45,16 @@ SIGTERM with SIGKILL after a grace, as `stack.stop_processes` and t3's `stop_gro
 2026-12-03 (139). `scensim_agent.ros.init()` calls `rclpy.init` with
 `signal_handler_options=SignalHandlerOptions.NO`, and every `rclpy.init` in scensim_agent goes
 through it or passes the option: `RosNode.start_node`, `simple_pilot` (its node and its
-truth-debug context), `replay_pilot`, `autoware_ros`, and the three tests above. This covers the
-pilots too, not only the tests: a simple, replay or Autoware-side agent sent SIGTERM by its
-launcher used to outlive it the same way. SIGINT stays Python's (KeyboardInterrupt).
+truth-debug context), `replay_pilot`, `autoware_ros`, and the three tests above. SIGINT stays
+Python's (KeyboardInterrupt).
+
+The bug was in tests only; production was unaffected and is unchanged. The pilots start through
+`scensim_agent.main`, which builds the agent (whose constructor initialises rclpy: simple_pilot's
+`RosWorld`, replay_pilot's `RosVehicle`, the Autoware agent's port) and then installs its own
+SIGTERM and SIGINT handler, replacing rclpy's: on SIGTERM it closes the relay connection (the
+relay frees the entity) and closes the agent. The vehicle agent already passed the option. The
+library calls pass it so that no later or other caller (a test, a script) is left with rclpy's
+handler.
 
 `test_sigterm.py` holds it: a pytest whose test starts an rclpy node through `RosNode` is sent
 SIGTERM and exits within 10 s (before: still running at 10 s), and no `rclpy.init` call in the
