@@ -29,7 +29,8 @@
   <set_env name="RMW_IMPLEMENTATION" value="$(env RMW_IMPLEMENTATION rmw_cyclonedds_cpp)"/>
   <arg name="carla_host" default="" description="CARLA host; empty: the world server config's (localhost)"/>
   <arg name="carla_port" default="" description="CARLA RPC port; empty: the world server config's (2000)"/>
-  <arg name="world_port" default="5591" description="the CARLA world server's port on 127.0.0.1"/>
+  <arg name="world_port" default="5591" description="the CARLA world server's port (on world_bind)"/>
+  <arg name="world_bind" default="$(env WORLD_BIND 127.0.0.1)" description="the host the world server (and its sensor-release channel) binds; default WORLD_BIND, else 127.0.0.1. Another address serves the world protocol, which has no authentication, beyond this host: a trusted, isolated LAN only"/>
   <arg name="scensim_carla_world_config" default="$(find-pkg-share scensim_carla_world)/config/scensim_carla_world.yaml" description="the CARLA world server's config file (map_alias, traffic_manager, spectator, weather presets)"/>
   <arg name="config_file" default="$(find-pkg-share scenario_world_bridge)/config/bridge_config.yaml" description="the bridge's config file (bridge_config.yaml)"/>
   <arg name="ssv2_port" default="" description="SSv2's ZMQ port on the bridge; empty: 5555"/>
@@ -48,6 +49,7 @@
   <group>
   <include file="$(find-pkg-share scensim_carla_world)/launch/scensim_carla_world.launch.xml">
     <arg name="port" value="$(var world_port)"/>
+    <arg name="world_bind" value="$(var world_bind)"/>
     <arg name="config_file" value="$(var scensim_carla_world_config)"/>
     <arg name="carla_host" value="$(var carla_host)"/>
     <arg name="carla_port" value="$(var carla_port)"/>
@@ -57,7 +59,8 @@
   </include>
   </group>
   <include file="$(find-pkg-share scensim_launch)/launch/simulation.launch.xml">
-    <arg name="world_endpoint" value="tcp://127.0.0.1:$(var world_port)"/>
+    <!-- the bind host, or 127.0.0.1 when it is loopback or every interface -->
+    <arg name="world_endpoint" value="tcp://$(eval &quot;'127.0.0.1' if '$(var world_bind)' in ('', '0.0.0.0', '*', 'localhost', '127.0.0.1') else '$(var world_bind)'&quot;):$(var world_port)"/>
     <arg name="world_request_timeout_seconds" value="90"/>
     <arg name="world_load_timeout_seconds" value="300"/>
     <arg name="config_file" value="$(var config_file)"/>

@@ -78,6 +78,31 @@ example `carla: {host: localhost, port: 3000}`. On a host with several stacks, t
 table can give every seat its own CARLA port
 ([Several stacks on one host](../how-to/several-stacks.md#one-carla-per-stack)).
 
+### CARLA as a service for another machine
+
+The world server, which owns CARLA, answers scensim's world protocol on `127.0.0.1` only by
+default. To let a scenario side on another machine drive this host's CARLA, as from a
+simulator service, bind it to this host's LAN address in `host.yaml`:
+
+```yaml
+world: {bind: 192.168.71.1}   # or 0.0.0.0: every interface
+```
+
+or `WORLD_BIND=192.168.71.1` for one run. The world server's sensor-release channel (its
+ports `ssv2_port + 1` and `+ 2`, which a sensor bridge such as acb_bridge on the client's
+machine must reach) binds there too, unless the world server's config file names it. On the
+client, point the bridge at the server with `world_endpoint:=tcp://192.168.71.1:<world port>`.
+A non-loopback bind logs a `WARN` that names the address.
+
+**The world protocol has no authentication.** Whoever reaches the port can spawn, move and
+despawn actors in your CARLA and end runs. Bind it only on a trusted, isolated LAN (a direct
+cable, a lab VLAN), never on a routed or shared network.
+
+One client drives a world server at a time. A client that ends cleanly releases it at once;
+a client on another machine that dies without releasing cannot be proven gone from here (the
+server can check a process only on its own host), so the next client waits for its lease to
+run out, 15 s.
+
 ## If it does not work
 
 | Symptom | Fix |
