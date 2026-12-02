@@ -56,6 +56,7 @@ TYPE = "UndeclaredContact"
 HEADS = 3   # contacts named on the message's first line
 EXPECTED_PARAM = "csbExpectedContacts"
 STATIC = "static"
+WHEEL_ON_ROCK = "wheel_on_rock:"   # the Isaac world's other_type for one (issue 203)
 
 
 def _run_suite():
@@ -191,7 +192,11 @@ def judge(reports: List[dict], expected: Set[str] = frozenset(), min_impulse: fl
             # rock it grazes; an actor touch fails at any impulse, a slow brush included
             if is_static and c.get("max_impulse", 0.0) < min_impulse:
                 continue
-            if is_static:
+            if is_static and str(c.get("type") or "").startswith(WHEEL_ON_ROCK):
+                # Isaac's wheel standing on a rock (issue 203): the suspension's ground, sent
+                # as a static contact; judged as one, named as what it was
+                who = f"static world (wheel {c['type'][len(WHEEL_ON_ROCK):]} on a rock)"
+            elif is_static:
                 who = "static world"
             elif name:
                 who = f"'{name}' ({c.get('type') or '?'})"
