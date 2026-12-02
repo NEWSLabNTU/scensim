@@ -3595,3 +3595,37 @@ and the interpreter evaluates the storyboard before `updateFrame` advances the c
 a step after its evaluation (1.050000000000015). The batch keeps the same sum (core.py,
 `clock - clock0`).
 
+## Replay fidelity beyond i6: a survey of existing seats runs (2026-12-02, 243)
+
+Measure 2 (ml-training-interface.md section 0) on what exists, for 133: `agreement_run.py
+--ego-from-truth` at main 03bb1266 on every seats run with one truth file and context.jsonl.
+CPU only, no fixes, no predictions: a survey, not a claim. 243 run directories hold a truth
+trace (243's disks and NAS autoveh/logs; 133 found none on its own disks); 77 qualify, all
+Town01, 16 scenarios. A run agrees when nothing refuses, the outcomes agree, every entity stays
+within 0.5 m of its seats pose, every trigger offset is 0 and the walker's decisions agree. The
+table, every row and the scripts are on the NAS, `autoveh/logs/092-replay-survey/243/`
+(survey.md, SHA256SUMS).
+
+| scenario | runs agreeing | first blocker |
+|---|---|---|
+| town01_i6_cyclist_inside | 1 of 1 | (the 02-02-30 run is pre-fork, left out) |
+| k23_follow_trajectory, k23_speed_profile | 2 of 2 each | |
+| town01_ego_drive, town01_entity_bodies, town01_follow_to_goal, town01_pedestrian | 1 of 1 each | |
+| cs1_town01_k11c | 3 of 29 | O1: the seats verdict is scensim's collision judge (collision.pedestrian), the batch's is the storyboard's; poses (0.0 m), triggers and decisions agree in all 29 |
+| cs1_town01 | 0 of 2 | D2: every walker decision and the walker_far_kerb trigger 3 steps late in the batch (poses within 0.21 m); runs of 2026-11-23 |
+| cs3_layout, cs3_stale_map | 0 of 18, 0 of 10 | R1: the compiler refuses a pilot's map variant (scensim.pilot_map) |
+| platoon_town01 | 0 of 2 | R2: an Init speed on a model entity is the batch's only (issue 175) |
+| town01_npc_10, _20, _50, town01_npc_shoulder | 0 of 1 each | R3: no ego; agreement_run takes the ego from the scenario (agreement_run.py:106) |
+
+Ranked by scenarios blocked: R3 4 (all of bench/, one of gap/), R1 2 (28 runs), O1 1 (26 runs),
+D2 1, R2 1. Two k11c runs on Isaac whose seats run errored (SSv2's timeout) are not samples.
+Seven of the 16 scenarios agree wherever they run; where a model runs on its seats decisions, its
+poses match to the centimetre.
+
+The bench/ and gap/ projects have no truth-traced seats run of their own; their scenarios are
+reached through 118's k24 rows (above). 166 run directories were skipped, 126 for want of
+context.jsonl. To widen the survey: an agreement mode without an ego (R3); seats runs with
+context.jsonl of town01_motorbike_body and town01_truck_pass (gap/), town01_npc_2,
+town01_traffic_light, town01_two_av, town01_simulator_autopilot, goal_stop, tsukuba_lap, the
+s5_v10 set and the c170/c6b fixtures; the batch's truth outcomes (`--truth-out`, K11b) for O1;
+a cs1_town01 seats run at current main, to say whether D2 is the old run's or the batch's.
