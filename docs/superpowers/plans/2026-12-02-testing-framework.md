@@ -102,7 +102,23 @@ Owner 139. Depends on nothing.
   - `Requirement(name: str, kind: str, temporal: str, predicates: tuple, horizon_s: float |
     None, scale: float)`, `kind` in `safety`, `quality`; `temporal` in `always`, `eventually`;
   - `catalogue() -> dict[str, Requirement]`;
-  - `parse(spec: dict | str) -> Requirement` (a catalogue name or a one-level formula);
+  - `parse(spec: dict | str) -> Requirement`, accepting exactly three forms (139's T1,
+    pinned 2026-12-02):
+    1. a catalogue name: `"no_contact"` (`no_contact`, `ttc_min`, `in_lane`,
+       `comfort_decel`, `reach_goal`);
+    2. a catalogue name with arguments, no `always` or `eventually` key, the arguments merged
+       into each predicate's: `{"name": "reach_goal", "args": {"goal": [120.0, -5.0]}}`
+       (`reach_goal` needs `args.goal`);
+    3. a one-level user formula: `name` (default `formula`), `kind` (`safety` or `quality`,
+       default `safety`), `scale` (> 0, default 1.0), exactly one of `always` or
+       `eventually` holding a predicate or a list of them (a list is "and", the minimum of
+       their margins), and for `eventually` an optional `before` (T, s from the first
+       frame; the dataclass field is `horizon_s`). A predicate is `"<quantity> <op>
+       <threshold>"` or `{quantity, op, threshold, args?}`; quantities `gap`, `ttc`
+       (`args.cap_s`), `lane_margin`, `ax`, `goal_distance` (`args.goal`); ops `>`, `>=`,
+       `<`, `<=`. Example: `{"name": "keep_3m", "always": ["gap > 3"]}`.
+
+    Nesting, an unknown quantity, op or name raise `RequirementError` naming it;
   - `margins(req, traces, map_dir=None) -> list[tuple[float, float]]` ((sim_time, margin) per
     frame);
   - `robustness(req, traces, map_dir=None) -> float`;
