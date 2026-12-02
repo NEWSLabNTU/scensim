@@ -141,8 +141,9 @@ Suites: scensim_carla_world 226 passed, clippy and fmt clean; scensim_world_prot
 and 50 Python tests passed; acb's tick_follower tests 7 passed, clippy and nightly fmt clean.
 
 Landed on the components' mains (2026-12-03): scensim_world_protocol 2420d87 (red 8586ccf),
-scensim_carla_world 7954aae (red 4243be9), autoware_carla_bridge a3f8be8 (red ee5eb44); this
-branch moves the three pins.
+scensim_carla_world 7954aae (red 4243be9), autoware_carla_bridge a3f8be8 (red ee5eb44). Their
+`deps/scensim_world_protocol` follows to 2420d87 (check_pins wants it equal to the pin here):
+scensim_carla_world 97aab55, scensim_isaac_world f11181d. This branch moves the four pins.
 
 Left: scensim_agent `test_vehicle_agent_stop.py`'s signal test bounds the close at
 `CLOSE_BUDGET + 1` (4 s) against play_launch's 7 s to SIGKILL, between classes B and C; and
