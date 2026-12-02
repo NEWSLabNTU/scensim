@@ -250,6 +250,10 @@ appears under the split.
 half is the demo hosts' (rtss orin, rtss laptop) to run once A to C land, with predictions
 written first.
 
+**Plan.** docs/superpowers/plans/2026-12-03-roadmap096-d.md: the testbench, the hosts as they
+stand, measurements M1 to M5 with predictions fixed before any run, runs D0 to D3, and what
+counts as done (2026-12-03).
+
 ### E: detect an ego by its agent, never start a second one unannounced
 
 **What happened** (rtss laptop, 2026-12-02, scensim v0.2.1). `carla_up.sh` asks
