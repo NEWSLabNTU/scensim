@@ -46,8 +46,8 @@ ZONES=$WORK/zones_$(basename "$(dirname "$MAPDIR")")_$(basename "$MAPDIR").yaml
     { echo "czp-zones failed: $OUT/zones.log" >&2; exit 1; }
 echo "zones $ZONES: $(grep -c "kind: all_way_stop" "$ZONES") all_way_stop"
 
-ss -ltn | grep -q ":$CARLA_PORT " || { echo "no CARLA on $CARLA_PORT" >&2; exit 1; }
-ss -ltn | grep -q ":$SSV2_PORT " && { echo "something already holds $SSV2_PORT" >&2; exit 1; }
+grep -q ":$CARLA_PORT " <<< "$(ss -ltn)" || { echo "no CARLA on $CARLA_PORT" >&2; exit 1; }
+grep -q ":$SSV2_PORT " <<< "$(ss -ltn)" && { echo "something already holds $SSV2_PORT" >&2; exit 1; }
 cd "$R"; echo "scensim $(git rev-parse --short HEAD) stage $STAGE map $MAPDIR $(date +%T)"
 setsid just run ego_launch:=none map_path:="$MAPDIR" \
     vehicle_physics:="$R/src/sim_vehicle_spec/generated/tesla_model3/carla_physics.yaml" > "$OUT/stack.log" 2>&1 < /dev/null &
@@ -58,8 +58,8 @@ stop_stack() {
     kill -KILL -"$STACK" 2>/dev/null
 }
 trap 'stop_stack; exit 130' INT TERM
-for _ in $(seq 120); do ss -ltn | grep -q ":$SSV2_PORT " && break; sleep 5; done
-ss -ltn | grep -q ":$SSV2_PORT " || { echo "stack not up" >&2; stop_stack; exit 1; }
+for _ in $(seq 120); do grep -q ":$SSV2_PORT " <<< "$(ss -ltn)" && break; sleep 5; done
+grep -q ":$SSV2_PORT " <<< "$(ss -ltn)" || { echo "stack not up" >&2; stop_stack; exit 1; }
 echo "stack up $(date +%T)"
 
 P=(python3 scripts/coop/crossing_aw.py --out "$OUT" --carla-port "$CARLA_PORT" --zones "$ZONES" --map "$MAPDIR"

@@ -23,8 +23,10 @@ stack_on_port() {
     local f p
     for f in /proc/[0-9]*/cmdline; do
         p=${f#/proc/}; p=${p%/cmdline}
-        { tr '\0' ' ' < "$f"; } 2>/dev/null \
-            | grep -qE -- "play_launch launch .*--web-addr [0-9.]*:$1 " \
+        # a string, not a pipe: under pipefail `tr | grep -q` fails when grep exits first
+        # (issue 242)
+        grep -qE -- "play_launch launch .*--web-addr [0-9.]*:$1 " \
+            <<< "$({ tr '\0' ' ' < "$f"; } 2>/dev/null)" \
             && { echo "$p"; return 0; }
     done
     return 1
@@ -32,7 +34,7 @@ stack_on_port() {
 cmdline() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null; }
 started() { [ -n "${SIM_UP_STARTED:-}" ] && echo "$1" >> "$SIM_UP_STARTED"; return 0; }
 alive() { kill -0 "$1" 2>/dev/null; }
-listening() { ss -ltn 2>/dev/null | grep -q ":$1 "; }
+listening() { grep -q ":$1 " <<< "$(ss -ltn 2>/dev/null)"; }
 # `setsid` so the stack is its own process group (kill -TERM -<pid> takes the whole tree).
 start() {
     local name="$1"; shift
