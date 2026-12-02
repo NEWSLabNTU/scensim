@@ -139,12 +139,16 @@ class RunResult:
     # issue 195, additive: the debug options the run's stack had (DEBUG_OPTIONS); absent from
     # an evaluation
     debug: list = None
+    # testing framework T2, additive: the run's requirements, resolved (the suite over the
+    # scenario, by name) and evaluated on the truth trace (scensim.requirements.result_block);
+    # absent from runs that declare none
+    requirements: dict = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
-                  "commands", "debug"):
+                  "commands", "debug", "requirements"):
             if d.get(k) is None:
                 d.pop(k)
         return {"schema": d.pop("schema"), **d}
@@ -187,7 +191,7 @@ class RunResult:
 
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
-        "error", "clock", "commands", "debug")
+        "error", "clock", "commands", "debug", "requirements")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
@@ -343,6 +347,9 @@ def problems(d) -> list:
         if not (isinstance(lag, dict) and all(_is_num(lag.get(k))
                                               for k in ("max", "p50", "p99", "final"))):
             out.append("clock.lag_s: expected {max, p50, p99, final}, seconds")
+    if "requirements" in d:
+        from scensim import requirements as reqmod   # noqa: PLC0415
+        out += reqmod.block_problems(d["requirements"])
     if "replay" in d:
         rp = obj("replay")
         if not (isinstance(rp.get("of"), str) and len(rp["of"]) == 64):

@@ -396,3 +396,136 @@ def robustness(req, traces, map_dir=None) -> float:
     t0 = ms[0][0]
     within = [m for t, m in ms if req.horizon_s is None or t - t0 <= req.horizon_s + 1e-9]
     return max(within)
+
+
+# --- a run's set: resolution and its result block (testing framework T2) -------------------
+
+SCENARIO_PROPERTY = "scensim.requirements"
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """A run's requirements: the scenario's names with the suite's entries over them (by
+    name), in that order; the set's sha256; and each override, {name, scenario, suite}, both
+    formulas in `spec_of`'s form."""
+    requirements: tuple
+    sha256: str
+    overrides: list
+
+
+def spec_of(req) -> dict:
+    """A requirement as the one-level formula `parse` reads back to the same requirement."""
+    d = {"name": req.name, "kind": req.kind, "scale": req.scale,
+         req.temporal: [{"quantity": p.quantity, "op": p.op, "threshold": p.threshold,
+                         "args": dict(p.args)} for p in req.predicates]}
+    if req.horizon_s is not None:
+        d["before"] = req.horizon_s
+    return d
+
+
+def scenario_names(scenario_path) -> list:
+    """The catalogue names a scenario declares: its FileHeader property
+    `scensim.requirements`, comma separated; [] without one."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.parse(str(scenario_path)).getroot()
+    except (ET.ParseError, OSError):
+        return []
+    for prop in root.iter("Property"):
+        if prop.get("name") == SCENARIO_PROPERTY:
+            return [n.strip() for n in (prop.get("value") or "").split(",") if n.strip()]
+    return []
+
+
+def _with_goal(req, goal):
+    """`req` with the run's goal as args.goal of each goal_distance predicate that has none;
+    new Predicate objects, never the catalogue's (they are shared)."""
+    missing = [p for p in req.predicates if p.quantity == "goal_distance"
+               and p.args.get("goal") is None]
+    if not missing:
+        return req
+    if goal is None:
+        raise RequirementError(f"{req.name}: goal_distance needs args.goal ([x, y]); the "
+                               "suite gives none and the run has no goal")
+    goal = [float(goal[0]), float(goal[1])]
+    preds = tuple(replace(p, args={**p.args, "goal": goal})
+                  if p.quantity == "goal_distance" and p.args.get("goal") is None else p
+                  for p in req.predicates)
+    return replace(req, predicates=preds)
+
+
+def resolve(scenario_names, suite, goal=None) -> Resolved:
+    """The run's requirements: each name the scenario declares (`scenario_names`), then each
+    suite entry (a name, a name with args, or a formula, as `parse` takes them). A suite entry
+    whose name the scenario declares replaces it there and is recorded as an override; any
+    other is added. `goal` ([x, y]) fills args.goal where a goal_distance predicate has none;
+    a requirement still without one is refused."""
+    order, by = [], {}
+    for n in scenario_names:
+        r = parse(n)
+        if r.name not in by:
+            order.append(r.name)
+        by[r.name] = r
+    overrides = []
+    for entry in suite or []:
+        r = parse(entry)
+        if r.name in by:
+            old = by[r.name]
+            if spec_of(old) != spec_of(r):
+                overrides.append({"name": r.name, "scenario": spec_of(old),
+                                  "suite": spec_of(r)})
+        else:
+            order.append(r.name)
+        by[r.name] = r
+    reqs = tuple(_with_goal(by[n], goal) for n in order)
+    body = json.dumps([spec_of(r) for r in reqs], sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=True, allow_nan=False)
+    import hashlib
+    return Resolved(reqs, hashlib.sha256(body.encode()).hexdigest(), overrides)
+
+
+def result_block(resolved, traces, map_dir=None) -> dict:
+    """result.json's `requirements`: {sha256, overrides, items: {name: {kind, robustness,
+    passed}}}; a requirement that cannot be evaluated on these traces gives {kind, error}."""
+    items = {}
+    for r in resolved.requirements:
+        try:
+            rho = robustness(r, traces, map_dir=map_dir)
+            items[r.name] = {"kind": r.kind, "robustness": rho, "passed": rho > 0}
+        except RequirementError as e:
+            items[r.name] = {"kind": r.kind, "error": str(e)}
+    return {"sha256": resolved.sha256, "overrides": list(resolved.overrides), "items": items}
+
+
+def block_problems(b) -> list:
+    """Every way a result's `requirements` block is malformed."""
+    if not isinstance(b, dict):
+        return ["requirements: expected an object"]
+    out = []
+    sha = b.get("sha256")
+    if not (isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{64}", sha)):
+        out.append("requirements.sha256: expected 64 hex digits")
+    if not isinstance(b.get("overrides"), list) or not all(
+            isinstance(o, dict) and {"name", "scenario", "suite"} <= set(o)
+            for o in b.get("overrides") or []):
+        out.append("requirements.overrides: expected a list of {name, scenario, suite}")
+    items = b.get("items")
+    if not isinstance(items, dict):
+        return out + ["requirements.items: expected an object, {name: {kind, robustness, "
+                      "passed}}"]
+    for name, it in items.items():
+        w = f"requirements.items.{name}"
+        if not isinstance(it, dict) or it.get("kind") not in KINDS:
+            out.append(f"{w}.kind: expected one of {', '.join(KINDS)}")
+            continue
+        if "error" in it:
+            if not isinstance(it["error"], str):
+                out.append(f"{w}.error: expected a string")
+            continue
+        rho = it.get("robustness")
+        if not (isinstance(rho, (int, float)) and not isinstance(rho, bool)
+                and not math.isnan(rho)):
+            out.append(f"{w}.robustness: expected a number (+inf allowed)")
+        elif it.get("passed") is not (rho > 0):
+            out.append(f"{w}.passed: expected {rho > 0} (robustness {rho})")
+    return out
