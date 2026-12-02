@@ -9,8 +9,9 @@ the walker dart-out family on the batch, with the surrogate pilot, fills an arch
 elites confirm on seats with their x/3, and the agreement both ways is reported with its counts.
 Claims, attribution (section 2.7) and the comparison claim are out.
 
-**Status.** A draft for the user's review (133, 2026-12-02). Nothing here is built until the
-user approves it.
+**Status.** Approved by the user 2026-12-02, with 133's leans on the two open points (the
+bandit's reward, the pass sample's size; Self-review). Owners: 118 tasks 1 and 3, 139 task 2,
+241 tasks 4 and 6, 243 task 5. Code lands in stacked gates, slots from 133.
 
 **Architecture.** As in steps 1 to 7, the statistics are pure functions in `scensim_sampler` with
 no simulator: the archive, the bin masses, the bandit and the confirm arithmetic. The search
@@ -142,8 +143,9 @@ Suggested owner 118. Depends on the first build's task 7 (`gate_scalar`).
   - `Archive.bin_of(values: dict) -> tuple | None` (None when a value is outside, NaN or
     missing);
   - `Archive.insert(run: dict) -> str`, `run` = `{record_id, values, score, error, system,
-    run}`, returning `elite` (new or replaced), `kept` (the bin's elite stays), `outside`,
-    `error` (not inserted, counted);
+    run}`, returning `new_failing_bin` (a failure, score at most 0, in a bin that held none),
+    `elite` (new or replaced otherwise), `kept` (the bin's elite stays), `outside`, `error`
+    (not inserted, counted);
   - `Archive.elites() -> list[dict]` (per bin: the bin, its elite run, the runs it saw);
   - `bin_masses(sampler, descriptors, draws: int = 100_000, seed: int = 0) -> dict` (bin over
     the parameter descriptors -> `{mass, se}`, plus `outside`);
@@ -184,26 +186,36 @@ Suggested owner 139. Depends on nothing.
 
 **Interfaces.**
 - Produces:
+  - `reward(failed: bool, new_bin: bool) -> float` (the user's, 2026-12-02): **1.0** for a
+    failure landing in a new archive bin, **0.5** for a failure in a bin already holding one
+    (improving its elite or not), **0.0** for a pass (even a new or improved near-miss elite):
+    the bandit chases failure modes, not margins. Task 3 calls it; the rule lives in one place;
   - `Bandit(cells: list[dict], masses: dict | None, seed: int)`: Thompson sampling, one
-    Beta(1, 1) per cell; the reward of a step is 1 when the cell's generation found a failure
-    or a new archive elite, else 0; a cell whose base mass is 0 is never chosen;
-  - `Bandit.choose(step: int) -> dict` (the cell; its random draws seeded by (seed, step));
-  - `Bandit.update(cell: dict, reward: bool)`;
+    Beta(1, 1) per cell; a cell whose base mass is 0 is never chosen;
+  - `Bandit.choose(step: int) -> dict` (the cell; its draws seeded by (seed, step));
+  - `Bandit.update(cell: dict, reward: float)`: r in [0, 1], applied by the Bernoulli trick: a
+    Bernoulli(r) draw, seeded by (seed, n) with n the update's ordinal (kept in the state), is
+    added to the cell's Beta; a reward outside [0, 1] or an unknown cell is refused by name;
   - `Bandit.state() -> dict`, `Bandit.from_state(state) -> Bandit` (a resumed bandit chooses
-    as an uninterrupted one).
+    and updates as an uninterrupted one).
 
 **Steps.**
 1. Failing tests:
    - `test_zero_mass_never_chosen`: a cell with mass 0 is not chosen in 1000 steps.
    - `test_seeded`: two bandits with one seed and the same rewards choose the same cells.
    - `test_resume`: state after 50 steps, restored, chooses as the original for 50 more.
+   - `test_reward_levels`: `reward` gives 1, 0.5, 0 and 0 for (failed, new bin), (failed, known
+     bin), (passed, new bin) and (passed, known bin).
+   - `test_fractional_reward`: a constant reward of 0.5 over 4000 updates gives a posterior
+     mean within 0.03 of 0.5.
 2. Run: expect FAIL.
 3. Code: `bandit.py`.
 4. Run: expect PASS.
 5. Commit: "scensim_sampler: the bandit over cells (testing framework step 8)".
-6. **Acceptance** `test_bandit_acceptance`: five simulated cells with reward chances 0.05, 0.1,
-   0.1, 0.2, 0.4 (seed 0): after 2000 steps the best cell has at least 0.7 of the pulls, and
-   every cell has at least 10 (no cell starved).
+6. **Acceptance** `test_bandit_acceptance`: five simulated cells (seed 0) whose steps give 1,
+   0.5 or 0 with chances (0.02, 0.03), (0.05, 0.05), (0.05, 0.05), (0.1, 0.1), (0.25, 0.15):
+   after 2000 steps the best cell has at least 0.7 of the pulls, and every cell has at least
+   10 (no cell starved).
 
 ### Task 3: explore loop
 
@@ -224,8 +236,10 @@ Suggested owner 118. Depends on tasks 1 and 2 and K11 (`scensim_sampler.search`)
   - `scensim-sample explore init spec.yaml -o dir` (the K11 directory of each cell, the
     archive, the bandit, the first cell's draws);
   - `scensim-sample explore next dir --outcomes out.jsonl` (the outcomes of the drawn records:
-    `{record, outcome: {score, error, descriptors, system}}`; updates the archive and the
-    bandit, steps that cell's K11 search, chooses the next cell and writes its draws);
+    `{record, outcome: {score, error, descriptors, system}}`; updates the archive, gives the
+    bandit the step's reward, task 2's `reward(failed, new_bin)` with `failed` true when any of
+    the step's runs failed and `new_bin` when any returned `new_failing_bin`, steps that cell's
+    K11 search, chooses the next cell and writes its draws);
   - `scensim-sample explore report dir [--json]` (schema `scensim.explore/1`: per cell its K11
     report, its conditional rate where K11's fresh stage gave one and its joint through
     `cell_mass`; the ranked archive; the bandit's pulls);
@@ -294,7 +308,8 @@ Suggested owner 243. Depends on the first build's tasks 3 and 4.
   `scensim.run.replay_specs`, `run_suite`; `scensim.sampled.fidelity`; `classify`;
   `same_system`.
 - Produces:
-  - `scensim confirm open <archive.json | outcomes.jsonl> --k 3 --pass-sample M --seed S`:
+  - `scensim confirm open <archive.json | outcomes.jsonl> --k 3 --pass-sample M --seed S`
+    (M default 20, the user's):
     writes `confirms/<id>/plan.json` (the flagged records, the pass sample drawn now, k, seed)
     and its sha256;
   - `scensim confirm run <id> [--seat N]`: each slot (record, repeat) on seats by replay, a
@@ -356,13 +371,14 @@ finds a defect (then an issue, numbered by 133).
   ways (task 5). UC3 is task 6; UC4's regression is task 5's `until-fixed` and task 1's refusal
   of another system.
 - **Left to the builder by the spec, fixed here** (section 10): the bandit (Thompson sampling,
-  reward = a failure or a new elite in the step), the descriptor bins (declared in the spec,
+  fractional rewards by the Bernoulli trick; 139), the descriptor bins (declared in the spec,
   equal width between `low` and `high`), the behaviour quantities (`brake_onset_delay`,
   `min_ttc`, `max_decel`), the pass sample (declared size, drawn at `open`).
-- **Open for the user.** The bandit's reward mixes "found a failure" with "filled a new bin";
-  weighting them differently would steer the search toward depth or breadth. The pass sample's
-  default size (20) bounds the miss rate at 0.14 (one-sided 95 %, Clopper-Pearson) when none of
-  the 20 fails on seats; a tighter bound needs more seats hours (each confirm slot is about 2
-  minutes, section 3; 20 records x 3 is about 2 hours).
+- **Decided by the user** (2026-12-02, 133's leans). The bandit's reward: 1 for a failure in a
+  new archive bin, 0.5 for failures only in known bins, 0 for none, so breadth is worth twice
+  depth (task 2). The pass sample: 20 batch passes (task 5's `--pass-sample` default), which
+  bounds the miss rate at 0.14 (one-sided 95 %, Clopper-Pearson) when none of the 20 fails on
+  seats; a tighter bound needs more seats hours (each confirm slot is about 2 minutes, section 3;
+  20 records x 3 is about 2 hours).
 - **Types.** `Descriptor`, `Archive`, `Bandit` and the run lines are each defined once and
   consumed by name; the streams are `search` and `confirm` everywhere.
