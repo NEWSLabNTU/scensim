@@ -9,3 +9,69 @@ Unlike issue 244's bindings, a layout is the world's: its barriers are objects e
 meets, so it cannot be played back with the ego. The batch would need the knob's layout read
 and its props instanced per slot, as `zone_layout` already is (subset.WORLD_KNOBS). Until then
 cs3_layout stays out of the replay survey.
+
+## Design (118, 2026-12-02; proposed, not built)
+
+**What seats does.** `scensim run` resolves each bound knob whose testbench value names a
+layout (`layouts.bound`; k9_cs3's `works: {closed: {layout: west_street_closed}}`), places its
+props on the map's anchors (`layouts.place`: lanelet and lanelet-local s, or a world point,
+plus heading) and writes the run's own copy of the scenario (`layouts.inject`): each prop a
+`MiscObject` ScenarioObject and an Init `TeleportAction`. SSv2 then treats the three barriers
+as ordinary entities: its collision condition, the truth and `box_gap` see them. CARLA spawns
+`static.prop.streetbarrier` as a physical prop (mass 50), but nothing in cs3's verdict reads
+that physics: contact is box overlap.
+
+**What the batch already has.** The compiler takes `MiscObject` entities as role `prop`
+(compile.py `_kind`, role assignment): kinematic, at their Init pose per slot, inside
+`storyboard.overlap` (so in the contact lines of `truth.py` and the score's `contact`) and
+among the default vehicles' front entities (`core.py`, the `others` set). A per-slot presence
+mask exists too (`Compiled.present0`, issue 092 section 13): an absent entity is not stepped,
+not anyone's front entity, in no collision, and its frames are NaN. So the batch does not need
+a new kind of object; it needs the layout's props in the compiled entity list, present only in
+the slots whose knob value adds them.
+
+**Proposal.**
+
+1. *Classify by the testbench, not by knob name.* `subset.check` gets the testbench's
+   `world_knobs` (optional; without it, today's refusal stands). A knob whose every value is
+   `null` or `{layout: <name>}` is BATCH, "a prop layout, as MiscObject props per slot";
+   one with any other value (a profile, a zone set the batch lacks) keeps its current class.
+   `works` is then batchable by what it is, and a future `cones` knob needs no entry in
+   `WORLD_KNOBS`.
+2. *Reuse seats' placement, unchanged.* The compiler calls `layouts.for_run` once per distinct
+   knob value among the records (cs3: `none` and `closed`), with the project's anchors, so the
+   batch's barriers stand where seats' did to the bit (the same `place`, the same lanelet and
+   s). A layout on a distribution is refused there already, by name.
+3. *What the compiler emits.* The union of every distinct value's props, appended to the
+   entity list as role `prop` (name, `box` as length/width/height and centre, `h`), their
+   pose from the placement (a lane anchor through `world.lane_pose`, the same way the compiler
+   resolves an Init LanePosition; a point as is), and `present0[k, prop]` true
+   exactly in the slots whose bound value's layout holds that prop. Two layouts naming one prop
+   are refused as on seats ("two writers"). No new xosc is written: the batch compiles the
+   source and the placements, and the result records, per slot, each layout's name and
+   `sha256` (as resolved.yaml's `copy.layouts` does on seats), so agreement compares a slot
+   with the seats run that used the same layout bytes.
+4. *Isaac Lab: no physical props in this step.* Engine A's PhysX cars collide across envs
+   (layout.py: no per-env collision group), and a prop is only a box the verdict reads, so the
+   props stay kinematic tensors and are not spawned as Isaac Lab assets. Contact is the box
+   overlap both engines and SSv2 already agree on. With the ego played back from truth
+   (issue 244, the only way cs3_layout runs, since its pilot map is an ego input) the ego's
+   motion is seats' own, so the barrier's physics on the ego is already in the recording.
+   A batched *policy* ego that must feel a barrier (be stopped by it, push it) needs a
+   per-env rigid body: then each prop becomes one Isaac Lab `RigidObject` per env at
+   `env_origin + pose`, kinematic (`kinematic_enabled`), inside its slot's route box so no
+   other slot's car reaches it; that is refused by name until a policy needs it ("a prop
+   layout with physical contact: run it on seats"), as engine B's road is today.
+5. *A camera or lidar policy* would also need the props rendered per slot; the same refusal
+   covers it (a sensor-fed policy is CONDITIONAL already).
+
+**Tests (red first).** cs3_layout's records with `closure` = `none` in slot 0 and `closed` in
+slot 1: slot 1 holds three props at seats' placements (x, y, yaw to 1e-9 against
+`layouts.place`), slot 0 none present; an ego driven through s 20 of west_street overlaps in
+slot 1 only; a layout prop in two bound layouts is refused by name; `subset.check` without the
+testbench still refuses `works`. Then cs3_layout's 18 survey runs go back into 092's replay
+survey under `--ego-from-truth`.
+
+**Size.** One function in subset (the classification), one in compile (placements into
+entities and `present0`), no Isaac code. scensim_batch gains a dependency on
+`scensim.layouts` and `scensim.anchors`, as it already has on `scensim.behaviour`.
