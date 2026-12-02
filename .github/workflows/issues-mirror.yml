@@ -1,0 +1,62 @@
+# The issues mirror (docs/design/pr-workflow-and-github-issues.md, "API quota and agents"): the
+# repository's issues as JSON lines on the branch `issues-mirror`, so agents read them with
+# `git fetch` instead of the API. One account's 5000 requests an hour are shared by every agent;
+# this job spends one paginated list a run. Pull requests are left out (the issues API lists both).
+name: issues-mirror
+
+on:
+  schedule:
+    - cron: "17 * * * *"   # hourly, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: write   # push the mirror branch
+  issues: read
+
+concurrency:
+  group: issues-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Export issues as JSON lines
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$REPO/issues?state=all&per_page=100&sort=created&direction=asc" \
+            --jq '.[] | select(.pull_request | not) | {number, title, state, state_reason,
+                   labels: [.labels[].name], assignees: [.assignees[].login],
+                   created_at, updated_at, closed_at, comments, html_url, body}' \
+            | jq -c . > issues.jsonl
+          echo "issues: $(wc -l < issues.jsonl)"
+
+      - name: Commit to the issues-mirror branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          url="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          mkdir mirror && cd mirror
+          git init -q
+          git config user.name "issues-mirror"
+          git config user.email "issues-mirror@users.noreply.github.com"
+          if git ls-remote --exit-code --heads "$url" issues-mirror >/dev/null; then
+            git fetch -q --depth 1 "$url" issues-mirror
+            git checkout -q -B issues-mirror FETCH_HEAD
+          else
+            git checkout -q --orphan issues-mirror
+          fi
+          cp ../issues.jsonl issues.jsonl
+          git add issues.jsonl
+          if git diff --cached --quiet; then
+            echo "no change"
+            exit 0
+          fi
+          git commit -q -m "issues mirror: $(wc -l < issues.jsonl) issues, $(date -u +%FT%TZ)"
+          git push -q "$url" HEAD:refs/heads/issues-mirror
