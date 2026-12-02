@@ -467,7 +467,7 @@ class Exact(unittest.TestCase):
         r = row(items)
         self.assertEqual(r["estimator"], "plain")
         self.assertEqual((r["n"], r["draws"]), (5, 6))
-        self.assertEqual(r["seeds_not_applied"], 1)
+        self.assertEqual(r["seeds_not_applied_n"], 1)
         self.assertAlmostEqual(r["rate"], 2.5 / 6, places=12)
         self.assertAlmostEqual(r["bracket"]["low"], 0.25, places=12)
         self.assertAlmostEqual(r["bracket"]["high"], 3.5 / 6, places=12)
@@ -542,11 +542,12 @@ class Paths(unittest.TestCase):
         an unseeded run, a weighted cell with no failure, an unweighted cell), against main's: the
         sha256 of each row's JSON (sort_keys), its floats to 12 significant digits, and of the text
         report. The expected hashes are main's: computed by coverage.py on main, in both
-        interpreters, not by this code. Since the testing framework's step 7 a run with seeds not
-        applied enters the rates, marked: so the rows and text here, with step 7's additions taken
-        out (each cell's judged, covered, base_mass and seeds_not_applied_runs, the count where
-        main listed runs; the text's marks), are main's for the same fixture with the unseeded run
-        s1 an ordinary judged run (main ca2ae33d, GOLDEN_JUDGED). Why 12 digits: the row is byte for
+        interpreters, not by this code. Since the testing framework's step 7 a run whose ego
+        pilot's seed was not applied enters the rates, marked: so the rows and text here, with
+        step 7's additions taken out (each cell's judged, covered, base_mass, seeds_not_applied_n
+        and seeds_not_applied_apart, s1 from its seeds_not_applied list, the text's marks), are
+        main's for the same fixture with the unseeded run s1 an ordinary judged run (main
+        ca2ae33d, GOLDEN_JUDGED). Why 12 digits: the row is byte for
         byte the same on one interpreter, but numpy 1.21 (the host's Python) and numpy 2.3
         (Isaac's, the gate's Isaac-Python lane) differ in the last bits of the same arithmetic,
         the dry cell's rate 0.02536064805529181 against 0.025360648055291795, a relative drift
@@ -566,8 +567,8 @@ class Paths(unittest.TestCase):
         for it in items:
             it[0]["proposal"] = it[0]["proposal"] and {"id": "q", "sha256": "0" * 64}
         rep = cov.report(items)
-        self.assertEqual([r["seeds_not_applied"] for r in rep["layer3"]], [1, 0, 0])
-        self.assertEqual(rep["layer3"][0]["seeds_not_applied_runs"], ["s1"])
+        self.assertEqual([r["seeds_not_applied_n"] for r in rep["layer3"]], [1, 0, 0])
+        self.assertEqual(rep["layer3"][0]["seeds_not_applied"], ["s1"])
         got = [hashlib.sha256(json.dumps(_round(_as_main(r)), sort_keys=True).encode()).hexdigest()
                for r in rep["layer3"]]
         self.assertEqual(got, GOLDEN_JUDGED)
@@ -593,7 +594,8 @@ def _as_main(row):
     """A row as main gives it: step 7's fields taken out, seeds_not_applied main's run list (the
     fixture's judged variant has none)."""
     out = {k: v for k, v in row.items()
-           if k not in ("judged", "covered", "base_mass", "seeds_not_applied_runs")}
+           if k not in ("judged", "covered", "base_mass", "seeds_not_applied_n",
+                        "seeds_not_applied_apart")}
     out["seeds_not_applied"] = []
     return out
 
