@@ -23,7 +23,10 @@ FAMILIES = {
     "R7": "interaction and social behaviour",
     "R8": "ODD boundaries",
 }
-CATEGORY = re.compile(r"^(R[1-8])\.[a-z0-9_]+\.[a-z0-9_]+$")
+# X is not a risk family (133, 2026-12-02): acceptance routes and fixtures, which none of R1 to
+# R8 describe; coverage leaves it out of every risk table and names its runs apart
+NON_RISK = "X"
+CATEGORY = re.compile(r"^(R[1-8]|X)\.[a-z0-9_]+\.[a-z0-9_]+$")
 HEX = re.compile(r"^[0-9a-f]{64}$")
 KEYS = ("record", "id", "scenario", "distribution", "category", "cell", "values", "derived",
         "latent", "anchors", "anchor_source", "seeds", "base", "proposal", "weight", "log_weight",
@@ -133,8 +136,9 @@ def check(rec, scenario=None, bound=False):
     if "category" in rec:
         m = CATEGORY.match(cat) if isinstance(cat, str) else None
         if not m:
-            out.append(f"category: R<family>.<category>.<subtype>, family R1 to R8, the rest "
-                       f"lowercase words (survey-vehicle-risk-taxonomy), not {cat!r}")
+            out.append(f"category: R<family>.<category>.<subtype>, family R1 to R8 (or X, not "
+                       f"a risk family), the rest lowercase words (survey-vehicle-risk-taxonomy), "
+                       f"not {cat!r}")
     for key in ("cell", "values"):
         v = rec.get(key)
         if key in rec:

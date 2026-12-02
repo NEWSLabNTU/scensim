@@ -71,7 +71,7 @@
     },
     "category": {
       "type": "string",
-      "pattern": "^R[1-8]\\.[a-z0-9_]+\\.[a-z0-9_]+$"
+      "pattern": "^(R[1-8]|X)\\.[a-z0-9_]+\\.[a-z0-9_]+$"
     },
     "cell": {
       "type": "object",
