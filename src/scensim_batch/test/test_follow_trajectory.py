@@ -177,6 +177,52 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
         self.assertEqual(fx["start_frames"], 249)
 
 
+class TheControllerAtRestOnItsWaypoint(unittest.TestCase):
+    """scensim issue 225's slow-leg residual. SSv2's FollowWaypointController::getAcceleration on
+    the Town01 pedestrian's stale-start wait: at rest, within 1.88e-4 m of its timed waypoint.
+    Every candidate overshoots, so getPredictedWaypointArrivalState rounds a negative constant-
+    speed time, and roundTimeToFullStepsWithTolerance's static_cast<std::size_t> of a negative
+    double wraps on SSv2's x86-64 gcc build: the candidate looks 9.2e17 s late and the controller
+    takes its maximum acceleration. The expected values are SSv2's own, from its installed
+    libtraffic_simulator (the r246 build) called with these inputs (constraints 50/10/3/10/3,
+    step 0.05, no braking): (remaining_time, remaining_distance, accel) -> acceleration."""
+
+    BASE = 1.0000000000000142     # the walker's base_time at its stale status time 0.0
+    ROWS = [
+        (BASE, 0.0, 0.0, 0.15000000000000002),
+        (BASE, 0.0, 0.15, 0.30000000000000004),
+        (BASE, 1e-08, 0.0, 0.15000000000000002),
+        (BASE, 1e-06, 0.15, 0.30000000000000004),
+        (BASE - 0.2, 0.0, 0.0, 0.15000000000000002),
+        (BASE - 0.2, 1e-06, 0.0, 0.15000000000000002),
+        (BASE - 0.4, 1e-08, 0.15, 0.30000000000000004),
+        (BASE - 0.4, 1.88e-4, 0.0, 0.15000000000000002),
+        (BASE - 0.6, 1.88e-4, 0.0, 0.010000000000000002),
+        (BASE - 0.8, 0.0, 0.0, 0.15000000000000002),
+        (BASE - 0.8, 1.88e-4, 0.15, 0.020000000000000004),
+        # agreed before the wrap was ported: no candidate overshoots by a whole step
+        (BASE, 1.88e-4, 0.0, 0.0),
+        (BASE - 0.2, 1.88e-4, 0.15, 0.0),
+    ]
+
+    def test_ssv2s_accelerations(self):
+        from scensim_batch import follow_trajectory as fta
+        for rt, d, a, want in self.ROWS:
+            with self.subTest(remaining_time=rt, remaining_distance=d, accel=a):
+                c = fta.FollowWaypointController(dict(fta.DEFAULT_CONSTRAINTS), 0.05, False)
+                got = c.acceleration(rt, d, fta.Status(0, 0, 0, 0, 0, 0.0, a, 0.0))
+                self.assertAlmostEqual(got, want, places=12)
+
+    def test_a_negative_time_wraps_as_a_size_t(self):
+        """-1 step and below wrap to 2**64 - k steps; above -1 the cast truncates to 0."""
+        from scensim_batch import follow_trajectory as fta
+        c = fta.FollowWaypointController(dict(fta.DEFAULT_CONSTRAINTS), 0.05, False)
+        tol = fta.STEP_TIME_TOLERANCE
+        self.assertAlmostEqual(c.round_time_to_full_steps_with_tolerance(-0.04, tol), tol)
+        self.assertGreater(c.round_time_to_full_steps_with_tolerance(-0.05, tol), 9e17)
+        self.assertGreater(c.round_time_to_full_steps_with_tolerance(-3.0, tol), 9e17)
+
+
 class TheTurnTowardTheTargetVertex(unittest.TestCase):
     """follow_trajectory.cpp 471-480: the entity faces previous vertex -> target vertex, and keeps
     its orientation when that vector is no longer than the double epsilon (L475)."""
