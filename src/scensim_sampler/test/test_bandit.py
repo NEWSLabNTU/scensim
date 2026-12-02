@@ -4,10 +4,9 @@ the Bernoulli trick; choose is seeded by (seed, step), update by (seed, n).
 
 The reward levels are the user's rule (plan, task 2, 2026-12-02): 1 for a failure in a new
 archive bin, 0.5 for a failure in a bin already holding one, 0 for a pass."""
+import math
 import sys
 from pathlib import Path
-
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -85,17 +84,26 @@ def test_fractional_reward():
     assert abs(b.mean(CELLS[0]) - 0.5) < 0.03
 
 
-@pytest.mark.parametrize("r", [-0.1, 1.5, float("nan")])
-def test_a_reward_outside_0_1_is_refused(r):
-    b = bandit.Bandit(CELLS, None, seed=0)
-    with pytest.raises(ValueError, match="reward"):
-        b.update(CELLS[0], r)
+def refused(call, match):
+    """The call raises ValueError naming `match` (no pytest at the top level: the Isaac lane's
+    rule, scripts/test_isaac_lane.py)."""
+    try:
+        call()
+    except ValueError as e:
+        assert match in str(e), e
+    else:
+        raise AssertionError(f"no ValueError naming {match!r}")
+
+
+def test_a_reward_outside_0_1_is_refused():
+    for r in (-0.1, 1.5, math.nan):
+        b = bandit.Bandit(CELLS, None, seed=0)
+        refused(lambda: b.update(CELLS[0], r), "reward")
 
 
 def test_an_unknown_cell_is_refused():
     b = bandit.Bandit(CELLS, None, seed=0)
-    with pytest.raises(ValueError, match="unknown cell"):
-        b.update({"subtype": "merge"}, 1.0)
+    refused(lambda: b.update({"subtype": "merge"}, 1.0), "unknown cell")
 
 
 def test_bandit_acceptance():
