@@ -563,7 +563,13 @@ class Paths(unittest.TestCase):
         got = [hashlib.sha256(json.dumps(_round(r), sort_keys=True).encode()).hexdigest()
                for r in rep["layer3"]]
         self.assertEqual(got, GOLDEN_ROWS)
-        self.assertEqual(hashlib.sha256(cov.format_report(rep).encode()).hexdigest(),
+        # the text: main's, plus one line naming what each path estimates
+        text = cov.format_report(rep)
+        added = [ln for ln in text.split("\n") if ln.startswith(ESTIMANDS_LINE)]
+        self.assertEqual(len(added), 1)
+        self.assertIn("P(failure | cell)", added[0])
+        main_text = "\n".join(ln for ln in text.split("\n") if not ln.startswith(ESTIMANDS_LINE))
+        self.assertEqual(hashlib.sha256(main_text.encode()).hexdigest(),
                          "b5cf324a630671c98310c5bddeff288c79637104cc7ae17645532eacd6b761d3")
 
 
@@ -577,10 +583,14 @@ def _round(v):
     return v
 
 
-# main's rows at 45e9d5db, computed by main's coverage.py in both interpreters (they agree)
-GOLDEN_ROWS = ["3fc4c1b22c8ef6830e96e714dedc98c57e7ed5f26b3ba4ca6690862151adfb02",
-               "6434b708959f415f85902ce13fd47b8de19236d13923c40111cf559806a465ba",
-               "caef05cd5ac00dde3655adecd5ebbeb8c05aa9a88824751443f5d99226319788"]
+# main's rows at 45e9d5db (and still at 603e558a), computed by main's coverage.py in both
+# interpreters (they agree), each with one field added by hand, `estimand`: "P(failure | cell)
+# under the base (sample-record.md section 5)" (K7 section 9: the non-plain rows say what they
+# estimate; 139's review). Without the field they hashed 3fc4c1b2..., 6434b708..., caef05cd...
+GOLDEN_ROWS = ["19f16701453a378e17736f92dab7308e0c815569b6f3d2f436c907372dfbbbc0",
+               "879b9cad1614dd2442b1ac72eb0a6157242faf19c024b7afd547b3ffdd3a4fd6",
+               "93fd92295538c5c3567dcd05ed9af3fb155297f9d41da778636f94b95dae6bf7"]
+ESTIMANDS_LINE = "  estimands: "
 
 
 class Cells(unittest.TestCase):
@@ -715,6 +725,52 @@ class Cells(unittest.TestCase):
         for cell, mass in (("c", 0.3), ("not_c", 0.7)):
             self.assertLess(abs(r[cell]["rate"] - p * mass), 0.15 * p * mass, cell)
             self.assertGreater(abs(r[cell]["rate"] - p), 0.2 * p, cell)
+
+
+COND = "P(failure | cell) under the base (sample-record.md section 5)"
+
+
+class Labels(unittest.TestCase):
+    """K7 section 9: each row names what it estimates (139's review, 2026-12-02)."""
+
+    def rows(self, items):
+        return {r["cell"]["surface"]: r for r in cov.report(items)["layer3"]}
+
+    def test_the_unweighted_and_self_normalised_rows_estimate_the_conditional(self):
+        unweighted = [(rec(proposal=None, normaliser=None, cell={"surface": "u"}),
+                       out(failed=i % 3 == 0, run=f"u{i}")) for i in range(9)]
+        sn = [(rec(log_weight=-0.5 * (i % 4), normaliser=None, cell={"surface": "s"}),
+               out(failed=i % 2 == 0, run=f"s{i}")) for i in range(12)]
+        sn0 = [(rec(log_weight=-0.5 * (i % 4), normaliser=None, sha="2", proposal="q2",
+                    cell={"surface": "z"}), out(run=f"z{i}")) for i in range(12)]
+        r = self.rows(unweighted + sn + sn0)
+        for c in ("u", "s", "z"):
+            self.assertEqual(r[c]["estimand"], COND, c)
+        self.assertIn("upper bound", r["z"]["interval_method"])     # k = 0: Wilson-Kish
+
+    def test_a_plain_rows_estimand_and_conditional_are_unchanged(self):
+        items = [(dict(rec(log_weight=math.log(0.5)), cell_mass=0.5), out(failed=f, run=str(i)))
+                 for i, f in enumerate([True, True, True, False, True])]
+        r = self.rows(items)["dry"]
+        self.assertEqual(r["estimand"], JOINT)
+        self.assertEqual(r["conditional"]["estimand"], COND)
+
+    def test_a_refused_row_and_an_empty_cell_carry_no_estimand(self):
+        mixed = [(rec(proposal=None, normaliser=None, cell={"surface": "m"}), out(run="a")),
+                 (rec(log_weight=-1.0, normaliser=None, cell={"surface": "m"}), out(run="b"))]
+        empty = [(rec(proposal=None, normaliser=None, cell={"surface": "e"}),
+                  out(error=True, run=f"e{i}")) for i in range(3)]
+        r = self.rows(mixed + empty)
+        self.assertIn("refused", r["m"])
+        self.assertNotIn("estimand", r["m"])
+        self.assertEqual(r["e"]["n"], 0)
+        self.assertNotIn("estimand", r["e"])
+
+    def test_a_search_stages_row_is_not_labelled_yet(self):
+        items = [(dict(rec(log_weight=-1.0, normaliser=None),
+                       search={"id": "s", "generation": 2, "stage": "fresh", "normaliser": 0.5}),
+                  out(failed=bool(i % 2), run=str(i))) for i in range(10)]
+        self.assertNotIn("estimand", self.rows(items)["dry"])
 
 
 class Rows(unittest.TestCase):
