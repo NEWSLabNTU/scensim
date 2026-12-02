@@ -281,7 +281,8 @@ def claims_dir(project: Path) -> Path:
 
 
 def main(argv=None, out=None) -> int:
-    """``scensim claim open <spec.yaml>`` and ``scensim claim run <id> [--seat N]``."""
+    """``scensim claim open <spec.yaml>``, ``scensim claim run <id> [--seat N]`` and
+    ``scensim claim report <id> [--json <file>]``."""
     import argparse   # noqa: PLC0415
     from scensim import config   # noqa: PLC0415
     from scensim import run as runmod   # noqa: PLC0415
@@ -300,6 +301,9 @@ def main(argv=None, out=None) -> int:
                    help="start the project's stack when none serves it (left up)")
     r.add_argument("--wait", type=float, default=0.0,
                    help="seconds to wait for the stack to be ready")
+    p = sub.add_parser("report", help="the claim's verdict, counts, gates and system")
+    p.add_argument("id", help="the claim's id")
+    p.add_argument("--json", help="also write the report here (scensim.claim/1)")
     a = ap.parse_args(argv)
     try:
         project = config.find_project(a.project or None)
@@ -310,6 +314,13 @@ def main(argv=None, out=None) -> int:
         d = claims_dir(project) / a.id
         if not (d / claimmod.SPEC_FILE).is_file():
             raise claimmod.ClaimRefused(f"claim {a.id}: not opened (no {d / claimmod.SPEC_FILE})")
+        if a.cmd == "report":
+            from scensim import claim_report   # noqa: PLC0415
+            rep = claim_report.report(d)
+            out.write(claim_report.format_report(rep))
+            if a.json:
+                Path(a.json).write_text(json.dumps(rep, indent=2, sort_keys=True) + "\n")
+            return 0 if not claim_report.report_problems(rep) else 1
         ctx = runmod.context(project, seat=a.seat, wait=a.wait, start=a.start_stack, out=out)
         state = run_claim(d, ctx, seat=a.seat)
     except (claimmod.ClaimRefused, error_classes.TableError, config.ConfigError,
