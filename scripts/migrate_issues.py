@@ -13,7 +13,8 @@ then the counts. It creates nothing and opens no connection: the user reviews th
   explained; those stay files only. Each open one becomes `doc-NNN: <its doc's title>`, its body
   the summary, severity, status and a link to the file (`#N` means GitHub from the cutover).
 - P- is the severity. C-limitation for a known limit, C-measurement for a record, else C-bug.
-  S-parked (parked, on hold), S-held (held), S-blocked, S-needs-ruling from the status. A- from
+  S-parked (parked), S-held (held, on hold), S-blocked, S-needs-ruling from the status, and
+  S-needs-ruling in place of P- while the severity is still to be judged. A- from
   words in the title, summary and file name; the dry run is where a wrong guess is caught.
 - A phase is active when it is a research track or its status is not done, complete, released or
   superseded. Each becomes one C-tracking issue, its steps (`Step`, `Item` or `Part` headings)
@@ -87,9 +88,9 @@ def kind_of(status):
 def holds_of(status):
     s = status.lower()
     out = []
-    if "parked" in s or "on hold" in s:
+    if "parked" in s:
         out.append("S-parked")
-    if re.search(r"\bheld\b(?! to\b)", s):  # "held to 28 m/s" is a speed
+    if "on hold" in s or re.search(r"\bheld\b(?! to\b)", s):  # "held to 28 m/s" is a speed
         out.append("S-held")
     if "blocked" in s:
         out.append("S-blocked")
@@ -123,8 +124,7 @@ def plan_issues(root):
         title = title_of(doc, num)
         labels = [kind_of(status)] + holds_of(status) + areas_of(f"{title} {summary} {fname}")
         p = priority_of(severity)
-        if p:
-            labels.append(p)
+        labels.append(p or "S-needs-ruling")  # no severity yet: the user ranks it
         rel = f"docs/issues/{fname}"
         body = (f"{summary}\n\n"
                 f"Severity: {severity}. Status when migrated: {status}\n\n"
