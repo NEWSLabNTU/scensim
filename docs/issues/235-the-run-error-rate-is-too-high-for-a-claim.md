@@ -1,8 +1,10 @@
 # 235: the run error rate is too high for a claim
 
-**Status:** open (243, assigned by 133, 2026-12-02): the two largest causes are found (below),
-CPU only, from 241's logs. The code fix for the live one (Autoware refused without its fix
-overlay) and issue 236 are gated after the testing framework lands; the rest is open. **Severity:** high. A
+**Status:** fixed 2026-12-02 (243, assigned by 133; landed in 965bc563). Both causes are
+recorded below, CPU only, from 241's logs. Cause 1, the live one: Autoware is refused without
+its fix overlay (cef3a6a2; `autoware_overlay:=false` runs stock on purpose), and a run records
+which it ran (issue 236, 1fb5211a). Cause 2, the 2026-11-16 bursts: gone without a code change
+(0 of 43 first runs since; first aligns 14-39 s). **Severity:** high. A
 claim counts a pilot error as a failure and voids on harness errors over its cap (2 % by
 default; testing-framework.md section 2.4), so at today's rates no Autoware-on-Isaac claim can
 pass. **Found:** 2026-12-02, testing-framework.md section 3.
@@ -120,8 +122,7 @@ targets: their errors are counted apart, with no fix.
 A burst like 11-16's never reaches the exchangeability gate: errored runs are left out of its
 scalar, so the harness cap is what voids such a window (testing-framework.md section 2.4).
 
-## To do
+## Left for a claim that needs it
 
-1. Land the refusal and issue 236 (after the testing framework).
-2. The harness reasons of the 11-16 windows (failed frame, ZMQ, spawn), if a claim's harness
-   rate needs them, from the same logs.
+The harness reasons of the 11-16 windows (failed frame, ZMQ, spawn), if a claim's harness rate
+needs them, from the same logs.

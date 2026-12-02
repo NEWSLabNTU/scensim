@@ -1,6 +1,6 @@
 # 236: a run does not record whether Autoware ran its fix overlay
 
-**Status:** fixed 2026-12-02 (243; on the testing framework branch, lands with it).
+**Status:** fixed 2026-12-02 (243; 1fb5211a, landed in 965bc563).
 **Severity:** medium. Two runs of an autoware pilot, one with the Autoware fix overlay and one
 on stock packages, had the same provenance, so a claim (testing framework step 2) could not tell
 them apart: they are two systems under test. **Found:** 2026-12-02, issue 235.
