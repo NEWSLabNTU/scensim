@@ -151,3 +151,38 @@ D1 and D3, both in scensim_carla_world; no seats-runner change (the reset decisi
 
 Then platoon_town01 on CARLA, 10 runs before and 10 after, and one existing CARLA NPC scenario
 (i6) as a regression, predictions on the NAS first.
+
+## D3 measured, and the design (133, 2026-12-02)
+
+The lead's body against SSv2's pose in the seats truth (03-32-39; k = frames after S):
+
+| | k | measured / SSv2 m/s | body behind SSv2's pose |
+|---|---|---|---|
+| start | 0, 1, 2 | 0.832, 1.663, 2.495 / 8.0 | 0.04, 0.28, 0.55 m (a snap at k = 3) |
+| cruise | 10 to 160 | 8.0011 / 8.0 | 0.0006 m |
+| braking, 4 m/s2 | 170 to 214 | within 0.002 | 0.0138 m |
+| stopped | 216 to 223 | 0.067, 0.049, ... 0.0085 / 0 | 0.0098 to 0.0014 m |
+
+Braking already meets 0.01 m/s; the start and the stop do not. At S SSv2 passes the twist (8 m/s)
+while its pose has not moved, so the law's start-of-step target is 0.4 m behind the body, and the
+first-frame exemption from the force bound was spent while the body was held: the bound ramps it
+from rest. At the stop the position term chases the 0.014 m residual.
+
+133 approved both fixes, physics kept:
+
+- **(a) the logic-start snap.** On a tracked body's first frame with SSv2's twist it is put at
+  SSv2's start-of-step pose with the twist (`npc_tracking::start_snap`), a 0.4 m step back at
+  8 m/s, so after the tick it is at SSv2's pose and speed. Its velocity pays its wheels' share as
+  an INITIAL_SPEED start does (v / (1 - k), k = wheel_share): a snap from rest otherwise reads
+  about 2 % low, as the snap at k = 3 did (7.8814, its wheels then at 2.495 m/s). The contact and
+  proximity holds still apply: a held start keeps the force-bounded ramp, warns, and is counted
+  (`start_held`: the frame's TrackingSample, the contact report's row, the log).
+- **(b) the stop deadband.** A body SSv2 has stopped (no twist) within 0.05 m of its pose stands
+  (`STOP_DEADBAND_M`). No adaptive feed-forward: it would push harder against a contact, which
+  023's finite force forbids.
+
+The conformance check (scensim_world_check, under TRACKS_TARGETS) gains the start-and-stop case:
+held, started at 8 m/s, a cruise, a 4 m/s2 stop and standing; the measured speed within
+0.01 m/s of SSv2's on every frame from the logic start, the pose within 0.05 m. The deadband is
+in scensim_core's law, so the bridge's own tracking (TRACKED_MOTION servers) takes it too; the
+logic-start snap is the CARLA world server's.
