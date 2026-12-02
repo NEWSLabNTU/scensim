@@ -1,0 +1,380 @@
+# Testing framework (draft for review)
+
+Status: **draft for review**, 2026-12-02 (241, for 133's user). Nothing here is built. It turns
+the study [survey-testing-and-sampling.md](survey-testing-and-sampling.md) and the user's
+decisions (section 1) into one model (section 2). Section 4 walks six use cases through the
+model; what they found is fixed in section 2, and section 6 lists the changes. Section 5 lists
+the conflicts with existing docs, and section 7 the decisions that only the user can make.
+
+## 1. The decisions this draft starts from
+
+Decided by the user (via 133, 2026-12-02), as given:
+
+| # | Decision |
+|---|---|
+| R | **Requirements**: STL-style formulas over truth, declared per scenario or suite, with a catalogue of named defaults (no contact, gap box to box; TTC ≥ τ; stay in lane; comfort deceleration; reach the goal by a deadline). Each gives one signed margin per step: the search score, the RL signal, the report line, and the claim's pass or fail (its sign at the run's end) |
+| S | **Three run streams, never mixed.** Search: adaptive; counts toward rates only through importance weights (K7). Claim: fresh draws from the declared reference distribution; claims only. Confirm: repeats on seats of what the batch flagged; measures agreement |
+| P | **Claims only on a fixed pilot** (one version or a frozen checkpoint). Learning agents get signals, not claims |
+| H | **Claim scope**: the headline is one overall rate under the ODD's reference distribution (cells weighted by exposure), plus a joint per-cell bound for the cells the user declares critical |
+| O1 | Stop: an anytime-valid e-process, checked after every run, stops when the claim holds or fails. Zero-failure claims use a fixed n (59, 299) |
+| O2 | Errored or lost runs count as failures; the run count must equal the batch size |
+| O3 | The headline's weights come from the scenario's fitted base; crash or exposure statistics only when the user supplies them |
+| O4 | A bandit selector across cells, for search runs only |
+| O5 | A MAP-Elites failure archive over 2 or 3 behaviour descriptors; each mode replayed on seats |
+| O6 | The batch screens; each batch failure is confirmed on seats with k = 3 repeats; claims run on seats only |
+| O7 | Module attribution by ground-truth substitution (perception, then prediction), 1 or 2 extra runs per failure |
+| O8 | Coverage counts a cell after k = 3 runs, weighted, never as a safety claim |
+| O9 | Signals at the pilot's control rate, plus events |
+
+## 2. The model
+
+### 2.1 Requirements and margins
+
+- **A requirement** is a formula over the truth stream ([truth-stream.md](truth-stream.md)):
+  an `always` or `eventually` over predicates, each predicate a signed margin in its own unit.
+  It has a **kind**: `safety` (it may decide a claim) or `quality` (reports and signals only).
+- **The catalogue** gives named defaults:
+
+  | Name | Kind | Predicate margin per step | Formula |
+  |---|---|---|---|
+  | `no_contact` | safety | the ego's gap to each object, box to box, m | always gap > 0 |
+  | `ttc_min` | safety | TTC − τ, s; TTC = gap / closing speed on a **shared path**, +∞ when not closing, clipped at a cap | always TTC > τ |
+  | `in_lane` | safety | distance of the ego's box to its lane's edge, m | always inside |
+  | `comfort_decel` | quality | a_x + a_comfort, m/s² | always a_x > −a_comfort |
+  | `reach_goal` | safety | none per step (see below) | eventually at goal, before T |
+
+- **Pass or fail is the trace's robustness**, not the step margin at the end: for `always`, the
+  minimum over the run of the step margins; for `eventually ... before T`, the maximum up to T.
+  A run fails a requirement when its robustness is ≤ 0 (K11's score rule, "at most the
+  threshold", sample-record.md section 10).
+- **A liveness requirement has no step robustness.** `reach_goal`'s robustness exists only at
+  T. Its per-step signal is a declared progress proxy (route progress against a reference
+  speed), labelled as a proxy, never used for pass or fail.
+- **A claim is on the conjunction** of its safety requirements: a run fails the claim when any
+  of them fails. One test per claim, not one per requirement, so requirements add no
+  multiplicity.
+- **Declared where.** A scenario may declare requirements it describes; a suite adds or
+  overrides them by name. The run records the resolved set and its hash. Which side wins is a
+  decision (section 7, item 8).
+- `ttc_min` is for same-path conflicts (a lead car, a cut-in). For a crossing walker TTC is
+  ill-defined (survey section 5); there `no_contact` and a distance margin decide.
+
+### 2.2 What a claim is about: the system under test
+
+A claim names the **system under test**, all of it: the pilot (its version, or the checkpoint's
+hash), the car (`spec_hash`), the world (`world.hash`), the simulator and its version, and the
+scensim commit (which pins Autoware's overlay, acb, aib and the car). Any change to one of them
+is a new system, and its claims start from nothing. Issue 222 is the example: a brake-blending
+change moved `spec_hash` with no change to the pilot.
+
+### 2.3 Four streams
+
+Each run records its stream in `result.json`. A run counts only in its own stream.
+
+| Stream | Drawn from | Runs on | Gives | Never |
+|---|---|---|---|---|
+| search | adaptive proposals (K11, the bandit, the archive) | batch, or seats for a pilot the batch cannot run | failure modes, the archive, diagnostic rates | a claim |
+| claim | the base, or the base within a critical cell; run seed declared before the first run | seats | the claim | adaptive draws, retries |
+| confirm | the records search flagged, plus a random sample of the records it passed | seats, k = 3 each | reproduced or not, and the agreement between fidelities | a rate |
+| diagnostic | a failed run's record, replayed with a module replaced by truth | seats | which module | a claim or a rate |
+
+The diagnostic stream is new (from UC6): a run whose pilot reads truth is never a sample of the
+system under test.
+
+### 2.4 Claims
+
+**The estimand.** p = P(a safety requirement fails, or the run errors or is lost) under the
+base (O2). The headline's p is under the scenario's base; a critical cell's is under the base
+conditioned on the cell.
+
+**The family.** The headline plus m critical cells are m + 1 claims made together, each at
+α/(m + 1) (Bonferroni; with e-values, reject at e ≥ (m + 1)/α). It holds under any dependence,
+so the claims may share runs.
+
+**The test**, declared before the first run, never changed after:
+
+- **Zero-failure**: n = ⌈ln(α') / ln(1 − p₀)⌉ runs, α' = α/(m + 1). It is the e-process with
+  p₁ = 0, checked after every run (survey section 2): it holds at run n with no failure, and is
+  **not shown** at the first failure. Switching to another test after that failure is
+  forbidden: the choice would depend on the data.
+- **Mixture e-process** (uniform over p₁ in [0, p₀]): checked after every run; holds when
+  e ≥ 1/α'; tolerates failures at a cost in runs; stops **not shown** at a budget declared
+  before the first run.
+- **Refuted** (the rate is above p₀) needs its own test: a confidence sequence whose lower end
+  passes p₀ (survey reference B10). "Fails" in O1 is split into *refuted* and *not shown*.
+
+**Runs at p₀ = 0.01, α = 0.05** (computed for this draft):
+
+| Critical cells m | Zero-failure n per claim | Runs, claims separate | Mixture e-process, 0 failures |
+|---|---|---|---|
+| 0 | 299 | 299 | 449 |
+| 1 | 368 | 736 | 535 |
+| 2 | 408 | 1224 | |
+| 4 | 459 | 2295 | |
+
+At p₀ = 0.05 the zero-failure n is 59, 72, 80, 90. **Sharing**: a headline draw that lands in a
+critical cell is a draw from the base within that cell, so it counts toward the cell's claim
+too; only the shortfall is drawn within the cell. With one critical cell of base mass c, the
+runs are 368 + 368 (1 − c): 626 at c = 0.3.
+
+**Power.** A pilot that never fails still passes a zero-failure claim only with probability
+(1 − e)ⁿ, e the error rate (section 3).
+
+**What must hold for the runs to be a sample.** The claim's runs are exchangeable: the pilot is
+reset between runs (scensim's pilot reset), no run's outcome depends on the run before it, and
+retry is off (a suite's `retry: {on: error}` replaces an error with an outcome). Whether the
+reset makes Autoware's runs exchangeable is not measured; a claim study should check that the
+failure share does not drift with the run's position in the stack's life.
+
+### 2.5 Search (O4, O5)
+
+- **The selector** is a bandit over cells: which cell's search runs next. Within a cell, K11's
+  cross-entropy search proposes the draws.
+- **The archive** is MAP-Elites over 2 or 3 descriptors. A descriptor is a parameter (lead
+  deceleration, headway at onset) or a behaviour (the ego's brake onset delay). Each cell of
+  the archive keeps its most critical run (lowest robustness).
+- **Where it runs.** On the batch for a pilot the batch can run. **Autoware cannot**: a
+  per-process pilot runs on seats only (scenario-description.md section 6). Its search runs on
+  seats, or on the batch with a surrogate pilot whose failures are candidates for Autoware,
+  not Autoware's failures.
+- **Ranking modes by the base.** A point's base density depends on the parameterisation (it
+  changes under a change of variables), and the record holds base/proposal, not the base's
+  density. A mode is ranked by the base's mass of its archive bin over the **parameter**
+  descriptors, computed by drawing from the base without running anything. Behaviour
+  descriptors need runs, so they cannot rank by base mass.
+- **Rates from search** are diagnostics, labelled so (pending section 7, item 1).
+
+### 2.6 Confirm (O6)
+
+- Each record the search flagged runs k = 3 times on seats. The result is x/3, reported as
+  such. A mode is **reproduced** at x ≥ 1 and **stable** at x = 3; Autoware is not deterministic
+  run to run (survey section 4, Fremont et al.).
+- **Agreement both ways.** A random sample of the records the batch passed also runs on seats.
+  Without it only the share of batch failures that reproduce is known, not the share of seats
+  failures the batch misses.
+- The agreement is a measured quantity of the pair (batch, seats) for one system under test,
+  reported with its counts.
+
+### 2.7 Attribution (O7)
+
+- **A diagnostic run** replays a failed record with one module's output replaced by truth:
+  - **perception**: the pilot's object list is the truth stream's objects;
+  - **prediction**: other agents' future is their recorded truth, valid only for agents that
+    do not react to the ego (a reactive agent's recorded future is not what it would do).
+- **Runs per failure.** The original is first repeated (k = 3) to know how often it fails; each
+  swap then runs k = 3. With nondeterminism, one swap run that passes says little: a failure
+  that reproduces 1 time in 3 passes a single run 2 times in 3. Up to 9 runs per failure, not
+  1 or 2.
+- **Planning against control** needs no run: from truth, the friction utilisation
+  √(aₓ² + a_y²)/(μg) of the planned trajectory. Demand above μg is the planner's; large
+  tracking error below it is the controller's (survey section 5).
+- **The rule.** No design doc found forbids a pilot reading truth (the `simple` pilot drives on
+  the true pose, projects-and-pilots.md). This draft adds one: truth reaches a pilot under test
+  only in a diagnostic run, marked in `result.json`, counted in no claim and no rate.
+- **Missing**: a component that publishes truth as Autoware's perception output in the ego
+  domain.
+
+### 2.8 Coverage (O8)
+
+A cell, or a t-tuple, is covered after **3 judged runs** (errors and lost runs not counted),
+weighted by its base mass. The report gives coverage beside the claim, never as one.
+
+### 2.9 Signals (O9)
+
+Each requirement's step margin, at the pilot's control rate (the truth stream is per frame;
+between frames the last value holds), and events: contacts, each requirement's violation, the
+run's end. scensim computes margins as judge outputs; the reward stays the learner's (section
+5, C8).
+
+## 3. Numbers this draft rests on
+
+Measured on 241 (`~/swb-logs`, every `result.json`, 2026-11-15 to 2026-12-02):
+
+- **Seats throughput.** Within one stack, consecutive runs start a median **121 s** apart (66
+  intervals, 39 to 588 s). A run is 91 to 152 s of wall time; the tick is 81 to 159 ms at p50,
+  6 to 12 ticks a second. So **299 runs are about 10 hours**, 736 about 25, 626 about 21, before
+  stack restarts.
+- **Errors.** 57 of 208 runs errored (27 %), bring-up projects included. On the
+  Autoware-on-Isaac suites (`isaac_basic`, `isaac_road_physics`, `isaac_rough_road`,
+  `isaac_first_drive`, `isaac_demo`, `isaac_autoware`) 9 of 70 (13 %). The commonest reasons:
+  Autoware's state did not transition in time (19 of 57), a failed frame (6), the
+  operation-mode service (7). The samples are small and the projects were changing; this is an
+  order of magnitude, not a rate.
+
+Computed (α = 0.05):
+
+- A never-failing pilot passes a zero-failure claim of n runs with probability (1 − e)ⁿ: at
+  n = 299, **0.74 at e = 0.1 %**, 0.22 at 0.5 %, 0.05 at 1 %, 10⁻⁴ at 3 %, and 10⁻¹⁸ at 13 %.
+  With errors counted as failures (O2), a 1 % claim needs an error rate near 0.1 %, two orders
+  below today's.
+
+## 4. Use cases
+
+### UC1: Autoware (one commit) avoids a darting walker, P(fail) ≤ 1 %, night a critical cell
+
+- **Declares.** The dart-out scenario with its fitted base and `scensim.cell_attributes`
+  including `illumination`; requirements `no_contact` and a distance margin (not `ttc_min`, a
+  crossing); the claim: p₀ = 0.01, α = 0.05, critical cell `illumination: night`, test
+  zero-failure; the system under test (section 2.2).
+- **Runs.** 368 headline draws from the base on seats; the night ones count toward the night
+  claim, and the shortfall is drawn within the cell: 626 runs at a night mass of 0.3, about 21
+  hours. Retry off; the pilot reset between runs.
+- **Out.** Each claim holds, is not shown, or (with a refutation test) is refuted, with n, the
+  failures and the errors.
+- **Found.**
+  - The decisions' 299 is the cost without a critical cell; one critical cell makes it 368 per
+    claim (section 2.4).
+  - At today's error rates the claim cannot pass (section 3).
+  - The night cell must be computed from an applied knob (scenario-description.md section 7).
+    Whether Isaac's seats apply night lighting is not checked here.
+  - Every Autoware run is "seeds not applied" and today's coverage report leaves such runs out
+    of every rate (section 5, C2).
+
+### UC2: train a policy on the batch, then claim on a frozen checkpoint
+
+- **Declares.** A batch training set-up with requirements and their step margins as signals
+  (O9); the learner's reward from them (ml-training-interface.md D9); after training, the
+  checkpoint's hash and the claim spec.
+- **Runs.** Training on the batch (search stream, not counted). Then a confirm sample on seats
+  (agreement both ways). Then the claim on seats, with the policy as a seats pilot (C3,
+  cross-fidelity replay), its own seed applied.
+- **Found.**
+  - A reward built only from safety margins is maximised by not moving; `reach_goal`'s progress
+    proxy must be in it (survey section 5).
+  - **Fresh means unseen.** The claim's run seed is declared after the checkpoint is frozen, so
+    no claim draw can have been a training draw.
+  - The claim is about the checkpoint on seats; the batch's agreement is reported beside it, not
+    folded in.
+
+### UC3: failure modes of the lead-car-brakes family, ranked by the base
+
+- **Declares.** The family's subtypes (one category, a scenario each, each with its base); a
+  search spec with the bandit over cells and the archive's descriptors (lead deceleration,
+  headway at onset; optionally the ego's brake onset delay).
+- **Runs.** For Autoware, search on seats (a night is 200 to 300 runs) or on the batch with a
+  surrogate pilot; each elite confirmed k = 3 on seats.
+- **Out.** The archive: per bin, the elite, x/3, and the bin's base mass.
+- **Found.**
+  - Autoware does not run on the batch (section 2.5).
+  - Ranking by pointwise base density is parameterisation-dependent; rank by the bin's base mass
+    over parameter descriptors.
+  - Ranking across subtypes needs each subtype's weight: one base per scenario does not give it.
+    That is exposure across scenarios, which O3 leaves to the user (section 5, C5).
+
+### UC4: a regression after a pilot update
+
+- **Declares.** The new system under test; the old archive as a regression suite.
+- **Runs.** Every claim of the old system is void; the new one starts at "not shown". Each old
+  elite record is replayed on the new pilot (`scensim run --replay`); then a new search seeded
+  from the old elites; then a fresh claim.
+- **Out.** Per old mode: still failing (x of k), or not seen in k runs.
+- **Found.**
+  - A record has no pilot identity, so it replays on any pilot; good. A replay rebinds `world`
+    and `car` from the replaying stack (projects-and-pilots.md), so a car or world change shows
+    in the bound record; a changed scenario file refuses to replay.
+  - **"Fixed" needs more runs than "reproduced".** A mode that failed 1 time in 3 still passes 3
+    runs with probability 0.30; 9 passing runs leave 0.026. The regression report gives counts
+    and calls a mode fixed only at a declared repeat count.
+  - The old archive's behaviour descriptors were measured on the old pilot; the new pilot's
+    behaviour moves runs between bins, so the archive is rebuilt, not reused.
+  - Replaying the archive is a check on selected records, never a claim.
+
+### UC5: pilots A and B on the same samples
+
+- **Declares.** One claim stream, each record run on both pilots.
+- **Common random numbers.** A record holds the values, the scenario's seed and the NPC pilots'
+  seeds and no pilot identity, so both pilots meet the same draw. The world's seed is recorded
+  only (no world server takes one yet), and Autoware's own randomness is not seeded: those are
+  not common.
+- **Out.** Each pilot's own claim (the runs are fresh draws from the base for each), and the
+  paired difference: the discordant pairs (A fails, B passes; and the reverse) give a sign test,
+  sequentially an e-process on the discordant pairs.
+- **Found.** "Is B no worse than A" is a **comparison claim**, a third kind besides the headline
+  and the cell (section 7, item 5). No report pairs runs by record across pilots;
+  `scensim runs fidelity` pairs a replay with its original on the same pilot.
+
+### UC6: a developer report attributing a failure to perception
+
+- **Declares.** The failed run.
+- **Runs.** The original repeated 3 times; perception swapped 3 times; if still failing,
+  prediction swapped 3 times (non-reactive agents only). Up to 9 diagnostic runs.
+- **Out.** Per module, failing counts with and without the swap; the friction utilisation for
+  planning against control.
+- **Found.** The decision's 1 or 2 extra runs do not separate a module from nondeterminism; the
+  truth-to-perception component is missing; the diagnostic stream and its rule are new
+  (section 2.7).
+
+## 5. Conflicts with existing docs
+
+| # | Doc | It says | This draft | Resolution |
+|---|---|---|---|---|
+| C1 | sample-record.md section 5 (K7) | an errored run is filled in at its cell's failure share, with a bracket; a lost run is not in n | O2: both are failures, and n is the batch size | O2 for the claim stream; K7's rule for search and diagnostic rates. Needs the user's agreement |
+| C2 | sample-record.md section 8; projects-and-pilots.md | runs with seeds not applied are never pooled into rates; a stack pilot (Autoware) never gets the record's seed | claims on Autoware | the rule should cover the scenario, the world and the NPC pilots, not the pilot under test, whose randomness is part of the system. Section 7, item 2 |
+| C3 | sample-record.md section 8 | a t-tuple is covered at one run | 3 judged runs, weighted | change section 8 |
+| C4 | sample-record.md section 10 (K11) | the generations' own estimate is biased; a search record's `normaliser` is null; the rate comes only from the fresh stage | S: search counts toward rates through importance weights | search rates as diagnostics; a fixed-proposal fresh stage only; never a claim. Section 7, item 1 |
+| C5 | survey-risk-categories.md question 4 | category weights from local statistics, the U.S. typology as a labelled placeholder until then | O3: crash or exposure statistics only when the user supplies them | without them there is no headline across categories. Section 7, item 4 |
+| C6 | scenario-description.md section 5 | the scenario carries its base, the suite how it is explored | requirements in either | precedence needed. Section 7, item 8 |
+| C7 | scenario-description.md section 6 | a per-process pilot runs on seats only | O6: the batch screens | the batch screens only pilots it can run (section 2.5) |
+| C8 | ml-training-interface.md D9 | scensim streams observations and events, not rewards | O9: scensim computes margins | margins are judge outputs; the reward stays the learner's. D9's wording gains "margins" |
+| C9 | the T3 and example suites | `retry: {on: error, times: 1}` | O2 | retry off in the claim stream |
+| C10 | gap-campaign.md | confirm by 3 re-runs; MAP-Elites and bandits for verdict gaps | O4 to O6 | consistent; the same designs, a different target |
+
+## 6. Changes made by the walk-through
+
+Against the decisions as first written (section 1):
+
+1. Pass or fail is the trace's robustness (the minimum over the run for `always`), not the step
+   margin at the run's end (R).
+2. A liveness requirement has no step robustness; its signal is a declared progress proxy (R).
+3. A claim tests the conjunction of its safety requirements, one test per claim (R).
+4. Requirements have a kind; `comfort_decel` is a quality requirement and decides no claim (R).
+5. `ttc_min` is for same-path conflicts only (R).
+6. "A fixed pilot" became the whole system under test: pilot, car, world, simulator, scensim
+   commit (P).
+7. A fourth stream, diagnostic, for runs whose pilot reads truth (S, O7).
+8. A claim's outcome is holds, not shown or refuted; refuted needs its own test; the test and
+   its budget are declared before the first run; after a zero-failure claim's first failure no
+   other test may be chosen (O1).
+9. The joint bound is Bonferroni over the headline and the critical cells, α/(m + 1); its cost
+   is in section 2.4 (H).
+10. Headline runs in a critical cell count toward its claim; only the shortfall is drawn within
+    the cell (H).
+11. The estimand includes errors and lost runs, and the measured error rate makes a 1 % claim
+    unpassable today (O2, section 3).
+12. Retry is off in the claim stream (O2).
+13. Exchangeability (the pilot reset between runs) is stated as an assumption to check.
+14. The batch screens only pilots it can run; Autoware's search runs on seats or with a
+    surrogate (O6).
+15. The confirm stream also samples the batch's passes, so agreement is measured both ways
+    (O6).
+16. Confirmation reports x/3; reproduced at 1 or more, stable at 3 (O6).
+17. Modes are ranked by the base mass of a parameter-space bin, not by pointwise density (O5).
+18. Attribution repeats the original and each swap 3 times, up to 9 runs, not 1 or 2; prediction
+    swaps only non-reactive agents (O7).
+19. A regression calls a mode fixed only at a declared repeat count; the archive is rebuilt for
+    the new pilot (UC4).
+20. A claim's run seed is declared after the checkpoint is frozen (UC2).
+21. Coverage counts judged runs only (O8).
+
+Of 133's suspicions: (a) confirmed, and larger: 299 seats runs is about 10 hours, and with one
+critical cell 626 to 736 runs, 21 to 25 hours. (b) confirmed: Bonferroni, cost in section 2.4.
+(c) confirmed: 13 % on the Autoware-on-Isaac suites, against about 0.1 % needed. (d) partly: the
+record supports common values, scenario seeds and NPC seeds; not the world's seed or Autoware's
+randomness. (e) no written rule exists either way; the draft adds one.
+
+## 7. Decisions for the user
+
+1. **Search runs and rates (C4).** Keep S as written (search counts toward rates through
+   weights), or limit search rates to K11's fixed-proposal fresh stages, labelled diagnostic?
+2. **Seeds not applied (C2).** May a claim use runs whose pilot under test did not take the
+   record's seed? Without that, no Autoware run counts.
+3. **Errors (O2, section 3).** Keep errors as failures, which blocks 1 % claims until the error
+   rate is near 0.1 %, or report errors apart with K7's bracket for claims as well?
+4. **Exposure across scenarios (C5).** Use the U.S. typology as a labelled placeholder (the
+   earlier decision), or no headline across categories until statistics are supplied (O3)?
+5. **A comparison claim (UC5).** Add "B no worse than A" as a third claim kind?
+6. **Confirmation thresholds.** Reproduced at 1 of 3; fixed at how many passing repeats?
+7. **Pilot reset or restart.** Accept the pilot reset between claim runs, or restart the stack
+   per run (minutes each) until exchangeability is measured?
+8. **Requirement precedence (C6).** Scenario defaults with suite overrides by name, or
+   requirements only in the suite?
