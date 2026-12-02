@@ -45,7 +45,7 @@ docker run --rm --init --cpus "${JAZZY_CHECK_CPUS:-8}" --memory "${JAZZY_CHECK_M
         set -e
         export PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH
         # just 1.40.0 or newer, as docs/development.md installs it
-        if ! just --version 2>/dev/null | grep -qE "^just 1\.(4[0-9]|[5-9][0-9])"; then
+        if ! grep -qE "^just 1\.(4[0-9]|[5-9][0-9])" <<< "$(just --version 2>/dev/null)"; then
             mkdir -p ~/.local/bin && rm -f ~/.local/bin/just
             curl --proto "=https" --tlsv1.2 -sSf https://just.systems/install.sh \
                 | bash -s -- --tag 1.40.0 --to ~/.local/bin

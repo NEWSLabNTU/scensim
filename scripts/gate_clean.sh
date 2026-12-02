@@ -91,7 +91,10 @@ sha=$(git rev-parse --verify --quiet "$commit^{commit}") || { echo "$commit: not
 if [ -n "$given" ]; then
     [ -d "$given" ] || { echo "no directory $given"; exit 1; }
     dir=$(cd "$given" && pwd -P)
-    git worktree list --porcelain | grep -qxF "worktree $dir" \
+    # captured first: `git ... | grep -q` under pipefail fails when grep exits at its match
+    # while git is still writing (issue 242)
+    worktrees=$(git worktree list --porcelain)
+    grep -qxF "worktree $dir" <<< "$worktrees" \
         || { echo "$dir is not a worktree of this repository: refused"; exit 1; }
     head=$(git -C "$dir" rev-parse HEAD)
     [ "$head" = "$sha" ] || { echo "$dir is at $head, not $sha: refused"; exit 1; }
@@ -119,8 +122,8 @@ sub_ok() {
     fi
     head=$(git -C "$sub" rev-parse HEAD)
     if [ "$head" != "$pin" ]; then
-        onref=$(git -C "$sub" for-each-ref --contains "$head" --format='%(refname)' refs/remotes/ \
-                | head -1)
+        onref=$(git -C "$sub" for-each-ref --count=1 --contains "$head" --format='%(refname)' \
+                refs/remotes/)
         if [ -z "$onref" ]; then
             echo "$pre$path: at ${head:0:8}, not its pin ${pin:0:8}: kept"
             return 1
@@ -170,7 +173,7 @@ if [ -z "$(git branch -r --contains "$sha")" ]; then
     base=$(git merge-base "$sha" origin/main) || { echo "$sha shares no history with origin/main: kept"; exit 1; }
     cherry=$(git cherry origin/main "$sha" "$base")
     docs_rule=""
-    if [ -n "$cherry" ] && echo "$cherry" | grep -q '^+'; then
+    if [ -n "$cherry" ] && grep -q '^+' <<< "$cherry"; then
         # the second check: each "+" commit's counterpart differs only in docs/ context
         docs_rule=1
         while read -r mark c; do
@@ -186,7 +189,7 @@ if [ -z "$(git branch -r --contains "$sha")" ]; then
         done <<< "$cherry"
         [ -z "$docs_rule" ] || cherry=$(echo "$cherry" | sed 's/^+ /- /')
     fi
-    if [ -z "$cherry" ] || echo "$cherry" | grep -q '^+'; then
+    if [ -z "$cherry" ] || grep -q '^+' <<< "$cherry"; then
         if [ -z "$unlanded" ]; then
             echo "$sha is on no origin branch, nor all patch-equivalent on origin/main: kept" \
                  "(unlanded:=true removes it when a local branch or tag holds $sha)"

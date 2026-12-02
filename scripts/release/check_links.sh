@@ -77,8 +77,8 @@ check() {
   while IFS= read -r -d '' f; do
     case "$(file -b "$f")" in ELF*shared\ object*|ELF*executable*) ;; *) continue ;; esac
     n=$((n+1)); o=$(ldd -r "$f" 2>&1)
-    if echo "$o" | grep -qE "not found|undefined symbol"; then
-      bad=$((bad+1)); { echo "== ${f#$P/}"; echo "$o" | grep -E "not found|undefined symbol" | head -5; } >> /out/ldd_$tag.txt
+    if grep -qE "not found|undefined symbol" <<< "$o"; then
+      bad=$((bad+1)); { echo "== ${f#$P/}"; grep -E "not found|undefined symbol" <<< "$o" | sed -n 1,5p; } >> /out/ldd_$tag.txt
     fi
   done < <(find $P -type f -print0)
   echo "$tag: $n ELF files, $bad with a missing library or undefined symbol"
@@ -91,10 +91,12 @@ check after
 # "bad interpreter" on every other host)
 : > /out/shebangs.txt
 while IFS= read -r -d '' f; do
-  head -n1 "$f" 2>/dev/null | grep -qE '^#! ?/' || continue
-  interp=$(head -n1 "$f" | sed -E 's/^#! *//; s/ .*//')
+  # the first line read, then searched: `head -n1 | grep -q` under pipefail (issue 242)
+  first=; IFS= read -r first < "$f" 2>/dev/null || true
+  grep -qE '^#! ?/' <<< "$first" || continue
+  interp=$(sed -E 's/^#! *//; s/ .*//' <<< "$first")
   [ -x "$interp" ] || echo "${f#$P/}: $interp" >> /out/shebangs.txt
-  head -n1 "$f" | grep -qE '^#! *[^ ]*/env +python' && echo "${f#$P/}: $(head -n1 "$f" | cut -c3-) (the first python on PATH)" >> /out/shebangs.txt
+  grep -qE '^#! *[^ ]*/env +python' <<< "$first" && echo "${f#$P/}: ${first:2} (the first python on PATH)" >> /out/shebangs.txt
 done < <(find $P -type f -perm -u+x -print0)
 echo "scripts with a missing interpreter: $(wc -l < /out/shebangs.txt)"
 # every symbolic link stays inside the prefix and resolves (Python's tarfile data filter,
@@ -135,12 +137,12 @@ docker run --rm --name "scensim-links-$$" \
 echo "keys: $(wc -l < "$OUT/keys.txt"); apt packages: $(wc -l < "$OUT/apt.txt") ($(wc -l < "$OUT/apt_exec.txt") at run time)" | tee -a "$OUT/summary.txt"
 if grep -q "rosdep line: UNRESOLVED" "$OUT/summary.txt"; then
     echo "check_links.sh: FAILED, rosdep does not resolve every key of the release:" | tee -a "$OUT/summary.txt"
-    grep -A20 "ERROR" "$OUT/rosdep_line.txt" | head -12 | sed 's/^/  /' | tee -a "$OUT/summary.txt"
+    grep -A20 "ERROR" "$OUT/rosdep_line.txt" | sed -n 1,12p | sed 's/^/  /' | tee -a "$OUT/summary.txt"
     exit 1
 fi
 if grep -q "rosdep install exited" "$OUT/summary.txt"; then
     echo "check_links.sh: FAILED, rosdep install failed:" | tee -a "$OUT/summary.txt"
-    grep -A6 "ERROR" "$OUT/rosdep_install.log" | head -10 | sed 's/^/  /' | tee -a "$OUT/summary.txt"
+    grep -A6 "ERROR" "$OUT/rosdep_install.log" | sed -n 1,10p | sed 's/^/  /' | tee -a "$OUT/summary.txt"
     exit 1
 fi
 if grep -q "setup.sh from sh: FAILED" "$OUT/summary.txt"; then
