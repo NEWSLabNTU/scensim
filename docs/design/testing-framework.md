@@ -6,7 +6,8 @@ decisions (section 1) into one model (section 2). Section 4 walks six use cases 
 model; what they found is fixed in section 2, and section 6 lists the changes. Section 5 lists
 the conflicts with existing docs, and section 7 the user's decisions on what the walk-through
 left open (decided 2026-12-02, folded into sections 2 to 5). Section 8 lists what still does
-not fit, and section 9 133's proposals on what it listed before, folded in too.
+not fit, section 9 133's proposals on what it listed before, and section 10 the decisions after
+the builder review, with the build order (section 11), all folded in.
 
 ## 1. The decisions this draft starts from
 
@@ -33,8 +34,14 @@ Decided by the user (via 133, 2026-12-02), as given:
 ### 2.1 Requirements and margins
 
 - **A requirement** is a formula over the truth stream ([truth-stream.md](truth-stream.md)):
-  an `always` or `eventually` over predicates, each predicate a signed margin in its own unit.
-  It has a **kind**: `safety` (it may decide a claim) or `quality` (reports and signals only).
+  **one** top-level `always`, or `eventually ... before T`, over a fixed set of predicates, each
+  a quantity against a threshold, combined by "and" (the minimum of their margins). No nesting
+  yet (section 10, item c). Each predicate is a signed margin in its own unit. A requirement has
+  a **kind**: `safety` (it may decide a claim) or `quality` (reports and signals only), and a
+  **scale** (section 2.4, the gate), with a catalogue default.
+- **What a user writes**: a catalogue name, or such a formula over built-in quantities. `in_lane`
+  (the ego's box against its lane's edges) and the shared-path test for `ttc_min` are built-in
+  predicates, not user formulas.
 - **The catalogue** gives named defaults:
 
   | Name | Kind | Predicate margin per step | Formula |
@@ -69,6 +76,11 @@ scensim commit (which pins Autoware's overlay, acb, aib and the car). Any change
 is a new system, and its claims start from nothing. Issue 222 is the example: a brake-blending
 change moved `spec_hash` with no change to the pilot.
 
+**Several seats and hosts** (section 10, item b). A claim's runs may spread over seats and hosts
+only when every one runs the identical system under test: the same commits, car spec, world
+and simulator. Each run records its host and seat; a run whose system differs from the claim's
+is refused, not counted.
+
 **Claims are per simulator** (section 9, item 7). The same pilot on Isaac and on CARLA is two
 systems under test. A statement across simulators is a family of claims, one per simulator,
 corrected as critical cells are (section 2.4).
@@ -85,13 +97,16 @@ Each run records its stream in `result.json`. A run counts only in its own strea
 | diagnostic | a failed run's record, replayed with a module replaced by truth | seats | which module | a claim or a rate |
 
 The diagnostic stream is new (from UC6): a run whose pilot reads truth is never a sample of the
-system under test.
+system under test. It belongs to a later cross-repository phase (section 10, item d); the first
+plan has no diagnostic runs.
 
 ### 2.4 Claims
 
 **The estimand.** p = P(a safety requirement fails, or the run ends in a pilot error) under the
-base. The headline's p is under its category's base (one headline per category, section 7,
-item 4); a critical cell's is under the base conditioned on the cell.
+base. The headline is **per scenario** (one subtype each, under its own base; section 10, item
+e); a critical cell's p is under the base conditioned on the cell. A category's headline needs
+exposure weights across its subtypes (section 7, item 4); until they are supplied, the subtypes'
+headlines are reported side by side.
 
 **Errors, by cause** (section 7, item 3). Every errored or lost run is classed:
 
@@ -110,9 +125,14 @@ every excluded run counted as a failure (K7's bracket, sample-record.md section 
   Clopper-Pearson lower bound on that cell's harness rate exceeds the cap. One error in a small
   cell does not void (1 of 5 gives a lower bound of 1.0 %, under a 2 % cap); a region of the
   base that keeps breaking the harness cannot hide behind a low overall rate.
-- **Attribution** (section 9, item 4). Whoever triages a run records `error_class` and the
-  evidence (the log lines, the process that failed) on the run. Until then an unattributed run
-  stays a pilot failure.
+- **Classing is automatic** (section 10, item g). At a run's end its error reason is matched
+  against a table of reason strings (section 3's mapping, versioned, named in the claim spec),
+  so the e-process steps after every run. An unmatched reason is unattributed and counts as a
+  failure.
+- **Attribution by hand** (section 9, item 4) changes the table, not a claim's runs: a reason is
+  reclassed only before a claim is opened, never after any of its results. Whoever triages
+  records `error_class` and the evidence (the log lines, the process that failed) on the run,
+  and the next claim's table carries the new entry.
 - **Reducing the errors** is issue 235 (assigned separately), not part of this design.
 
 **Seeds not applied** (section 7, item 2). A claim may use runs whose pilot under test did not
@@ -159,9 +179,14 @@ off (a suite's `retry: {on: error}` replaces an error with an outcome). The pilo
 between runs within one stack** (section 7, item 7), and every claim passes an
 **exchangeability gate** (section 9, item 1):
 
-- a permutation test on the runs' robustness, the early half against the late half in run
-  order, at level 0.01. Robustness, not pass or fail: a zero-failure claim has no failures to
-  compare;
+- **the scalar**: each run's minimum, over the claim's safety requirements, of the requirement's
+  robustness divided by its declared scale (section 10, item f). Robustness, not pass or fail:
+  a zero-failure claim has no failures to compare. Errored runs are left out of the gate; the
+  error rules already count them;
+- **the tests**, permutation tests on that scalar: the early half against the late half in run
+  order **within each stack**, and, when the claim ran on more than one stack, the stacks
+  against each other (one k-sample test; section 10, item b). The tests share the gate's level
+  0.01 (Bonferroni over them), so a valid claim is still voided about once in 100;
 - it is a **validity gate, not part of the claim's α**. If it fails, the claim is void and is
   run again with a full stack restart per run;
 - it catches a stack that changes between the halves (a degrading process, a leak). It **misses
@@ -211,7 +236,11 @@ between runs within one stack** (section 7, item 7), and every claim passes an
 - The agreement is a measured quantity of the pair (batch, seats) for one system under test,
   reported with its counts.
 
-### 2.7 Attribution (O7)
+### 2.7 Attribution (O7): a later phase
+
+Ground-truth substitution moves to a later cross-repository phase (section 10, item d). The
+first plan has margins and failure modes, without module attribution. What follows is the
+design for that phase.
 
 - **A diagnostic run** replays a failed record with one module's output replaced by truth:
   - **perception**: the pilot's object list is the truth stream's objects;
@@ -378,7 +407,7 @@ Computed (α = 0.05):
   planning against control.
 - **Found.** The decision's 1 or 2 extra runs do not separate a module from nondeterminism; the
   truth-to-perception component is missing; the diagnostic stream and its rule are new
-  (section 2.7).
+  (section 2.7). The whole case is a later phase (section 10, item d).
 
 ## 5. Conflicts with existing docs
 
@@ -488,6 +517,18 @@ gate's false voids). What remains:
    cap, where a void is cheap to defend; left as is.
 2. **Reducing the errors** (issue 235) decides when the first claim on Autoware on Isaac is
    possible; nothing in this design changes the rates of section 3.
+3. **Hand attribution and open claims** (section 10, item g). Since a reason can be reclassed
+   only before a claim opens, a harness error with a new reason that appears during a claim
+   stays a failure in that claim. A new harness failure mode found mid-claim can therefore end
+   a zero-failure claim as "not shown". That is the conservative choice; the reason table should
+   be grown from search and confirm runs before claims are opened.
+4. **The gate's split** (section 10, items b and f). Sharing the gate's 0.01 over its tests (this
+   pass's choice, Bonferroni) keeps false voids at about 1 in 100 however many stacks run, at
+   less power per test; testing each at 0.01 would void about (s + 1) in 100 claims on s
+   stacks. 133's proposal named the tests, not their level; the user may correct it.
+5. **The scales** (section 10, item f) set how requirements are weighed against each other in
+   the gate's minimum. A badly chosen scale makes one requirement dominate the gate and hides a
+   drift in the others; the catalogue's defaults are a builder item.
 
 ## 9. Proposals on section 8 (133, 2026-12-02; the user may correct them)
 
@@ -508,3 +549,55 @@ gate's false voids). What remains:
 6. **The error rates** are issue 235, assigned separately, not a design item (sections 2.4, 3).
 7. **Claims are per simulator.** A statement across simulators is a family of claims, corrected
    as critical cells are (section 2.2).
+
+## 10. After the builder review (2026-12-02)
+
+Decided by the user:
+
+- **(a) The first build** is the claim path end to end (requirements, margins, the e-process, the
+  gates, the report) on a pilot that can pass a claim: the `simple` pilot or a frozen RL
+  checkpoint. Search, the archive and confirm come next. Autoware claims wait on issue 235.
+  Section 11 gives the build order.
+- **(b) Seats and hosts.** A claim's runs may spread over several seats and hosts only when each
+  runs the identical system under test (the same commits, spec, world and simulator). Host and
+  seat are recorded per run. The gate compares the stacks with each other, and early against
+  late within each stack (sections 2.2, 2.4).
+- **(c) Requirement forms.** The catalogue, plus user formulas of one top-level `always` or
+  `eventually` over a fixed set of predicates with thresholds. No nesting yet. `in_lane` and the
+  shared-path test for `ttc_min` are built-in predicates (section 2.1).
+- **(d) Ground-truth substitution** (truth to perception) moves to a later cross-repository
+  phase. The first plan has margins and failure modes, without module attribution (sections
+  2.3, 2.7, UC6).
+
+133's calls, proposals the user may correct:
+
+- **(e) The headline is per scenario** (one subtype each). A category headline needs exposure
+  weights across its subtypes (decision 4); until then the subtypes are reported side by side
+  (section 2.4).
+- **(f) The gate's scalar** is each safety requirement's robustness divided by a declared scale
+  per requirement (a catalogue default), the minimum over requirements. Errored runs are
+  excluded from the gate; the error rules already count them (section 2.4).
+- **(g) Error classing is automatic** at the run's end, from a table of reason strings
+  (section 3's mapping), so the e-process can step every run. An unmatched reason is
+  unattributed and counts as a failure. Manual reclassing only before a claim is opened, never
+  after a result (section 2.4).
+
+Left to the builder: the confidence sequence for *refuted*, draws within a cell, the bandit's and
+the cross-entropy search's details, the archive's descriptor bins, and the catalogue's scales.
+
+## 11. Build order
+
+Each step has acceptance tests that must pass before the next starts. Steps 1 to 6 are the first
+build (section 10, item a).
+
+| Step | Builds | Accepted when |
+|---|---|---|
+| 1 | **Requirements and margins**: the catalogue and one-level user formulas, evaluated on the truth stream; per-step margins and the trace's robustness | on recorded runs, `no_contact`'s robustness equals the closest gap of `scensim.truth closest`; a run with a contact gives robustness ≤ 0; each catalogue predicate on a hand-made trace gives the margin worked out by hand; a nested formula is refused by name |
+| 2 | **The claim spec and the claim stream**: p₀, α, critical cells, the test and its budget, the harness cap, the scales, the reason table's version, the run seed, the system under test; draws from the base or within a cell | a spec with `retry` is refused; a change to an opened spec is refused; a run whose system under test differs (another commit, spec hash, world, simulator) is refused and not counted; each run records stream, host, seat and unbound seeds |
+| 3 | **Error classing**: the reason table, automatic at the run's end | section 3's 57 reasons map to its classes, 31 pilot, 23 harness, 3 unattributed; an unknown reason is unattributed; reclassing after the claim's first result is refused |
+| 4 | **The tests**: zero-failure and the mixture e-process, stepped after every run, with the Bonferroni family | on simulated Bernoulli runs: zero-failure holds at exactly 299 runs for p₀ = 0.01, α = 0.05, and 368 per claim with one critical cell; the mixture reaches 449, 683, 882 runs at 0, 1, 2 failures; at true p = p₀ the share of claims that hold is at most α over 10⁴ repetitions |
+| 5 | **The gates**: the harness cap overall and per cell (Clopper-Pearson), the exchangeability gate on scaled robustness, within stacks and across them | on simulated runs: 1 of 5 harness errors in a cell does not void at a 2 % cap, a cell whose lower bound passes the cap does; i.i.d. runs are voided at most about 1 time in 100 over 10⁴ repetitions; a step change in the mean scalar between the halves, or between two stacks, is detected |
+| 6 | **The report**: the verdict (holds, not shown, refuted, void and why), n, failures, errors by class, the all-failures bracket, the gates' results, the system under test | end to end on seats: the `simple` pilot (or a frozen checkpoint) on a scenario with a fitted base passes a zero-failure claim at p₀ = 0.05 (59 runs, about 2 hours); the same pilot under a requirement it cannot meet (a `ttc_min` threshold above what it keeps) ends not shown at its first failure |
+| 7 | **Coverage changes**: 3 judged runs per cell or t-tuple, weighted; runs with unapplied seeds entering, marked | the report's counts on a recorded set match a hand count |
+| 8 | **Search, archive and confirm** (next): the bandit over cells, K11 within a cell, MAP-Elites, confirm k = 3 and the agreement both ways | to be written with the step |
+| later | ground-truth substitution (section 2.7); Autoware claims (after issue 235); the comparison claim (section 7, item 5) | |
