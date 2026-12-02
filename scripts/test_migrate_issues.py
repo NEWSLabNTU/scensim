@@ -33,6 +33,9 @@ README = """# Issues
 | [252](252-by-design.md) | the world server runs in the ego domain | low | diagnosed 2026-12-02: by design |
 | [253](253-closed.md) | closed one | medium | closed (superseded by 254) |
 | [224](224-explained.md) | explained one | low | explained (steps 1-2) |
+| [017](017-ndt.md) | NDT loses the ego | medium | open (laps held to 28 m/s) |
+| [190](190-brakes.md) | Autoware brakes softly for a pedestrian darting into its lane | high | open |
+| [125](125-sweep.md) | sweep moves a rock less | to judge | open |
 """
 
 DOCS = {
@@ -42,6 +45,9 @@ DOCS = {
     "127-a-record.md": "# 127: the batch executor's speed\n",
     "172-parked.md": "# 172: a parked one\n",
     "203-wheel-rock.md": "# 203: a wheel that rolls over a rock leaves no contact record\n",
+    "017-ndt.md": "# 017: NDT loses the ego\n",
+    "190-brakes.md": "# 190: Autoware brakes softly\n",
+    "125-sweep.md": "# 125: sweep moves a rock less\n",
 }
 
 ROADMAP = """# Roadmap
@@ -96,7 +102,8 @@ def test_only_open_issues_are_planned(tree):
     """Fixed, closed, not a defect, diagnosed and explained stay files only (design, Migration);
     open, partly fixed, a known limitation, a record and parked ones move."""
     got = sorted(issues_of(mi.plan(tree)))
-    assert got == ["doc-005", "doc-038", "doc-063", "doc-127", "doc-172", "doc-203"]
+    assert got == ["doc-005", "doc-017", "doc-038", "doc-063", "doc-125", "doc-127", "doc-172",
+                   "doc-190", "doc-203"]
 
 
 def test_an_issue_names_its_doc_and_links_its_file(tree):
@@ -122,6 +129,15 @@ def test_kind_and_hold_from_the_status(tree):
     assert "S-parked" in i["doc-172"]["labels"]
     assert "S-held" in i["doc-203"]["labels"]
     assert not any(l.startswith("S-") for l in i["doc-005"]["labels"])
+
+
+def test_words_that_only_look_like_a_label_do_not_make_one(tree):
+    """"held to 28 m/s" is a speed, not a hold; a car's lane is not a test lane; a severity still
+    "to judge" gives no priority."""
+    i = issues_of(mi.plan(tree))
+    assert not any(l.startswith("S-") for l in i["doc-017"]["labels"])
+    assert "A-ci" not in i["doc-190"]["labels"]
+    assert not any(l.startswith("P-") for l in i["doc-125"]["labels"])
 
 
 def test_every_label_used_is_in_the_label_file(tree):
@@ -156,7 +172,8 @@ def test_the_dry_run_prints_every_creation_and_the_count(tree, capsys):
     assert mi.main(["--root", str(tree)]) == 0
     out = capsys.readouterr().out
     assert "labels: 29" in out
-    assert "issues: 6" in out
+    assert "issues: 9" in out
+    assert "without a priority: doc-125" in out
     assert "phases: 5" in out
     assert "doc-203: a wheel that rolls over a rock leaves no contact record" in out
     assert "dry run: nothing created" in out
