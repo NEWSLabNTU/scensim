@@ -456,19 +456,21 @@ class Exact(unittest.TestCase):
         self.assertIn("clipped at 0", r["interval_method"])
 
     def test_the_bracket_counts_every_draw(self):
-        # judged: w 0.5 x4, f 1, 1, 0, 1 (sum w f 1.5, sum w 2: the failure share r = 0.75); one
-        # error of w 2 and one unseeded run of w 1: every draw n = 6. p fills the two in at r:
-        # (1.5 + 3 (0.75)) / 6 = 0.625 (issue 232, 139). Errors as passes: 1.5 / 6 = 0.25; as
-        # failures: (1.5 + 2 + 1) / 6 = 0.75
+        # judged: w 0.5 x4, f 1, 1, 0, 1, and an unseeded run of w 1 that passed (judged since
+        # the testing framework's step 7: seeds not applied enter the rates, marked): sum w f
+        # 1.5, sum w 3, the failure share r = 0.5; one error of w 2: every draw n = 6. p fills
+        # the error in at r: (1.5 + 2 (0.5)) / 6 = 0.41667 (issue 232, 139). Errors as passes:
+        # 1.5 / 6 = 0.25; as failures: (1.5 + 2) / 6 = 0.58333
         items = self.items([0.5] * 4, [1, 1, 0, 1])
         items.append((rec(log_weight=math.log(2.0)), out(error=True, run="e")))
         items.append((rec(log_weight=0.0), out(unseeded=True, run="s")))
         r = row(items)
         self.assertEqual(r["estimator"], "plain")
-        self.assertEqual((r["n"], r["draws"]), (4, 6))
-        self.assertAlmostEqual(r["rate"], 0.625, places=12)
+        self.assertEqual((r["n"], r["draws"]), (5, 6))
+        self.assertEqual(r["seeds_not_applied"], 1)
+        self.assertAlmostEqual(r["rate"], 2.5 / 6, places=12)
         self.assertAlmostEqual(r["bracket"]["low"], 0.25, places=12)
-        self.assertAlmostEqual(r["bracket"]["high"], 0.75, places=12)
+        self.assertAlmostEqual(r["bracket"]["high"], 3.5 / 6, places=12)
         lo, hi = r["bracket"]["interval"]
         self.assertLessEqual(lo, 0.25)
         self.assertGreaterEqual(hi, 0.75)

@@ -7,6 +7,10 @@ the three layers of survey-vehicle-risk-taxonomy.md section 4 (docs/design/sampl
 3. Criticality: per (category, cell), runs, failures and the failure rate with a 95 % interval.
    A cell drawn from a proposal gets the self-normalised estimate.
 
+A cell, or a t-tuple, is covered after `min_runs` (3) judged runs; errors are not judged
+(testing-framework.md section 2.8). A run whose pilot did not take the record's seed (seeds not
+applied) is judged: it enters the rates and the coverage, marked and counted (decision 2).
+
 An outcome is `{failed, contact, error, seeds_not_applied, run}`. scensim's runs give it from
 their result.json; another simulator's runs give it in a JSONL of `{record, outcome}`. Nothing
 here needs a simulator.
@@ -274,13 +278,13 @@ def _plain_batches(items):
         if r.get("proposal") is None or r.get("normaliser") != 1 or r.get("search") is not None:
             continue
         a, j = out.get(_plain_key(r), (0, 0))
-        out[_plain_key(r)] = (a + 1, j + (not o["error"] and not o["seeds_not_applied"]))
+        out[_plain_key(r)] = (a + 1, j + (not o["error"]))
     return out
 
 
 def _plain_cell(rows):
     """The plain path's condition (sample-record.md section 5): every draw of the cell, errors
-    and unbound runs too, from one proposal (one hash), with normaliser 1, not a search's."""
+    too, from one proposal (one hash), with normaliser 1, not a search's."""
     return (bool(rows)
             and all(r.get("proposal") is not None and r.get("normaliser") == 1
                     and r.get("search") is None for r, _ in rows)
@@ -311,7 +315,7 @@ def _weight(r):
 def _plain_rate(judged, rows, failure, batch):
     """The plain joint P(failure and cell) of a cell, over the batch's every draw from the
     proposal (every cell's; N): (sum over the cell's judged runs of w f + sum over its runs
-    without an outcome, errors and unbound seeds, of w r) / N, r the cell's own failure share
+    without an outcome, its errors, of w r) / N, r the cell's own failure share
     sum w f / sum w over its judged runs (an error's cell is known, so it is filled in from its
     own cell only; 139). With none of those it is sum w f / N; beside it, when the cell has some,
     the bracket over the same N: those as passes, then as failures, which p lies within
@@ -359,7 +363,7 @@ def _plain_rate(judged, rows, failure, batch):
         phi, ivhi, _ = _plain_mean(wa, hi_f, n_all)
         out["bracket"] = {"low": plo, "high": phi,
                           "interval": None if ivlo is None else (ivlo[0], ivhi[1]),
-                          "note": "every draw: errors and unbound runs as passes (low), as "
+                          "note": "every draw: errors as passes (low), as "
                                   "failures (high)"}
     return out
 
@@ -398,10 +402,13 @@ def _conditional(rate, rows, category, cell):
     return {"conditional": out}
 
 
-def report(items, catalogue=None, failure="verdict", t=None):
-    """The coverage report as a dict (schema scensim.coverage/1)."""
+def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
+    """The coverage report as a dict (schema scensim.coverage/1). A cell or a t-tuple is covered
+    at `min_runs` judged runs (errors not judged; testing-framework.md section 2.8)."""
     if failure not in FAILURE:
         raise CoverageError(f"failure is one of {', '.join(FAILURE)}, not {failure!r}")
+    if isinstance(min_runs, bool) or not isinstance(min_runs, int) or min_runs < 1:
+        raise CoverageError(f"min_runs is an integer >= 1, not {min_runs!r}")
     items = list(items)
     replays = [o["run"] for _, o in items if o.get("replay")]
     items = [(r, o) for r, o in items if not o.get("replay")]
@@ -443,7 +450,7 @@ def report(items, catalogue=None, failure="verdict", t=None):
                         levels[a].append(str(v))
         attrs = sorted(levels)
         tt = min(t, len(attrs)) if attrs else 0
-        need, have, off = set(), set(), []
+        need, have, off = set(), {}, []
         for combo in (itertools.combinations(attrs, tt) if attrs else ()):
             for lv in itertools.product(*(levels[a] for a in combo)):
                 need.add(tuple(zip(combo, lv)))
@@ -454,13 +461,18 @@ def report(items, catalogue=None, failure="verdict", t=None):
                 off.append({"run": o["run"], "outside": bad})
             for combo in (itertools.combinations(attrs, tt) if attrs else ()):
                 if all(a in cell for a in combo):
-                    have.add(tuple((a, cell[a]) for a in combo))
-        missing = sorted(need - have)
+                    key = tuple((a, cell[a]) for a in combo)
+                    have[key] = have.get(key, 0) + 1
+        covered = {k for k in need if have.get(k, 0) >= min_runs}
+        missing = sorted(need - covered)
         l2.append({"category": c, "t": tt, "attributes": {a: levels[a] for a in attrs},
                    "levels_from": "catalogue" if declared else "observed",
-                   "tuples": len(need), "covered": len(need & have),
-                   "share": (len(need & have) / len(need)) if need else None,
-                   "missing": [dict(m) for m in missing], "outside_levels": off})
+                   "tuples": len(need), "covered": len(covered),
+                   "share": (len(covered) / len(need)) if need else None,
+                   "missing": [dict(m) for m in missing],
+                   "tuple_counts": [{"tuple": dict(k), "judged": have.get(k, 0),
+                                     "covered": k in covered} for k in sorted(need)],
+                   "outside_levels": off})
 
     # layer 3
     l3 = []
@@ -471,7 +483,7 @@ def report(items, catalogue=None, failure="verdict", t=None):
         for key, rows in sorted(groups.items()):
             errors = [o["run"] for _, o in rows if o["error"]]
             unseeded = [o["run"] for _, o in rows if not o["error"] and o["seeds_not_applied"]]
-            judged = [(r, o) for r, o in rows if not o["error"] and not o["seeds_not_applied"]]
+            judged = [(r, o) for r, o in rows if not o["error"]]
             if _plain_cell(rows):
                 rate = _plain_rate(judged, rows, failure, batches[_plain_key(rows[0][0])])
                 rate.update(_conditional(rate, rows, c, dict(key)))
@@ -481,11 +493,16 @@ def report(items, catalogue=None, failure="verdict", t=None):
                     rate["normaliser_note"] = (
                         "normaliser 1 on only some draws (or with a search or two proposals): "
                         "the plain estimate needs it on every draw (sample-record.md section 5)")
+            masses = {r.get("cell_mass") for r, _ in rows}
             entry = {"category": c, "cell": dict(key), "runs": len(rows), "errors": len(errors),
-                     "seeds_not_applied": unseeded, **rate}
+                     "judged": len(judged), "covered": len(judged) >= min_runs,
+                     # the base's exact P(cell), when the sampler gave it on every record (K7)
+                     "base_mass": masses.pop() if len(masses) == 1 else None,
+                     "seeds_not_applied": len(unseeded), "seeds_not_applied_runs": unseeded,
+                     **rate}
             l3.append(entry)
 
-    out = {"schema": SCHEMA, "failure": failure, "t": t,
+    out = {"schema": SCHEMA, "failure": failure, "t": t, "min_runs": min_runs,
            "catalogue": (catalogue or {}).get("path"),
            "records": len(items), "replays": replays,
            "errors": sum(o["error"] for _, o in items),
@@ -508,8 +525,7 @@ def _overall(exposure, by_cat, failure):
         return {"refused": "the exposure weights sum to 0"}
     parts, var, missing = [], 0.0, []
     for c, e in sorted(exposure.items()):
-        rows = [(r, o) for r, o in by_cat.get(c, [])
-                if not o["error"] and not o["seeds_not_applied"]]
+        rows = [(r, o) for r, o in by_cat.get(c, []) if not o["error"]]
         rt = _rate(rows, failure)
         if rt.get("rate") is None:
             missing.append(c + (f" ({rt['refused']})" if rt.get("refused") else " (no runs)"))
@@ -579,7 +595,8 @@ def format_report(rep):
     if l1["families_without_a_category"]:
         lines.append("families with no category: " + ", ".join(l1["families_without_a_category"]))
     lines.append("")
-    lines.append(f"2. conditions (t = {rep['t']})")
+    lines.append(f"2. conditions (t = {rep['t']}; a cell or tuple covered at "
+                 f"{rep['min_runs']} judged runs)")
     lines += _table([["category", "t", "covered", "of", "share", "levels"]]
                     + [[x["category"], x["t"], x["covered"], x["tuples"], _pct(x["share"]),
                         x["levels_from"]] for x in rep["layer2"]])
@@ -620,7 +637,11 @@ def format_report(rep):
                "; heavy weights: likely under-covers" if x.get("heavy_weights") else "")
             if x.get("weighted") else "")
         if x["seeds_not_applied"]:
-            note = (note + "; " if note else "") + f"{len(x['seeds_not_applied'])} seeds not applied"
+            note = ((note + "; " if note else "")
+                    + f"{x['seeds_not_applied']} seeds not applied (in the rate)")
+        if not x["covered"]:
+            note = ((note + "; " if note else "")
+                    + f"not covered ({x['judged']} judged < {rep['min_runs']})")
         if x["errors"]:
             note = (note + "; " if note else "") + f"{x['errors']} errors"
         rows.append([x["category"], cell, x["runs"], x["n"], x["failures"],
@@ -639,9 +660,9 @@ def format_report(rep):
     for x in rep["layer3"]:
         if x.get("normaliser_note"):
             lines.append(f"  {x['category']} {x['cell']}: {x['normaliser_note']}")
-    unseeded = [r for x in rep["layer3"] for r in x["seeds_not_applied"]]
+    unseeded = [r for x in rep["layer3"] for r in x["seeds_not_applied_runs"]]
     if unseeded:
-        lines.append("seeds not applied (not in the rates): " + ", ".join(unseeded))
+        lines.append("seeds not applied (in the rates, marked): " + ", ".join(unseeded))
     if "overall" in rep:
         o = rep["overall"]
         lines.append("")

@@ -96,7 +96,7 @@ def coverage_cmd(a):
     if not items:
         raise cov.CoverageError("no sample records in " + " ".join(a.inputs))
     cat = cov.load_catalogue(a.catalogue) if a.catalogue else None
-    rep = cov.report(items, cat, failure=a.failure, t=a.t)
+    rep = cov.report(items, cat, failure=a.failure, t=a.t, min_runs=a.min_runs)
     sys.stdout.write(cov.format_report(rep))
     if a.json:
         with open(a.json, "w") as f:
@@ -194,6 +194,8 @@ def main(argv=None):
                    help="what counts as a failure (default: the run's verdict)")
     v.add_argument("-t", type=int, help="t of the t-wise condition coverage (default: the "
                                         "catalogue's, else 2)")
+    v.add_argument("--min-runs", type=int, default=3,
+                   help="judged runs that cover a cell or a t-tuple (default 3)")
     v.add_argument("--json", help="also write the report here (scensim.coverage/1)")
     v.set_defaults(func=coverage_cmd)
     k = sub.add_parser("compilable", help="whether a scenario compiles for a batch executor, "
