@@ -94,9 +94,11 @@ def from_truth(a, run_dir, trace, S, A):
     # the ego is played back: the bindings that reach only its inputs are played back too,
     # listed in the row (issue 244)
     c = compile_scenario(a.scenario, [record], world, ego="truth")
-    if A.batch_only(c):
-        raise SystemExit(f"{a.scenario}: {', '.join(A.batch_only(c))}: an Init speed on a model "
-                         "entity is the batch's only (issue 175), so no agreement with seats")
+    # a model entity's Init speed (issue 175): taken where the seats truth shows that start
+    try:
+        init_speed = A.init_speed_check(c, trace, S)
+    except A.NoAgreement as e:
+        raise SystemExit(str(e)) from None
     try:
         ego_name = A.the_ego(c)
     except A.NoAgreement as e:
@@ -149,7 +151,8 @@ def from_truth(a, run_dir, trace, S, A):
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
     row = {"scenario": Path(a.scenario).name, "engine": "none (the seats ego played back)",
            "S": S, "steps": steps, "batch_end_step": end.get("step"), "models": models,
-           "record": record, "played_back": c.verdict.played_back, **A.compare(seats, batch)}
+           "record": record, "played_back": c.verdict.played_back,
+           "init_speed_checked": init_speed, **A.compare(seats, batch)}
     text = json.dumps(row, indent=1)
     if a.out:
         Path(a.out).write_text(text + "\n")

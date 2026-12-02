@@ -272,6 +272,48 @@ def batch_only(compiled) -> list:
             if bool(compiled.speed_set[:, i].any())]
 
 
+INIT_SPEED_TOL = 0.1      # m/s: a seats start at a model entity's Init speed (issue 175)
+INIT_SPEED_FRAMES = 5     # the frames after S it must hold for (a re-apply resetting it refuses)
+
+
+def init_speed_check(compiled, trace, start_frames, tol=INIT_SPEED_TOL,
+                     frames=INIT_SPEED_FRAMES) -> dict:
+    """Issue 175 since issue 204: the batch starts a model entity at its Init speed (batch_only),
+    and a seats run does too where the world server offers INITIAL_SPEED. Judged on the run's
+    own truth, not the simulator's name: each such entity's speed at S and the `frames` after it
+    must stay within `tol` of its Init speed, else NoAgreement names the entity, both speeds and
+    the frame. Returns {entity: {init, seats: [speed at S + k]}} ({} without the exception)."""
+    names = batch_only(compiled)
+    if not names:
+        return {}
+    ordered = sorted(trace.frames, key=lambda f: f.frame)
+    by = {f.frame: f for f in ordered}
+    first = ordered[0].frame
+    out = {}
+    for name in names:
+        i = [e.name for e in compiled.entities].index(name)
+        init = float(compiled.speed[0, i])
+        seats = []
+        for k in range(frames + 1):
+            f = by.get(first + start_frames + k)
+            st = None if f is None else f.entities.get(name)
+            at = "S" if k == 0 else f"S + {k}"
+            if f is None:
+                raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s (issue 175), "
+                                  f"and the seats truth ends before {at}: no evidence it started so")
+            if st is None or st.velocity is None:
+                raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s (issue 175), "
+                                  f"not in the seats truth at {at}")
+            v = math.hypot(st.velocity[0], st.velocity[1])
+            if abs(v - init) > tol:
+                raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s, the seats "
+                                  f"run's {v:.3f} m/s at {at} (tolerance {tol}): seats did not start "
+                                  "it at its Init speed (issue 175), so no agreement")
+            seats.append(round(v, 4))
+        out[name] = {"init": init, "seats": seats}
+    return out
+
+
 def event_names(compiled) -> dict:
     """{model entity: {event code: name}}: each model's own `events` table, as the seats runner
     names them (issue 164; the walker's table only for a model that has none)."""

@@ -44,7 +44,10 @@ starts it moving.
    Init `SpeedAction`. No world server or fork change.
 4. **A known divergence between the batch and seats.** A scenario with it runs in the batch only,
    so no batch-against-seats agreement check (K10's, K13's check 3) may use one; the agreement
-   runner refuses such a scenario by name.
+   runner refuses such a scenario by name. **Superseded since issue 204** (2026-12-02, 133): a world server with
+   INITIAL_SPEED starts the entity at its Init speed, so the agreement runner now judges the run:
+   it takes the scenario when the seats truth shows each such model entity within 0.1 m/s of its
+   Init speed at S and the 5 frames after, and refuses by name otherwise (the section at the end).
 5. **K13 step v's scenario lives with the batch's cases**
    (`src/scensim_sampler/examples/cases/`, beside `k13_platoon_idm.xosc`), not in a seats
    project's `scenarios/`, since seats refuse it. Its search spec stays in
@@ -93,7 +96,13 @@ The two runs' truth says the same (read-only, 2026-12-02): the follower's Init t
 frames later, in both. The batch starts it at that speed too (item 1), so the divergence item 4
 guards against is gone for them.
 
-Proposed for 133 (before any code): agreement takes a scenario with the exception when the seats
-truth shows each such model entity at its Init speed at S (within a tolerance), and refuses by
-name otherwise, naming the entity, its Init speed and the seats speed. The evidence is the run's
-own, not the simulator's name. Seats and the batch are otherwise unchanged.
+133 chose the evidence rule the same day, with the start held, not just reached: agreement takes
+a scenario with the exception when the seats truth shows each such model entity within 0.1 m/s
+of its Init speed at S and the 5 frames after (a start right at S that drops, a physics
+re-apply resetting the velocity, still refuses), and refuses by name otherwise, naming the
+entity, both speeds and the frame. Judged on the run, not the simulator's name; the row records
+`init_speed_checked`. Seats and the batch are otherwise unchanged.
+
+Tests: src/scensim_batch/test/test_agreement_init_speed.py (taken at the Init speed held; a rest
+start, a drop after S, a missing entity and a truth too short refused; no exception, no check;
+agreement_run's from_truth refusing and taking on the evidence), red first.
