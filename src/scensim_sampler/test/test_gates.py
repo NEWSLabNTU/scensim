@@ -28,9 +28,12 @@ class Scalar(unittest.TestCase):
         self.assertAlmostEqual(gate_scalar({"no_contact": -1.0, "ttc_min": 0.5},
                                            {"no_contact": 2.0, "ttc_min": 1.0}), -0.5)
 
-    def test_clipped_at_gate_clip(self):
+    def test_gate_scalar_clipped(self):
         # T1's no_contact is +inf with nobody to touch: clipped to GATE_CLIP before the minimum
         self.assertEqual(GATE_CLIP, 10)
+        ones = {"no_contact": 1.0, "ttc_min": 1.0}
+        self.assertEqual(gate_scalar({"no_contact": math.inf, "ttc_min": 50.0}, ones), 10.0)
+        self.assertEqual(gate_scalar({"no_contact": math.inf, "ttc_min": -30.0}, ones), -10.0)
         self.assertEqual(gate_scalar({"no_contact": math.inf}, {"no_contact": 2.0}), 10.0)
         self.assertEqual(gate_scalar({"no_contact": math.inf, "ttc_min": 0.5},
                                      {"no_contact": 2.0, "ttc_min": 1.0}), 0.5)

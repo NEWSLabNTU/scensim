@@ -2,12 +2,16 @@
 A gate is not part of the claim's alpha: a claim that fails one is void and run again.
 
 - **The gate scalar**: each run's minimum, over the claim's safety requirements, of the
-  requirement's robustness divided by its declared scale (section 10, item f). Errored runs are
-  left out by the caller; the error rules already count them.
+  requirement's robustness divided by its declared scale (section 10, item f), each clipped to
+  [-GATE_CLIP, GATE_CLIP] before the minimum: a requirement with nothing to measure (T1's
+  no_contact is +inf when the scenario has no other entity) gives GATE_CLIP, and runs tied there
+  give p = 1. Errored runs are left out by the caller; the error rules already count them.
 - **The harness gate**: harness errors are excluded from the claim, under a cap (2 % by default).
   The claim is void when the one-sided 95 % Clopper-Pearson lower bound on a cell's harness rate,
   or on the claim's as a whole, exceeds the cap: the rate is then demonstrably over it. One error
-  in a small cell does not void (1 of 5 gives 0.0102, under 0.02).
+  in a small cell does not void (1 of 5 gives 0.0102, under 0.02). The per-cell bounds are not
+  Bonferroni'd across cells: with many cells whose rate sits near the cap, a false void grows
+  more likely (spec section 8, item 1); acceptable for a validity gate.
 - **The exchangeability gate**: permutation tests on the scalar, the early half against the late
   half in run order within each stack (difference of means, two-sided; on odd n the late half
   takes the middle run), and, with two or more stacks, one k-sample test across them (the
@@ -16,9 +20,12 @@ A gate is not part of the claim's alpha: a claim that fails one is void and run 
   ties (every scalar clipped at one cap) give p = 1. The gate catches a stack that changes
   between the halves; it misses slow drift within the claim and dependence between neighbouring
   runs."""
+import math
+
 import numpy as np
 from scipy.stats import beta
 
+GATE_CLIP = 10.0        # each robustness / scale is clipped to [-GATE_CLIP, GATE_CLIP]
 TIE = 1e-12             # relative: a permuted statistic this close to the observed one ties
 
 
@@ -32,7 +39,9 @@ def gate_scalar(robustness: dict[str, float], scales: dict[str, float]) -> float
     for r in robustness:
         if not scales[r] > 0:
             raise ValueError(f"requirement {r}: scale {scales[r]} must be positive")
-    return min(robustness[r] / scales[r] for r in robustness)
+        if math.isnan(robustness[r]):
+            raise ValueError(f"requirement {r}: robustness is NaN")
+    return min(min(GATE_CLIP, max(-GATE_CLIP, robustness[r] / scales[r])) for r in robustness)
 
 
 def cp_lower(k: int, n: int, level: float = 0.95) -> float:
