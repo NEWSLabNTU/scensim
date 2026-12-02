@@ -153,8 +153,16 @@ def test_agreement_both_ways(tmp_path):
     fl, ps = rep["agreement"]["flagged_reproduce"], rep["agreement"]["passed_fail_on_seats"]
     assert (fl["count"], fl["of"], fl["share"]) == (1, 2, 0.5)
     assert (ps["count"], ps["of"], ps["share"]) == (1, 2, 0.5)
-    lo, hi = fl["interval"]
-    assert 0.0 < lo < 0.5 < hi < 1.0 and fl["interval_method"] == "clopper-pearson 95%"
+    assert fl["bound"] == ps["bound"] == "one-sided 95 % upper (clopper-pearson)"
+    assert 0.5 < fl["upper"] < 1.0 and "interval" not in fl
+
+
+def test_the_miss_rate_bound_is_one_sided():
+    """The plan's number: none of 20 sampled passes failing on seats bounds the miss rate at
+    0.139 (one-sided 95 %, Clopper-Pearson: 1 - 0.05^(1/20))."""
+    assert abs(C.upper_bound(0, 20) - (1 - 0.05 ** (1 / 20))) < 1e-12
+    assert round(C.upper_bound(0, 20), 3) == 0.139
+    assert C.upper_bound(20, 20) == 1.0 and C.upper_bound(0, 0) is None
 
 
 def test_a_run_of_another_system_is_refused(tmp_path):
