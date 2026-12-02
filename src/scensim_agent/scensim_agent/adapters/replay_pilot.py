@@ -119,6 +119,7 @@ class RosVehicle:
     def __init__(self, cfg, entity, step_time, on_frame, log):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
+        from rclpy.signals import SignalHandlerOptions
         from rclpy.parameter import Parameter
         from rclpy.qos import QoSProfile, ReliabilityPolicy
         from autoware_control_msgs.msg import Control
@@ -130,7 +131,7 @@ class RosVehicle:
 
         self.Control, self.GearCommand = Control, GearCommand
         if not rclpy.ok():
-            rclpy.init()
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         name = "replay_pilot" if entity == "ego" else f"replay_pilot_{entity}"
         self.node = n = rclpy.create_node(name, parameter_overrides=[
             Parameter("use_sim_time", value=bool(cfg["use_sim_time"]))])

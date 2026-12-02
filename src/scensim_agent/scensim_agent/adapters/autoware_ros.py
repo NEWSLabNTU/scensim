@@ -17,6 +17,7 @@ import rclpy
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.parameter import Parameter
+from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import (DurabilityPolicy, QoSProfile, ReliabilityPolicy,
                        qos_profile_sensor_data)
 
@@ -502,7 +503,7 @@ class _NodePort(AutowarePort):
 
     def __init__(self, name, use_sim_time):
         if not rclpy.ok():
-            rclpy.init()
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         node = rclpy.create_node(name, parameter_overrides=[
             Parameter("use_sim_time", Parameter.Type.BOOL, bool(use_sim_time))])
         super().__init__(node)

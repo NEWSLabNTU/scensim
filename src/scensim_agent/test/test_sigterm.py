@@ -67,7 +67,17 @@ def test_a_pytest_holding_an_rclpy_node_ends_on_sigterm(tmp_path):
             proc.wait()
 
 
-BARE = re.compile(r"rclpy\.init\((?![^)]*signal_handler_options)")
+CALL = re.compile(r"rclpy\.init\(")
+
+
+def _arguments(text, start):
+    """The text of a call's arguments from its opening parenthesis, nested ones and lines
+    included."""
+    depth, i = 1, start
+    while depth and i < len(text):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+    return text[start:i - 1]
 
 
 def test_no_bare_rclpy_init_in_the_package_or_its_tests():
@@ -77,7 +87,10 @@ def test_no_bare_rclpy_init_in_the_package_or_its_tests():
     for f in sorted(list(PACKAGE.rglob("*.py")) + list(HERE.glob("*.py"))):
         if f.name == Path(__file__).name:
             continue
-        for i, line in enumerate(f.read_text().splitlines(), 1):
-            if BARE.search(line):
-                bad.append(f"{f.relative_to(HERE.parent)}:{i}: {line.strip()}")
+        text = f.read_text()
+        for m in CALL.finditer(text):
+            if "signal_handler_options" not in _arguments(text, m.end()):
+                line = text.count("\n", 0, m.start()) + 1
+                bad.append(f"{f.relative_to(HERE.parent)}:{line}: rclpy.init("
+                           f"{_arguments(text, m.end())})")
     assert bad == []

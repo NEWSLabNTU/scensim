@@ -21,6 +21,7 @@ from rclpy.executors import SingleThreadedExecutor  # noqa: E402
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy  # noqa: E402
 
 from scensim_agent import protocol as P  # noqa: E402
+from scensim_agent import ros  # noqa: E402
 from scensim_agent.check import run_check  # noqa: E402
 from scensim_agent.ros_adapter import ConfigError, RosAdapter  # noqa: E402
 
@@ -33,7 +34,7 @@ class FakeAutopilot:
 
     def __init__(self):
         if not rclpy.ok():
-            rclpy.init()
+            ros.init()   # rclpy's signal handlers off (issue 156)
         self.node = rclpy.create_node("test_autopilot")
         self.state = "idle"
         self.goals, self.limits, self.initial_poses = [], [], []

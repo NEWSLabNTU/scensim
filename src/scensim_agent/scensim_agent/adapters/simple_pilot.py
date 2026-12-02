@@ -374,6 +374,7 @@ class RosWorld:
     def __init__(self, cfg, entity, log, aeb=None):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
+        from rclpy.signals import SignalHandlerOptions
         from rclpy.parameter import Parameter
         from rclpy.qos import QoSProfile, ReliabilityPolicy
         from autoware_control_msgs.msg import Control
@@ -387,7 +388,7 @@ class RosWorld:
                   "HazardLightsCommand": HazardLightsCommand,
                   "TurnIndicatorsCommand": TurnIndicatorsCommand}
         if not rclpy.ok():
-            rclpy.init()
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         name = "simple_pilot" if entity == "ego" else f"simple_pilot_{entity}"
         self.node = rclpy.create_node(name, parameter_overrides=[
             Parameter("use_sim_time", value=bool(cfg["use_sim_time"]))])
@@ -498,6 +499,7 @@ class RosWorld:
         node is in the ego domain). A debug source: the walker's true box, not perception."""
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
+        from rclpy.signals import SignalHandlerOptions
         from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
         from scensim_interfaces.msg import TruthEntities, TruthFrame
         dom = aeb.truth_domain
@@ -505,7 +507,8 @@ class RosWorld:
             raise ValueError("aeb_ttc truth_debug: no truth_domain (scensim gives a truth_debug "
                              "simple pilot the scenario domain; by hand, truth_domain:=)")
         ctx = rclpy.Context()
-        rclpy.init(context=ctx, domain_id=int(dom))
+        rclpy.init(context=ctx, domain_id=int(dom),
+                   signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         tn = rclpy.create_node(f"aeb_ttc_truth_{self.entity}", context=ctx)
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE,
                              durability=DurabilityPolicy.TRANSIENT_LOCAL)
