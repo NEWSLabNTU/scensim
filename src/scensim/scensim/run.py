@@ -1898,7 +1898,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             log_dir = logs / f"pilot-{p['entity']}"
             argv = (ctx.pilot_command or pilot_argv)(rec, p, entry, log_dir)
             if argv:
-                procs.append(_start(argv, stackmod.ros_env(rec, p["domain"]),
+                procs.append(_start(argv, stackmod.ros_env(rec, p["domain"], p),
                                     log_dir / "console.log", cwd=str(project)))
                 run_procs[p["entity"]] = procs[-1]
                 run_events.append({"t_wall": time.time(), "event": "pilot.start",
@@ -1950,7 +1950,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                     loading[p["entity"]] = pending
                     continue
                 loading.pop(p["entity"], None)
-                if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"]),
+                if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"], p),
                                         why=why[p["entity"]]):
                     waiting.remove(p)
                     run_events.append({"t_wall": time.time(), "event": "pilot.ready",
@@ -2368,7 +2368,7 @@ def wait_pilots_ready(ctx: Context):
                 loading[p["entity"]] = pending
                 continue
             loading.pop(p["entity"], None)
-            if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"]),
+            if stackmod.check_ready(p.get("ready"), stackmod.ros_env(rec, p["domain"], p),
                                     why=why[p["entity"]]):
                 waiting.remove(p)
                 continue

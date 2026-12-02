@@ -55,6 +55,10 @@ DEFAULTS = {
     # to it (a host whose network needs another, e.g. unicast on loopback); "": scensim_launch's
     # localhost profile (roadmap 077, G15)
     "dds": {"profile": ""},
+    # zenoh: the host's zenoh router (one per host, linked router to router to another host's)
+    # and its runtime for every pilot on rmw: zenoh, e.g. {router: tcp/localhost:7447, runtime:
+    # "(net: (worker_threads: 8))"} (roadmap 096 A); "" router: no zenoh pilot runs here
+    "zenoh": {"router": "", "runtime": ""},
     # the autoware pilot's environment, as `just ego-av` builds it (roadmap 077, G1); empty
     # paths: the workspace's own third_party/ builds, when there
     "autoware": {"setup": "/opt/autoware/1.5.0/setup.bash", "overlay": "",

@@ -429,20 +429,39 @@ def bind_pilots(settings: dict, scenarios) -> list:
     return sorted(found.values(), key=lambda b: (b.entity != "ego", b.entity))
 
 
-def assign_domains(bound: list, s: seatmod.Seat, simulator: str):
+def assign_domains(bound: list, s: seatmod.Seat, simulator: str, seats=None):
     """Pilot domains of the seat, in order; on Isaac the one pilot with a vehicle side takes
-    the first (the world server's rig publishes there)."""
+    the first (the world server's rig publishes there). A pilot's own ``domain:`` (roadmap 096
+    A) is its, not the seat's: on Cyclone it must lie outside every seat's (``seats``, the
+    host's table; this seat's alone when not given), on zenoh it shares no graph with them."""
+    fixed = [b for b in bound if b.spec.get("domain") is not None]
+    for b in fixed:
+        d = b.spec["domain"]
+        if (b.spec.get("rmw") or "cyclone") == "cyclone":
+            for t in seats or [s]:
+                if d == t.scenario_domain or d in t.pilot_domains:
+                    raise StackRefused(
+                        f"pilots.{b.key} ({b.entity}): domain {d} is seat {t.index}'s (its "
+                        f"scenario domain {t.scenario_domain}, pilot domains "
+                        f"{t.pilot_domains[0]}-{t.pilot_domains[-1]}); a fixed Cyclone domain "
+                        "lies outside every seat's: another one, or rmw: zenoh")
+        b.domain = d
+    rest = [b for b in bound if b not in fixed]
     pool = list(s.pilot_domains)
-    if len(bound) > len(pool):
-        raise StackRefused(f"{len(bound)} pilots ({', '.join(b.entity for b in bound)}) but seat "
+    if len(rest) > len(pool):
+        raise StackRefused(f"{len(rest)} pilots ({', '.join(b.entity for b in rest)}) but seat "
                            f"{s.index} has {len(pool)} pilot domains (seats.domains.stride - 1)")
-    order = list(bound)
+    order = list(rest)
     if simulator == "isaac":
         sided = [b for b in bound if b.sided()]
         if len(sided) > 1:
             raise StackRefused("on Isaac one pilot has a vehicle side (one ego): "
                                + ", ".join(b.entity for b in sided))
-        order = sided + [b for b in bound if b not in sided]
+        if sided and sided[0] in fixed:
+            raise StackRefused(f"pilots.{sided[0].key} ({sided[0].entity}): on Isaac the pilot "
+                               "with the vehicle side takes the seat's first pilot domain, where "
+                               "the world server's rig publishes: remove its domain:")
+        order = sided + [b for b in rest if b not in sided]
     for b, d in zip(order, pool):
         b.domain = d
     return bound
@@ -846,7 +865,17 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
     chosen = map_name or (maps[0] if sim == "isaac" else None)
     map_path = map_dir(project, chosen) if chosen else None
 
-    bound = assign_domains(bind_pilots(psettings, scenarios), s, sim)
+    try:
+        seats = seatmod.table(host)
+    except ConfigError:
+        seats = None
+    bound = assign_domains(bind_pilots(psettings, scenarios), s, sim, seats=seats)
+    zenoh_host = dict(host.get("zenoh") or {})
+    for b in bound:
+        if (b.spec.get("rmw") or "cyclone") == "zenoh" and not zenoh_host.get("router"):
+            raise StackRefused(f"pilots.{b.key} ({b.entity}): rmw: zenoh, but this host names no "
+                               "zenoh router: set zenoh.router in the host settings (one router "
+                               "per host), e.g. zenoh: {router: tcp/localhost:7447}")
     carla = dict(host.get("carla") or {})
     if s.carla_port:
         carla["port"] = s.carla_port  # the seat table gives each seat its own CARLA
@@ -1174,8 +1203,13 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
 
     pilots = []
     for b in bound:
+        rmw = b.spec.get("rmw") or "cyclone"
         pilots.append({"entity": b.entity, "key": b.key, "kind": b.kind, "lifetime": b.lifetime,
-                       "domain": b.domain, "vehicle": b.spec.get("vehicle"),
+                       "domain": b.domain, "rmw": rmw,
+                       **({"zenoh": {"router": str(zenoh_host.get("router") or ""),
+                                     "runtime": str(zenoh_host.get("runtime") or "")}}
+                          if rmw == "zenoh" else {}),
+                       "vehicle": b.spec.get("vehicle"),
                        "inputs": b.spec.get("inputs") or [],
                        "ready": ready_command(b.spec, b.entity,
                                               f"tcp://localhost:{s.relay_port}"),
@@ -1302,13 +1336,49 @@ def seat_of(record: dict) -> seatmod.Seat:
                         carla_port=n.get("carla_port"))
 
 
-def ros_env(record: dict, domain) -> dict:
+RMW_NAMES = {"cyclone": "rmw_cyclonedds_cpp", "zenoh": "rmw_zenoh_cpp"}
+
+
+def pilot_dds(record: dict, pilot: dict) -> dict:
+    """A pilot's middleware (roadmap 096 A): every variable its processes and its checks set,
+    "" for one they must not have. Cyclone: the stack's profile; zenoh: the host's router (a
+    peer connects to it) and runtime."""
+    rmw = pilot.get("rmw") or "cyclone"
+    out = {"RMW_IMPLEMENTATION": RMW_NAMES[rmw], "ROS_DOMAIN_ID": str(pilot["domain"])}
+    if rmw == "zenoh":
+        z = pilot.get("zenoh") or {}
+        out.update(CYCLONEDDS_URI="",
+                   ZENOH_CONFIG_OVERRIDE=f'connect/endpoints=["{z.get("router", "")}"]',
+                   ZENOH_RUNTIME=str(z.get("runtime") or ""))
+    else:
+        out.update(CYCLONEDDS_URI=str((record.get("env") or {}).get("CYCLONEDDS_URI") or ""),
+                   ZENOH_CONFIG_OVERRIDE="", ZENOH_RUNTIME="")
+    return out
+
+
+def dds_flags(dds: dict) -> list:
+    """``pilot_dds`` as the env scripts take it, applied after every setup.bash."""
+    out = []
+    for k, v in dds.items():
+        out += ["--dds", f"{k}={v}"]
+    return out
+
+
+def ros_env(record: dict, domain, pilot: dict = None) -> dict:
+    """The environment of a process in ``domain``; a pilot's (its processes, its checks) on
+    that pilot's middleware (``pilot_dds``)."""
     env = dict(os.environ)
     env.update(record.get("env") or {})
     client = env.get(simmod.CLIENT_ENV)
     if client:   # the server's CARLA client ahead of any other (simulator.python_client)
         rest = [x for x in env.get("PYTHONPATH", "").split(os.pathsep) if x and x != client]
         env["PYTHONPATH"] = os.pathsep.join([client, *rest])
+    if pilot is not None and pilot.get("rmw"):
+        for k, v in pilot_dds(record, pilot).items():
+            if v == "":
+                env.pop(k, None)
+            else:
+                env[k] = v
     env["ROS_DOMAIN_ID"] = str(domain)
     return env
 
@@ -1416,10 +1486,12 @@ def pilot_argv(rec: dict, p: dict, entry: dict, log_dir: Path) -> list:
     argv = launchermod.command(launchermod.of(rec), [os.path.join(rec["pilots_dir"], name)],
                                words, log_dir, play_launch_flags=extra)
     extra = overlaysmod.flags(p.get("overlays"))
+    # the pilot's middleware, after every setup.bash its env script sources (roadmap 096 A)
+    dds = dds_flags(pilot_dds(rec, p)) if p.get("rmw") else []
     if p["kind"] == "autoware":
-        return autoware_env_argv(rec.get("autoware_env"), argv, extra)
+        return autoware_env_argv(rec.get("autoware_env"), argv, extra, dds)
     if extra:
-        return ["bash", str(OVERLAY_ENV), *extra, "--", *argv]
+        return ["bash", str(OVERLAY_ENV), *extra, *dds, "--", *argv]
     return argv
 
 
@@ -1442,15 +1514,15 @@ def autoware_env(host: dict, workspace) -> dict:
             "cuda_ndt": exp(a.get("cuda_ndt")), "tensorrt_lib": exp(a.get("tensorrt_lib"))}
 
 
-def autoware_env_argv(env: dict, argv: list, extra: list = ()) -> list:
+def autoware_env_argv(env: dict, argv: list, extra: list = (), dds: list = ()) -> list:
     """``argv`` under autoware_env.bash: Autoware, the overlay, CUDA NDT, the installs, the
     pilot's own workspaces (``extra``: ``--overlay <setup.bash>`` pairs, G60) and TensorRT
     10.8 sourced first, as the developer recipes do. Without Autoware's environment the
     pilot's workspaces still come first (overlay_env.bash)."""
     if not env or not env.get("setup"):
-        return ["bash", str(OVERLAY_ENV), *extra, "--", *argv] if extra else argv
+        return ["bash", str(OVERLAY_ENV), *extra, *dds, "--", *argv] if extra else argv
     return ["bash", str(AUTOWARE_ENV), env["workspace"], env["setup"], env["overlay"],
-            env["use_overlay"], env["cuda_ndt"], env["tensorrt_lib"], *extra, "--", *argv]
+            env["use_overlay"], env["cuda_ndt"], env["tensorrt_lib"], *extra, *dds, "--", *argv]
 
 
 def start_process(argv, env, log: Path, cwd=None, die_with_parent=False):
@@ -1677,7 +1749,7 @@ class Pilots:
         except OSError:
             self.offset[p["entity"]] = 0
         try:
-            proc = start_process(argv, ros_env(rec, p["domain"]), log_dir / "console.log",
+            proc = start_process(argv, ros_env(rec, p["domain"], p), log_dir / "console.log",
                                  cwd=rec.get("project"), die_with_parent=True)
         except OSError as e:
             event(self.stack_dir, "pilot.error", entity=p["entity"], error=str(e))
@@ -2183,6 +2255,22 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
         write_json(path, rec)
         print(f"scensim stack: {e}", file=sys.stderr)
         return 3
+    routers = []
+    for p in rec.get("pilots") or []:
+        if p.get("rmw") == "zenoh":
+            try:
+                routers.append(seatmod.acquire_router((p.get("zenoh") or {}).get("router", ""),
+                                                      p["domain"], rec.get("project"),
+                                                      s.lock_dir))
+            except seatmod.RouterTaken as e:
+                for r in routers:
+                    r.release()
+                lock.release()
+                rec["state"] = STOPPED
+                rec["error"] = f"pilot {p['entity']}: {e}"
+                write_json(path, rec)
+                print(f"scensim stack: {rec['error']}", file=sys.stderr)
+                return 3
     stop = {"now": False}
 
     def on_signal(*_):
@@ -2361,7 +2449,7 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
                                   file=sys.stderr, flush=True)
                         continue
                     p.pop("loading", None)
-                    if check_ready(p.get("ready"), ros_env(rec, p["domain"]),
+                    if check_ready(p.get("ready"), ros_env(rec, p["domain"], p),
                                    stop=lambda: stop["now"]):
                         p["ready_at"] = iso_now()
                         p["load_restarts"] = 0  # a later start that fails to load gets its own
@@ -2424,6 +2512,8 @@ def keep(stack_dir, poll=5.0, once=False, pilot_command=None,
             rec["stopped"] = iso_now()
             write_json(path, rec)
             event(stack_dir, "stack.stop")
+        for r in routers:
+            r.release()
         lock.release()
         for sig, h in previous.items():
             signal.signal(sig, h)
