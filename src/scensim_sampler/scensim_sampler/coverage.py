@@ -29,7 +29,7 @@ from pathlib import Path
 
 import yaml
 
-from .record import CATEGORY, FAMILIES
+from .record import CATEGORY, FAMILIES, NON_RISK
 
 SCHEMA = "scensim.coverage/1"
 FAILURE = ("verdict", "contact", "either")
@@ -84,6 +84,9 @@ def load_catalogue(path):
     for c in cats:
         if not isinstance(c, str) or not CATEGORY.match(c):
             raise CoverageError(f"{path}: {c!r} is not R<family>.<category>.<subtype>")
+        if _non_risk(c):
+            raise CoverageError(f"{path}: {c} is not a risk family's (X): a catalogue lists the "
+                                "risk categories only")
     cells = doc.get("cells") or {}
     if not isinstance(cells, dict):
         raise CoverageError(f"{path}: cells is {{category: {{attribute: [levels]}}}}")
@@ -426,6 +429,10 @@ def _conditional(rate, rows, category, cell):
     return {"conditional": out}
 
 
+def _non_risk(category):
+    return isinstance(category, str) and category.split(".")[0] == NON_RISK
+
+
 def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
     """The coverage report as a dict (schema scensim.coverage/1). A cell or a t-tuple is covered
     at `min_runs` judged runs (errors not judged; testing-framework.md section 2.8)."""
@@ -434,6 +441,12 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
     if isinstance(min_runs, bool) or not isinstance(min_runs, int) or min_runs < 1:
         raise CoverageError(f"min_runs is an integer >= 1, not {min_runs!r}")
     items = list(items)
+    # X is not a risk family: its runs are named apart, never in a risk table (133, 2026-12-02)
+    non_risk = {}
+    for r, _ in items:
+        if _non_risk(r.get("category")):
+            non_risk[r["category"]] = non_risk.get(r["category"], 0) + 1
+    items = [(r, o) for r, o in items if not _non_risk(r.get("category"))]
     replays = [o["run"] for _, o in items if o.get("replay")]
     items = [(r, o) for r, o in items if not o.get("replay")]
     t = t or (catalogue or {}).get("t") or 2
@@ -539,7 +552,8 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
            "errors_by_kind": _by_kind(items),
            "seeds_not_applied": sum(o["seeds_not_applied"] and not o["error"]
                                     for _, o in items),
-           "layer1": layer1, "layer2": l2, "layer3": l3}
+           "layer1": layer1, "layer2": l2, "layer3": l3,
+           "non_risk": dict(sorted(non_risk.items()))}
     if catalogue and catalogue.get("exposure"):
         out["overall"] = _overall(catalogue["exposure"], by_cat, failure)
     return out
@@ -610,6 +624,9 @@ def format_report(rep):
     if rep.get("errors_by_kind"):
         lines.append("  errors by kind: " + ", ".join(f"{k} {n}"
                                                        for k, n in rep["errors_by_kind"].items()))
+    if rep.get("non_risk"):
+        lines.append("  left out, not a risk family (X): " + ", ".join(
+            f"{c} {n} runs" for c, n in rep["non_risk"].items()))
     l1 = rep["layer1"]
     lines.append("")
     lines.append("1. categories" + ("" if l1["from_catalogue"] else
