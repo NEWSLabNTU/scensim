@@ -108,7 +108,8 @@ Owner 139. Depends on nothing.
   - `robustness(req, traces, map_dir=None) -> float`;
   - `RequirementError(ValueError)`.
 
-**Built-in quantities.** `gap` (min over others of `signed_distance`, box to box, m); `ttc`
+**Built-in quantities.** `gap` (min over others of `signed_distance`, box to box, m; +∞ when
+the run has no other entity, kept unclipped here, task 7 clips it); `ttc`
 (gap / closing speed, closing speed from consecutive frames' centres over sim_time; +∞ when not
 closing or the other is not on the shared path, clipped at `cap_s`); shared path: the other's
 centre lies in the lanelet containing the ego's centre or its successor ahead, and ahead of the
@@ -310,8 +311,9 @@ Owner 118. Depends on nothing.
 
 **Interfaces.**
 - Produces:
-  - `gate_scalar(robustness: dict[str, float], scales: dict[str, float]) -> float` (min of
-    robustness / scale);
+  - `GATE_CLIP = 10.0`; `gate_scalar(robustness: dict[str, float], scales: dict[str, float])
+    -> float` (min over requirements of robustness / scale, each clipped to [−GATE_CLIP,
+    +GATE_CLIP] first; +∞ becomes +10);
   - `cp_lower(k: int, n: int, level: float = 0.95) -> float` (`beta.ppf(1 - level, k, n - k + 1)`,
     0 at k = 0);
   - `harness_gate(harness: dict, runs: dict, cap: float) -> dict` (per cell and overall;
@@ -324,6 +326,8 @@ Owner 118. Depends on nothing.
 **Steps.**
 1. Failing tests:
    - `test_cp_lower_one_of_five`: `cp_lower(1, 5)` is 0.0102 within 1e-4.
+   - `test_gate_scalar_clipped`: `gate_scalar({"no_contact": inf, "ttc_min": 50.0},
+     {"no_contact": 1.0, "ttc_min": 1.0}) == 10.0`; with `ttc_min` at −30.0 it is −10.0.
    - `test_harness_small_cell_not_void`: 1 of 5 in a cell at cap 0.02 does not void.
    - `test_harness_bad_cell_void`: 8 of 20 in one cell voids, overall below the cap.
    - `test_gate_ties_and_odd_n` (review focus 5): 299 equal scalars give p = 1 and no void; the

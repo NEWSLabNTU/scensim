@@ -187,9 +187,11 @@ between runs within one stack** (section 7, item 7), and every claim passes an
 **exchangeability gate** (section 9, item 1):
 
 - **the scalar**: each run's minimum, over the claim's safety requirements, of the requirement's
-  robustness divided by its declared scale (section 10, item f). Robustness, not pass or fail:
-  a zero-failure claim has no failures to compare. Errored runs are left out of the gate; the
-  error rules already count them;
+  robustness divided by its declared scale (section 10, item f), each ratio first clipped to
+  [−10, +10] (`GATE_CLIP`), so one requirement's unbounded value cannot dominate or break the
+  test: `no_contact` is +∞ in a run with no other entity, and stays so in the requirement's own
+  result. Robustness, not pass or fail: a zero-failure claim has no failures to compare. Errored
+  runs are left out of the gate; the error rules already count them;
 - **the tests**, permutation tests on that scalar: the early half against the late half in run
   order **within each stack**, and, when the claim ran on more than one stack, the stacks
   against each other (one k-sample test; section 10, item b). The tests share the gate's level
