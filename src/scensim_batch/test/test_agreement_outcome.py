@@ -6,7 +6,6 @@ the judges that need the simulator are named seats-only, not compared."""
 import json
 import shutil
 import sys
-import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
