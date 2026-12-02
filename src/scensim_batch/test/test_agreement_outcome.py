@@ -141,3 +141,13 @@ def test_a_caller_with_a_bare_outcome_still_compares_it(tmp_path):
     o = A.compare({"poses": poses, "steps": {}, "outcome": "passed"},
                   {"poses": poses, "steps": {}, "outcome": "passed"})["outcome"]
     assert o["agree"] is True and o["storyboard"]["agree"] is True and o["box_gap"] is None
+
+
+def test_a_seats_run_without_its_junit_has_an_unknown_storyboard(tmp_path):
+    """A bundle that kept result.json but not junit.xml (092-k23's NAS copies): the seats
+    storyboard cannot be read, so the component's agreement is unknown, not a disagreement."""
+    run = seats_run(tmp_path, (PASS_CASE,))
+    (run / "junit.xml").unlink()
+    o = row(A.seats_outcome(run), "passed", None)
+    assert o["storyboard"] == {"seats": None, "batch": "passed", "agree": None}
+    assert o["agree"] is None and o["seats_verdict"] == "passed"
