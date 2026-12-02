@@ -15,6 +15,11 @@ is an e-process against the null p > p0 (or p >= p0):
   single early failure (one in the first run gives e = (1 + p0) / (2 p0), 50.5 at p0 0.01): it
   means P(fail) > p0 at confidence 1 - a', not an estimate of the failure rate; the report's
   rate line beside it gives the size.
+- **Errors by verdict** (section 2.4, 139's review): a run's outcome is passed, failed (judged),
+  or an error of class pilot or unattributed (harness errors are excluded before the test).
+  Toward holds every failure and error counts as a failure; toward refuted an unattributed
+  error counts as a pass. Each verdict takes the conservative reading of an error whose class
+  may be wrong: one unattributed error on run 1 does not refute.
 
 Both mixtures are computed in log space: p0^k (1 - p0)^(n - k) is below 1e-308 near n = 70 000
 at p0 = 0.01. The integrals are incomplete beta functions, betainc(k + 1, n - k + 1, p0) *
@@ -27,6 +32,7 @@ import numpy as np
 from scipy.special import betainc, betaln
 
 KINDS = ("zero_failure", "mixture")
+OUTCOMES = ("passed", "failed", "pilot", "unattributed")
 
 
 def family_alpha(alpha: float, m: int) -> float:
@@ -93,23 +99,29 @@ class Test:
         self.kind, self.p0, self.alpha_prime, self.budget = kind, p0, alpha_prime, budget
         self.threshold = -math.log(alpha_prime)
         self.n_needed = zero_failure_n(p0, alpha_prime) if kind == "zero_failure" else None
-        self.n = self.k = 0
+        self.n = self.k_hold = self.k_refute = 0
         self.state = "open"
 
-    def step(self, failed: bool) -> str:
+    def step(self, outcome: str) -> str:
+        """One run's outcome: `passed`, `failed` (judged), `pilot` or `unattributed` (error
+        classes). Counted by verdict: toward holds every one but `passed` is a failure; toward
+        refuted only `failed` and `pilot` are, and `unattributed` is a pass."""
+        if not isinstance(outcome, str) or outcome not in OUTCOMES:
+            raise ValueError(f"outcome {outcome!r}: one of {', '.join(OUTCOMES)}")
         if self.state != "open":
             return self.state
         self.n += 1
-        self.k += bool(failed)
+        self.k_hold += outcome != "passed"
+        self.k_refute += outcome in ("failed", "pilot")
         if self.kind == "zero_failure":
-            if self.k:
+            if self.k_hold:
                 self.state = "not_shown"
             elif self.n >= self.n_needed:
                 self.state = "holds"
             return self.state
-        if log_mixture_e(self.n, self.k, self.p0) >= self.threshold:
+        if log_mixture_e(self.n, self.k_hold, self.p0) >= self.threshold:
             self.state = "holds"
-        elif log_refute_e(self.n, self.k, self.p0) >= self.threshold:
+        elif log_refute_e(self.n, self.k_refute, self.p0) >= self.threshold:
             self.state = "refuted"
         elif self.n >= self.budget:
             self.state = "not_shown"
