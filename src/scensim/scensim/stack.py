@@ -1217,6 +1217,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
                        "overlays": overlaysmod.resolved(project, b.spec, host),
                        "component": componentmod.resolved(project, b.spec, host),
                        "vehicle_interface": componentmod.profile_of(b.spec),
+                       **container_record(project, b.spec),
                        "ready_at": None})
     numbers = s.numbers()
     record = {
@@ -1487,7 +1488,7 @@ def pilot_argv(rec: dict, p: dict, entry: dict, log_dir: Path) -> list:
     args = dict(rec.get("pilot_contract") or {})
     args["entity"] = p["entity"]
     for k, v in entry.items():
-        if k in ("entity", "kind", "domain", "args"):
+        if k in ("entity", "kind", "domain", "args") + CONTAINER_KEYS:
             continue
         args[k] = v
     args.update(entry.get("args") or {})
@@ -1500,7 +1501,13 @@ def pilot_argv(rec: dict, p: dict, entry: dict, log_dir: Path) -> list:
         v = "" if v is None else str(v)
         if v != "":
             words.append(f"{k}:={v}")
-    extra = () if p["kind"] == "carla_basic" else launchermod.ISOLATED_CONTAINERS
+    if p["kind"] == "carla_basic":
+        extra = ()
+    else:
+        config = entry.get("play_launch_config")
+        extra = launchermod.container_flags(
+            entry.get("container_mode"),
+            str(Path(rec.get("project") or ".") / config) if config else None)
     argv = launchermod.command(launchermod.of(rec), [os.path.join(rec["pilots_dir"], name)],
                                words, log_dir, play_launch_flags=extra)
     extra = overlaysmod.flags(p.get("overlays"))
@@ -1511,6 +1518,24 @@ def pilot_argv(rec: dict, p: dict, entry: dict, log_dir: Path) -> list:
     if extra:
         return ["bash", str(OVERLAY_ENV), *extra, *dds, "--", *argv]
     return argv
+
+
+# a pilot's container keys (roadmap 096 B): play_launch's, never launch arguments
+CONTAINER_KEYS = ("container_mode", "play_launch_config")
+
+
+def container_record(project, spec: dict) -> dict:
+    """What stack.json records of a pilot's containers: its mode (None for carla_basic, which
+    has none) and its play_launch config's path (as the testbench names it) and sha256."""
+    if spec.get("kind") == "carla_basic":
+        return {"container_mode": None, "play_launch_config": None}
+    config = spec.get("play_launch_config")
+    rec = None
+    if config:
+        data = (Path(project) / config).read_bytes()
+        rec = {"path": config, "sha256": hashlib.sha256(data).hexdigest()}
+    return {"container_mode": spec.get("container_mode") or "isolated",
+            "play_launch_config": rec}
 
 
 OVERLAY_ENV = Path(__file__).resolve().parent / "overlay_env.bash"
