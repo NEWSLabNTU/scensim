@@ -1,4 +1,7 @@
-"""scripts/check_gate_attestation.py: the PR body's `gate ok` line names the PR head's tree."""
+"""scripts/check_gate_attestation.py: the PR body's `gate ok <sha>` line attests the PR's own
+change. The gated commit's change outside docs/ (its diff from its merge-base with the base
+branch, as `git patch-id --stable`) must equal the PR head's. A rebase that applies cleanly
+keeps it; one that resolved a conflict in code does not; a docs-only PR needs no line."""
 import json
 import subprocess
 import sys
@@ -11,100 +14,163 @@ SCRIPT = ROOT / "scripts" / "check_gate_attestation.py"
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_gate_attestation as att  # noqa: E402
 
-SHA = "dc6676e9ea9fc84da4e6c2a47dfe4f26dc215146"
-LINE = (f"gate ok {SHA} tree {{tree}} on newslab-118-server 2026-12-03T01:17:59+08:00: build "
-        "test check clean; Isaac lane ran (1404 tests); colcon-cargo-ros2 0.5.5")
+TAIL = (" tree 0123abcd on newslab-118-server 2026-12-03T01:17:59+08:00: build test check "
+        "clean; Isaac lane ran (1404 tests); colcon-cargo-ros2 0.5.5")
+
+
+def line(sha):
+    return f"gate ok {sha}{TAIL}"
+
+
+class Repo:
+    """main with code and docs; branches made from it."""
+
+    def __init__(self, d):
+        self.d = d
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@t")
+        self.git("config", "user.name", "t")
+        self.write("src/a.py", "".join(f"a{i} = {i}\n" for i in range(20)))
+        self.write("src/b.py", "b = 1\n")
+        self.write("docs/x.md", "x\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "main")
+
+    def git(self, *a):
+        return subprocess.run(["git", "-C", str(self.d), *a], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, path, text):
+        p = self.d / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text)
+
+    def commit(self, branch, files, msg="c", base=None):
+        """A commit on branch (made from base, or main when new); main itself when
+        branch is main."""
+        if branch == "main":
+            self.git("checkout", "-q", "main")
+        elif base or branch not in self.git("branch", "--format=%(refname:short)").split():
+            self.git("checkout", "-q", "-B", branch, base or "main")
+        else:
+            self.git("checkout", "-q", branch)
+        for path, text in files.items():
+            self.write(path, text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", msg)
+        sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        return sha
+
+    def check(self, head, body, *extra):
+        f = self.d.parent / "body"
+        f.write_text(body)
+        return subprocess.run([sys.executable, str(SCRIPT), "--head", head, "--base", "main",
+                               "--body-file", str(f), *extra], cwd=self.d, capture_output=True,
+                              text=True, check=False)
 
 
 @pytest.fixture
 def repo(tmp_path):
-    """A repository with two commits of different trees and a third of the second's tree."""
-    def git(*a):
-        return subprocess.run(["git", "-C", str(tmp_path), *a], check=True, capture_output=True,
-                              text=True).stdout.strip()
-    git("init", "-q")
-    git("config", "user.email", "t@t")
-    git("config", "user.name", "t")
-    (tmp_path / "a").write_text("1")
-    git("add", "a")
-    git("commit", "-qm", "one")
-    (tmp_path / "a").write_text("2")
-    git("commit", "-qam", "two")
-    git("commit", "-q", "--amend", "-m", "two, reworded")
-    return tmp_path, git
+    (tmp_path / "r").mkdir()
+    return Repo(tmp_path / "r")
 
 
-def run(repo_dir, *args):
-    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=repo_dir,
-                          capture_output=True, text=True, check=False)
+A_FIX = "".join(f"a{i} = {i}\n" for i in range(19)) + "a19 = 'fixed'\n"
 
 
-def test_a_line_naming_the_heads_tree_attests(repo):
-    d, git = repo
-    head, tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
-    body = d / "body"
-    body.write_text("Fixes the thing.\n\n" + LINE.format(tree=tree[:8]) + "\n")
-    r = run(d, "--head", head, "--body-file", str(body))
+def test_the_gated_commit_itself_attests(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, "Fixes a19.\n\n" + line(head) + "\n")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert f"names this head's tree {tree[:8]}" in r.stdout
+    assert "attested" in r.stdout and head[:8] in r.stdout
 
 
-def test_the_tree_counts_not_the_commit(repo):
-    """A reworded commit keeps its tree: the gate of the old commit still attests it."""
-    _d, git = repo
-    ok, _ = att.verdict(LINE.format(tree=git("rev-parse", "HEAD^{tree}")[:8]),
-                        git("rev-parse", "HEAD^{tree}"))
-    assert ok
+def test_a_clean_rebase_keeps_the_attestation(repo):
+    """main moves (another file); the PR rebased onto it applies cleanly: same change."""
+    gated = repo.commit("pr", {"src/a.py": A_FIX})
+    repo.commit("main", {"src/b.py": "b = 2\n"})
+    repo.git("checkout", "-q", "-b", "pr2", gated)
+    repo.git("rebase", "-q", "main")
+    head = repo.git("rev-parse", "HEAD")
+    repo.git("checkout", "-q", "main")
+    assert head != gated
+    r = repo.check(head, line(gated))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attested" in r.stdout
 
 
-def test_a_line_naming_another_tree_fails_naming_both(repo):
-    d, git = repo
-    old, head = git("rev-parse", "HEAD~1^{tree}"), git("rev-parse", "HEAD")
-    body = d / "body"
-    body.write_text(LINE.format(tree=old[:8]))
-    r = run(d, "--head", head, "--body-file", str(body))
+def test_a_rebase_that_resolved_a_code_conflict_needs_a_re_gate(repo):
+    """main changed the same line; the resolution is a different change."""
+    gated = repo.commit("pr", {"src/a.py": A_FIX})
+    repo.commit("main", {"src/a.py": A_FIX.replace("'fixed'", "'main'")})
+    head = repo.commit("pr3", {"src/a.py": A_FIX.replace("'fixed'", "'fixed and main'")},
+                       base="main")
+    r = repo.check(head, line(gated))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "FAILED" in r.stdout and gated[:8] in r.stdout and "re-gate" in r.stdout
+
+
+def test_a_docs_only_pr_needs_no_line(repo):
+    head = repo.commit("docs", {"docs/x.md": "x, clearer\n"})
+    r = repo.check(head, "Clearer docs.")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "docs only" in r.stdout
+
+
+def test_a_docs_change_beside_the_gated_code_keeps_it(repo):
+    """A docs commit added after the gate: the change outside docs/ is the same."""
+    gated = repo.commit("pr", {"src/a.py": A_FIX})
+    head = repo.commit("pr", {"docs/x.md": "x, and a19\n"})
+    r = repo.check(head, line(gated))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_line_attesting_a_different_change_fails(repo):
+    other = repo.commit("other", {"src/b.py": "b = 3\n"})
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line(other))
     assert r.returncode == 1
-    assert old[:8] in r.stdout and git("rev-parse", "HEAD^{tree}")[:8] in r.stdout
-    assert "FAILED" in r.stdout
+    assert "FAILED" in r.stdout and other[:8] in r.stdout
 
 
 def test_no_line_fails_and_a_failed_gate_never_counts(repo):
-    _d, git = repo
-    tree = git("rev-parse", "HEAD^{tree}")
-    for body in ("", "no gate yet", f"gate FAILED {SHA} at test: tree {tree[:8]}"):
-        ok, msg = att.verdict(body, tree)
-        assert not ok and "no `gate ok" in msg, body
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    for body in ("", "no gate yet", f"gate FAILED {head} at test: last line: x"):
+        r = repo.check(head, body)
+        assert r.returncode == 1 and "no `gate ok" in r.stdout, (body, r.stdout, r.stderr)
 
 
 def test_a_draft_needs_no_line_yet(repo):
-    _d, git = repo
-    ok, msg = att.verdict("", git("rev-parse", "HEAD^{tree}"), draft=True)
-    assert ok and "not yet" in msg and "marked ready" in msg
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, "", "--draft")
+    assert r.returncode == 0 and "not yet" in r.stdout and "marked ready" in r.stdout
 
 
 def test_the_line_may_sit_in_a_code_span_or_block(repo):
-    _d, git = repo
-    tree = git("rev-parse", "HEAD^{tree}")
-    for body in (f"`{LINE.format(tree=tree[:8])}`", f"```\n{LINE.format(tree=tree[:8])}\n```"):
-        assert att.verdict(body, tree)[0], body
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    for body in (f"`{line(head)}`", f"```\n{line(head)}\n```"):
+        assert repo.check(head, body).returncode == 0, body
+
+
+def test_a_gated_commit_not_here_is_named(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line("f" * 40))
+    assert r.returncode == 1 and "f" * 8 in r.stdout and "not found" in r.stdout
 
 
 def test_the_event_payload(repo):
-    """On pull_request: body, head and draft from GITHUB_EVENT_PATH."""
-    d, git = repo
-    head, tree = git("rev-parse", "HEAD"), git("rev-parse", "HEAD^{tree}")
-    ev = d / "event.json"
-    for draft, body, rc in ((False, LINE.format(tree=tree[:8]), 0), (False, None, 1),
-                            (True, None, 0)):
-        ev.write_text(json.dumps({"pull_request": {"body": body, "draft": draft,
-                                                   "head": {"sha": head}}}))
-        r = run(d, "--event", str(ev))
+    """On pull_request: body, head, base and draft from the event."""
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    ev = repo.d.parent / "event.json"
+    for draft, body, rc in ((False, line(head), 0), (False, None, 1), (True, None, 0)):
+        ev.write_text(json.dumps({"pull_request": {
+            "body": body, "draft": draft, "head": {"sha": head}, "base": {"ref": "main"}}}))
+        r = subprocess.run([sys.executable, str(SCRIPT), "--event", str(ev)], cwd=repo.d,
+                           capture_output=True, text=True, check=False)
         assert r.returncode == rc, (draft, body, r.stdout, r.stderr)
 
 
-def test_an_unknown_head_is_a_usage_error(repo):
-    d, _git = repo
-    body = d / "body"
-    body.write_text("")
-    r = run(d, "--head", "0" * 40, "--body-file", str(body))
-    assert r.returncode == 2 and "not a commit here" in r.stderr
+def test_lines_parses_only_gate_ok():
+    sha = "dc6676e9ea9fc84da4e6c2a47dfe4f26dc215146"
+    assert att.lines(f"x\n{line(sha)}\ngate FAILED {sha} at build: y") == [sha]

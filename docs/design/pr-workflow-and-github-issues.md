@@ -41,7 +41,7 @@ what it runs depends on the event.
 
 | Lane | Event | Runs | Target |
 |---|---|---|---|
-| PR | `pull_request` | check_docs, check_pins (pins move forward only), the static lane rules, ruff, rustfmt, clippy, Python unit tests that need no Autoware, CARLA or Isaac; the **gate attestation**: the PR body's `gate ok` line names this PR head's tree | ≤ 10 min |
+| PR | `pull_request` | check_docs, check_pins (pins move forward only), the static lane rules, ruff, rustfmt, clippy, Python unit tests that need no Autoware, CARLA or Isaac; the **gate attestation**: the PR body's `gate ok` line attests this PR's change (below) | ≤ 10 min |
 | Queue | `merge_group` | `colcon build`, `just test` without the Isaac lane, `just check` | ≤ 45 min a batch |
 | Nightly / dispatch | `schedule`, `workflow_dispatch` | the cheap and queue lanes on `main`, flake counts | not required |
 
@@ -49,6 +49,14 @@ Jobs run in `container:` on one image, `ghcr.io/newslabntu/scensim-ci:<tag>` (Ub
 ROS 2 Humble, the Autoware 1.5 packages our build and tests need, Rust and the colcon plugins),
 rebuilt on a schedule and when a dependency moves. Build caching: sccache with the Actions cache
 backend (a hosted runner's path is the same every job, so cache keys hit).
+
+**The gate attestation** (133, 2026-12-03; `scripts/check_gate_attestation.py`) attests the
+PR's own change, not a tree. The change is the PR's diff outside `docs/` from its merge-base
+with the base branch, as `git patch-id --stable`; the gated commit's (`gate ok <sha>`, against
+its own merge-base) must equal the PR head's. A rebase that applies cleanly keeps the change,
+so the attestation carries over; a rebase that resolved a conflict in code changes it, and the
+PR needs a re-gate. A PR whose diff outside `docs/` is empty needs no line and passes saying
+so. Integration with the new `main` is the queue lane's job.
 
 CARLA scenarios, Isaac Sim and anything on a GPU stay out of `CI`: they are covered by the local
 gate before ready and by lab runs, whose results go in the PR or its issue.
