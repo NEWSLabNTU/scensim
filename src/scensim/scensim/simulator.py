@@ -678,6 +678,17 @@ def python_client(rec: dict, cache, installed=None, py=None):
                   f"(pip install --user <CARLA>/PythonAPI/carla/dist/carla-{version}-"
                   f"cp{py[0]}{py[1]}-*.whl)")
 
+def client_for_root(root, cache, installed=None, py=None):
+    """``python_client`` for the CARLA package at ``root``, its version read from the package
+    (issue 253: carla_up.sh's health check, which has no stack record): ``(directory, None)``,
+    ``(None, None)`` when this Python's client is that release, else ``(None, why)``."""
+    version = root_version(root)
+    if not version:
+        return None, f"no CARLA package at {root} (no VERSION file or known layout)"
+    rec = {"host": "localhost", "port": None, "version": version, "root": str(root)}
+    return python_client(rec, cache, installed=installed, py=py)
+
+
 def version_problem(rec: dict, probed):
     """Why a started CARLA that answers ``probed`` is not the one the stack planned for, or
     None. The stack chose its cars' bodies from the version it knew before CARLA started."""
@@ -1050,7 +1061,18 @@ def main(argv=None) -> int:
     r.add_argument("--parent", type=int, required=True)
     r.add_argument("--grace", type=float, default=REAP_GRACE)
     r.add_argument("--ready", help="a file written once the reaper is armed (issue 193)")
+    c = sub.add_parser("client", help="the directory of the CARLA package's own Python client, "
+                       "unpacked (issue 253); nothing when this Python's is that release")
+    c.add_argument("--root", required=True, help="the CARLA package (CARLA_DIR)")
+    c.add_argument("--cache", default="~/.cache/scensim", help="where the client is unpacked")
     a = ap.parse_args(argv)
+    if a.cmd == "client":
+        d, problem = client_for_root(a.root, a.cache)
+        if d is not None:
+            print(d)
+        if problem:
+            print(problem, file=sys.stderr)
+        return 0
     _test_pause("startup")
     return reap(a.pid, a.parent, a.grace, ready=a.ready)
 
