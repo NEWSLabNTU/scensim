@@ -8,7 +8,7 @@ setup(
     packages=[package_name, package_name + '.behaviour'],
     # `project new`'s starters, read from beside scensim/project.py
     package_data={package_name: ['templates/*/*', 'templates/*/*/*', 'autoware_env.bash', 'overlay_env.bash',
-                                 'requirements.yaml'],
+                                 'requirements.yaml', 'error_classes.yaml'],
                   package_name + '.behaviour': ['sets/*.yaml']},
     data_files=[
         ('share/ament_index/resource_index/packages', ['resource/' + package_name]),
