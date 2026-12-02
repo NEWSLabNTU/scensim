@@ -303,7 +303,8 @@ class Acceptance(unittest.TestCase):
         cell's search reaches its fresh stage and ends (a K11 search ends there; the cells that
         never fail keep stepping, so "most steps" is not the measure), the bandit's posterior
         mean is highest there, the archive holds an elite at most 0 in it, and that cell's
-        fresh-stage conditional rate covers the true one, P(speed > 1.5) = 0.0668."""
+        fresh-stage conditional rate covers the true one, P(speed > 1.5) = 0.0668. Its scenario
+        fixes the road, so it has no joint without a declared exposure weight (issue 256)."""
         d = write_dir()
         try:
             out, st = explore(d, steps=20)
@@ -321,7 +322,9 @@ class Acceptance(unittest.TestCase):
             lo, hi = cond["interval"]
             self.assertLessEqual(lo, truth)
             self.assertGreaterEqual(hi, truth)
-            self.assertAlmostEqual(wet["joint"]["p"], cond["p"] * wet["mass"], places=12)
+            # its scenario fixes the road: no joint without an exposure weight (issue 256)
+            self.assertIsNone(wet["joint"])
+            self.assertIn("road", wet["joint_why"])
         finally:
             d.close()
 
