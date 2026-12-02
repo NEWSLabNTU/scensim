@@ -103,6 +103,13 @@ that overlap is what the coverage cells in section 4 capture.
 | detours and closures | unexpected closures, a police-directed detour |
 | handover | a takeover request and its timing (Level 3), no driver response |
 
+### X: not a risk family
+
+`X.<category>.<subtype>` names a scenario that describes no risk: an acceptance route or a test
+fixture, such as testing framework T9's ego alone on a route (`X.acceptance.ego_alone`). The
+sampler accepts it so such a scenario can be drawn; the coverage report leaves its runs out of
+every table and names them apart, and a coverage catalogue does not list it (133, 2026-12-02).
+
 ## 3. What a scenario must express, per family
 
 | Family | Actors and behaviour | World knobs | Events during a run | Today in OpenSCENARIO and scensim |
