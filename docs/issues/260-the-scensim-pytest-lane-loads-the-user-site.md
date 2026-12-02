@@ -1,7 +1,7 @@
 # 260: the scensim pytest lane loads the user site
 
 **Status:** fixed on stack9 (243, 2026-12-03): every Python test lane of `just test` runs with
-`PYTHONNOUSERSITE=1` but two named ones, and a static check keeps it so. **Severity:** high. The
+`PYTHONNOUSERSITE=1` but three named ones, and a static check keeps it so. **Severity:** high. The
 gate fails on any host with a numpy 2 in `~/.local`, whatever the code; stack 9's first gate did.
 **Found:** 2026-12-03, by 243, in stack 9's gate (938907c8) on newslab-server243.
 
@@ -30,14 +30,17 @@ The other lanes had no such import yet, and kept the user site by default.
 
 Every Python test lane (`python3 -m pytest` or `python3 -m unittest`) of `just test` runs with
 `PYTHONNOUSERSITE=1`. `scripts/test_user_site_rule.py` checks the recipe statically, so it fails
-on any host, with or without a numpy 2 in `~/.local`. Two lanes keep the user site, by name:
+on any host, with or without a numpy 2 in `~/.local`. Three lanes keep the user site, by name:
 
 - the second `test_record.py` run, where a jsonschema 4 or later checks the record's schema (the
   system's 3.2 skips those tests);
 - `src/scensim_launch/test`: play_launch is installed with pip --user by design (0.41.2 here),
   and its launcher tests spawn `~/.local/bin/play_launch`, which inherits the variable and cannot
   import its own package. Without the user site, 10 tests skip ("play_launch >= 0.30 needed")
-  and `test_launchers_parity` fails.
+  and `test_launchers_parity` fails;
+- `scripts/test_coop_pilots_dir.py` and `scripts/test_crossing_aw_score.py`, split out of the
+  scripts lane into their own: they import the CARLA client (`arena`, `crossing_aw`), also
+  installed with pip --user, and without the user site 14 of their tests skip.
 
 A guard keeps the exceptions honest: collecting each of them must import neither scipy nor torch,
 the modules a numpy 2 in the user site breaks (scipy here; torch with "_ARRAY_API not found").
@@ -47,7 +50,8 @@ numpy serves it.
 ## Measured before the fix (stack 9's built gate tree, under the gate's environment)
 
 Without the user site: `src/scensim/test` 1284 passed, 5 skipped; the scripts lane 219 passed,
-14 skipped; `src/czp/test` 86 passed; the world server's unittest OK;
+14 skipped (233 passed with it: the CARLA client's 14, hence their own lane, 22 passed with the
+user site and no scipy or torch collected); `src/czp/test` 86 passed; the world server's unittest OK;
 `src/autoware_sim_vehicle/test` 139 passed (the same with the user site); the scenario vehicle
 lane 10 passed (the same). `scensim_launch` without it: 1 failed, 423 passed, 13 skipped; with
 it: 435 passed, 2 skipped.
@@ -56,5 +60,5 @@ it: 435 passed, 2 skipped.
 
 Doc, then the red (`scripts/test_user_site_rule.py`, in the scripts lane: the two rule tests
 failed on 7 lanes, the guard and the parser test passed), then `PYTHONNOUSERSITE=1` on those 7
-lanes. The user-site numpy stays: other work on the account may use it, and the lanes no longer
+lanes, with the CARLA client's two scripts tests in a lane of their own. The user-site numpy stays: other work on the account may use it, and the lanes no longer
 see it.

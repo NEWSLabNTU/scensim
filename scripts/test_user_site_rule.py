@@ -16,9 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # - scensim_launch: play_launch is installed with pip --user by design, and its launcher tests
 #   spawn ~/.local/bin/play_launch, which inherits the variable and cannot import itself without
 #   the user site (10 tests skip, one fails). That lane must not import what a numpy 2 breaks:
-#   test_the_lanes_with_the_user_site_import_no_scipy_or_torch.
+#   test_the_lanes_with_the_user_site_import_no_scipy_or_torch;
+# - the scripts tests that import the CARLA client (arena, crossing_aw), also pip --user: without
+#   the user site they skip (14 tests).
 WITH_USER_SITE = ("python3 -m pytest -q src/scensim_sampler/test/test_record.py",
-                  "python3 -m pytest -q src/scensim_launch/test")
+                  "python3 -m pytest -q src/scensim_launch/test",
+                  "python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py")
 # What a numpy 2 in ~/.local breaks: compiled modules built against the system's numpy 1.x.
 # numpy itself is fine either way (scensim_launch's svl_to_carla imports it).
 BROKEN_BY_A_USER_NUMPY = ("scipy", "torch")
@@ -64,7 +67,7 @@ def test_every_python_test_lane_runs_without_the_user_site():
     assert with_user_site == [], "\n".join(with_user_site)
 
 
-def test_the_one_lane_with_the_user_site_is_the_named_one():
+def test_the_lanes_with_the_user_site_are_the_named_ones():
     found = [c for c in lanes(recipe("test")) if "PYTHONNOUSERSITE=1" not in c]
     assert [c for c in found if any(c.endswith(w) for w in WITH_USER_SITE)] == found
 

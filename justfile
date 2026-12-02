@@ -426,14 +426,19 @@ test:
     # SSv2's protos in scensim_world_protocol are the fork's (roadmap 051)
     # no pytest plugins: ROS's launch_testing hook would import scripts/test_phase1.py, a
     # live ZMQ client (pyzmq, the runtime's protobuf), and fail where those differ (swb 139)
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_ssv2_protos.py scripts/test_sim_time.py scripts/test_t3.py scripts/test_ego_used.py scripts/test_stack_up.py scripts/test_coop_pilots_dir.py scripts/test_land_pin.py scripts/test_pre_push.py scripts/test_czp_rows_check.py scripts/test_crossing_aw_score.py scripts/test_world_keys.py scripts/test_build_jobs.py scripts/test_check_release_rosdep.py scripts/test_isaac_lane.py scripts/test_gate.py scripts/test_check_docs.py scripts/test_audit_pending.py scripts/test_perf_rule.py scripts/test_user_site_rule.py scripts/test_carla_up.py scripts/test_zenoh_lane.py scripts/sim_compare/test_scene.py
+    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_ssv2_protos.py scripts/test_sim_time.py scripts/test_t3.py scripts/test_ego_used.py scripts/test_stack_up.py scripts/test_land_pin.py scripts/test_pre_push.py scripts/test_czp_rows_check.py scripts/test_world_keys.py scripts/test_build_jobs.py scripts/test_check_release_rosdep.py scripts/test_isaac_lane.py scripts/test_gate.py scripts/test_check_docs.py scripts/test_audit_pending.py scripts/test_perf_rule.py scripts/test_user_site_rule.py scripts/test_carla_up.py scripts/test_zenoh_lane.py scripts/sim_compare/test_scene.py
+    # with the user site (issue 260): these import the CARLA client, installed with pip --user;
+    # scripts/test_user_site_rule.py checks this lane imports no scipy or torch
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py
     # T1, world-server conformance (077 item 56): skipped unless SCENSIM_WORLD_CHECK=carla|isaac
     # names a running world server (SCENSIM_WORLD_ENDPOINT, SCENSIM_WORLD_MAP; scripts/test_world_conformance.py)
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs scripts/test_world_conformance.py
+    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs scripts/test_world_conformance.py
     # run_suite's discovery and JUnit aggregation (stdlib only, no ROS graph needed)
+    # with the user site (issue 260): play_launch is installed with pip --user, and the launcher
+    # tests spawn it; scripts/test_user_site_rule.py checks this lane imports no scipy or torch
     python3 -m pytest -q src/scensim_launch/test
     # the user commands (project, assets, seat, stack, run, runs), roadmap 076
-    python3 -m pytest -q src/scensim/test
+    PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test
     # The RoboRacer example's pure parts: the stand-in component, the protocol, the harness's
     # quantities and bands, the fit's stages, the recovery check (roadmap 091 W23, W10)
     # Without the user site, as scensim_isaac_world's step: their scipy and torch are the system's,
@@ -460,10 +465,10 @@ test:
         echo "scensim_batch: skipped, torch does not import (PYTHONNOUSERSITE=1 python3 -c 'import torch')"
     fi
     # The conflict-zone protocol's library: unit and property tests (roadmap 078 I2)
-    python3 -m pytest -q src/czp/test
+    PYTHONNOUSERSITE=1 python3 -m pytest -q src/czp/test
     # The world server shell, on a fake world (roadmaps 037, 046; protobuf only), and the Isaac
     # world's pure modules
-    python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
+    PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
     # system and workspace packages only: a user-site numpy 2.x (pip --user) breaks the system
     # scipy 1.8 these tests import (numpy.core.multiarray failed to import; swb 243)
     PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_isaac_world/test
@@ -475,10 +480,10 @@ test:
     trap 'rm -f "$isaac_status"' EXIT
     scripts/isaac_lane.sh "$isaac_status"
     # The Autoware profile's settings (autoware_sim_vehicle)
-    python3 -m pytest -q -m "not perf" src/autoware_sim_vehicle/test
+    PYTHONNOUSERSITE=1 python3 -m pytest -q -m "not perf" src/autoware_sim_vehicle/test
     # Scenario cars come from sim_vehicle_spec's catalog (roadmap 051); every other vehicle
     # named by a CARLA blueprint declares that car's measured box and axles (roadmap 050)
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_scenario_vehicle.py scripts/test_catalog_scenarios.py
+    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_scenario_vehicle.py scripts/test_catalog_scenarios.py
     python3 scripts/check_scenario_vehicles.py
     # last, so a lane that did not run cannot scroll away (issue 186)
     echo "just test: done; $(cat "$isaac_status")"
