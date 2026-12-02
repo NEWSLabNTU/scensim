@@ -121,10 +121,34 @@ class Checker(unittest.TestCase):
         self.assertEqual(check(rehash(r), bound=True), [])
 
 
+class NonRiskFamily(unittest.TestCase):
+    """X: not a risk family (133, 2026-12-02): acceptance routes and fixtures, which the
+    taxonomy's R1 to R8 do not describe, take X.<category>.<subtype>."""
+
+    def test_x_is_accepted(self):
+        x = good()
+        x["category"] = "X.acceptance.ego_alone"
+        self.assertEqual(check(rehash(x)), [])
+
+    def test_only_x_and_r1_to_r8(self):
+        for cat in ("X9.acceptance.ego_alone", "x.acceptance.ego_alone", "Y.acceptance.ego_alone",
+                    "X.acceptance"):
+            x = good()
+            x["category"] = cat
+            self.assertTrue(any("category" in p for p in check(rehash(x))), cat)
+
+
 @unittest.skipIf(jsonschema is None or not hasattr(jsonschema, "Draft202012Validator"),
                  "jsonschema >= 4 (Draft202012Validator) is not installed in this Python, e.g. "
                  "Ubuntu 22.04's python3-jsonschema 3.2; the hand checker's tests still run")
 class Schema(unittest.TestCase):
+    def test_the_schema_takes_x(self):
+        """X is not a risk family: the schema takes it as the checker does."""
+        v = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text()))
+        x = good()
+        x["category"] = "X.acceptance.ego_alone"
+        self.assertEqual(list(v.iter_errors(x)), [])
+
     def test_the_schema_is_valid_and_accepts_what_the_sampler_writes(self):
         schema = json.loads(SCHEMA.read_text())
         jsonschema.Draft202012Validator.check_schema(schema)
