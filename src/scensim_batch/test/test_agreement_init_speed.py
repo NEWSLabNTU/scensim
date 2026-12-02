@@ -109,7 +109,7 @@ class InitSpeed(unittest.TestCase):
             self.skipTest(f"agreement_run does not import here: {e}")
         a = types.SimpleNamespace(world="w.json", map="", record=None, scenario="s.xosc",
                                   route_points=121, truth_out=None, attachment="", dump=None,
-                                  out=None)
+                                  out=None, project=None)
         with tempfile.TemporaryDirectory() as d:
             for speeds, want in (([0.0] * 10, "refused"), ([0.0] * 3 + [8.0] * 7, "taken")):
                 with self.subTest(want=want), \
