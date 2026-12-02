@@ -1,0 +1,36 @@
+# 239: agreement compares the seats verdict with the batch's storyboard
+
+**Status:** open (243, assigned by 133, 2026-12-02; the fix approved by 133 before any code,
+the prediction on the NAS before any run). **Severity:** medium. 26 of the 29 usable k11c runs
+in 092's replay survey "disagree" on the outcome while their poses (0.0 m), triggers and walker
+decisions agree. **Found:** 2026-12-02, 092's replay survey (O1).
+
+## What happened
+
+`agreement.compare` puts the seats run's verdict (result.json) beside the batch's storyboard
+outcome. They are not the same thing. The seats verdict is SSv2's JUnit and the judges: the
+built-in box_gap (issue 206, run when an entity is commanded), physical_verdict's contact
+(its `carla_contact` testcase, added to the JUnit) and the project's judges. The batch's is its
+storyboard alone. On k11c's seats replays the JUnit's scenario testcase passed and box_gap
+failed (s76: the ego's box meets walker, gap -0.6309 m at frame 117), so the seats verdict is
+failed and the batch's passed: a disagreement of the measure, not of the replay.
+
+## The fix (approved by 133)
+
+Compare like with like, component by component:
+
+- `outcome.storyboard`: the seats JUnit without the judges' testcases (`carla_contact`), read
+  as scensim.results.verdict_from reads it (an error before a failure before a pass), against
+  the batch's storyboard outcome.
+- `outcome.box_gap`, when the seats run was judged by it (`judges/box_gap.json`): the same
+  function, `scensim.judges.box_gap_of`, on the batch's truth (the played-back run's own export,
+  scensim_batch.truth), against the seats record: the verdict (gap <= 0), with both gaps, the
+  entity and the frame offset.
+- `outcome.seats_only`: the judges that need the simulator (physical_verdict's contact, the
+  project's), named with their seats verdicts, not compared.
+- `outcome.agree`: every compared component agrees. The seats verdict stays in the row as
+  `outcome.seats_verdict`.
+
+The prediction, on the NAS before the run (092-replay-survey/243/prediction-239.md, sha256
+68794b41...): all 29 usable k11c runs agree on both components, and the 9 runs that agreed in
+the survey still agree.
