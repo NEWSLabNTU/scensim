@@ -186,3 +186,8 @@ scensim_scenario_project() {
     while [ "$d" != "/" ] && [ ! -f "$d/testbench.yaml" ]; do d=$(dirname "$d"); done
     if [ -f "$d/testbench.yaml" ]; then echo "$d"; else echo "$2/scenarios/projects/dev"; fi
 }
+
+# Issue 262: whether `just run` starts an Autoware, for its overlay guard (issue 235). Its default
+# ego does, and an ego_launch:= other than none may; ego_launch:=none starts none (the ego runs
+# apart, `just ego-av` or another host, under its own recipe's guard).
+scensim_run_starts_autoware() { [ "${1:-}" != none ]; }
