@@ -1,0 +1,282 @@
+"""Testing framework step 8, task 4 (plan 2026-12-02-testing-framework-step8.md): a search's
+stage run on seats (`scensim search run`), its outcomes written in `explore next`'s format.
+
+A fake runner stands in for scensim.run.run_suite: it writes each run's result.json,
+sample.json and, where a test gives one, its truth trace, and links the run under the suite
+directory by the spec's key, as run_suite does. Traces are hand-made with test_truth's helpers:
+boxes 4 m x 2 m centred on the pose, frames 0.05 s apart."""
+import json
+import math
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scensim import search_seats as S
+from test_truth import END, EP, entity, frame, write
+
+SCALES = {"no_contact": 1.0, "ttc_min": 1.0}
+
+
+def block(**rho):
+    return {"sha256": "0" * 64, "overrides": [],
+            "items": {n: {"kind": "safety", "robustness": r, "passed": r > 0}
+                      for n, r in rho.items()}}
+
+
+def passed(**rho):
+    return {"verdict": "passed", "requirements": block(**rho)}
+
+
+def errored(reason, message=""):
+    return {"verdict": "error", "reason": reason, "error": {"message": message}}
+
+
+def record(i, **values):
+    return {"id": f"rec{i:02d}", "sampler": {"index": i, "run_seed": 100 + i},
+            "values": dict(values), "cell": {}, "scenario": {"path": "s.xosc", "sha256": "0"}}
+
+
+def provenance(swb="abcd1234"):
+    return {"provenance": {"simulator": "carla", "carla": {"version": "0.9.16"}, "swb": swb},
+            "pilots": {"ego": {"kind": "simple"}}}
+
+
+def run_dir(root, name, result, rec, trace=None):
+    d = root / name
+    d.mkdir(parents=True)
+    (d / "result.json").write_text(json.dumps({**provenance(), **result}))
+    (d / "sample.json").write_text(json.dumps(
+        {**rec, "car": {"spec_hash": "c" * 64}, "world": {"hash": "w" * 64}}))
+    if trace is not None:
+        write(d, trace)
+    return d
+
+
+class FakeRunner:
+    """run_suite's signature; each spec gets the canned result its record's id names."""
+
+    def __init__(self, root, results, traces=None):
+        self.root, self.results, self.traces = root, results, traces or {}
+        self.calls = []
+
+    def __call__(self, ctx, specs, suite_dir=None, resume=False, retry=None):
+        self.calls.append({"keys": [s.key for s in specs], "suite_dir": suite_dir,
+                           "resume": resume, "retry": retry})
+        suite_dir.mkdir(parents=True, exist_ok=True)
+        for s in specs:
+            rid = s.sample["id"]
+            d = run_dir(self.root, f"run_{rid}", self.results[rid], s.sample,
+                        self.traces.get(rid))
+            os.symlink(d, suite_dir / s.key)
+        return 0
+
+
+def specs_of(records, project=None):
+    return [SimpleNamespace(key=f"s_s{r['sampler']['index']}_r0", sample=r) for r in records]
+
+
+def k11_dir(tmp_path, records):
+    """A K11 search directory at generation 0: state.json naming g0.jsonl."""
+    d = tmp_path / "search"
+    d.mkdir()
+    (d / "g0.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    (d / "state.json").write_text(json.dumps(
+        {"state": 1, "id": "srch", "phase": "cross_entropy",
+         "generations": [{"generation": 0, "stage": "cross_entropy", "records": "g0.jsonl"}]}))
+    return d
+
+
+def ctx(seat=2):
+    return SimpleNamespace(stack={"seat": {"seat": seat}}, project=Path("."))
+
+
+def run_stage(tmp_path, records, results, traces=None, descriptors=(), **kw):
+    d = k11_dir(tmp_path, records)
+    runner = FakeRunner(tmp_path / "runs", results, traces)
+    out = S.run_stage(d, ctx(), SCALES, list(descriptors), runner=runner, specs_for=specs_of,
+                      host="hostA", **kw)
+    lines = [json.loads(x) for x in Path(out).read_text().splitlines()]
+    return d, out, lines, runner
+
+
+# --- the plan's four ------------------------------------------------------------------------
+
+def test_score_is_gate_scalar(tmp_path):
+    recs = [record(0)]
+    _, _, (ln,), _ = run_stage(tmp_path, recs, {"rec00": passed(no_contact=0.8, ttc_min=0.3)})
+    assert ln["outcome"]["score"] == pytest.approx(0.3)
+    assert ln["outcome"]["error"] is False and ln["outcome"]["error_class"] is None
+
+
+def test_score_clips_and_divides_by_scale(tmp_path):
+    recs = [record(0)]
+    d = k11_dir(tmp_path, recs)
+    runner = FakeRunner(tmp_path / "runs", {"rec00": passed(no_contact=math.inf, ttc_min=4.0)})
+    out = S.run_stage(d, ctx(), {"no_contact": 1.0, "ttc_min": 2.0}, [], runner=runner,
+                      specs_for=specs_of, host="h")
+    (ln,) = [json.loads(x) for x in Path(out).read_text().splitlines()]
+    assert ln["outcome"]["score"] == pytest.approx(2.0)      # min(clip(inf), 4 / 2)
+
+
+def test_error_has_no_score(tmp_path):
+    recs = [record(0)]
+    _, _, (ln,), _ = run_stage(tmp_path, recs, {"rec00": errored(
+        "the scenario ended in an error", "pilot ego: its reset failed: timeout")})
+    o = ln["outcome"]
+    assert o["score"] is None and o["error"] is True and o["error_class"] == "pilot"
+
+
+def test_unscorable_run_is_a_harness_error(tmp_path):
+    """A run that finished but whose requirement could not be evaluated (no truth recorded)
+    has no score: the harness did not record what the score needs."""
+    res = {"verdict": "passed", "requirements": {
+        "sha256": "0" * 64, "overrides": [],
+        "items": {"no_contact": {"kind": "safety", "error": "truth unreadable: no gap_trace"},
+                  "ttc_min": {"kind": "safety", "robustness": 1.0, "passed": True}}}}
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": res})
+    o = ln["outcome"]
+    assert o["score"] is None and o["error"] is True and o["error_class"] == "harness"
+    assert "no_contact" in o["why"] and "truth unreadable" in o["why"]
+
+
+def test_retry_never_passed(tmp_path):
+    _, _, _, runner = run_stage(tmp_path, [record(0), record(1)],
+                                {"rec00": passed(no_contact=1, ttc_min=1),
+                                 "rec01": errored("x")})
+    (call,) = runner.calls
+    assert call["retry"] == {}
+
+
+def test_stream_search(tmp_path):
+    recs = [record(i) for i in range(3)]
+    res = {"rec00": passed(no_contact=1, ttc_min=1), "rec01": errored("x"),
+           "rec02": passed(no_contact=-0.1, ttc_min=0.5)}
+    _, out, lines, _ = run_stage(tmp_path, recs, res)
+    assert Path(out).name == "g0.out.jsonl"
+    assert [ln["record"] for ln in lines] == ["rec00", "rec01", "rec02"]
+    for ln in lines:
+        assert ln["stream"] == "search" and ln["host"] == "hostA" and ln["seat"] == 2
+        assert Path(ln["run_dir"]).is_dir()
+
+
+# --- the file K11 and explore read, the system, the descriptors -----------------------------
+
+def test_k11_reads_the_outcomes(tmp_path):
+    from scensim_sampler import search as K11
+    recs = [record(i) for i in range(2)]
+    d, out, _, _ = run_stage(tmp_path, recs, {"rec00": passed(no_contact=0.2, ttc_min=0.9),
+                                               "rec01": errored("x")})
+    got = K11.read_outcomes(out, recs)
+    assert got["rec00"][0] == pytest.approx(0.2) and got["rec00"][1] is False
+    assert got["rec01"][0] is None and got["rec01"][1] is True
+
+
+def test_system_is_the_claims(tmp_path):
+    from scensim import claim
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1, ttc_min=1)})
+    sys_ = ln["outcome"]["system"]
+    assert set(sys_) == set(claim.SYSTEM_KEYS)
+    assert sys_["car"] == "c" * 64 and sys_["simulator"] == {"name": "carla",
+                                                              "version": "0.9.16"}
+
+
+def test_a_record_without_a_run_is_refused(tmp_path):
+    """A stage cut short (the runner stopped) writes no outcome file: K11 and explore would
+    refuse it anyway, and a partial file would read as the stage's."""
+    d = k11_dir(tmp_path, [record(0), record(1)])
+
+    def short(ctx, specs, suite_dir=None, resume=False, retry=None):
+        FakeRunner(tmp_path / "runs", {"rec00": passed(no_contact=1, ttc_min=1)})(
+            ctx, specs[:1], suite_dir, resume, retry)
+        return 1
+    with pytest.raises(S.SearchSeatsError, match="rec01"):
+        S.run_stage(d, ctx(), SCALES, [], runner=short, specs_for=specs_of, host="h")
+    assert not (d / "g0.out.jsonl").exists()
+
+
+def test_resume_passes_through(tmp_path):
+    """The suite directory is the stage's own, and run_suite resumes it: a stage stopped half
+    way runs only what has no result."""
+    _, _, _, runner = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1,
+                                                                          ttc_min=1)})
+    (call,) = runner.calls
+    assert call["resume"] is True and call["suite_dir"].name == "g0.runs"
+
+
+def test_parameter_descriptor_from_the_record(tmp_path):
+    desc = [{"name": "ttc_entry", "kind": "parameter", "source": "ttc_entry"},
+            {"name": "missing", "kind": "parameter", "source": "nope"}]
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0, ttc_entry=2.5)],
+                               {"rec00": passed(no_contact=1, ttc_min=1)}, descriptors=desc)
+    assert ln["outcome"]["descriptors"] == {"ttc_entry": 2.5, "missing": None}
+
+
+def walker_trace(brake_at=None, walk_from=4, n=12, decel=2.0):
+    """The ego at 8 m/s along x from 0, slowing by `decel` m/s^2 from frame `brake_at`; the
+    walker at rest at (40, 3) until frame `walk_from`, then crossing at 1.4 m/s in -y."""
+    lines = [EP, entity("ego", "ego", 0), entity("walker", "pedestrian", 1, dims=(0.4, 0.5, 1.8))]
+    x, v = 0.0, 8.0
+    wy = 3.0
+    for k in range(1, n + 1):
+        if brake_at is not None and k >= brake_at:
+            v = max(0.0, v - decel * 0.05)
+        x += v * 0.05
+        if k >= walk_from:
+            wy -= 1.4 * 0.05
+        f = frame(k, {"ego": (x, 0, 0), "walker": (40, wy, 0)})
+        f["entities"]["ego"]["velocity"] = [v, 0, 0]
+        f["entities"]["walker"]["velocity"] = [0, -1.4 if k >= walk_from else 0.0, 0]
+        lines.append(f)
+    return lines + [dict(END, frame=n, sim_time=0.05 * n, frames=n)]
+
+
+BEHAVIOUR = [{"name": "brake_onset_delay", "kind": "behaviour", "source": "brake_onset_delay"},
+             {"name": "max_decel", "kind": "behaviour", "source": "max_decel"}]
+
+
+def test_brake_onset_delay(tmp_path):
+    # the walker first moves at frame 4 (0.20 s); the ego's speed drops 0.1 m/s a frame from
+    # frame 7, so ax = -2 m/s^2 first at frame 7 (0.35 s): 0.15 s
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1, ttc_min=1)},
+                               traces={"rec00": walker_trace(brake_at=7)},
+                               descriptors=BEHAVIOUR)
+    d = ln["outcome"]["descriptors"]
+    assert d["brake_onset_delay"] == pytest.approx(0.15, abs=1e-9)
+    assert d["max_decel"] == pytest.approx(2.0, abs=1e-9)
+
+
+def test_brake_onset_delay_undefined(tmp_path):
+    """No braking after the onset, or no onset at all, is undefined: null, never an edge
+    value."""
+    traces = {"rec00": walker_trace(brake_at=None), "rec01": walker_trace(walk_from=99)}
+    _, _, lines, _ = run_stage(tmp_path, [record(0), record(1)],
+                               {"rec00": passed(no_contact=1, ttc_min=1),
+                                "rec01": passed(no_contact=1, ttc_min=1)},
+                               traces=traces, descriptors=BEHAVIOUR[:1])
+    assert [ln["outcome"]["descriptors"]["brake_onset_delay"] for ln in lines] == [None, None]
+
+
+def test_errored_run_has_no_behaviour(tmp_path):
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": errored("x")},
+                               descriptors=BEHAVIOUR)
+    assert ln["outcome"]["descriptors"] == {"brake_onset_delay": None, "max_decel": None}
+
+
+def test_unknown_behaviour_refused(tmp_path):
+    d = k11_dir(tmp_path, [record(0)])
+    with pytest.raises(S.SearchSeatsError, match="lateral_jerk"):
+        S.run_stage(d, ctx(), SCALES, [{"name": "j", "kind": "behaviour",
+                                        "source": "lateral_jerk"}],
+                    runner=FakeRunner(tmp_path / "runs", {}), specs_for=specs_of, host="h")
+
+
+def test_quality_requirement_not_in_the_score(tmp_path):
+    with pytest.raises(S.SearchSeatsError, match="comfort_decel"):
+        S.check_scales({"no_contact": 1.0, "comfort_decel": 1.0})
+
+
+def test_cli_registered():
+    from scensim import cli
+    assert cli.COMMANDS["search"][0] == "scensim.search_seats"
