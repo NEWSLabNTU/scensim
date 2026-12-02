@@ -72,6 +72,23 @@ a 5 s margin is not safe either.
 scensim `test_settings.py:174` (≥ 0.5 s), `test_stop_group.py:98` (≥ 2 s), scensim_core
 `npc_tracking.rs:1304` (≥ its bound). Load only lengthens these: safe.
 
+## Before round 2 lands: check your .env
+
+Round 2 retires `SCENSIM_SLOW_CI` into `SCENSIM_RETIRED_ENV` (scripts/just_lib.bash) and makes
+`just test` and `just perf` call `scensim_reject_env`, as the run recipes already do (133's call,
+the no-shims rule). From then on, a retired or renamed variable in the environment, or in the
+`.env` a gate copies into its worktree, stops the test step, naming the variable. To see in
+advance whether a checkout's `.env` would, run this in the checkout (it reads only `.env`, in a
+clean environment):
+
+```bash
+env -i bash -c 'set -a; [ -f .env ] && . ./.env; set +a; . scripts/just_lib.bash; scensim_reject_env && echo ".env: no retired setting"'
+```
+
+It prints `.env: no retired setting`, or each variable with what replaced it; remove those. Your
+shell is checked too when a recipe runs: `unset` any it names. (Run on newslab-118-server: the
+gate checkout has no `.env`; an old checkout of the bridge still names four `SWB_*` settings.)
+
 ## The proposal (to 133; nothing changed yet)
 
 One rule, by what a test means to show:
