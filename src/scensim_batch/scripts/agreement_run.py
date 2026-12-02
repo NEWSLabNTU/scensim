@@ -192,6 +192,10 @@ def main(argv=None):
     ap.add_argument("--route-points", type=int, default=121,
                     help="samples per default vehicle's 300 m route (ScensimEnvCfg.route_points)")
     a = ap.parse_args(argv)
+    if a.truth_out and not a.ego_from_truth:
+        # the batch's truth export is the played-back ego's (092 K11b); an engine run has none
+        # (issue 241: its end once wrote a `truth` only --ego-from-truth defines)
+        raise SystemExit("--truth-out is written only with --ego-from-truth")
 
     run_dir = Path(a.run)
     gt = _gap_trace()
@@ -329,8 +333,6 @@ def main(argv=None):
              "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome)}
     if a.dump:
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
-    if truth is not None:
-        truth.write(a.truth_out)
     row = {"scenario": Path(a.scenario).name, "engine": a.engine, "S": S, "hold_steps": hold,
            "skipped_frames": skipped, "steps": steps, "batch_end_step": end.get("step"),
            "replay": replay, "preroll_steps": len(preroll), "route_points": a.route_points,
