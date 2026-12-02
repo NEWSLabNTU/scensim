@@ -264,9 +264,14 @@ Suggested owner 118. Depends on tasks 1 and 2 and K11 (`scensim_sampler.search`)
 5. Commit: "scensim_sampler: the explore loop, the bandit over K11's cells (testing framework
    step 8)".
 6. **Acceptance** `test_explore_acceptance`: on the synthetic scenario, three cells of which one
-   holds the failure region, 20 bandit steps of n = 200 (fake scorer, seed 0): the failing cell
-   gets the most steps, the archive holds at least one elite with score at most 0 in it, and
-   that cell's fresh-stage conditional rate lies within its interval of the true one.
+   holds the failure region, 20 bandit steps of n = 200 (fake scorer, seed 0): the failing
+   cell's search ends (its fresh stage done), the bandit's posterior mean is highest there, the
+   archive holds at least one elite with score at most 0 in it, and that cell's fresh-stage
+   conditional rate lies within its interval of the true one. (Changed when built, accepted by
+   133: the draft asked that the failing cell get the most steps, which cannot hold. A K11
+   search ends at its fresh stage, and the failing cell, whose level reaches the threshold
+   first, ends first and is not chosen again, while the cells that never fail keep stepping to
+   the generation cap.)
 
 ### Task 4: seats executor for search
 
