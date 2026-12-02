@@ -26,6 +26,7 @@ from scensim import overlays as overlaysmod, profile as profilemod, record as re
 from scensim import ssv2 as ssv2mod, world as worldmod
 from scensim import component as componentmod
 from scensim import stage as stagemod
+from scensim import launcher as launchermod
 from scensim.findings import REFUSED, Finding, add_project_option, exit_code, on_host, ros_args
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"
@@ -43,7 +44,8 @@ KINDS = ("autoware", "carla_basic", "simple", "launch", "command", "none")
 LATER_KINDS = ("container",)
 CARLA_ONLY = ("carla_basic",)
 COMMON_PILOT_KEYS = ("kind", "vehicle", "args", "lifetime", "ready", "inputs", "rviz", "component",
-                     "vehicle_interface", "direct_localization", "rmw", "domain")
+                     "vehicle_interface", "direct_localization", "rmw", "domain",
+                     "container_mode", "play_launch_config")
 # A pilot's middleware (roadmap 096 A, issue 248): its RMW and, when fixed, its ROS domain.
 # The scenario side stays on the stack's Cyclone profile.
 RMWS = ("cyclone", "zenoh")
@@ -525,6 +527,41 @@ def truth_debug_notes(settings: dict, project: Path) -> list:
     return out
 
 
+def container_problems(settings, project, launcher) -> list:
+    """A pilot's play_launch config (roadmap 096 B): in the testbench, present, setting nothing
+    scensim owns; and neither container key under the ros2 launcher (both are play_launch's)."""
+    pf = config.PROJECT_FILE
+    out = []
+    pilots = settings.get("pilots") if isinstance(settings.get("pilots"), dict) else {}
+    try:
+        resolved = toolsmod.launcher(launcher)[0]
+    except Exception:   # noqa: BLE001  (toolsmod.findings names a bad launcher)
+        resolved = None
+    for name, p in pilots.items():
+        if not isinstance(p, dict) or p.get("kind") == "carla_basic":
+            continue
+        where = f"pilots.{name}"
+        set_keys = [k for k in ("container_mode", "play_launch_config") if p.get(k) is not None]
+        if set_keys and resolved == "ros2":
+            out += on_host([Finding(pf, f"{where}: {', '.join(set_keys)} under launcher: ros2, "
+                                    "which has no containers' modes or runtime config "
+                                    "(play_launch's)", "remove it, or launcher: play_launch")])
+        cfg = p.get("play_launch_config")
+        if cfg is None:
+            continue
+        path = (project / str(cfg)).resolve()
+        if not path.is_relative_to(project.resolve()):
+            out.append(Finding(pf, f"{where}: play_launch_config {cfg} is outside the testbench",
+                               "put the file in the testbench directory"))
+        elif not path.is_file():
+            out.append(Finding(pf, f"{where}: play_launch_config {cfg}: no such file"))
+        else:
+            for why in launchermod.config_problems(path):
+                out.append(Finding(pf, f"{where}: play_launch_config {cfg} {why}",
+                                   "remove it from the file"))
+    return out
+
+
 def _check_pilot(name, p, sim) -> list:
     pf = config.PROJECT_FILE
     where = f"pilots.{name}"
@@ -551,6 +588,14 @@ def _check_pilot(name, p, sim) -> list:
             not isinstance(p["run"], list) or not p["run"]):
         out.append(Finding(pf, f"{where}: run: is not an argument list",
                            "run: [python3, -m, my_pilot]"))
+    for k in ("container_mode", "play_launch_config"):
+        if kind == "carla_basic" and p.get(k) is not None:
+            out.append(Finding(pf, f"{where}: {k} on kind carla_basic, which has no containers",
+                               f"remove {k}"))
+    mode = p.get("container_mode")
+    if mode is not None and kind != "carla_basic" and mode not in launchermod.CONTAINER_MODES:
+        out.append(Finding(pf, f"{where}: container_mode {mode} is not "
+                           f"{' or '.join(launchermod.CONTAINER_MODES)}"))
     if kind in CARLA_ONLY and sim and sim != "carla":
         out.append(Finding(pf, f"{where}: kind {kind} runs on CARLA only, the simulator is"
                            f" {sim}", "another kind (autoware, simple, launch, command)"))
@@ -1344,6 +1389,7 @@ def check_project(path, scenarios: bool = True) -> list:
     except config.ConfigError:
         launcher = "auto"
     out += on_host(toolsmod.findings(launcher))
+    out += container_problems(settings, project, launcher)
     out += on_host(toolsmod.rmw_findings())
     out += on_host(toolsmod.zenoh_findings(settings))
     out += on_host(toolsmod.agent_findings(settings))
