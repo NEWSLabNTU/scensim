@@ -27,9 +27,12 @@ CONTAINER_MODES = ("isolated", "observable")
 
 # a pilot's play_launch runtime config: the keys it may set, and those scensim owns (its flags
 # set them: diagnostics off for nested launches, the composable respawn with the container mode)
-CONFIG_KEYS = ("monitoring", "composable_node_loading", "container_readiness", "interception",
-               "processes")
-CONFIG_OWNED = {"diagnostics": "scensim turns diagnostics off for a nested launch (077 G59)"}
+CONFIG_KEYS = ("monitoring", "composable_node_loading", "container_readiness", "processes")
+CONFIG_OWNED = {"diagnostics": "scensim turns diagnostics off for a nested launch (077 G59)",
+                # 133, 2026-12-03: it once filled a disk (169 GB from one stack) and scensim
+                # has no contracts for it; a real use comes back through the user
+                "interception": "LD_PRELOAD interception once filled a disk and scensim has "
+                                "no contracts for it"}
 CONFIG_OWNED_LOADING = ("composable_respawn",)
 
 
