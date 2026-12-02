@@ -140,6 +140,13 @@ def test_words_that_only_look_like_a_label_do_not_make_one(tree):
     assert not any(l.startswith("P-") for l in i["doc-125"]["labels"])
 
 
+def test_an_issue_without_a_severity_waits_for_a_ruling(tree):
+    """A severity still "to judge" gets no P- label but S-needs-ruling: the user ranks it."""
+    i = issues_of(mi.plan(tree))
+    assert "S-needs-ruling" in i["doc-125"]["labels"]
+    assert "S-needs-ruling" not in i["doc-203"]["labels"]
+
+
 def test_every_label_used_is_in_the_label_file(tree):
     p = mi.plan(tree)
     known = {l["name"] for l in p["labels"]}
@@ -156,7 +163,9 @@ def test_one_tracking_issue_per_active_phase(tree):
                               "roadmap-092"]
     for i in phases.values():
         assert "C-tracking" in i["labels"]
-    assert "S-parked" in phases["roadmap-091"]["labels"]
+    # a phase on hold by the user waits for a resource or a decision of theirs: S-held
+    assert "S-held" in phases["roadmap-091"]["labels"]
+    assert "S-parked" not in phases["roadmap-091"]["labels"]
 
 
 def test_a_phase_lists_its_steps_as_boxes(tree):
