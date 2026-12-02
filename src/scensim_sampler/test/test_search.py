@@ -249,6 +249,19 @@ class Refusals(unittest.TestCase):
             S.init(d.path / "spec.yaml", d.path / "r")
         d.close()
 
+    def test_an_explore_tag_with_bad_types_is_refused(self):
+        """139's review (S3): read_spec checks explore's id and cell, so a spec cannot write
+        records the checker refuses."""
+        d = Dir()
+        try:
+            d.write("m.yaml", TAIL_MODEL)
+            for bad in ("{id: 1, cell: c}", "{id: e, cell: ''}", "{id: e}"):
+                d.write("spec.yaml", spec(1, extra=f"explore: {bad}\n"))
+                with self.assertRaisesRegex(S.SearchError, "explore"):
+                    S.read_spec(d.path / "spec.yaml")
+        finally:
+            d.close()
+
     def test_a_latent_variable(self):
         self.refused("  - {name: speed, normal: {mean: 0, sd: 1}}\n"
                      "  - {name: u, normal: {mean: 0, sd: 1}, latent: true}\n"

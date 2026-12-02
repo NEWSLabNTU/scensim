@@ -72,6 +72,19 @@ class Bins(unittest.TestCase):
         self.assertEqual(a.elites(), [])
         self.assertEqual((a.errors, [o["record_id"] for o in a.outside]), (1, ["n", "o", "m"]))
 
+    def test_a_failure_outside_the_grid_overflows(self):
+        """133's call on 139's review: a failure whose values are numbers outside the bins is a
+        mode the grid did not foresee: `overflow`, kept in the archive's overflow list (the
+        explore's report then says the grid is too small). A pass outside, and any run with a
+        NaN or missing value, is `outside` only."""
+        a = Archive(two(), SYSTEM, "under_test")
+        self.assertEqual(a.insert(run("f", {"speed": 5.0, "gap": 0.0}, -1.0)), "overflow")
+        self.assertEqual(a.insert(run("p", {"speed": 5.0, "gap": 0.0}, 1.0)), "outside")
+        self.assertEqual(a.insert(run("n", {"speed": math.nan, "gap": 0.0}, -1.0)), "outside")
+        self.assertEqual(a.insert(run("m", {"speed": 0.0}, -1.0)), "outside")
+        self.assertEqual([o["record_id"] for o in a.overflow], ["f"])
+        self.assertEqual([o["record_id"] for o in a.outside], ["f", "p", "n", "m"])
+
     def test_other_system_refused(self):
         a = Archive(two(), SYSTEM, "under_test")
         with self.assertRaisesRegex(ArchiveError, r"\bcar\b"):
@@ -94,7 +107,8 @@ class Bins(unittest.TestCase):
             save(a, p)
             b = load(p)
         self.assertEqual((b.descriptors, b.system, b.pilot), (a.descriptors, a.system, a.pilot))
-        self.assertEqual((b.elites(), b.outside, b.errors), (a.elites(), a.outside, a.errors))
+        self.assertEqual((b.elites(), b.outside, b.errors, b.overflow),
+                         (a.elites(), a.outside, a.errors, a.overflow))
 
 
 class Masses(unittest.TestCase):
