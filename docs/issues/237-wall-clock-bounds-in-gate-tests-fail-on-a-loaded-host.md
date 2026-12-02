@@ -1,7 +1,8 @@
 # 237: wall-clock bounds in gate tests fail on a loaded host
 
-**Status:** open (118, number from 133, 2026-12-02): evidence and an inventory below; a rule
-proposed to 133, no code changed yet. **Severity:** medium. A gate can fail on code nobody
+**Status:** open (118, number from 133, 2026-12-02): the rule below approved by 133; round 1
+(test_soil, the conventions in docs/development.md) lands with this; rounds 2 (class A) and 3
+(class B) to come. **Severity:** medium. A gate can fail on code nobody
 changed, which costs a gate (about 50 minutes) and trust in the next red. **Found:** 2026-12-02,
 in 241's gate of the testing framework's task 2.
 
@@ -72,6 +73,15 @@ a 5 s margin is not safe either.
 scensim `test_settings.py:174` (≥ 0.5 s), `test_stop_group.py:98` (≥ 2 s), scensim_core
 `npc_tracking.rs:1304` (≥ its bound). Load only lengthens these: safe.
 
+## Round 1: test_soil (scensim_isaac_world f1bb4d8c, red b5df6d18)
+
+`test_compiled_is_fast` times the warp kernel against the numpy kernel in the same process, three
+alternating pairs, and asserts the median numpy / warp ratio above 2. Measured on
+newslab-118-server: 4.5 at load 42 on 32 cores (warp 197 µs a step, numpy 893 µs), and 4.3 to
+6.1 with the probe pinned to one core shared with 0, 2 or 5 busy loops, while warp's own step went
+from 191 to 1223 µs (the old 400 µs bound failed from 2 loops on). The red runs the old check with
+a clock 3 times fast: 571 µs a step, failed. Both tests pass idle and pinned with 2 and 5 loops.
+
 ## Before round 2 lands: check your .env
 
 Round 2 retires `SCENSIM_SLOW_CI` into `SCENSIM_RETIRED_ENV` (scripts/just_lib.bash) and makes
@@ -89,7 +99,7 @@ It prints `.env: no retired setting`, or each variable with what replaced it; re
 shell is checked too when a recipe runs: `unset` any it names. (Run on newslab-118-server: the
 gate checkout has no `.env`; an old checkout of the bridge still names four `SWB_*` settings.)
 
-## The proposal (to 133; nothing changed yet)
+## The rule (approved by 133, 2026-12-02)
 
 One rule, by what a test means to show:
 

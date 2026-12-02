@@ -221,6 +221,17 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
 - Before trusting a surprising measurement, check the running binaries against the source
   (`ls -l install/.../acb_bridge`, `/proc/<pid>/cmdline`) and the host's load (`uptime`):
   stale builds and other users' jobs have both looked like regressions here.
+- **Time in tests** (issue 237). A gate runs on a shared host whose load stretches every
+  process, so a test never bounds how fast code runs in seconds. It shows the fast path is fast
+  against a slower path in the same process, timed in alternating batches, as a ratio with a
+  margin (load slows both); where no slower path exists, the absolute check is a test marked
+  `perf`, which `just test` leaves out and `just perf` runs on an idle host. A test that shows a
+  call did not wait checks the path it took (the reason given, no waiting line, an injected fake
+  clock) where it can; where elapsed time is the only witness, its bound is at most half the
+  timeout it guards against and grows with the load (`src/scensim/test/_ceiling.py`'s
+  `ceiling()`). Lower bounds ("it waited at least") and polling deadlines through `ceiling()` are
+  fine. A red for a load failure stretches the test's clock or pins the test to one busy core; it
+  does not load the whole host.
 - **The landing gate** (`just gate [commit:=HEAD]`, issue 191). Every change that lands is
   gated by it, whoever lands it. It makes a fresh worktree of the commit
   (`$SCENSIM_GATE_ROOT/gate-<sha8>`, a host setting, default `/var/tmp/$USER`) and runs
