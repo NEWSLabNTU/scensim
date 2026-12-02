@@ -537,10 +537,14 @@ class Paths(unittest.TestCase):
 
     def test_cells_without_the_normaliser_are_as_on_main(self):
         """Report rows for a fixture of normaliser-null cells (a weighted cell with an error and
-        an unseeded run, a weighted cell with no failure, an unweighted cell), against main's at
-        45e9d5db: the sha256 of each row's JSON (sort_keys), its floats to 12 significant digits,
-        and of the text report. The expected hashes are main's: computed by coverage.py at
-        45e9d5db, in both interpreters, not by this code. Why 12 digits: the row is byte for
+        an unseeded run, a weighted cell with no failure, an unweighted cell), against main's: the
+        sha256 of each row's JSON (sort_keys), its floats to 12 significant digits, and of the text
+        report. The expected hashes are main's: computed by coverage.py on main, in both
+        interpreters, not by this code. Since the testing framework's step 7 a run with seeds not
+        applied enters the rates, marked: so the rows and text here, with step 7's additions taken
+        out (each cell's judged, covered, base_mass and seeds_not_applied_runs, the count where
+        main listed runs; the text's marks), are main's for the same fixture with the unseeded run
+        s1 an ordinary judged run (main ca2ae33d, GOLDEN_JUDGED). Why 12 digits: the row is byte for
         byte the same on one interpreter, but numpy 1.21 (the host's Python) and numpy 2.3
         (Isaac's, the gate's Isaac-Python lane) differ in the last bits of the same arithmetic,
         the dry cell's rate 0.02536064805529181 against 0.025360648055291795, a relative drift
@@ -560,17 +564,36 @@ class Paths(unittest.TestCase):
         for it in items:
             it[0]["proposal"] = it[0]["proposal"] and {"id": "q", "sha256": "0" * 64}
         rep = cov.report(items)
-        got = [hashlib.sha256(json.dumps(_round(r), sort_keys=True).encode()).hexdigest()
+        self.assertEqual([r["seeds_not_applied"] for r in rep["layer3"]], [1, 0, 0])
+        self.assertEqual(rep["layer3"][0]["seeds_not_applied_runs"], ["s1"])
+        got = [hashlib.sha256(json.dumps(_round(_as_main(r)), sort_keys=True).encode()).hexdigest()
                for r in rep["layer3"]]
-        self.assertEqual(got, GOLDEN_ROWS)
+        self.assertEqual(got, GOLDEN_JUDGED)
         # the text: main's, plus one line naming what each path estimates
         text = cov.format_report(rep)
         added = [ln for ln in text.split("\n") if ln.startswith(ESTIMANDS_LINE)]
         self.assertEqual(len(added), 1)
         self.assertIn("P(failure | cell)", added[0])
+        marks = [("1 errors, 1 with seeds not applied;", "1 errors, 0 with seeds not applied;"),
+                 ("2. conditions (t = 2; a cell or tuple covered at 3 judged runs)",
+                  "2. conditions (t = 2)"),
+                 ("; 1 seeds not applied (in the rate)", ""),
+                 ("seeds not applied (in the rates, marked): s1\n", "")]
+        for a, b in marks:
+            self.assertEqual(text.count(a), 1, a)
+            text = text.replace(a, b)
         main_text = "\n".join(ln for ln in text.split("\n") if not ln.startswith(ESTIMANDS_LINE))
         self.assertEqual(hashlib.sha256(main_text.encode()).hexdigest(),
-                         "b5cf324a630671c98310c5bddeff288c79637104cc7ae17645532eacd6b761d3")
+                         "8670aaf796f9d168d81adec5af96078009084c6add8abbced8fab4ba5629123d")
+
+
+def _as_main(row):
+    """A row as main gives it: step 7's fields taken out, seeds_not_applied main's run list (the
+    fixture's judged variant has none)."""
+    out = {k: v for k, v in row.items()
+           if k not in ("judged", "covered", "base_mass", "seeds_not_applied_runs")}
+    out["seeds_not_applied"] = []
+    return out
 
 
 def _round(v):
@@ -590,6 +613,10 @@ def _round(v):
 GOLDEN_ROWS = ["19f16701453a378e17736f92dab7308e0c815569b6f3d2f436c907372dfbbbc0",
                "879b9cad1614dd2442b1ac72eb0a6157242faf19c024b7afd547b3ffdd3a4fd6",
                "93fd92295538c5c3567dcd05ed9af3fb155297f9d41da778636f94b95dae6bf7"]
+# main's rows (ca2ae33d, both interpreters) for the same fixture with s1 an ordinary judged run:
+# the dry cell's changes (s1 now in its rate), the icy and wet cells' are GOLDEN_ROWS' own
+GOLDEN_JUDGED = ["08690e00bc76f5b4724ec883727e18ad090badce9e0c2393dd31c1609f20bad9",
+                 GOLDEN_ROWS[1], GOLDEN_ROWS[2]]
 ESTIMANDS_LINE = "  estimands: "
 
 

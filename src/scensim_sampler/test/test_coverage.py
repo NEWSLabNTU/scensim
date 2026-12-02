@@ -76,13 +76,13 @@ class Layers(unittest.TestCase):
         items = [(rec(cell={"surface": "dry", "light": "day"}), out()),
                  (rec(cell={"surface": "wet", "light": "day"}), out()),
                  (rec(cell={"surface": "icy", "light": "day"}), out(run="odd"))]
-        rep = cov.report(items, self.CAT)
+        rep = cov.report(items, self.CAT, min_runs=1)
         l2 = next(x for x in rep["layer2"] if x["category"] == "R2.walker_crossing.dart_out")
         self.assertEqual((l2["t"], l2["tuples"], l2["covered"]), (2, 4, 2))
         self.assertEqual(l2["missing"], [{"light": "night", "surface": "dry"},
                                          {"light": "night", "surface": "wet"}])
         self.assertEqual(l2["outside_levels"], [{"run": "odd", "outside": ["surface=icy"]}])
-        t1 = cov.report(items, self.CAT, t=1)
+        t1 = cov.report(items, self.CAT, t=1, min_runs=1)
         l2 = next(x for x in t1["layer2"] if x["category"] == "R2.walker_crossing.dart_out")
         self.assertEqual((l2["tuples"], l2["covered"]), (4, 3))   # night is missing
 
@@ -102,12 +102,94 @@ class Layers(unittest.TestCase):
         zero = cov.report([(rec(), out(run=f"p{i}")) for i in range(30)], self.CAT)
         self.assertAlmostEqual(zero["layer3"][0]["interval"][1], 0.1135, 3)  # ~ rule of 3
 
-    def test_seeds_not_applied_are_listed_and_kept_out_of_the_rate(self):
-        items = [(rec(), out(failed=True, run="a")), (rec(), out(unseeded=True, run="b"))]
-        r = cov.report(items, self.CAT)["layer3"][0]
-        self.assertEqual((r["n"], r["failures"], r["seeds_not_applied"]), (1, 1, ["b"]))
-        self.assertIn("seeds not applied (not in the rates): b",
-                      cov.format_report(cov.report(items, self.CAT)))
+    def test_unbound_enter_rates_marked(self):
+        # testing framework step 7 (spec section 2.8, decision 2): runs whose pilot did not take
+        # the record's seed enter the rates, marked
+        items = ([(rec(), out(failed=i < 1, run=f"a{i}")) for i in range(6)]
+                 + [(rec(), out(failed=i < 2, unseeded=True, run=f"s{i}")) for i in range(4)])
+        rep = cov.report(items, self.CAT)
+        r = rep["layer3"][0]
+        self.assertEqual((r["runs"], r["n"], r["failures"]), (10, 10, 3))
+        self.assertEqual(r["seeds_not_applied"], 4)
+        self.assertEqual(r["seeds_not_applied_runs"], ["s0", "s1", "s2", "s3"])
+        self.assertAlmostEqual(r["rate"], 0.3)
+        self.assertEqual(rep["seeds_not_applied"], 4)
+        text = cov.format_report(rep)
+        self.assertIn("seeds not applied (in the rates, marked): s0, s1, s2, s3", text)
+        self.assertNotIn("not in the rates", text)
+        # an error with seeds not applied is an error, not counted twice
+        e = cov.report([(rec(), out(error=True, unseeded=True, run="x"))], self.CAT)
+        self.assertEqual((e["layer3"][0]["seeds_not_applied"], e["layer3"][0]["errors"]), (0, 1))
+
+    def test_covered_at_three(self):
+        cat = dict(self.CAT, t=1)
+        dry, wet = {"surface": "dry", "light": "day"}, {"surface": "wet", "light": "day"}
+        items = ([(rec(cell=dry), out(run=f"d{i}")) for i in range(2)]
+                 + [(rec(cell=dry), out(error=True, run="de"))]
+                 + [(rec(cell=wet), out(run=f"w{i}")) for i in range(3)])
+        rep = cov.report(items, cat)
+        l2 = next(x for x in rep["layer2"] if x["category"] == "R2.walker_crossing.dart_out")
+        self.assertEqual(rep["min_runs"], 3)
+        tuples = {tuple(sorted(x["tuple"].items())): (x["judged"], x["covered"])
+                  for x in l2["tuple_counts"]}
+        self.assertEqual(tuples, {(("surface", "dry"),): (2, False),
+                                  (("surface", "wet"),): (3, True),
+                                  (("light", "day"),): (5, True),
+                                  (("light", "night"),): (0, False)})
+        self.assertEqual((l2["tuples"], l2["covered"]), (4, 2))
+        self.assertEqual(l2["missing"], [{"light": "night"}, {"surface": "dry"}])
+        cells = {tuple(sorted(x["cell"].items())): (x["judged"], x["covered"])
+                 for x in rep["layer3"]}
+        self.assertEqual(cells, {(("light", "day"), ("surface", "dry")): (2, False),
+                                 (("light", "day"), ("surface", "wet")): (3, True)})
+        # at min_runs 2 the dry tuple and cell are covered
+        rep2 = cov.report(items, cat, min_runs=2)
+        l2 = next(x for x in rep2["layer2"] if x["category"] == "R2.walker_crossing.dart_out")
+        self.assertEqual(l2["covered"], 3)
+        self.assertTrue(all(x["covered"] for x in rep2["layer3"]))
+        text = cov.format_report(rep)
+        self.assertIn("covered at 3 judged runs", text)
+
+    def test_base_mass_weight(self):
+        a = dict(rec(), cell_mass=0.3)
+        rep = cov.report([(a, out(run="a")), (dict(a), out(run="b"))], self.CAT)
+        self.assertEqual(rep["layer3"][0]["base_mass"], 0.3)
+        rep = cov.report([(a, out(run="a")), (rec(), out(run="b"))], self.CAT)
+        self.assertIsNone(rep["layer3"][0]["base_mass"])
+
+    def test_step7_hand_count(self):
+        """Testing framework step 7's acceptance: 30 recorded outcomes (test/data/
+        coverage_hand.jsonl; no catalogue, t = 2, min_runs 3), counted by hand:
+
+        R2 dry/day 5 runs: 1 error, 4 judged (1 failed): covered
+        R2 dry/night 3 runs: 1 error, 2 judged: not covered
+        R2 wet/day 6 runs: 6 judged, 2 with seeds not applied (1 of them failed): covered
+        R2 wet/night 3 runs: 3 judged (1 failed), 1 with seeds not applied: covered
+        R1 gap=short 10 runs: 1 error, 9 judged (2 failed): covered
+        R1 gap=long 3 runs: 1 error, 2 judged: not covered
+        R2's tuples are its four cells (t 2 of 2 attributes): 3 of 4 covered, dry/night missing;
+        R1's are gap's two levels (t 1): 1 of 2, long missing."""
+        items = cov.outcomes_from_jsonl(Path(__file__).parent / "data" / "coverage_hand.jsonl")
+        self.assertEqual(len(items), 30)
+        rep = cov.report(items)
+        self.assertEqual((rep["records"], rep["errors"], rep["seeds_not_applied"]), (30, 4, 3))
+        cells = [(x["category"].split(".")[0], ",".join(f"{k}={v}" for k, v in x["cell"].items()),
+                  x["runs"], x["errors"], x["judged"], x["n"], x["failures"],
+                  x["seeds_not_applied"], x["covered"]) for x in rep["layer3"]]
+        self.assertEqual(cells, [
+            ("R1", "gap=long", 3, 1, 2, 2, 0, 0, False),
+            ("R1", "gap=short", 10, 1, 9, 9, 2, 0, True),
+            ("R2", "light=day,surface=dry", 5, 1, 4, 4, 1, 0, True),
+            ("R2", "light=day,surface=wet", 6, 0, 6, 6, 1, 2, True),
+            ("R2", "light=night,surface=dry", 3, 1, 2, 2, 0, 0, False),
+            ("R2", "light=night,surface=wet", 3, 0, 3, 3, 1, 1, True)])
+        l2 = {x["category"].split(".")[0]: x for x in rep["layer2"]}
+        self.assertEqual((l2["R2"]["t"], l2["R2"]["tuples"], l2["R2"]["covered"]), (2, 4, 3))
+        self.assertEqual(l2["R2"]["missing"], [{"light": "night", "surface": "dry"}])
+        self.assertEqual((l2["R1"]["t"], l2["R1"]["tuples"], l2["R1"]["covered"]), (1, 2, 1))
+        self.assertEqual(l2["R1"]["missing"], [{"gap": "long"}])
+        self.assertEqual(sorted((x["category"].split(".")[0], x["judged"])
+                                for x in rep["layer1"]["categories"]), [("R1", 11), ("R2", 15)])
 
     def test_replays_are_left_out_and_a_category_without_attributes_has_no_tuples(self):
         items = [(rec(), out(failed=True, run="a")),
