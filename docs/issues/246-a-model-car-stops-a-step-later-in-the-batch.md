@@ -1,7 +1,7 @@
 # 246: a model car's "stopped" comes a step later in the batch than on seats
 
-**Status:** open (243, assigned by 133, 2026-12-02): option A (measure first) run, a third
-cause found (below); the fix waits on 133's choice. D is rejected (133). **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
+**Status:** open (243, assigned by 133, 2026-12-02): explained by experiment (options A and A2,
+below); a fix proposed per difference for 133, no code. D is rejected (133). **Severity:** low. platoon_town01's follower (the IDM model, scensim.behaviour.follower)
 decides `stopped` at step 291 on seats and 292 in the batch, in both survey runs, while its
 `follow` at 0 agrees and its pose stays within 0.4 m. **Found:** 2026-12-02, scoring issue
 175's prediction (its P3, a miss).
@@ -79,3 +79,41 @@ step 160), and not the stop. A third difference appears as the lead brakes (step
   200: 3.0656 against 3.0675) and lags it at the stop (220: 0.021 against 0). The follower's IDM
   answer to the closing speed differs with it: the batch decelerates more at 200 (-0.026 m/s)
   and less at 240 (+0.017), and is 0.005 m/s faster from 280 to the stop.
+
+## Option A2's result (2026-12-02; prediction 092-replay-survey/243/prediction-246a2.md, sha256
+0f85f071..., before it; rows in exp246/)
+
+Option A's harness with D3: the follower's model reads the lead's speed as seats' did, the
+truth's measured velocity at seats frame first + S + k.
+
+| variant | `stopped` (seats 291) | follower's largest pose error | v at 291, seats / batch |
+|---|---|---|---|
+| D3 | 292 | 0.400 m | 0.0616 / 0.0680 |
+| D1 + D2 + D3 | **291** | **0.0053 m** | 0.0616 / 0.0611 |
+
+The prediction (D1 + D2 + D3 at 291 within 0.05 m, both runs) **hit**. The three differences
+are the whole of issue 246.
+
+What D3 is: the measured lead velocity is a backward difference of the lead's simulator pose
+(within 0.003 m/s over steps 165 to 225), not of SSv2's (up to 0.067 m/s apart). CARLA's body
+of the lead, which SSv2 drives, trails the pose SSv2 gives it: at step 220 SSv2's lead has
+stopped and the body still moves at 0.0186 m/s. So each side's follower reads its own world's
+actual motion; the worlds differ because the world server's body does not land on SSv2's pose.
+
+## The proposal, per difference, both directions (for 133; no code)
+
+| | seats changes (C) | the batch changes (B) |
+|---|---|---|
+| **D1** INITIAL_SPEED a frame early | scensim_carla_world applies it from S + 1, as SSv2's own NPCs first move (issues 163, 165). Cost: a world server change, its conformance test, seats runs of platoon_town01 (and K13's) | the follower starts a frame ahead. Cost: the batch copies one server's start-up; another server (Isaac, once it has INITIAL_SPEED) may start otherwise |
+| **D2** a coast until the first command | the world server holds the Init speed kinematically until the model's first command, and the seats runner sends the reset decision (issue 165) so it lands at S + 1 as in the batch. Cost: world server and seats runner changes, seats runs | the follower coasts for 3 steps at the seats run's deceleration. Cost: copies a latency and a drag that no scenario asks for |
+| **D3** the lead's body trails SSv2's pose | the world server lands an SSv2-driven body on SSv2's pose each frame (then measured velocity is SSv2's), or the seats runner gives models SSv2's state for SSv2-driven entities. Cost: a world server change (the first) or a seats runner change that makes models read something other than the world's bodies (the second), seats runs | the batch gives an SSv2-driven entity a lag behind SSv2's pose. Cost: a model of CARLA's body tracking in the batch; it would hold for CARLA only |
+
+On realism (133): a real follower senses the lead's actual motion, and on seats it does. The
+trailing body is not the lead's motion as the scenario defines it, though: SSv2 gives the lead
+its pose, and the world server's body lags it. So the realistic reading is "measured", and the
+fix that keeps it is the world server's (the first D3 seats option), which also makes measured
+and SSv2's agree. Recommended: C for all three, as one scensim_carla_world issue (D1, D2 and
+D3's body tracking) and a seats-runner part (D2's reset decision), with a seats run plan:
+platoon_town01 on CARLA before and after, 10 runs each, predictions first (the follower's
+`stopped` step equal to the batch's in every run after, and its largest pose error at most 0.05
+m).
