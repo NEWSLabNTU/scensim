@@ -320,6 +320,88 @@ def test_a_changed_file_is_caught(host, maps_hub, hashed):
         assets.fetch(q, out=lambda s: None)
 
 
+class TickFs:
+    """A file's ctime as Linux stamps it: the coarse clock's current tick, which moves only when
+    the clock does (issue 251). `assets` sees this clock (`_coarse_ns`) and this ctime (its stat
+    key), and its `time.sleep` advances the clock one tick."""
+
+    TICK = 1_000_000
+
+    def __init__(self, monkeypatch):
+        self.now = 1_800_000_000 * 10**9
+        self.ctime = {}
+        real = assets._stat_key
+
+        def key(path):
+            k = real(path)
+            k[2] = self.ctime.get(str(path), k[2])
+            return k
+
+        monkeypatch.setattr(assets, "_stat_key", key)
+        monkeypatch.setattr(assets, "_coarse_ns", lambda: self.now, raising=False)
+        monkeypatch.setattr(assets.time, "sleep", lambda s: self.tick())
+
+    def tick(self):
+        self.now += self.TICK
+
+    def write(self, path, text):
+        Path(path).write_text(text)
+        self.ctime[str(path)] = self.now
+
+
+def _rewrite_in_the_tick(fs, f, text):
+    """`f` rewritten at its size with its mtime set back, the clock not moved since."""
+    st = os.stat(f)
+    fs.write(f, text)
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+
+def test_a_change_in_the_tick_a_digest_was_recorded_in_is_caught(tmp_path, monkeypatch, hashed):
+    """Issue 251: a digest is recorded only once the coarse clock has passed the file's ctime, so
+    a rewrite right after it gets a later ctime and is hashed again. Deterministic: the rewrite is
+    in the recording tick unless `digest` waited it out."""
+    fs = TickFs(monkeypatch)
+    f = tmp_path / "pointcloud_map.pcd"
+    fs.write(f, "pcd00")
+    ver = assets.Verified(tmp_path / "cache", "repo", "commit")
+    old = ver.digest("Town01/pointcloud_map.pcd", f)
+    ver.save()
+    _rewrite_in_the_tick(fs, f, "pcd99")
+    hashed.clear()
+    again = assets.Verified(tmp_path / "cache", "repo", "commit")
+    got = again.digest("Town01/pointcloud_map.pcd", f, old)
+    assert got == hashlib.sha256(b"pcd99").hexdigest() != old
+    assert hashed == ["pointcloud_map.pcd"]
+
+
+def test_a_change_in_the_tick_a_download_was_recorded_in_is_caught(tmp_path, monkeypatch, hashed):
+    """... and a file just downloaded (`record`, its digest from the download) likewise."""
+    fs = TickFs(monkeypatch)
+    f = tmp_path / "pointcloud_map.pcd"
+    fs.write(f, "pcd00")
+    old = hashlib.sha256(b"pcd00").hexdigest()
+    ver = assets.Verified(tmp_path / "cache", "repo", "commit")
+    ver.record("Town01/pointcloud_map.pcd", f, old)
+    ver.save()
+    _rewrite_in_the_tick(fs, f, "pcd99")
+    again = assets.Verified(tmp_path / "cache", "repo", "commit")
+    assert again.digest("Town01/pointcloud_map.pcd", f, old) == hashlib.sha256(b"pcd99").hexdigest()
+
+
+def test_a_file_unchanged_since_its_record_is_not_hashed_again(tmp_path, monkeypatch, hashed):
+    """The fast path stays (G35): waiting the tick out costs at most a tick, not a hash."""
+    fs = TickFs(monkeypatch)
+    f = tmp_path / "pointcloud_map.pcd"
+    fs.write(f, "pcd00")
+    ver = assets.Verified(tmp_path / "cache", "repo", "commit")
+    old = ver.digest("Town01/pointcloud_map.pcd", f)
+    ver.save()
+    hashed.clear()
+    again = assets.Verified(tmp_path / "cache", "repo", "commit")
+    assert again.digest("Town01/pointcloud_map.pcd", f, old) == old
+    assert hashed == []
+
+
 def test_fetch_verify_hashes_everything(host, maps_hub, hashed, capsys):
     p = project(host["tmp"], MAP_PROJECT)
     assets.fetch(p, out=lambda s: None)
