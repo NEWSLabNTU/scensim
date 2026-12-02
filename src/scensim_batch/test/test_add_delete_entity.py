@@ -193,6 +193,44 @@ class AddDeleteAsSSv2(unittest.TestCase):
         self.assertAlmostEqual(last[0], 300.00 - 5.0 * DT * (n - n_add), delta=1e-6)
         self.assertAlmostEqual(last[1], -129.51, delta=0.05)
 
+    def test_a_ride_deleted_by_the_evaluation_that_completes_it_is_no_error(self):
+        """Issue 234 (i6 at 1081): bob rides an untimed trajectory at 5 m/s, and an event on
+        the ride's completeState deletes him. SSv2 evaluates, then updates. The evaluation that
+        completes the ride also runs the delete, and the next update has no bob. So SSv2 never
+        has bob present with his trajectory done, and never lane-follows him (the batch's
+        ROUTE_NOT_PORTED). The run succeeds. The base deletes move past the ride (30 m at
+        5 m/s from the add at 1 s: done after 7 s)."""
+        import tempfile
+        speed = SPEED.format(k="ride").replace('value="1"', 'value="5"')
+        done = ('<StartTrigger><ConditionGroup><Condition name="ride_done" delay="0" '
+                'conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition '
+                'storyboardElementType="action" storyboardElementRef="ride_bob" '
+                'state="completeState" /></ByValueCondition></Condition></ConditionGroup>'
+                '</StartTrigger>')
+        extra = (group("ride", "bob", speed + RIDE, at(1))
+                 + group("ride_end", "bob", DEL.format(k=9), done))
+        text = XOSC.read_text().replace("<!--EXTRA-->", extra)
+        for old, new in (("2", "11"), ("2.5", "11.5"), ("4", "12")):
+            cond = f'<SimulationTimeCondition value="{old}" rule="greaterThan" />'
+            self.assertEqual(text.count(cond), 1)
+            text = text.replace(cond, cond.replace(f'"{old}"', f'"{new}"'))
+        with tempfile.TemporaryDirectory() as tmp:
+            x = Path(tmp) / "case.xosc"
+            x.write_text(text)
+            c, run = batch_run(self.world, x)
+        bob = [e.name for e in c.entities].index("bob")
+        seen = []
+        for _ in range(int(round(12.5 / DT))):
+            run.step(cmds(1), DT)
+            self.assertFalse(run.storyboard.errors, run.storyboard.errors)
+            seen.append((float(run.ctx.t[0]), bool(run.present[0, bob])))
+            if run.outcome()[0] != "running":
+                break
+        self.assertEqual(run.outcome()[0], "success")
+        last = max(t for t, p in seen if p)
+        self.assertGreater(last, 7.0)
+        self.assertLess(last, 11.0)        # deleted at the ride's end, not by the base's delete
+
     def test_a_delete_before_the_add_is_a_no_op(self):
         _, err, _, outcome = self.run_case(group("early_delete", "bob", DEL.format(k=0), at(0.5)))
         self.assertIsNone(err)
