@@ -133,10 +133,11 @@ class Step4Acceptance(unittest.TestCase):
         # 0 failures and one critical cell
         self.assertEqual([first_reach(k, 0.01, 0.05) for k in (0, 1, 2)], [449, 683, 882])
         self.assertEqual(first_reach(0, 0.01, family_alpha(0.05, 1)), 535)
-        # the Test class stops there too, the failures early
+        # the Test class stops there too, the failures at runs 50 and 100 (one in the first run
+        # alone would refute: the mirror is 50.5 after 1 run with 1 failure, 22.1 after 10)
         for k, want in ((1, 683), (2, 882)):
             t = Test("mixture", 0.01, 0.05, 2000)
-            states = [t.step(i < k) for i in range(want)]
+            states = [t.step(i in (49, 99)[:k]) for i in range(want)]
             self.assertEqual(states.index("holds"), want - 1, k)
 
         # 10^4 simulated claims at true p = p0 = 0.05 (seed 0): the share that hold is at most
