@@ -126,6 +126,8 @@ def test_a_config_outside_the_testbench_or_missing_is_refused(host):
     ("diagnostics: {enabled: true}\n", "diagnostics"),
     ("composable_node_loading: {composable_respawn: off}\n", "composable_respawn"),
     ("web_ui: {addr: 0.0.0.0:9999}\n", "web_ui"),
+    # 133, 2026-12-03: interception once filled a disk (169 GB) and scensim has no contracts
+    ("interception: {enabled: true}\n", "interception"),
 ])
 def test_a_config_setting_what_scensim_owns_is_refused(host, text, key):
     w = checks(host, ", play_launch_config: config/pl.yaml", {"config/pl.yaml": text})
