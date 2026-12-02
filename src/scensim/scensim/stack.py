@@ -94,7 +94,7 @@ PILOT_FILES = {"autoware": "autoware.launch.xml", "carla_basic": "carla_basic.la
                "simple": "simple.launch.py", "launch": "launch.launch.py",
                "command": "command.launch.py", "none": None}
 # project pilot keys that are not launch arguments
-NOT_ARGS = ("kind", "lifetime", "ready", "inputs", "args")
+NOT_ARGS = ("kind", "lifetime", "ready", "inputs", "args", "external", "describe")
 EGO_READY = ["ros2", "run", "scensim_launch", "ego_ready", "--timeout", "10"]
 DEFAULT_VEHICLE = "tesla_model3"
 # kinds whose pilot drives through CARLA's Python API (scensim_agent's carla_basic adapter),
@@ -496,6 +496,8 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     where = f"pilots.{b.key} ({b.entity})"
     spec = substitute(b.spec, ctx, where)
     entry = {"entity": b.entity, "kind": b.kind, "domain": b.domain}
+    if spec.get("external"):
+        entry["external"] = list(spec["external"])   # roadmap 096 C: not started here
     for k, v in spec.items():
         if k in NOT_ARGS:
             continue
@@ -534,6 +536,11 @@ def ready_command(spec: dict, entity: str = None, relay: str = None):
     a pilot that crashes at start is never ready, and the run says so."""
     r = spec.get("ready")
     if r in (None, "", "default"):
+        if spec.get("kind") == "autoware" and spec.get("external") and entity and relay:
+            # roadmap 096 C: an outside part is up when its agent has registered the entity
+            # and its Autoware answers (ego_ready); the stack starts neither
+            return [sys.executable, "-m", "scensim.stack", "external-ready", "--relay", relay,
+                    entity]
         if spec.get("kind") == "autoware":
             return list(EGO_READY)
         if spec.get("kind") in REGISTERED_KINDS and entity and relay:
@@ -1485,12 +1492,18 @@ def pilot_argv(rec: dict, p: dict, entry: dict, log_dir: Path) -> list:
     name = PILOT_FILES.get(p["kind"])
     if name is None:
         return None
+    external = (entry.get("external") or p.get("external")
+                or (p.get("spec") or {}).get("external") or [])
+    if "vehicle_side" in external:
+        return None       # roadmap 096 C: the whole ego is its owner's; the stack waits for it
     args = dict(rec.get("pilot_contract") or {})
     args["entity"] = p["entity"]
     for k, v in entry.items():
-        if k in ("entity", "kind", "domain", "args") + CONTAINER_KEYS:
+        if k in ("entity", "kind", "domain", "args", "external") + CONTAINER_KEYS:
             continue
         args[k] = v
+    if "driver" in external:
+        args["driver"] = False   # the vehicle side and the agent only; Autoware runs outside
     args.update(entry.get("args") or {})
     words = []
     for k, v in args.items():
@@ -2576,9 +2589,19 @@ def main(argv=None) -> int:
                        "the relay (a pilot's default readiness)")
     r.add_argument("entity")
     r.add_argument("--relay", required=True, help="tcp://host:port")
+    x = sub.add_parser("external-ready", help="exit 0 when an outside autoware pilot is ready: "
+                       "its agent has registered ENTITY, then ego_ready (roadmap 096 C)")
+    x.add_argument("entity")
+    x.add_argument("--relay", required=True, help="tcp://host:port")
     a = ap.parse_args(argv)
     if a.cmd == "registered":
         return 0 if is_registered(a.relay, a.entity) else 1
+    if a.cmd == "external-ready":
+        if not is_registered(a.relay, a.entity):
+            print(f"{a.entity} is not registered with the relay {a.relay}: its vehicle side and "
+                  f"agent are not up (an external part is its owner's to start)", flush=True)
+            return 1
+        return subprocess.call(list(EGO_READY))
     if a.cmd == "keep":
         _die_with_parent()
         try:
