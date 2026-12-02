@@ -297,7 +297,7 @@ the relay unreachable refuses. Plain bash and Python, no ROS.
 | Step | What | Owner | Status |
 |---|---|---|---|
 | E | ego detection by the relay; never a second ego unannounced (red test first) | for 133 | planned |
-| A | a pilot's RMW and domain; host settings for zenoh; the router lock | for 133 | planned |
+| A | a pilot's RMW and domain; host settings for zenoh; the router lock | 243 | built 2026-12-02 (branch 096-a; the CARLA lane and 241's Autoware-on-zenoh acceptance to come) |
 | B | container mode and play_launch config per pilot | for 133 | planned |
 | C | `external:` parts of an autoware pilot; `describe`; G34 for it | for 133 | planned |
 | D | the demo's split as a testbench, measured on the demo hosts, predictions first | the demo hosts with 241 | planned |
