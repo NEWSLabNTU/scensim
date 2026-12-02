@@ -43,7 +43,7 @@ jobs:
       - id: pick
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ github.head_ref || github.ref_name }}
+          BRANCH: ci-pr-lane   # TEST PR ONLY: ci-pr-lane's image
         run: |
           set -eu
           repo=ghcr.io/newslabntu/scensim-ci
@@ -168,7 +168,8 @@ jobs:
 
   queue:
     needs: image
-    if: github.event_name != 'pull_request'
+    # TEST PR ONLY (ci-queue-test): the queue lane on pull_request, to measure it before the
+    # merge queue exists
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     container:
