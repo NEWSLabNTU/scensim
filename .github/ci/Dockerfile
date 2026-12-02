@@ -53,7 +53,7 @@ RUN apt-get update -qq && (rosdep update -q --rosdistro humble >/dev/null) \
 ENV RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo PATH=/opt/rust/cargo/bin:$PATH
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain "$RUST_STABLE" \
         -c clippy -c rustfmt \
-    && rustup toolchain install -q --profile minimal "$RUST_NIGHTLY" -c rustfmt \
+    && rustup toolchain install --profile minimal "$RUST_NIGHTLY" -c rustfmt \
     && mv "$RUSTUP_HOME/toolchains/$RUST_NIGHTLY-x86_64-unknown-linux-gnu" \
           "$RUSTUP_HOME/toolchains/nightly-x86_64-unknown-linux-gnu" \
     && curl -sSfL "https://github.com/casey/just/releases/download/$JUST/just-$JUST-x86_64-unknown-linux-musl.tar.gz" \
