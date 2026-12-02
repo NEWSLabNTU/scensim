@@ -1171,6 +1171,14 @@ _NO_PACKAGE = re.compile(r"[Pp]ackage '([^']+)' not found")
 _LAUNCH_FAILED = re.compile(r"Caught exception in launch[^:]*:\s*(.*)")
 
 
+def containers_provenance(pilots) -> dict:
+    """{entity: {container_mode, play_launch_config}} of each pilot with containers, as
+    stack.json records them (roadmap 096 B); carla_basic and a pre-096 record are left out."""
+    return {p["entity"]: {"container_mode": p["container_mode"],
+                          "play_launch_config": p.get("play_launch_config")}
+            for p in pilots if p.get("container_mode")}
+
+
 def autoware_overlays(rec: dict, pilots, logs: Path) -> dict:
     """``{entity: {state, detail}}``: which Autoware each autoware pilot ran, the fix overlay
     or stock packages (issue 236), from its console; pilots whose console has no such line
@@ -2239,6 +2247,9 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     overlays = {p["entity"]: p["overlays"] for p in pilots if p.get("overlays")}
     if overlays:
         prov["overlays"] = overlays   # each pilot's own workspaces, path and commit (G60)
+    containers = containers_provenance(pilots)
+    if containers:
+        prov["containers"] = containers   # each pilot's container mode and config (096 B)
     components = {p["entity"]: p["component"] for p in pilots if p.get("component")}
     if components:
         # each pilot's control component: entry point, params, truth settings, and the package found
