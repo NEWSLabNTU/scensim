@@ -1,0 +1,111 @@
+"""Issue 175, since issue 204 (the replay survey's R2): agreement takes a scenario whose model
+entity has an Init speed when the seats run's own truth shows that entity at its Init speed at S
+and for the 5 frames after (within 0.1 m/s), and refuses it by name otherwise. The run is judged,
+not the simulator's name: a start right at S that then drops (a physics re-apply resetting the
+velocity) still refuses."""
+import importlib.util
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+try:
+    import torch
+    from scensim_batch import agreement as A
+except ImportError:
+    torch = None
+
+
+def compiled(init=8.0, with_exception=True):
+    ents = [types.SimpleNamespace(name="ego", role="ego"),
+            types.SimpleNamespace(name="follower", role="model"),
+            types.SimpleNamespace(name="lead", role="default")]
+    speed = torch.tensor([[0.0, init, 8.0]], dtype=torch.float64)
+    speed_set = torch.tensor([[False, with_exception, True]])
+    return types.SimpleNamespace(
+        scenario="platoon_town01.xosc", entities=ents, speed=speed, speed_set=speed_set,
+        of_role=lambda r: [i for i, e in enumerate(ents) if e.role == r])
+
+
+def trace(speeds, first=100, entity="follower"):
+    """Frames first .. first + len(speeds) - 1; the entity's speed per frame (None: absent)."""
+    frames = []
+    for k, v in enumerate(speeds):
+        ents = {"ego": types.SimpleNamespace(velocity=(5.0, 0.0, 0.0))}
+        if v is not None:
+            ents[entity] = types.SimpleNamespace(velocity=(0.6 * v, 0.8 * v, 0.0))
+        frames.append(types.SimpleNamespace(frame=first + k, entities=ents))
+    return types.SimpleNamespace(frames=frames, episode=types.SimpleNamespace(step_time=0.05))
+
+
+S = 3
+
+
+@unittest.skipIf(torch is None, "no torch")
+class InitSpeed(unittest.TestCase):
+    def test_the_seats_start_at_the_init_speed_is_taken(self):
+        tr = trace([0.0, 0.0, 0.0, 8.0, 7.99, 8.01, 7.95, 7.994, 8.0])
+        got = A.init_speed_check(compiled(), tr, S)
+        self.assertEqual(list(got), ["follower"])
+        self.assertEqual(got["follower"]["init"], 8.0)
+        self.assertEqual(len(got["follower"]["seats"]), 6)              # S and the 5 after
+        self.assertAlmostEqual(got["follower"]["seats"][0], 8.0)
+
+    def test_a_rest_start_is_refused_naming_both_speeds(self):
+        tr = trace([0.0] * 10)
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*8\.0.*0\.0.*issue 175"):
+            A.init_speed_check(compiled(), tr, S)
+
+    def test_a_start_that_drops_after_s_is_refused(self):
+        tr = trace([0.0, 0.0, 0.0, 8.0, 8.0, 8.0, 0.0, 0.5, 1.0])      # reset at S + 3
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*S \+ 3"):
+            A.init_speed_check(compiled(), tr, S)
+
+    def test_an_entity_missing_from_the_truth_is_refused(self):
+        tr = trace([None] * 10)
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*not in the seats truth"):
+            A.init_speed_check(compiled(), tr, S)
+
+    def test_a_truth_too_short_is_refused(self):
+        tr = trace([0.0, 0.0, 0.0, 8.0, 8.0])
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*S \+ 2"):
+            A.init_speed_check(compiled(), tr, S)
+
+    def test_no_exception_no_check(self):
+        self.assertEqual(A.init_speed_check(compiled(with_exception=False), trace([0.0] * 10), S),
+                         {})
+
+    def test_from_truth_refuses_on_the_evidence_and_takes_it_on_the_evidence(self):
+        spec = importlib.util.spec_from_file_location(
+            "agreement_run", HERE.parent / "scripts" / "agreement_run.py")
+        ar = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(ar)
+            from scensim_batch import compile as C, world_lanelet
+        except ImportError as e:   # aib or lanelet2 absent
+            self.skipTest(f"agreement_run does not import here: {e}")
+        a = types.SimpleNamespace(world="w.json", map="", record=None, scenario="s.xosc",
+                                  route_points=121, truth_out=None, attachment="", dump=None,
+                                  out=None)
+        with tempfile.TemporaryDirectory() as d:
+            for speeds, want in (([0.0] * 10, "refused"), ([0.0] * 3 + [8.0] * 7, "taken")):
+                with self.subTest(want=want), \
+                        mock.patch.object(world_lanelet.LaneletWorld, "load", return_value=object()), \
+                        mock.patch.object(C, "compile_scenario", return_value=compiled()), \
+                        mock.patch.object(A, "run_record", return_value={}), \
+                        mock.patch.object(A, "the_ego", side_effect=RuntimeError("past the check")):
+                    if want == "refused":
+                        with self.assertRaisesRegex(SystemExit, r"follower.*issue 175"):
+                            ar.from_truth(a, Path(d), trace(speeds), S, A)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "past the check"):
+                            ar.from_truth(a, Path(d), trace(speeds), S, A)
+
+
+if __name__ == "__main__":
+    unittest.main()
