@@ -96,3 +96,24 @@ def test_an_unknown_cell_is_refused():
     b = bandit.Bandit(CELLS, None, seed=0)
     with pytest.raises(ValueError, match="unknown cell"):
         b.update({"subtype": "merge"}, 1.0)
+
+
+def test_bandit_acceptance():
+    """Plan task 2, step 6: five simulated cells (seed 0) whose steps give 1 or 0.5 with the
+    chances below (else 0); after 2000 steps the best cell (0.25, 0.15) has at least 0.7 of the
+    pulls, and every cell at least 10."""
+    import numpy as np
+    chances = [(0.02, 0.03), (0.05, 0.05), (0.05, 0.05), (0.1, 0.1), (0.25, 0.15)]
+    cells = [{"cell": i} for i in range(5)]
+    b = bandit.Bandit(cells, None, seed=0)
+    world = np.random.default_rng(0)
+    pulls = [0] * 5
+    for s in range(2000):
+        c = b.choose(s)
+        i = c["cell"]
+        pulls[i] += 1
+        u = world.random()
+        p1, p05 = chances[i]
+        b.update(c, 1.0 if u < p1 else 0.5 if u < p1 + p05 else 0.0)
+    assert pulls[4] >= 0.7 * 2000, pulls
+    assert min(pulls) >= 10, pulls

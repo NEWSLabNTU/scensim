@@ -36,7 +36,7 @@ def cell_key(cell: dict) -> str:
 
 
 class Bandit:
-    def __init__(self, cells: list, masses: dict = None, seed: int = 0):
+    def __init__(self, cells: list, masses: "dict | None" = None, seed: int = 0):
         self.cells = [dict(c) for c in cells]
         self.keys = [cell_key(c) for c in self.cells]
         if len(set(self.keys)) != len(self.keys):
