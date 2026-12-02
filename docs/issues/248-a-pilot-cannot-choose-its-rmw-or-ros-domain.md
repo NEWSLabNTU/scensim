@@ -1,6 +1,6 @@
 # 248: a pilot cannot choose its RMW or its ROS domain
 
-**Status:** open (the design is the user's call, through 133). **Severity:** medium. A testbench
+**Status:** closed 2026-12-03 by roadmap 096 A (46f2677e, 1e139fae, 3441840b), but for one part, kept open: 096 A's acceptance run (an Autoware pilot on zenoh on 241, and the CARLA lane) is still to come. **Severity:** medium. A testbench
 cannot hold an autopilot that runs on another RMW than Cyclone DDS, or on a fixed ROS domain, so
 a project such as a safety island beside an Autoware on rmw_zenoh_cpp has to stay on the
 developer recipes (`just run ego_launch:=none`, `just ego-av`, `just scenario-direct`).
@@ -53,3 +53,16 @@ it.
 - `stack.json` and `provenance` record the pilot's RMW and domain.
 
 No code change is proposed here.
+
+## Closed by roadmap 096 A
+
+| Part above | Status |
+|---|---|
+| a pilot key for the RMW and its settings, applied after the pilot's workspaces in both env scripts, for that pilot only | closed: `rmw: cyclone \| zenoh` on a pilot, the host's `zenoh: {router, runtime}`, both env scripts take the pilot's set as `--dds` arguments and apply it after every setup.bash (46f2677e) |
+| the readiness check and `scensim seat env` on the pilot's RMW | closed: `ros_env` applies the pilot's set to its processes and checks (46f2677e); `scensim seat env <entity>` (1e139fae) |
+| a fixed domain, refused when it meets another seat's domains | closed: `domain: <n>` on a pilot; on Cyclone outside every seat's range and at most 57; on zenoh a router lock per router and domain (46f2677e) |
+| `stack.json` and provenance record the pilot's RMW and domain | closed: stack.json (46f2677e); resolved.yaml and result.json (1e139fae) |
+| an Autoware pilot on zenoh, run end to end | open: 096 A's acceptance (241) and its CARLA lane; the one-host zenoh lane with a `simple` pilot is in (3441840b) |
+
+Stays refused by design (096 A): `rmw: zenoh` on Isaac (issue 252), another RMW than the two,
+the middleware's variables in a pilot's `args`, one pilot with parts on different RMWs.

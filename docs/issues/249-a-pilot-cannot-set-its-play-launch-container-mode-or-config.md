@@ -1,6 +1,6 @@
 # 249: a pilot cannot set its play_launch container mode or config
 
-**Status:** open (the design is the user's call, through 133). **Severity:** medium. Every
+**Status:** closed 2026-12-03 by roadmap 096 B (73826f8c, 021a4581, d941ad27, 16e5711c). **Severity:** medium. Every
 pilot's nested play_launch runs `--container-mode isolated --composable-respawn on-crash`, with
 no way to pass another mode or a play_launch runtime config (`-c <file>`), which `just ego-av`
 takes as `container_mode:=` and `play_launch_args:=`. **Found:** 2026-12-02, moving a
@@ -38,3 +38,13 @@ a pilot, so the demo cannot be a testbench even with issue 248.
 - Whether other play_launch flags should pass through at all is part of the call.
 
 No code change is proposed here.
+
+## Closed by roadmap 096 B
+
+| Part above | Status |
+|---|---|
+| a pilot key for the container mode, default as now; the record says what observable gives up | closed: `container_mode: isolated \| observable` (73826f8c); a run's provenance names each pilot's containers (021a4581) |
+| a pilot key for a play_launch runtime config, checked by `testbench check`, recorded in `stack.json`, refused with `launcher: ros2` | closed: `play_launch_config: <path>`, relative to the testbench; its path and sha256 in stack.json; refused when it sets what scensim owns, interception included (73826f8c, d941ad27) |
+| whether other play_launch flags pass through | decided: no (096 B, "any other play_launch flag" stays refused) |
+
+The lane, a two-component container in each mode: 16e5711c.
