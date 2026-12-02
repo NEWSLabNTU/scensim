@@ -91,9 +91,10 @@ def read_spec(path):
     if not isinstance(knobs, dict):
         raise SearchError(f"{where}: knobs is {{name: value}}")
     ex = doc.get("explore")
-    if ex is not None and not (isinstance(ex, dict) and set(ex) == {"id", "cell"}):
-        raise SearchError(f"{where}: explore is {{id, cell}}: the explore whose cell this is "
-                          f"(written by scensim-sample explore)")
+    if ex is not None and not (isinstance(ex, dict) and set(ex) == {"id", "cell"}
+                               and all(isinstance(ex[k], str) and ex[k] for k in ex)):
+        raise SearchError(f"{where}: explore is {{id, cell}}, each a non-empty string: the "
+                          f"explore whose cell this is (written by scensim-sample explore)")
     base = path.parent
     return {"id": doc["id"], "explore": ex, "scenario": (base / doc["scenario"]).resolve(),
             "model": (base / doc["model"]).resolve() if doc.get("model") else None,

@@ -67,7 +67,8 @@ class Bins(unittest.TestCase):
         self.assertEqual(a.insert(run("e", {"speed": 0.0, "gap": 0.0}, None, error=True)),
                          "error")
         self.assertEqual(a.insert(run("n", {"speed": math.nan, "gap": 0.0}, -1.0)), "outside")
-        self.assertEqual(a.insert(run("o", {"speed": 5.0, "gap": 0.0}, -1.0)), "outside")
+        # a failure at numbers outside the range overflows (133's call), and is outside too
+        self.assertEqual(a.insert(run("o", {"speed": 5.0, "gap": 0.0}, -1.0)), "overflow")
         self.assertEqual(a.insert(run("m", {"speed": 0.0}, -1.0)), "outside")
         self.assertEqual(a.elites(), [])
         self.assertEqual((a.errors, [o["record_id"] for o in a.outside]), (1, ["n", "o", "m"]))

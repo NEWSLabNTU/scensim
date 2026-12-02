@@ -144,8 +144,10 @@ Suggested owner 118. Depends on the first build's task 7 (`gate_scalar`).
     missing);
   - `Archive.insert(run: dict) -> str`, `run` = `{record_id, values, score, error, system,
     run}`, returning `new_failing_bin` (a failure, score at most 0, in a bin that held none),
-    `elite` (new or replaced otherwise), `kept` (the bin's elite stays), `outside`, `error`
-    (not inserted, counted);
+    `elite` (new or replaced otherwise), `kept` (the bin's elite stays), `overflow` (a failure
+    whose values are numbers outside every bin, kept in `Archive.overflow`; 133's call on 139's
+    review), `outside` (a pass outside, or a NaN or missing value), `error` (not inserted,
+    counted);
   - `Archive.elites() -> list[dict]` (per bin: the bin, its elite run, the runs it saw);
   - `bin_masses(sampler, descriptors, draws: int = 100_000, seed: int = 0) -> dict` (bin over
     the parameter descriptors -> `{mass, se}`, plus `outside`);
@@ -241,9 +243,14 @@ Suggested owner 118. Depends on tasks 1 and 2 and K11 (`scensim_sampler.search`)
   - `scensim-sample explore next dir --outcomes out.jsonl` (the outcomes of the drawn records:
     `{record, outcome: {score, error, descriptors, system}}`; updates the archive, gives the
     bandit the step's reward, task 2's `reward(failed, new_bin)` with `failed` true when any of
-    the step's runs failed and `new_bin` when any returned `new_failing_bin`, steps that cell's
-    K11 search, chooses the next cell and writes its draws);
-  - `scensim-sample explore report dir [--json]` (schema `scensim.explore/1`: per cell its K11
+    the step's runs failed and `new_bin` when any returned `new_failing_bin` or `overflow` (a
+    failure outside every bin is a mode the grid did not foresee, the most novel there is: reward
+    1, 133's call), steps that cell's K11 search, chooses the next cell and writes its draws; a
+    repeat after a kill between the cell's state and the explore's finishes the step without
+    taking its runs into the archive twice, and a cell of base mass 0 is never open; 139's
+    review);
+  - `scensim-sample explore report dir [--json]` (schema `scensim.explore/1`; the archive's
+    `grid_too_small` when its overflow list is not empty: per cell its K11
     report, its conditional rate where K11's fresh stage gave one and its joint through
     `cell_mass`; the ranked archive; the bandit's pulls);
   - `explore.load_dir(dir) -> dict`.
