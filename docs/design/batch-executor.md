@@ -960,3 +960,23 @@ completed, and the ego reached its goal.
 So i6 needs the lane-change route in `lanelet_distance`. SSv2's teleport at the leg switch needs
 an explanation before a port is scored against it. Without one, a port that matches SSv2 would
 match the teleport. The records and probes are with 139's run notes.
+
+**The i6 rerun on the fixed SSv2 pin, scored (2026-12-02).** Issue 231 explained the teleport,
+and the SSv2 fork fix is in scensim main b544a870. 118 reran i6 on that commit (CARLA 0.9.16),
+and it passed. The predictions (J1-J9) were written before the run and scored as written. Issue
+230 is not in b544a870, so J7-J9 (the full batch replay) were withdrawn under the predictions'
+own rule.
+
+| prediction | score |
+|---|---|
+| J1 no jump at 29044's end, every SSv2 step at most 0.38 m | held: max 0.375 m; at the leg's end the pose is 0.0002 m off the line, and the ride reaches its last vertex |
+| J2 i6_ride completes 329-360 steps after it starts; its end follows | failed as written on the count: 363 steps, because braking took 3.0 s against the 1.5 s allowed; i6_ride_done, i6_end and the delete come at the same step, and the gap trace ends one frame before it (held) |
+| J3 the cyclist's yaw within 0.01 rad | held (1e-4 rad) |
+| J4 passed, no contact | held |
+| J5 the batch errors one step after the ride starts, on the lane-change route | held (the same NotPorted) |
+| J6 every transition both sides have is at offset 0 | held |
+| J7-J9 the batch's full replay | withdrawn: issue 230 is not in the commit |
+
+So on seats the fork fix makes i6 the incident it is named for: the cyclist rides both legs on
+its line and stops at the last vertex, and the scenario's end runs. The batch's side waits for
+issue 230.

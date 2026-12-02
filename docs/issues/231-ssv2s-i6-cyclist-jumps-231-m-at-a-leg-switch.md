@@ -106,3 +106,11 @@ map-frame step put it, instead of snapping onto that lanelet at the overshoot. A
 that relied on the snap would show in the pin bump's gate, the T3 compare and the i6 rerun. The
 fork's traffic_simulator tests reproduce this issue on a synthetic map of the same geometry (not
 the Town01 map, which is LGPL): before the fix, the step was refined to (101.737, -190.688).
+
+**The i6 rerun, scored (2026-12-02).** On scensim main b544a870, with the SSv2 fork at b57db6cd,
+118 reran i6 on seats, and it passed. The cyclist's SSv2 step is at most 0.375 m for the whole
+ride, the step past 29044's end included. There the pose is 0.0002 m off the leg's line, 231 m
+from 39718's start. The ride reaches its last vertex, and i6_ride's completion, i6_end and the
+delete run. The predictions were written before the run (J1, J3 and J4 held; J2 missed its
+step count by 3 because the stop took longer than allowed). Their scores are in
+batch-executor.md section 13. This issue is fixed on seats; the batch's side of i6 is issue 230.
