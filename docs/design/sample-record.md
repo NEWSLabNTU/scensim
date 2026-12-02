@@ -177,19 +177,19 @@ rules:
 - **A search's records** keep `normaliser` null in version 1, conservatively: their own
   `search.normaliser` applies, and the one-proposal rule below already keeps a search's stages
   apart. The defensive mixture is the search's proposal when the plain path is wanted later.
-- **n counts every draw.** A run with an error, or with seeds not applied, has no f, and leaving
-  it out biases p̂ when errors depend on the outcome or the weight. n is every draw, and a run
-  without an outcome is filled in at its own cell's failure share, r = Σ w f / Σ w over the
-  cell's judged runs (its cell is known, so the error is not spread over the other cells; 139's
-  review in issue 232): p̂ = (Σ_judged w f + Σ_errors w r) / n. Beside it, the bracket over the
-  same n (errors as passes, errors as failures), which p̂ lies within by construction; with no
-  such run in the cell, p̂ is Σ w f / n and needs no bracket; with no judged run, only the
-  bracket is given. The interval puts those runs at w r and treats r as known, so it understates
-  the spread somewhat when they carry a large share of the cell's weight; the bracket is the
-  honest bound there. The bracket's width says how much the errors could matter. A sampled record the
-  report is given no outcome for (never run, or its result lost) is not in its rows, so not in
-  n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error can,
-  and the report cannot see it, so a study checks its run count against the batch's size.
+- **n counts every draw.** A run with an error has no f, and leaving it out biases p̂ when errors
+  depend on the outcome or the weight. n is every draw, and a run without an outcome is filled in at
+  its own cell's failure share, r = Σ w f / Σ w over the cell's judged runs (its cell is known, so
+  the error is not spread over the other cells; 139's review in issue 232): p̂ = (Σ_judged w f +
+  Σ_errors w r) / n. Beside it, the bracket over the same n (errors as passes, errors as failures),
+  which p̂ lies within by construction; with no such run in the cell, p̂ is Σ w f / n and needs no
+  bracket; with no judged run, only the bracket is given. The interval puts those runs at w r and
+  treats r as known, so it understates the spread somewhat when they carry a large share of the
+  cell's weight; the bracket is the honest bound there. The bracket's width says how much the errors
+  could matter. A sampled record the report is given no outcome for (never run, or its result lost)
+  is not in its rows, so not in n; an errored run is (it has an outcome, error: true). A lost run
+  can bias p̂ as an error can, and the report cannot see it, so a study checks its run count against
+  the batch's size.
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
@@ -329,7 +329,7 @@ Deterministic plug-ins (t-wise rows) go first, so later ones may condition on th
 ## 8. Coverage
 
 `scensim-sample coverage <runs | outcomes.jsonl> [--catalogue c.yaml] [--failure
-verdict|contact|either] [-t N] [--json coverage.json]` reports what a set of sampled runs
+verdict|contact|either] [-t N] [--min-runs N] [--json coverage.json]` reports what a set of sampled runs
 covers. `scensim runs coverage` runs the same over a testbench's runs. It reads sample records
 with their outcomes:
 
@@ -344,10 +344,13 @@ It needs no simulator. Its layers are those of
    ones are named. It also lists categories that are run but not in the catalogue, and the
    families R1 to R8 that have no category at all.
 2. **Conditions.** Per category: the t-wise coverage of its cell attributes' levels (covered
-   t-tuples of all), each missing tuple, and each run whose cell lies outside the declared
-   levels. Without a catalogue, the levels are the ones observed, and the report says so.
-3. **Criticality.** Per category and cell: runs, errors, judged runs, failures, and the failure
-   rate with a 95 % interval.
+   t-tuples of all), each tuple's judged runs, each tuple not covered, and each run whose cell
+   lies outside the declared levels. Without a catalogue, the levels are the ones observed, and
+   the report says so. A t-tuple, like a cell, is **covered at 3 judged runs** (`--min-runs`;
+   errors are not judged), not at one (testing-framework.md section 2.8).
+3. **Criticality.** Per category and cell: runs, errors, judged runs, whether it is covered,
+   its base mass (the sampler's exact P(cell) when every record carries one, section 5),
+   failures, and the failure rate with a 95 % interval.
    - **Unweighted:** a Wilson interval. With no failures, its upper end is the bound, close to
      the rule of three.
    - **Drawn from a proposal:** the self-normalised estimate from the log weights (section 5),
@@ -388,9 +391,14 @@ It needs no simulator. Its layers are those of
 Some runs are counted apart and listed, never pooled into the rates:
 
 - **Errors.**
-- **Runs with seeds not applied** (`result.json`'s `sample.unbound`): they are not the sample
-  their record names.
 - **Replays:** each is the same sample again.
+
+**Runs with seeds not applied** (`result.json`'s `sample.unbound`: the pilot under test did not
+take the record's seed) enter the rates and the coverage, as they enter claims, and are marked:
+each cell counts them (`seeds_not_applied`) and lists them (`seeds_not_applied_runs`). The
+pilot's own randomness is part of the system under test (testing-framework.md sections 2.4 and
+2.8, decision 2); a run whose scenario or NPC pilots did not take their seeds is a harness
+error instead.
 
 **The catalogue** is the study's own declaration of what it means to cover:
 
