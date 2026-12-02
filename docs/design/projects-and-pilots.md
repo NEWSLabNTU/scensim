@@ -183,6 +183,8 @@ carla: {root: ~/CARLA_0.9.16, host: localhost, port: 2000,
         start: auto, ready_timeout: 300}      # see The simulator, below
 isaac: {root: ~/isaac-sim}
 autoware: {setup: /opt/autoware/1.5.0/setup.bash}
+zenoh: {router: tcp/localhost:7447,      # this host's zenoh router, for pilots on rmw: zenoh
+        runtime: "(net: (worker_threads: 8))"}
 seats:                                   # the host's table (often in /etc/scensim/host.yaml)
   domains: {base: 1, stride: 8}
   ports: {base: 5555, stride: 100}
@@ -731,6 +733,23 @@ Common keys: `vehicle`, `args` (launch arguments; substitutions apply), `lifetim
 pilot carries over from the run before: its car may still be rolling when the next run's
 recording starts, until SSv2 places it, so a judge should anchor on the scenario's own events
 (`context.jsonl`) rather than on the car's first motion.
+
+A pilot's middleware (roadmap 096 A): `rmw: cyclone | zenoh` (default `cyclone`, the stack's
+profile) and `domain: <n>` (default: the seat's next pilot domain). They are project settings:
+what the system under test runs on travels with the testbench; the host says only where its
+zenoh router is (`zenoh.router`, one per host; `zenoh.runtime` for `ZENOH_RUNTIME`). A zenoh
+pilot's processes connect to that router (`ZENOH_CONFIG_OVERRIDE`), and so do its checks
+(`ego_ready`, `scensim seat env <entity>`); its env script applies the set after every
+setup.bash it sources, so Autoware's or an overlay's cannot undo it. The scenario side (SSv2,
+the bridge, the relay, the world server) stays on Cyclone in the scenario domain, and meets the
+pilot over the relay's TCP port as before. A fixed Cyclone domain lies outside every seat's
+range and is at most 57; a fixed zenoh domain shares no graph with Cyclone, and the stack holds
+`<seat_locks>/zenoh-<router>-<domain>.lock` for it, so a second stack on that router and domain
+is refused, naming the first. Refused by name: another RMW, `rmw: zenoh` on Isaac (its rig
+publishes the ego's car on the stack's Cyclone profile, issue 252), a zenoh pilot on a host
+without `zenoh.router` or without rmw_zenoh_cpp, and `CYCLONEDDS_URI`, `RMW_IMPLEMENTATION` or
+`ROS_DOMAIN_ID` in `args`. stack.json, resolved.yaml and result.json record each pilot's `rmw`,
+`domain` and zenoh router.
 
 The launch contract every `launch` pilot receives: `entity`, `relay`, `map_path`, `vehicle`,
 `seed`, `run_dir`, `sim`, `use_sim_time:=true`.
