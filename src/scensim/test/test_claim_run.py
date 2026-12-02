@@ -333,3 +333,50 @@ def test_an_unknown_requirement_is_refused_before_any_run(tmp_path):
     with pytest.raises(claim.ClaimRefused, match="keeps_its_distance"):
         claim_run.run_claim(d, ctx_for(tmp_path), runner=runner, draw=fake_draw())
     assert runner.calls == []
+
+
+TTC_ABOVE_11 = ('{name: ttc_above_11s, always: [{quantity: ttc, op: ">", threshold: 11.0, '
+                'args: {cap_s: 10.0}}], scale: 1.0}')
+
+
+class SeeingRunner(FakeRunner):
+    """FakeRunner that keeps each RunSpec's requirements as the run is given them."""
+
+    def __call__(self, ctx, specs, suite_dir=None, resume=False, retry=None):
+        self.seen = getattr(self, "seen", []) + [list(sp.requirements) for sp in specs]
+        return super().__call__(ctx, specs, suite_dir, resume, retry)
+
+
+def test_a_formula_requirement_is_claimed_by_its_name(tmp_path):
+    """A claim's requirements take a suite's forms (a name, a name with args, a formula;
+    requirements.resolve): the run gets the entry as written, and the claim judges it by the
+    parsed requirement's name. ttc is capped at cap_s 10 s, so ttc > 11 s fails every frame:
+    not shown at the first run (zero-failure)."""
+    p = tmp_path / "claim.yaml"
+    p.write_text(SPEC.replace("requirements: [no_contact, in_lane]",
+                              f"requirements: [no_contact, {TTC_ABOVE_11}]")
+                 .replace("scales: {no_contact: 1.0, in_lane: 0.5}", "scales: {no_contact: 1.0}"))
+    d = claim.open_claim(claim.load_spec(p), tmp_path / "claims")
+    runner = SeeingRunner(claim.load_opened(d),
+                          robustness={0: {"no_contact": 2.0, "ttc_above_11s": -1.0}})
+    state = claim_run.run_claim(d, ctx_for(tmp_path), runner=runner, draw=fake_draw())
+    assert state == "not_shown"
+    ls = lines(d)
+    assert len(ls) == 1 and ls[0]["outcome"] == "failed"
+    assert ls[0]["robustness"] == {"no_contact": 2.0, "ttc_above_11s": -1.0}
+    assert runner.seen[0][0] == "no_contact"
+    assert runner.seen[0][1]["name"] == "ttc_above_11s"
+    assert runner.seen[0][1]["always"][0]["threshold"] == 11.0
+
+
+def test_a_claim_spec_takes_a_suites_requirement_forms(tmp_path):
+    p = tmp_path / "claim.yaml"
+    p.write_text(SPEC.replace("requirements: [no_contact, in_lane]",
+                              "requirements: [no_contact, {name: ttc_min, args: {cap_s: 5.0}}, "
+                              f"{TTC_ABOVE_11}]"))
+    s = claim.load_spec(p)
+    assert len(s.requirements) == 3
+    p.write_text(SPEC.replace("requirements: [no_contact, in_lane]",
+                              "requirements: [no_contact, 3]"))
+    with pytest.raises(claim.ClaimRefused, match="requirements"):
+        claim.load_spec(p)
