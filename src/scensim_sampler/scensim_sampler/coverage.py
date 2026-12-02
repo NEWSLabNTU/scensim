@@ -8,10 +8,14 @@ the three layers of survey-vehicle-risk-taxonomy.md section 4 (docs/design/sampl
    A cell drawn from a proposal gets the self-normalised estimate.
 
 A cell, or a t-tuple, is covered after `min_runs` (3) judged runs; errors are not judged
-(testing-framework.md section 2.8). A run whose pilot did not take the record's seed (seeds not
-applied) is judged: it enters the rates and the coverage, marked and counted (decision 2).
+(testing-framework.md section 2.8). A run whose ego, the pilot under test, did not take the
+record's seed is judged: it enters the rates and the coverage, marked and counted (decision 2).
+A run where any other pilot (an NPC's stack pilot) did not take its seed is not the record's
+sample: it is counted apart and listed, not judged.
 
-An outcome is `{failed, contact, error, seeds_not_applied, run}`. scensim's runs give it from
+An outcome is `{failed, contact, error, seeds_not_applied, npc_seeds_not_applied, run}`
+(seeds_not_applied: some pilot's seed was not applied; npc_seeds_not_applied: a pilot's other
+than the ego's). scensim's runs give it from
 their result.json; another simulator's runs give it in a JSONL of `{record, outcome}`. Nothing
 here needs a simulator.
 
@@ -123,11 +127,25 @@ def outcomes_from_jsonl(path):
                                     "contact": bool(o.get("contact")),
                                     "error": bool(o.get("error")),
                                     "error_kind": o.get("error_kind") if o.get("error") else None,
-                                    "seeds_not_applied": bool(o.get("seeds_not_applied")),
+                                    "seeds_not_applied": bool(o.get("seeds_not_applied")
+                                                              or o.get("npc_seeds_not_applied")),
+                                    "npc_seeds_not_applied": bool(o.get("npc_seeds_not_applied")),
                                     # the search's score (092 K11): lower is more critical
                                     "score": o.get("score"),
                                     "run": o.get("run") or f"{Path(path).name}:{i + 1}"}))
     return out
+
+
+def _unbound_pilots(notes):
+    """The entities whose pilot seed was not applied, from result.json's `sample.unbound` notes
+    ("pilot <entity>: ...", scensim.sampled.applied_seeds)."""
+    return {n[len("pilot "):].split(":", 1)[0] for n in notes
+            if isinstance(n, str) and n.startswith("pilot ")}
+
+
+def _judged(o):
+    """A run with an outcome the rates take: not an error, and no NPC pilot's seed unapplied."""
+    return not o["error"] and not o.get("npc_seeds_not_applied")
 
 
 def _contact(run_dir: Path) -> bool:
@@ -181,7 +199,10 @@ def outcomes_from_runs(paths):
                           # a result from before it names none
                           "error_kind": ((r.get("error") or {}).get("kind") or "unknown")
                           if r.get("verdict") == "error" else None,
-                          "seeds_not_applied": any(n.startswith("pilot ") for n in notes),
+                          "seeds_not_applied": bool(_unbound_pilots(notes)),
+                          # a pilot other than the ego, the pilot under test: not the record's
+                          # sample, kept out of the rates (133's call on 139's review of T10)
+                          "npc_seeds_not_applied": bool(_unbound_pilots(notes) - {"ego"}),
                           "replay": bool(r.get("replay")), "run": d.name}))
     return out
 
@@ -278,7 +299,7 @@ def _plain_batches(items):
         if r.get("proposal") is None or r.get("normaliser") != 1 or r.get("search") is not None:
             continue
         a, j = out.get(_plain_key(r), (0, 0))
-        out[_plain_key(r)] = (a + 1, j + (not o["error"]))
+        out[_plain_key(r)] = (a + 1, j + _judged(o))
     return out
 
 
@@ -315,7 +336,7 @@ def _weight(r):
 def _plain_rate(judged, rows, failure, batch):
     """The plain joint P(failure and cell) of a cell, over the batch's every draw from the
     proposal (every cell's; N): (sum over the cell's judged runs of w f + sum over its runs
-    without an outcome, its errors, of w r) / N, r the cell's own failure share
+    without an outcome, its errors and NPC-unbound runs, of w r) / N, r the cell's own failure share
     sum w f / sum w over its judged runs (an error's cell is known, so it is filled in from its
     own cell only; 139). With none of those it is sum w f / N; beside it, when the cell has some,
     the bracket over the same N: those as passes, then as failures, which p lies within
@@ -363,7 +384,7 @@ def _plain_rate(judged, rows, failure, batch):
         phi, ivhi, _ = _plain_mean(wa, hi_f, n_all)
         out["bracket"] = {"low": plo, "high": phi,
                           "interval": None if ivlo is None else (ivlo[0], ivhi[1]),
-                          "note": "every draw: errors as passes (low), as "
+                          "note": "every draw: errors and runs set apart as passes (low), as "
                                   "failures (high)"}
     return out
 
@@ -425,7 +446,7 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
     for c in cats:
         rows = by_cat.get(c, [])
         l1.append({"category": c, "runs": len(rows),
-                   "judged": sum(not o["error"] for _, o in rows), "covered": bool(rows)})
+                   "judged": sum(_judged(o) for _, o in rows), "covered": bool(rows)})
     outside = [c for c in observed if c not in cats]
     families = sorted({c.split(".")[0] for c in cats})
     layer1 = {"categories": l1, "uncovered": [x["category"] for x in l1 if not x["covered"]],
@@ -437,7 +458,7 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
     # layer 2
     l2 = []
     for c in cats:
-        rows = [(r, o) for r, o in by_cat.get(c, []) if not o["error"]]
+        rows = [(r, o) for r, o in by_cat.get(c, []) if _judged(o)]
         declared = ((catalogue or {}).get("cells") or {}).get(c)
         if declared:
             levels = {a: [str(x) for x in v] for a, v in declared.items()}
@@ -483,7 +504,9 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
         for key, rows in sorted(groups.items()):
             errors = [o["run"] for _, o in rows if o["error"]]
             unseeded = [o["run"] for _, o in rows if not o["error"] and o["seeds_not_applied"]]
-            judged = [(r, o) for r, o in rows if not o["error"]]
+            apart = [o["run"] for _, o in rows
+                     if not o["error"] and o.get("npc_seeds_not_applied")]
+            judged = [(r, o) for r, o in rows if _judged(o)]
             if _plain_cell(rows):
                 rate = _plain_rate(judged, rows, failure, batches[_plain_key(rows[0][0])])
                 rate.update(_conditional(rate, rows, c, dict(key)))
@@ -498,7 +521,10 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
                      "judged": len(judged), "covered": len(judged) >= min_runs,
                      # the base's exact P(cell), when the sampler gave it on every record (K7)
                      "base_mass": masses.pop() if len(masses) == 1 else None,
-                     "seeds_not_applied": len(unseeded), "seeds_not_applied_runs": unseeded,
+                     # every run whose pilot seeds were not applied (the list, as before), its
+                     # count, and those kept out of the rate (an NPC pilot's)
+                     "seeds_not_applied": unseeded, "seeds_not_applied_n": len(unseeded),
+                     "seeds_not_applied_apart": apart,
                      **rate}
             l3.append(entry)
 
@@ -525,7 +551,7 @@ def _overall(exposure, by_cat, failure):
         return {"refused": "the exposure weights sum to 0"}
     parts, var, missing = [], 0.0, []
     for c, e in sorted(exposure.items()):
-        rows = [(r, o) for r, o in by_cat.get(c, []) if not o["error"]]
+        rows = [(r, o) for r, o in by_cat.get(c, []) if _judged(o)]
         rt = _rate(rows, failure)
         if rt.get("rate") is None:
             missing.append(c + (f" ({rt['refused']})" if rt.get("refused") else " (no runs)"))
@@ -636,9 +662,12 @@ def format_report(rep):
             + ("; an upper bound" if "upper bound" in x.get("interval_method", "") else
                "; heavy weights: likely under-covers" if x.get("heavy_weights") else "")
             if x.get("weighted") else "")
-        if x["seeds_not_applied"]:
+        n_in = x["seeds_not_applied_n"] - len(x["seeds_not_applied_apart"])
+        if n_in:
+            note = (note + "; " if note else "") + f"{n_in} seeds not applied (in the rate)"
+        if x["seeds_not_applied_apart"]:
             note = ((note + "; " if note else "")
-                    + f"{x['seeds_not_applied']} seeds not applied (in the rate)")
+                    + f"{len(x['seeds_not_applied_apart'])} NPC seeds not applied (apart)")
         if not x["covered"]:
             note = ((note + "; " if note else "")
                     + f"not covered ({x['judged']} judged < {rep['min_runs']})")
@@ -660,9 +689,13 @@ def format_report(rep):
     for x in rep["layer3"]:
         if x.get("normaliser_note"):
             lines.append(f"  {x['category']} {x['cell']}: {x['normaliser_note']}")
-    unseeded = [r for x in rep["layer3"] for r in x["seeds_not_applied_runs"]]
+    apart = {r for x in rep["layer3"] for r in x["seeds_not_applied_apart"]}
+    unseeded = [r for x in rep["layer3"] for r in x["seeds_not_applied"] if r not in apart]
     if unseeded:
         lines.append("seeds not applied (in the rates, marked): " + ", ".join(unseeded))
+    if apart:
+        lines.append("an NPC pilot's seeds not applied (not in the rates): "
+                     + ", ".join(r for x in rep["layer3"] for r in x["seeds_not_applied_apart"]))
     if "overall" in rep:
         o = rep["overall"]
         lines.append("")
