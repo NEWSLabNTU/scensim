@@ -43,6 +43,19 @@ SPEED = ('<Action name="speed_bob_{k}"><PrivateAction><LongitudinalAction><Speed
          '<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />'
          '<SpeedActionTarget><AbsoluteTargetSpeed value="1" /></SpeedActionTarget>'
          '</SpeedAction></LongitudinalAction></PrivateAction></Action>')
+RIDE = ('<Action name="ride_bob"><PrivateAction><RoutingAction><FollowTrajectoryAction '
+        'initialDistanceOffset="0"><TimeReference><Timing domainAbsoluteRelative="relative" '
+        'offset="0" scale="1" /></TimeReference>'
+        '<TrajectoryFollowingMode followingMode="position" />'
+        '<TrajectoryRef><Trajectory name="bob_line" closed="false"><ParameterDeclarations />'
+        '<Shape><Polyline>'
+        '<Vertex><Position><WorldPosition x="290.00" y="-129.51" z="0.00" h="3.14115" '
+        'p="0" r="0" /></Position></Vertex>'
+        '<Vertex><Position><WorldPosition x="270.00" y="-129.51" z="0.00" h="3.14115" '
+        'p="0" r="0" /></Position></Vertex>'
+        '</Polyline></Shape></Trajectory></TrajectoryRef></FollowTrajectoryAction>'
+        '</RoutingAction>'
+        '</PrivateAction></Action>')
 LOG = '<Action name="log_{k}"><UserDefinedAction><CustomCommandAction type="test({k})" /></UserDefinedAction></Action>'
 
 
@@ -148,6 +161,37 @@ class AddDeleteAsSSv2(unittest.TestCase):
         while float(run.ctx.t[0]) < 1.5:
             cg.record(run.step(cmds(1), DT))
         self.assertGreater(float(cg.best[0]), 1.0)      # bob is 5 m ahead in the other lane
+
+    def test_a_ride_started_in_the_adds_tick_starts_from_the_add_position(self):
+        """Issue 233: SSv2's AddEntityAction spawns and teleports bob at once
+        (add_entity_action.cpp 48-183), so a FollowTrajectoryAction started later in the same
+        evaluation (the ride's event, after bob_add in story order, on the same condition)
+        reads bob's status at the add position, at rest: the ride runs, westward along its
+        line, and bob's status at the add's step is the add pose (300.00, -129.51). The step
+        SpeedAction sets 5 m/s at once, and the untimed ride keeps it: 5 x 0.05 = 0.25 m west
+        per step after the add's (as seats' i6: the add pose at the add's step, then 7.5 x 0.05
+        per step)."""
+        import tempfile
+        speed = SPEED.format(k="ride").replace('value="1"', 'value="5"')
+        extra = group("ride", "bob", speed + RIDE, at(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            x = Path(tmp) / "case.xosc"
+            x.write_text(XOSC.read_text().replace("<!--EXTRA-->", extra))
+            c, run = batch_run(self.world, x)
+        bob = [e.name for e in c.entities].index("bob")
+        at_add, n_add, last, n = None, None, None, 0
+        for n in range(int(round(1.8 / DT))):
+            obs = run.step(cmds(1), DT)
+            self.assertFalse(run.storyboard.errors, run.storyboard.errors)
+            if at_add is None and bool(run.present[0, bob]):
+                at_add, n_add = (float(obs["x"][0, bob]), float(obs["y"][0, bob])), n
+            last = (float(obs["x"][0, bob]), float(obs["y"][0, bob]))
+        self.assertIsNotNone(at_add)
+        self.assertAlmostEqual(at_add[0], 300.00, places=6)
+        self.assertAlmostEqual(at_add[1], -129.51, places=6)
+        self.assertGreater(n - n_add, 10)
+        self.assertAlmostEqual(last[0], 300.00 - 5.0 * DT * (n - n_add), delta=1e-6)
+        self.assertAlmostEqual(last[1], -129.51, delta=0.05)
 
     def test_a_delete_before_the_add_is_a_no_op(self):
         _, err, _, outcome = self.run_case(group("early_delete", "bob", DEL.format(k=0), at(0.5)))
