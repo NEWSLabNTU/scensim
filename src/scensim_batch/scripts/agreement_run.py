@@ -103,7 +103,10 @@ def from_truth(a, run_dir, trace, S, A):
     if A.batch_only(c):
         raise SystemExit(f"{a.scenario}: {', '.join(A.batch_only(c))}: an Init speed on a model "
                          "entity is the batch's only (issue 175), so no agreement with seats")
-    ego_name = c.entities[c.of_role("ego")[0]].name
+    try:
+        ego_name = A.the_ego(c)
+    except A.NoAgreement as e:
+        raise SystemExit(str(e)) from None
     models = [c.entities[i].name for i in c.of_role("model")]
     states = A.ego_states(trace, S, steps, ego_name)
     run = core.BatchRun(c, world, TruthPlayback(states),
@@ -260,8 +263,10 @@ def main(argv=None):
     # truth has them (092 K2.4: its brake was held by the pilot's hold before command 0)
     hold_cmd = {"accel": -3.0, "velocity": 0.0, "steer": 0.0}
     from scensim_batch.compile import compile_scenario
-    ego_entity = next(e for e in compile_scenario(a.scenario, cfg.records, world).entities
-                      if e.role == "ego").name
+    try:
+        ego_entity = A.the_ego(compile_scenario(a.scenario, cfg.records, world))
+    except A.NoAgreement as e:
+        raise SystemExit(str(e)) from None
     before = A.taken_before(trace, S, ego_entity)
     preroll = []
     if any(c is not None for c in before):

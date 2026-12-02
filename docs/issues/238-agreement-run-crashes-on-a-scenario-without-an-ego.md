@@ -1,7 +1,7 @@
 # 238: agreement_run crashes on a scenario without an ego
 
-**Status:** open (243, assigned by 133, 2026-12-02): the cause is found (below); 133 chose
-option A the same day: refuse by name, out of scope by design. **Severity:** low. Four of the 16 scenarios in 092's
+**Status:** fixed 2026-12-02 (243; 133 chose option A: refuse by name, out of scope by
+design). **Severity:** low. Four of the 16 scenarios in 092's
 replay survey cannot be compared with seats: all of bench/ (town01_npc_10, _20, _50) and gap/'s
 town01_npc_shoulder. **Found:** 2026-12-02, 092's replay survey (roadmap 092, "Replay fidelity
 beyond i6").
@@ -40,3 +40,15 @@ Two layers, and only the first is a bug:
   the scenarios with an ego (town01_entity_bodies, the k23 pair) already exercise.
 - **C. A parked ego.** The compiler adds a hidden ego far from the scene for agreement only.
   Not proposed: an entity seats never had, and a scenario that changes when measured.
+
+## The fix
+
+`scensim_batch.agreement.the_ego(compiled)` names the ego, or raises `NoAgreement` for a
+scenario without exactly one: "<scenario>: 0 egos; the batch runs one ego, one policy
+(core.BatchRun), so no agreement with seats (issue 238)". agreement_run takes the ego's name
+through it on both paths (`--ego-from-truth`, and the engine runs, whose `next(...)` raised
+StopIteration) and exits with that line. On 118's npc_10 run it now prints the line instead of
+the IndexError.
+
+Tests: src/scensim_batch/test/test_agreement_no_ego.py (one ego named; none and two refused;
+`from_truth` on an ego-less compiled scenario exits with the reason), red first.
