@@ -106,3 +106,18 @@ entity, both speeds and the frame. Judged on the run, not the simulator's name; 
 Tests: src/scensim_batch/test/test_agreement_init_speed.py (taken at the Init speed held; a rest
 start, a drop after S, a missing entity and a truth too short refused; no exception, no check;
 agreement_run's from_truth refusing and taking on the evidence), red first.
+
+### The prediction's score (2026-12-02, code at 0b917871)
+
+Scored as written, 2 of 3 hit (NAS 092-replay-survey/243/prediction-175.md, score-175.json,
+rows-175/, SHA256SUMS-175):
+
+1. **Hit.** Both platoon_town01 runs reach a row; the follower's Init speed 8.0, its seats speed
+   8.0 at S and 7.92 to 7.99 over the 5 frames after.
+2. **Hit.** Both agree on the outcome: storyboard passed and passed, box_gap passed and passed
+   (closest 2.599 and 2.608 m on seats, the batch within 0.0001 m).
+3. **Miss.** The follower's pose stays within 0.4 m in both, but its decisions do not agree:
+   `stopped` at step 291 on seats and 292 in the batch, in both runs (the `follow` at 0 agrees).
+   A one-step offset on the model's own event, not looked into here.
+
+Not predicted, reported: every trigger offset 0; the ego and the lead at 0.0 m.
