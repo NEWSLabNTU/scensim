@@ -322,3 +322,87 @@ def test_plain_search_takes_the_given_descriptors(tmp_path):
     d = k11_dir(tmp_path, [record(0)])
     given = [{"name": "max_decel", "kind": "behaviour", "source": "max_decel"}]
     assert S.descriptors_for(d, given) == given and S.descriptors_for(d, None) == []
+
+
+# --- 139's review: sustained braking, the lead's brake onset, requirement bugs ---------------
+
+def spiked_trace(spike_at=5, brake_at=8, n=14):
+    """walker_trace's scene with one frame of -2 m/s^2 at `spike_at` (the speed back up the
+    next frame), and the real braking from `brake_at`."""
+    lines = walker_trace(brake_at=None, n=n)
+    v = 8.0
+    for ln in lines:
+        if ln.get("type") != "frame":
+            continue
+        k = ln["frame"]
+        if k >= brake_at:
+            v = max(0.0, v - 0.1)
+        ln["entities"]["ego"]["velocity"] = [v - (0.1 if k == spike_at else 0.0), 0, 0]
+    return lines
+
+
+def test_brake_onset_ignores_a_one_frame_spike(tmp_path):
+    """The ego brakes when ax stays below -1 m/s^2 for BRAKE_FRAMES frames: a one-frame dip
+    (a controller's wobble, a bump) at frame 5 is not its braking; frame 8 is (0.40 - 0.20)."""
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1, ttc_min=1)},
+                               traces={"rec00": spiked_trace()}, descriptors=BEHAVIOUR[:1])
+    assert ln["outcome"]["descriptors"]["brake_onset_delay"] == pytest.approx(0.20, abs=1e-9)
+
+
+def lead_trace(lead_brake_at=4, ego_brake_at=8, n=14):
+    """R1's lead brake: a lead 30 m ahead, both at 8 m/s; the lead slows by 3 m/s^2 from frame
+    `lead_brake_at`, the ego by 2 m/s^2 from `ego_brake_at`. Nothing starts from rest."""
+    lines = [EP, entity("ego", "ego", 0), entity("lead", "vehicle", 1)]
+    xe, ve, xl, vl = 0.0, 8.0, 30.0, 8.0
+    for k in range(1, n + 1):
+        if k >= lead_brake_at:
+            vl = max(0.0, vl - 3.0 * 0.05)
+        if k >= ego_brake_at:
+            ve = max(0.0, ve - 2.0 * 0.05)
+        xe, xl = xe + ve * 0.05, xl + vl * 0.05
+        f = frame(k, {"ego": (xe, 0, 0), "lead": (xl, 0, 0)})
+        f["entities"]["ego"]["velocity"] = [ve, 0, 0]
+        f["entities"]["lead"]["velocity"] = [vl, 0, 0]
+        lines.append(f)
+    return lines + [dict(END, frame=n, sim_time=0.05 * n, frames=n)]
+
+
+def test_brake_onset_from_a_lead_braking(tmp_path):
+    """The hazard's onset is also a moving entity's braking (R1): the lead brakes from frame 4
+    (0.20 s), the ego from frame 8 (0.40 s): 0.20 s."""
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1, ttc_min=1)},
+                               traces={"rec00": lead_trace()}, descriptors=BEHAVIOUR[:1])
+    assert ln["outcome"]["descriptors"]["brake_onset_delay"] == pytest.approx(0.20, abs=1e-9)
+
+
+def test_min_ttc_never_closing_is_null(tmp_path):
+    """Nothing closing gives an infinite ttc: written null (JSON has no Infinity), never an
+    edge value."""
+    lines = lead_trace(lead_brake_at=99, ego_brake_at=99)
+    for ln in lines:      # the lead pulls away: 9 m/s against the ego's 8
+        if ln.get("type") == "frame":
+            ln["entities"]["lead"]["ssv2"][0] += 0.05 * ln["frame"]
+            ln["entities"]["lead"]["sim_pose"][0] += 0.05 * ln["frame"]
+    _, out, (ln,), _ = run_stage(tmp_path, [record(0)],
+                                 {"rec00": passed(no_contact=1, ttc_min=1)},
+                                 traces={"rec00": lines},
+                                 descriptors=[{"name": "ttc", "kind": "behaviour",
+                                               "source": "min_ttc"}])
+    assert ln["outcome"]["descriptors"]["ttc"] is None
+    assert "Infinity" not in Path(out).read_text()
+
+
+def test_a_requirement_bug_is_unattributed_not_harness(tmp_path):
+    """Only a missing truth is the harness's; a requirement that cannot be evaluated for any
+    other reason (one needing a map it was not given) is unattributed, so it is seen rather
+    than absorbed under the harness cap."""
+    res = {"verdict": "passed", "requirements": {
+        "sha256": "0" * 64, "overrides": [],
+        "items": {"no_contact": {"kind": "safety", "robustness": 1.0, "passed": True},
+                  "ttc_min": {"kind": "safety",
+                              "error": "ttc: an entity closing ahead needs the map (map_dir) "
+                                       "for the shared-path test"}}}}
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": res})
+    o = ln["outcome"]
+    assert o["score"] is None and o["error"] is True and o["error_class"] == "unattributed"
+    assert "ttc_min" in o["why"]
