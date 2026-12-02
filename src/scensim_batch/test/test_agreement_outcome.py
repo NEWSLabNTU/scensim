@@ -4,6 +4,7 @@ the JUnit's scenario testcase (not the judges' `carla_contact`) with the batch's
 outcome.box_gap the seats run's box_gap judge with the same function on the batch's truth, and
 the judges that need the simulator are named seats-only, not compared."""
 import json
+import math
 import shutil
 import sys
 from pathlib import Path
@@ -13,8 +14,6 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE.parents[1] / "scensim" / "test"))
 sys.path.insert(0, str(HERE.parents[1] / "scensim_launch" / "scripts"))
-
-import pytest  # noqa: E402
 
 from scensim import judges  # noqa: E402
 from scensim_batch import agreement as A  # noqa: E402
@@ -93,7 +92,7 @@ def test_the_batch_box_gap_is_the_judges_own_function_on_the_batch_truth(tmp_pat
     got = A.batch_box_gap(batch_slot(tmp_path, 2.1))
     want = json.loads((seats / "judges" / "box_gap.json").read_text())
     assert got == want and got["verdict"] == "failed"
-    assert got["closest"]["gap"] == pytest.approx(want["closest"]["gap"])
+    assert math.isclose(got["closest"]["gap"], want["closest"]["gap"], rel_tol=1e-6)
 
 
 def test_k11c_s76_agrees_like_with_like(tmp_path):
