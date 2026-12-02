@@ -73,6 +73,9 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # an init as PID 1 reaps what a test kills: without one a killed grandchild stays a
+      # zombie and reads as alive (scensim_world_server's StopTest)
+      options: --init
     env:
       PYTHONNOUSERSITE: "1"
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
@@ -173,6 +176,9 @@ jobs:
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
+      # an init as PID 1 reaps what a test kills: without one a killed grandchild stays a
+      # zombie and reads as alive (scensim_world_server's StopTest)
+      options: --init
       # the runner's own toolchains, mounted to be deleted: the build needs the disk
       volumes:
         - /usr/share/dotnet:/host/dotnet
