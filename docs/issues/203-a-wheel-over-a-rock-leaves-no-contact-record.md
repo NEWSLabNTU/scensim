@@ -1,6 +1,6 @@
 # 203: a wheel that rolls over a rock leaves no contact record, so physical_verdict can pass the run
 
-**Status:** open; plan only (241, 2026-11-28, for 133). **Severity:** medium: a judge gap. A run
+**Status:** open; route A on branches, its live runs held for a GPU (139, 2026-12-03); plan 241, 2026-11-28. **Severity:** medium: a judge gap. A run
 can be judged physically clean while a wheel crossed a rock on the carriageway. **Found:**
 2026-11-28, 241, reading issue 180's R180_D1.
 
@@ -90,3 +90,44 @@ the rock.
 - P2: fixture_c6a_down (cleats, potholes, no rocks): `wheel_rocks` empty.
 - P3: a clean lap on the rock-free c6b: empty, unless a wheel leaves the lane for a shoulder
   rock, which the entry would name.
+
+## The decision and the fix (2026-12-03)
+
+**The policy is (b)**, the user's choice (2026-12-03, through 133): a wheel on a rock fails as an
+undeclared static contact unless the scenario declares `static` in `csbExpectedContacts`.
+
+**Route A, no protocol change** (133, 2026-12-03). The Isaac world sends each wheel-on-rock
+stretch of a step as an ordinary environment `Contact`: `other` 0, `other_path` the rock's prim,
+`impulse` the wheel's load times the substep summed over the stretch, and `other_type`
+`wheel_on_rock:<wheel>` (a field the protocol already has, CARLA's actor type). The bridge
+records it in `contacts/*.json` as a static contact like any other, so `physical_verdict`'s
+static floor (10 N*s) and the `static` declaration judge it. One substep at a quarter of a
+1.8 t car's weight (4400 N for 1/120 s) is 36.7 N*s, so any wheel that stands on a rock is
+over the floor. The verdict's line names it: `static world (wheel 2 on a rock) 36.7 N*s
+(static floor 10 N*s): ...`.
+
+Route B, the plan's `wheel_rocks` list in a schema 2 report (proto, bridge, report and verdict),
+stays noted as the richer typing (the rock's prim and the wheel per row, first and last time,
+largest load), not taken. Under A the report keys a static contact by its path, so the rows of
+two wheels on one rock merge into one (counted, typed by the first wheel seen), and the rock's
+prim is not in the row.
+
+The code (each red first):
+- siw `contacts.WheelRocks` keeps each stretch per (ego, wheel) from aib's
+  `Vehicle.contacts[i]` (`on_ground`, `shape`, `load`) every substep (W1 to W4, a return to the
+  same rock, two egos, `close()`); `contacts.as_contacts` makes them world contacts; `World.step`
+  feeds it after each substep and adds the step's stretches to its contacts.
+- scensim_world_server: a world's contact may carry a fifth element, the `other_type`.
+- `physical_verdict` names a `wheel_on_rock:<i>` static contact as a wheel on a rock (W6).
+
+W5 (a schema 2 report) went with route B.
+
+*Live, held for a GPU slot* (predictions fixed here, before any run):
+- P0 (the plan's step 0): the suspension query names a rock's collider under `/World/RoadRocks`
+  when a wheel stands on it. If it names only the road layer's tiles, route A records nothing,
+  and route 2 (placements against the wheel tracks) is next.
+- P1: R180_D1 again (fixture_c6b_r180): `physical_verdict` fails with `static world (wheel <i>
+  on a rock)`, first the left front wheel at the s 100 rock about when the truth's roll swings,
+  then the left rear about 1 s later (the bridge's log: `touches wheel_on_rock:<i>`).
+- P2: fixture_c6a_down (cleats, potholes, no rocks): no `wheel_on_rock` contact.
+- P3: a clean lap on the rock-free c6b: none, unless a wheel leaves the lane for a shoulder rock.
