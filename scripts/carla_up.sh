@@ -32,11 +32,39 @@ cd "$here"
 carla_port="${CARLA_PORT:-2000}"
 say() { echo "[carla-up] $*" >&2; }
 source "$here/scripts/stack_up.bash"
-carla_ok() { "$here/src/autoware_carla_bridge/scripts/carla_health.py" --port "$carla_port" > /dev/null 2>&1; }
+health="$here/src/autoware_carla_bridge/scripts/carla_health.py"
+carla_line=""
+# The check's verdict, its own last line kept in carla_line (issue 253: it once went to
+# /dev/null, and a missing carla module read as "CARLA down"): 0 healthy; 1 no answer, CARLA
+# is not up; 2 anything else, which starting CARLA cannot fix.
+carla_check() {
+    local out rc=0
+    out=$("$health" --port "$carla_port" 2>&1) || rc=$?
+    carla_line=${out##*$'\n'}
+    [ "$rc" = 0 ] && return 0
+    [[ "$carla_line" == *"no answer from"* ]] && return 1
+    return 2
+}
+no_client() { [[ "$carla_line" == *"cannot import the carla module"* ]]; }
+refuse() {
+    say "CARLA's check on $carla_port: $carla_line"
+    if no_client; then
+        say "the check needs CARLA's Python client: install the server's wheel (pip install --user \
+<CARLA_DIR>/PythonAPI/carla/dist/carla-<version>-cp<python>-*.whl) or set SCENSIM_CARLA_PYTHON \
+to an unpacked one; nothing was started"
+    else
+        say "a CARLA answers on $carla_port but is not fit to run against: restart it (stop it by \
+pid, then just carla-start); a second one on a held port crashes, so none was started"
+    fi
+    exit 1
+}
 
-# 1. CARLA: ready when it serves RPC with a map loaded.
-if carla_ok; then
+# 1. CARLA: ready when it serves RPC with a map loaded. Only "no answer" starts it.
+rc=0; carla_check || rc=$?
+if [ "$rc" = 0 ]; then
     say "CARLA on $carla_port is up"
+elif [ "$rc" = 2 ]; then
+    refuse
 else
     if systemctl --user is-active --quiet "carla-run-$carla_port" 2>/dev/null; then
         say "CARLA's unit on $carla_port is starting: waiting"
@@ -45,9 +73,11 @@ else
         just carla-start > "$logs/carla.console" 2>&1
     fi
     deadline=$((SECONDS + ${CARLA_READY_TIMEOUT:-300}))
-    until carla_ok; do
+    until carla_check; do
+        no_client && refuse
         [ $SECONDS -gt $deadline ] && {
-            say "CARLA did not serve RPC within ${CARLA_READY_TIMEOUT:-300} s (just carla-logs)"; exit 1; }
+            say "CARLA did not serve RPC within ${CARLA_READY_TIMEOUT:-300} s: $carla_line \
+(just carla-logs)"; exit 1; }
         sleep 5
     done
     say "CARLA on $carla_port is up ($SECONDS s)"
