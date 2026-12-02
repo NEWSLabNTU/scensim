@@ -1,6 +1,7 @@
 # 103: the sticky-tyre release torque, applied at speed, latches traction control off
 
-**Status:** open (fixed on aib branch issue100-values, landing with issue 100 step 2).
+**Status:** fixed: landed with issue 100 step 2 (5fdd0f7e, the pins naming issue 103: the
+release torque only for a standing car). Before: fixed on aib branch issue100-values.
 **Severity:** high: a car that trips traction control at a launch never drives again. **Found:**
 2026-11-22, scensim 241, in issue 100's ABS and TC retune.
 

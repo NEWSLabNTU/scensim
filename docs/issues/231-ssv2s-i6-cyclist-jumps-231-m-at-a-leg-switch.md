@@ -1,6 +1,8 @@
 # 231: SSv2's i6 cyclist jumps 231 m at its FollowTrajectory's leg switch
 
-**Status:** cause found (139, 2026-12-02; from SSv2's code and the run's trace, no new run). **Severity:** medium. On seats the i6
+**Status:** fixed 2026-12-02 on seats (the SSv2 pin b544a870, refining onto successors only;
+the i6 rerun on the fixed pin scored in feed4e71); the batch's side of i6 is issue 230. The cause
+was found by 139 (2026-12-02; from SSv2's code and the run's trace, no new run). **Severity:** medium. On seats the i6
 incident does not happen as written. A batch port that matches SSv2 would match the jump. i6
 is not rescored until this is understood. **Found:** 2026-12-02, 139, scoring the i6 seats check
 (roadmap 092 section 13).
