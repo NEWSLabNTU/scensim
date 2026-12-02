@@ -1,0 +1,49 @@
+# GitHub issue labels (docs/design/pr-workflow-and-github-issues.md, "Issues on GitHub"): four
+# families, open/closed being the status. scripts/migrate_issues.py reads this file; nothing is
+# created from it until the user has reviewed the planner's dry run.
+families:
+  A:
+    meaning: area
+    color: "1d76db"
+    labels:
+      A-bridge: the bridge (scenario_world_bridge) and its ZMQ server
+      A-carla: the CARLA world server
+      A-isaac: the Isaac world server
+      A-acb: the CARLA vehicle bridge (autoware_carla_bridge)
+      A-aib: the Isaac vehicle library (autoware_isaac_bridge)
+      A-ecu: the car's onboard computers (sim_vehicle_ecu)
+      A-spec: the vehicle spec (sim_vehicle_spec)
+      A-protocol: the world protocol and its shells
+      A-batch: the batch executor (scensim_batch)
+      A-sampler: the sampler and claims (scensim_sampler)
+      A-launch: launches, recipes and the stack
+      A-agent: the agent SDK and the relay
+      A-ci: the gate, CI and the test lanes
+      A-docs: documentation
+      A-testing: the testing framework (runs, judges, claims)
+  C:
+    meaning: kind
+    color: "d93f0b"
+    labels:
+      C-bug: wrong behaviour
+      C-limitation: a known limit, kept on purpose or for now
+      C-tech-debt: works, but costs us
+      C-feature: new behaviour
+      C-test-gap: a behaviour no test covers
+      C-measurement: a measurement or a record, not a defect
+      C-tracking: a phase's checklist, the phase's only live status
+  S:
+    meaning: hold
+    color: "fbca04"
+    labels:
+      S-needs-ruling: waits for the user
+      S-blocked: waits for another issue or PR
+      S-parked: set aside on purpose
+      S-held: waits for a resource (a GPU, a host, a slot)
+  P:
+    meaning: priority
+    color: "5319e7"
+    labels:
+      P-high: high
+      P-medium: medium
+      P-low: low
