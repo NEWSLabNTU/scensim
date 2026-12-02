@@ -21,6 +21,7 @@ COMMANDS = {
     "autoware": ("scensim.autoware", "main", "Autoware's carried fixes and runtime"),
     "confirm": ("scensim.confirm", "main", "rerun a search's flagged and passed records on seats, "
                                            "k = 3, and the agreement both ways"),
+    "search": ("scensim.search_seats", "main", "run a search's stage on seats (step 8)"),
 }
 
 

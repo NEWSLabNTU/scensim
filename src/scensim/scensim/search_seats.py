@@ -1,0 +1,393 @@
+"""A search's stage on seats (testing framework step 8, task 4;
+docs/superpowers/plans/2026-12-02-testing-framework-step8.md): every record of the stage run by
+scensim.run.run_suite on this host's stack, the only place Autoware runs, and the outcomes
+written in the format `scensim-sample search next` (K11) and `explore next` read.
+
+    scensim search run <dir> [--testbench T] [--seat N] [--requirement NAME ...]
+                       [--descriptor KIND:SOURCE ...] [--map-dir DIR]
+
+`<dir>` is a K11 search directory (scensim-sample search init). Its current stage is the last
+generation's records file, `g<t>.jsonl` or `fresh.jsonl`; the runs are linked under
+`<dir>/<stage>.runs/` by their keys (run_suite's suite directory, so a stage stopped half way
+resumes and runs only what has no result), and the outcomes go to `<dir>/<stage>.out.jsonl`,
+one line a record in the stage's order:
+
+    {record, run_dir, stream: "search", host, seat,
+     outcome: {score, error, error_class, verdict, descriptors, system[, why]}}
+
+`outcome` is what K11's `read_outcomes` and explore read; the rest names where the run ran.
+
+- **The score** is the gate scalar (scensim_sampler.gates) over the named safety
+  requirements: each one's robustness from result.json's `requirements` block divided by its
+  scale, clipped to GATE_CLIP, the minimum. `no_contact` alone at scale 1 is K11's closest gap.
+  A quality requirement is refused by name: the score is safety's.
+- **An errored run** has `score: null`, `error: true` and its class (scensim.error_classes:
+  pilot, harness or unattributed). A run that finished but whose named requirement could not be
+  evaluated (no truth recorded) is a harness error, `why` naming the requirement: the harness
+  did not record what the score needs.
+- **Never retried**: run_suite gets `retry == {}`. A search's errored draw is an outcome of its
+  generation, not a slot to fill again.
+- **The system** is the claim's (`scensim.claim.system_under_test`), so an archive can refuse a
+  run of another system by the part that differs.
+- **Descriptors** (`{name, kind, source}`): a `parameter` is the record's value of `source`;
+  a `behaviour` is measured from the run's truth trace:
+  - `brake_onset_delay`: s from the hazard's onset (the first frame at which an entity other
+    than the ego, at rest (at most 0.2 m/s) in every earlier frame, moves faster than that) to
+    the ego's first frame at or after it with a longitudinal acceleration below -1 m/s^2;
+  - `min_ttc`: the minimum over frames of the requirements' `ttc` quantity, uncapped (a
+    closing entity ahead needs `--map-dir`);
+  - `max_decel`: the largest deceleration, -ax, m/s^2.
+  A value undefined (no onset, no braking after it, an errored run, no trace) or not finite is
+  null, never an edge value: the archive puts it outside.
+"""
+import argparse
+import json
+import math
+import os
+import socket
+import sys
+from pathlib import Path
+
+from scensim import claim as claimmod, error_classes as ecmod, requirements as reqmod
+from scensim import truth as truthmod
+from scensim_sampler.gates import gate_scalar
+
+STREAM = "search"
+EGO = "ego"
+KINDS = ("parameter", "behaviour")
+BEHAVIOURS = ("brake_onset_delay", "min_ttc", "max_decel")
+AT_REST = 0.2            # m/s: an entity at most this fast is at rest (brake_onset_delay)
+BRAKING = -1.0           # m/s^2: the ego brakes below this longitudinal acceleration
+TABLE = Path(ecmod.__file__).with_name("error_classes.yaml")
+
+
+class SearchSeatsError(ValueError):
+    pass
+
+
+# --- what is asked ----------------------------------------------------------------------------
+
+def check_scales(scales: dict) -> dict:
+    """`{requirement: scale}`, every name a safety requirement with a positive scale."""
+    if not scales:
+        raise SearchSeatsError("the score needs at least one safety requirement")
+    for name, scale in scales.items():
+        try:
+            req = reqmod.parse(name)
+        except Exception as e:   # noqa: BLE001  (the catalogue's refusal, named)
+            raise SearchSeatsError(f"requirement {name}: {e}") from None
+        if req.kind != "safety":
+            raise SearchSeatsError(f"requirement {name} is {req.kind}: the search's score is "
+                                   f"over safety requirements only")
+        if not (isinstance(scale, (int, float)) and not isinstance(scale, bool) and scale > 0):
+            raise SearchSeatsError(f"requirement {name}: scale {scale!r} must be positive")
+    return dict(scales)
+
+
+def check_descriptors(descriptors) -> list:
+    out = []
+    for d in descriptors or []:
+        name, kind, source = d.get("name"), d.get("kind"), d.get("source")
+        if not name or not source:
+            raise SearchSeatsError(f"descriptor {d!r}: needs a name and a source")
+        if kind not in KINDS:
+            raise SearchSeatsError(f"descriptor {name}: kind {kind!r}, not one of "
+                                   f"{', '.join(KINDS)}")
+        if kind == "behaviour" and source not in BEHAVIOURS:
+            raise SearchSeatsError(f"descriptor {name}: no behaviour {source!r} (one of "
+                                   f"{', '.join(BEHAVIOURS)})")
+        out.append({"name": name, "kind": kind, "source": source})
+    return out
+
+
+def current_stage(d) -> tuple:
+    """(stage name, its records) of a K11 search directory: the last generation's file."""
+    d = Path(d)
+    state_path = d / "state.json"
+    if not state_path.is_file():
+        raise SearchSeatsError(f"{d}: no state.json; not a search directory "
+                               f"(scensim-sample search init)")
+    state = json.loads(state_path.read_text())
+    gens = state.get("generations") or []
+    if not gens:
+        raise SearchSeatsError(f"{state_path}: no generation drawn")
+    name = gens[-1]["records"]
+    records = [json.loads(x) for x in (d / name).read_text().splitlines() if x.strip()]
+    return Path(name).stem, records
+
+
+# --- one run's outcome ------------------------------------------------------------------------
+
+def _finite(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) \
+        else None
+
+
+def score_of(result: dict, scales: dict) -> tuple:
+    """(score, why): the gate scalar over `scales`' requirements, or (None, why) when one of
+    them has no robustness in the result's block."""
+    items = ((result.get("requirements") or {}).get("items")) or {}
+    rho = {}
+    for name in scales:
+        it = items.get(name)
+        if it is None:
+            return None, f"requirement {name}: not in the run's requirements block"
+        if "error" in it or "robustness" not in it:
+            return None, f"requirement {name}: {it.get('error', 'no robustness')}"
+        rho[name] = float(it["robustness"])
+    return gate_scalar(rho, scales), None
+
+
+def _entity_speed(f, prev, name):
+    s = f.entities.get(name)
+    if s is None:
+        return None
+    if s.velocity is not None:
+        return math.hypot(s.velocity[0], s.velocity[1])
+    if prev is None or name not in prev.entities or s.sim_pose is None:
+        return None
+    p = prev.entities[name].sim_pose
+    dt = f.sim_time - prev.sim_time
+    if p is None or dt <= 0:
+        return None
+    return math.hypot(s.sim_pose.x - p.x, s.sim_pose.y - p.y) / dt
+
+
+def _ax_series(traces):
+    """[(sim_time, ax)] of the ego, through the requirements' own `ax` quantity."""
+    ax = reqmod.Predicate("ax", "<", 0.0)
+    out = []
+    for step in reqmod._steps(traces):     # noqa: SLF001  (one definition of ax)
+        v = reqmod._value(ax, step, None)  # noqa: SLF001
+        if v is not None:
+            out.append((step[1].sim_time, v))
+    return out
+
+
+def _onset(traces):
+    """The sim_time of the hazard's onset, or None."""
+    for t in traces:
+        egos = {h.name for h in t.headers if h.kind == "ego"}
+        rest, prev = None, None
+        for f in t.frames:
+            names = [n for n in f.entities if n not in egos]
+            if rest is None:
+                rest = set(names)
+            for n in names:
+                v = _entity_speed(f, prev, n)
+                if v is None or n not in rest:
+                    continue
+                if v > AT_REST:
+                    return f.sim_time
+            prev = f
+    return None
+
+
+def behaviour(traces, source, map_dir=None):
+    """A behaviour descriptor's value on these traces, None when undefined."""
+    if source == "max_decel":
+        ax = _ax_series(traces)
+        return max(-a for _, a in ax) if ax else None
+    if source == "brake_onset_delay":
+        t0 = _onset(traces)
+        if t0 is None:
+            return None
+        for t, a in _ax_series(traces):
+            if t >= t0 - 1e-9 and a < BRAKING:
+                return t - t0
+        return None
+    if source == "min_ttc":
+        ttc = reqmod.Predicate("ttc", ">", 0.0, {"cap_s": math.inf})
+        lanelets = reqmod._lanelets(map_dir)   # noqa: SLF001
+        vals = [reqmod._value(ttc, s, lanelets) for s in reqmod._steps(traces)]  # noqa: SLF001
+        return min(vals) if vals else None
+    raise SearchSeatsError(f"no behaviour {source!r}")
+
+
+def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None) -> dict:
+    out, traces = {}, None
+    for d in descriptors:
+        if d["kind"] == "parameter":
+            out[d["name"]] = _finite((sample.get("values") or {}).get(d["source"]))
+            continue
+        if errored:
+            out[d["name"]] = None
+            continue
+        if traces is None:
+            try:
+                traces = truthmod.load(run_dir)
+            except Exception:   # noqa: BLE001  (no trace: undefined, not an error of the search)
+                traces = []
+        try:
+            out[d["name"]] = _finite(behaviour(traces, d["source"], map_dir))
+        except reqmod.RequirementError:
+            out[d["name"]] = None
+    return out
+
+
+def outcome_of(run_dir, scales, descriptors, table, map_dir=None) -> dict:
+    run_dir = Path(run_dir)
+    result = json.loads((run_dir / "result.json").read_text())
+    sp = run_dir / "sample.json"
+    sample = json.loads(sp.read_text()) if sp.is_file() else {}
+    o = {"verdict": result.get("verdict")}
+    if result.get("verdict") == ecmod.ERROR:
+        o.update(score=None, error=True, error_class=ecmod.classify(result, table, EGO))
+    else:
+        score, why = score_of(result, scales)
+        if why is None:
+            o.update(score=score, error=False, error_class=None)
+        else:
+            o.update(score=None, error=True, error_class="harness", why=why)
+    o["descriptors"] = descriptors_of(run_dir, sample, o["error"], descriptors, map_dir)
+    o["system"] = claimmod.system_under_test(result, sample)
+    return o
+
+
+def outcomes_from_seats(run_dirs, requirements, descriptors, table=None, map_dir=None) -> list:
+    """The outcome of each run directory, in order. `requirements`: {name: scale}."""
+    scales = check_scales(requirements)
+    descriptors = check_descriptors(descriptors)
+    table = table or ecmod.load_table(TABLE)
+    return [outcome_of(d, scales, descriptors, table, map_dir) for d in run_dirs]
+
+
+# --- the stage --------------------------------------------------------------------------------
+
+def specs_for_seats(names):
+    """The default `specs_for`: each record's run, as `scensim run --replay` builds it, with
+    the score's requirements as the suite's entries (so the run's block holds them)."""
+    def make(records, project):
+        from scensim import run as runmod, sampled as sampledmod
+        specs = []
+        for r in records:
+            try:
+                scenario = sampledmod.replay_scenario(r, Path(project))
+            except sampledmod.SampleRefused as e:
+                raise runmod.Refused(f"record {r.get('id')}: {e}") from None
+            spec = runmod.sample_spec(r, scenario)
+            spec.requirements = list(names)
+            runmod.bind_anchors(spec, Path(project))
+            runmod.check_commands(spec, Path(project))
+            specs.append(spec)
+        return specs
+    return make
+
+
+def _seat(ctx):
+    s = (getattr(ctx, "stack", None) or {}).get("seat")
+    return s.get("seat") if isinstance(s, dict) else s
+
+
+def run_stage(d, ctx, requirements, descriptors, runner=None, specs_for=None, host=None,
+              table=None, map_dir=None) -> Path:
+    """Run the stage's records on `ctx`'s stack and write `<stage>.out.jsonl`; its path."""
+    d = Path(d)
+    scales = check_scales(requirements)
+    descriptors = check_descriptors(descriptors)
+    table = table or ecmod.load_table(TABLE)
+    stage, records = current_stage(d)
+    out = d / f"{stage}.out.jsonl"
+    if out.exists():
+        raise SearchSeatsError(f"{out}: the stage has its outcomes; step the search "
+                               f"(scensim-sample search next {d} --outcomes {out})")
+    if runner is None:
+        from scensim.run import run_suite as runner
+    specs = (specs_for or specs_for_seats(list(scales)))(records, ctx.project)
+    suite_dir = d / f"{stage}.runs"
+    runner(ctx, specs, suite_dir, True, {})
+    run_dirs, missing = [], []
+    for r, s in zip(records, specs):
+        link = suite_dir / s.key
+        if (link / "result.json").is_file():
+            run_dirs.append(Path(os.path.realpath(link)))
+        else:
+            missing.append(r["id"])
+    if missing:
+        raise SearchSeatsError(f"{len(missing)} of {len(records)} records of {stage} have no "
+                               f"run ({', '.join(missing[:5])}); run the stage again, it "
+                               f"resumes")
+    host = host or socket.gethostname()
+    seat = _seat(ctx)
+    lines = []
+    for r, rd in zip(records, run_dirs):
+        o = outcome_of(rd, scales, descriptors, table, map_dir)
+        lines.append({"record": r["id"], "run_dir": str(rd), "stream": STREAM, "host": host,
+                      "seat": seat, "outcome": o})
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text("".join(json.dumps(x, sort_keys=True) + "\n" for x in lines))
+    os.replace(tmp, out)
+    return out
+
+
+# --- the command ------------------------------------------------------------------------------
+
+def _descriptor(text):
+    kind, sep, source = text.partition(":")
+    if not sep:
+        raise argparse.ArgumentTypeError(f"{text!r}: give KIND:SOURCE (parameter:ttc_entry)")
+    return {"name": source, "kind": kind, "source": source}
+
+
+def main(argv=None, out=None) -> int:
+    from scensim import run as runmod
+    out = out or sys.stdout
+    ap = argparse.ArgumentParser(prog="scensim search",
+                                 description="Run a search's stage on this host's stack.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run the current stage's records and write its outcomes")
+    r.add_argument("dir", help="the search directory (scensim-sample search init)")
+    r.add_argument("--testbench", help="the testbench to run on (its stack started when none "
+                                       "serves it, and left up)")
+    r.add_argument("--project", help="the project directory (without --testbench)")
+    r.add_argument("--seat", help="the stack's seat (default: the host settings' seat:)")
+    r.add_argument("--logs", help="the log root (default: the host settings' logs:)")
+    r.add_argument("--requirement", action="append", metavar="NAME",
+                   help="a safety requirement of the score, its catalogue scale (repeatable; "
+                        "default no_contact: K11's closest gap)")
+    r.add_argument("--descriptor", action="append", type=_descriptor, metavar="KIND:SOURCE",
+                   help="parameter:<variable> or behaviour:<brake_onset_delay|min_ttc|"
+                        "max_decel> (repeatable)")
+    r.add_argument("--map-dir", help="a Lanelet2 map directory or export, for min_ttc")
+    try:
+        args = ap.parse_args(argv)
+    except SystemExit as e:
+        return runmod.EXIT_OK if e.code == 0 else runmod.EXIT_REFUSED
+    ctx = None
+    try:
+        names = args.requirement or ["no_contact"]
+        scales = check_scales({n: reqmod.parse(n).scale for n in names})
+        descriptors = check_descriptors(args.descriptor or [])
+        project, start = args.project, False
+        if args.testbench:
+            found = runmod.open_testbench(args.testbench, args.logs)
+            if found is None:
+                raise runmod.Refused(f"{args.testbench}: not a testbench")
+            project, start = str(found[1]), True
+        stage, records = current_stage(args.dir)
+        first_map = None
+        if records:
+            try:
+                from scensim import sampled as sampledmod
+                sc = sampledmod.replay_scenario(records[0], Path(project or "."))
+                first_map = runmod.scenario_map(sc)
+            except Exception:   # noqa: BLE001  (the specs refuse it below, by name)
+                first_map = None
+        ctx = runmod.context(project, args.seat, args.logs, start=start, out=out,
+                             map_name=first_map)
+        ctx.out = out
+        path = run_stage(args.dir, ctx, scales, descriptors, map_dir=args.map_dir)
+        out.write(f"outcomes {path}\n")
+        return runmod.EXIT_OK
+    except (SearchSeatsError, runmod.Refused) as e:
+        sys.stderr.write(f"scensim search: refused: {e}\n")
+        return runmod.EXIT_REFUSED
+    except runmod.StackFailed as e:
+        sys.stderr.write(f"scensim search: error: {e}\n")
+        return runmod.EXIT_INFRA
+    finally:
+        runmod.release_turn(ctx)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
