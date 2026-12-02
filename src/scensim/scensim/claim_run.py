@@ -111,6 +111,12 @@ def _scales(spec):
     cat = reqmod.catalogue()
     out = {}
     for r in spec.requirements:
+        # checked before the first run, as run.expand checks a suite's: a scale under `scales`
+        # does not make an unknown name judgeable
+        try:
+            reqmod.parse(r)
+        except reqmod.RequirementError as e:
+            raise claimmod.ClaimRefused(f"claim {spec.id}: requirement {r}: {e}") from None
         if r in (spec.scales or {}):
             out[r] = float(spec.scales[r])
         elif r in cat:
