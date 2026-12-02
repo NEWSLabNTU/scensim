@@ -250,5 +250,54 @@ def test_the_keeper_holds_the_router_lock(where, maps_hub, monkeypatch):
         held.release()
 
 
+# --- what reads it: `scensim seat env <entity>`, the run's record ----------------------------------
+
+def _running(where, maps_hub, monkeypatch):
+    """A planned zenoh stack, linked as its seat's current one (the keeper's link)."""
+    from scensim import tools
+    monkeypatch.setattr(tools, "zenoh_installed", lambda: True)
+    host_file(where, zenoh={"router": ROUTER, "runtime": RUNTIME})
+    d = _zenoh_project(where, maps_hub)
+    p = stack.plan(project_arg=str(d))
+    stack.link_current(stack.write_plan(p).parent, p.record)
+    return d, p
+
+
+def test_seat_env_of_an_entity_is_its_pilots_middleware(where, maps_hub, monkeypatch, capsys):
+    d, p = _running(where, maps_hub, monkeypatch)
+    assert seat.main(["--project", str(d), "env", "ego"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("export ")
+    assert "RMW_IMPLEMENTATION=rmw_zenoh_cpp" in line and "ROS_DOMAIN_ID=10" in line
+    assert ROUTER in line and "ZENOH_RUNTIME=" in line and line.endswith("unset CYCLONEDDS_URI")
+    lead = next(x for x in p.record["pilots"] if x["entity"] == "lead")
+    assert seat.main(["--project", str(d), "env", "lead"]) == 0
+    line = capsys.readouterr().out.strip()
+    assert f"ROS_DOMAIN_ID={lead['domain']}" in line and "rmw_cyclonedds_cpp" in line
+    assert "CYCLONEDDS_URI=file://" in line and "unset ZENOH_CONFIG_OVERRIDE ZENOH_RUNTIME" in line
+
+
+def test_seat_env_of_an_entity_without_a_stack_is_refused(where, maps_hub, capsys):
+    d = make_stack(where, maps_hub=maps_hub)
+    assert seat.main(["--project", str(d), "env", "ego"]) != 0
+    assert "no stack of this project on seat 2" in capsys.readouterr().err
+
+
+def test_seat_env_of_an_unknown_entity_is_refused(where, maps_hub, monkeypatch, capsys):
+    d, _ = _running(where, maps_hub, monkeypatch)
+    assert seat.main(["--project", str(d), "env", "nobody"]) != 0
+    err = capsys.readouterr().err
+    assert "nobody" in err and "ego" in err and "lead" in err
+
+
+def test_a_run_records_each_pilots_middleware():
+    z = {"entity": "ego", "rmw": "zenoh", "domain": 10, "zenoh": {"router": ROUTER, "runtime": ""}}
+    assert stack.pilot_middleware(z) == {"rmw": "zenoh", "domain": 10, "zenoh_router": ROUTER}
+    assert stack.pilot_middleware({"entity": "lead", "rmw": "cyclone", "domain": 19}) == {
+        "rmw": "cyclone", "domain": 19}
+    # a stack from before 096 A ran every pilot on Cyclone
+    assert stack.pilot_middleware({"entity": "lead", "domain": 19})["rmw"] == "cyclone"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))
