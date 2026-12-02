@@ -1,8 +1,8 @@
 # 237: wall-clock bounds in gate tests fail on a loaded host
 
 **Status:** open (118, number from 133, 2026-12-02): the rule below approved by 133; round 1
-(test_soil, the conventions in docs/development.md) lands with this; rounds 2 (class A) and 3
-(class B) to come. **Severity:** medium. A gate can fail on code nobody
+(test_soil, the conventions in docs/development.md) landed in 2a418f9b; round 2 (class A) lands
+with this; round 3 (class B) to come. **Severity:** medium. A gate can fail on code nobody
 changed, which costs a gate (about 50 minutes) and trust in the next red. **Found:** 2026-12-02,
 in 241's gate of the testing framework's task 2.
 
@@ -82,7 +82,26 @@ newslab-118-server: 4.5 at load 42 on 32 cores (warp 197 µs a step, numpy 893 �
 from 191 to 1223 µs (the old 400 µs bound failed from 2 loops on). The red runs the old check with
 a clock 3 times fast: 571 µs a step, failed. Both tests pass idle and pinned with 2 and 5 loops.
 
-## Before round 2 lands: check your .env
+## Round 2: class A (autoware_sim_vehicle 1, sim_vehicle_ecu 1, scensim_agent)
+
+- **autoware_sim_vehicle** `test_l3` (median < 20 ms) and **sim_vehicle_ecu**
+  `test_it_is_cheap_enough` (< 0.1 ms a call) have no slower path in the process: both are
+  marked `perf` (registered in each component's `test/conftest.py`), each component's `just
+  test` runs `-m "not perf"` and gains `just perf`. Here, `just test` runs autoware_sim_vehicle's
+  suite with `-m "not perf"`, and the new `just perf` runs both components' perf tests and prints
+  the load first. asv's skip under `SCENSIM_SLOW_CI=1` goes; the variable is in
+  `SCENSIM_RETIRED_ENV`, and `just test` and `just perf` now call `scensim_reject_env`.
+- **scensim_agent** `test_simple_pilot_ros`: "at least 20 Hz" asserts the pilot's control period
+  (`RosWorld.period`, at most 50 ms) and that 20 commands arrive within a deadline that grows
+  with the load, instead of 20 commands in one second of wall time. The old form did not fail
+  here, even pinned to one core with 3 or 8 busy loops; the change is preventive.
+- **Correction to the inventory**: sim_vehicle_ecu's suite and autoware_carla_bridge's
+  `tick_follower.rs` are not run by this repository's `just test`; only by their own
+  repositories'. They follow the rule all the same (sim_vehicle_ecu here; acb's in round 3).
+- `scripts/test_perf_rule.py` checks the three: the variable refused by name, both recipes
+  refusing retired settings, `just test` leaving perf out and `just perf` running it.
+
+## Check your .env (before round 2)
 
 Round 2 retires `SCENSIM_SLOW_CI` into `SCENSIM_RETIRED_ENV` (scripts/just_lib.bash) and makes
 `just test` and `just perf` call `scensim_reject_env`, as the run recipes already do (133's call,

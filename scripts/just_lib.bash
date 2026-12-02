@@ -43,6 +43,7 @@ SCENSIM_RETIRED_ENV=(
     "EGO_PLAY_LAUNCH_ARGS|play_launch_args:=\"<options>\" (ego-av, ego-isaac)"
     "OUTPUT_DIR|output_directory:=<dir> (scenario-direct, two-av-direct, e2e-direct)"
     "AUTOWARE_OVERLAY|autoware_overlay:=false (ego-av, ego-isaac, bg-av)"
+    "SCENSIM_SLOW_CI|nothing: \`just test\` leaves out the tests marked perf, and \`just perf\` runs them (issue 237)"
 )
 
 # Host settings renamed with the project (roadmap 046): the old name is refused, naming the
