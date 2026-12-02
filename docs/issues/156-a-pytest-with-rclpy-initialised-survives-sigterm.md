@@ -1,6 +1,7 @@
 # 156: a pytest that has initialised rclpy survives SIGTERM
 
-**Status:** open, a record (241; filed by 133); not fixed. **Severity:** low: test runs only. After a
+**Status:** fixed 2026-12-03 (139, branch issue-156: rclpy initialised with its signal handlers off,
+in scensim_agent and its tests; see "Fix"). **Severity:** low: test runs only. After a
 test has called `rclpy.init()` in the pytest process, a SIGTERM to that process does not end it,
 so a gate or script that stops its tests by SIGTERM leaves the pytest running, orphaned once its
 parent has gone, until it is killed with SIGKILL.
@@ -33,8 +34,22 @@ prints `alive 1 s after SIGTERM; context ok: False` and exits 0. The same with
 `scensim_agent`'s vehicle agent already passes `SignalHandlerOptions.NO` for this reason
 (`adapters/vehicle_agent.py`).
 
-## What a fix would be (not done)
+## What a fix would be (done: see Fix)
 
 The tests pass `signal_handler_options=SignalHandlerOptions.NO` to `rclpy.init()`, so a SIGTERM
 ends the run as it ends any other test. Until then, a script that stops a test run follows its
 SIGTERM with SIGKILL after a grace, as `stack.stop_processes` and t3's `stop_group` do.
+
+## Fix
+
+2026-12-03 (139). `scensim_agent.ros.init()` calls `rclpy.init` with
+`signal_handler_options=SignalHandlerOptions.NO`, and every `rclpy.init` in scensim_agent goes
+through it or passes the option: `RosNode.start_node`, `simple_pilot` (its node and its
+truth-debug context), `replay_pilot`, `autoware_ros`, and the three tests above. This covers the
+pilots too, not only the tests: a simple, replay or Autoware-side agent sent SIGTERM by its
+launcher used to outlive it the same way. SIGINT stays Python's (KeyboardInterrupt).
+
+`test_sigterm.py` holds it: a pytest whose test starts an rclpy node through `RosNode` is sent
+SIGTERM and exits within 10 s (before: still running at 10 s), and no `rclpy.init` call in the
+package or its tests lacks the option. Out of scope: the hand-run probes in `scripts/` and the
+component repos' tests (autoware_sim_vehicle's `test_lane_height_check.py`).
