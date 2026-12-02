@@ -6,7 +6,7 @@ first run:
 
     id: walker_night_p05            # the claim's directory name under the claims root
     scenario: <xosc>
-    requirements: [no_contact, ttc_min]
+    requirements: [no_contact, ttc_min]   # names, {name, args} or formulas, as a suite's
     p0: 0.05                        # the failure probability claimed not exceeded
     alpha: 0.05                     # default
     critical_cells: []              # each {name, ...}: m cells, each tested at alpha/(m+1)
@@ -93,8 +93,10 @@ def problems(spec: dict) -> list:
         out.append("scenario: expected a path")
     if "requirements" in spec and not (isinstance(spec["requirements"], list)
                                        and spec["requirements"]
-                                       and all(isinstance(r, str) for r in spec["requirements"])):
-        out.append("requirements: expected a non-empty list of requirement names")
+                                       and all(isinstance(r, (str, dict))
+                                               for r in spec["requirements"])):
+        out.append("requirements: expected a non-empty list of requirements, each a name, a "
+                   "name with args or a formula (as a suite's)")
     for k in ("p0", "alpha"):
         if k in spec and not (_num(spec[k]) and 0 < spec[k] < 1):
             out.append(f"{k}: {spec[k]!r} is not in (0, 1)")
