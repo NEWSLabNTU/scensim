@@ -71,8 +71,47 @@ def compare_outcomes(batch, export, bar=BAR):
                 stop("closest sim_time", ca["sim_time"], cb["sim_time"], "s")
 
 
+def descriptors_for(records_path, given):
+    """The descriptors to write (issue 254): an explore cell's (the records under
+    `<out>/cells/c<i>/`) are the explore spec's, by its names; otherwise `--descriptor
+    KIND:SOURCE` each, named by its source. One reading with the seats executor's."""
+    from scensim import search_seats
+    parsed = []
+    for t in given or []:
+        kind, sep, source = str(t).partition(":")
+        if not sep:
+            raise SystemExit(f"--descriptor {t!r}: give KIND:SOURCE (behaviour:max_decel)")
+        parsed.append({"name": source, "kind": kind, "source": source})
+    try:
+        return search_seats.descriptors_for(Path(records_path).resolve().parent, parsed or None)
+    except search_seats.SearchSeatsError as e:
+        raise SystemExit(str(e)) from None
+
+
+def surrogate_system(world_path=None):
+    """The surrogate's system under test by the claim's keys (issue 254): aeb_ttc on the point
+    mass, no car spec, the world export's sha256, the batch and this checkout's commit."""
+    import hashlib
+    import subprocess
+    from scensim_batch.pointmass import DECEL, TTC
+    try:
+        commit = subprocess.run(["git", "-C", str(Path(__file__).resolve().parent), "rev-parse",
+                                 "HEAD"], capture_output=True, text=True,
+                                timeout=10).stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    world = (hashlib.sha256(Path(world_path).read_bytes()).hexdigest()
+             if world_path else None)
+    return {"pilot": {"kind": "aeb_ttc", "overlays": None, "autoware_overlay": None,
+                      "component": {"vehicle": "point mass (scensim_batch.pointmass)",
+                                    "ttc_s": TTC, "decel": DECEL}},
+            "car": None, "world": world,
+            "simulator": {"name": "scensim_batch", "version": commit}, "scensim": commit}
+
+
 def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker",
-        margin_k=None, anchors=None, ttc_length=None, corridor=None, truth=False):
+        margin_k=None, anchors=None, ttc_length=None, corridor=None, truth=False,
+        descriptors=None, world_path=None):
     from sim_vehicle_ecu import batch as ecu_batch
     from scensim import truth as T
     from scensim_batch import core
@@ -81,6 +120,14 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     from scensim_batch.score import ClosestGap
     from scensim_batch.truth import TruthRecorder
 
+    from scensim import search_seats
+    descriptors = search_seats.check_descriptors(descriptors or [])
+    behaviours = [d for d in descriptors if d["kind"] == "behaviour"]
+    if behaviours and not truth:
+        raise SystemExit(f"descriptor {behaviours[0]['name']} ({behaviours[0]['source']}) is "
+                         f"measured on the truth export: add --truth (issue 254)")
+    if any(d["source"] == "min_ttc" for d in behaviours) and not world_path:
+        raise SystemExit("descriptor min_ttc needs the map: the world export (--world)")
     t0 = time.time()
     c = compile_scenario(scenario, records, world)
     names = [e.name for e in c.entities]
@@ -151,6 +198,22 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
             (out / "truth" / f"slot_{k_slot}_ep0" / "decision.json").write_text(
                 json.dumps(d, sort_keys=True) + "\n")
         compare_outcomes(rows, T.slot_outcomes(out / "truth", margin_k=margin_k))
+    # issue 254: what explore reads, after the export's audit (its fields are the batch's)
+    system = surrogate_system(world_path)
+    values = {x.get("id"): x.get("values") or {} for x in records}
+    gt = T._module("gap_trace") if descriptors else None
+    for x in rows:
+        o = x["outcome"]
+        o["system"] = system
+        if descriptors:
+            slot = out / "truth" / o["run"]
+            try:   # a batch slot's truth is one episode's truth.jsonl (T.slot_outcome)
+                traces = [gt.load_trace(slot / "truth.jsonl")]
+            except (OSError, ValueError):
+                traces = []
+            o["descriptors"] = search_seats.descriptors_of(
+                slot, {"values": values.get(x.get("record"))}, bool(o.get("error")),
+                descriptors, map_dir=world_path, traces=traces)
     if ttc and corridor is not None:   # 092 K13 step v: off M's line is invalid, not judged
         for i, x in enumerate(rows):
             lat = ttc.max_lateral[i]
@@ -270,6 +333,10 @@ def main(argv=None):
     ap.add_argument("--corridor", type=float, default=None,
                     help="092 K13 step v (with --ttc-length): a slot whose ego leaves --walker's "
                          "line by more than this many m is invalid, an error row, not judged")
+    ap.add_argument("--descriptor", action="append", metavar="KIND:SOURCE",
+                    help="issue 254: parameter:<variable> or behaviour:<brake_onset_delay|"
+                         "min_ttc|max_decel> in each outcome (repeatable; behaviours need "
+                         "--truth); records in an explore's cell take the explore's")
     ap.add_argument("--truth", action="store_true",
                     help="092 K11f: also export the batch's truth to <out>/truth/ (for K3's "
                          "replays and audits) and stop unless its score agrees with the batch's")
@@ -282,8 +349,10 @@ def main(argv=None):
     recs = [json.loads(x) for x in Path(a.records).read_text().splitlines() if x.strip()]
     world = LaneletWorld.load(a.world)
     anchors = json.loads(Path(a.anchors).read_text())["anchors"] if a.anchors else None
+    descriptors = descriptors_for(a.records, a.descriptor)
     print(json.dumps(run(recs, a.scenario, world, out, a.steps, a.step_time, a.walker,
-                         a.margin_k, anchors, a.ttc_length, a.corridor, a.truth)))
+                         a.margin_k, anchors, a.ttc_length, a.corridor, a.truth,
+                         descriptors=descriptors, world_path=a.world)))
     return 0
 
 

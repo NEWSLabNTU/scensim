@@ -1,6 +1,6 @@
 # 254: the batch search runner writes no descriptors or system
 
-**Status:** open (241, number from 133, 2026-12-03). **Severity:** high for step 8: it blocks
+**Status:** fixed 2026-12-03 (241, number from 133): `search_run.py` writes both. **Severity:** high for step 8: it blocks
 the testing framework's task 6. Explore fills its archive from each outcome's descriptors, and
 the batch's outcomes have none, so a batch explore's archive stays empty. **Found:**
 2026-12-03, by 241, writing task 6's predictions (NAS, sha256 135ec191..., P1).

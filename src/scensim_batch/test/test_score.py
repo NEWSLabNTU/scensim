@@ -41,6 +41,14 @@ def _search_run():
     return sr
 
 
+def _scored(path):
+    """search_run's rows without what explore reads beside the score (issue 254: the system
+    and the descriptors), which the truth export's rows do not carry."""
+    rows = [json.loads(x) for x in Path(path).read_text().splitlines()]
+    return [dict(r, outcome={k: v for k, v in r["outcome"].items()
+                             if k not in ("system", "descriptors")}) for r in rows]
+
+
 def _ref(b):
     cx, cy, yaw, hl, hw = b
     return gg.OrientedBox(cx, cy, yaw, hl, hw)
@@ -275,7 +283,7 @@ class Runner(unittest.TestCase):
                    truth=True)
             self.assertFalse(Path(a, "truth").exists())
             self.assertTrue(Path(b, "truth").is_dir())
-            ra = [json.loads(x) for x in Path(a, "outcomes.jsonl").read_text().splitlines()]
+            ra = _scored(Path(a, "outcomes.jsonl"))
             exp = T.slot_outcomes(Path(b, "truth"))
         self.assertEqual(len(ra), len(self.RECS))
         Tracking.assertSame(self, exp, ra, bar=1e-9)
@@ -287,7 +295,7 @@ class Runner(unittest.TestCase):
                    margin_k=1.0)
             sr.run(self.RECS, CASE, StraightWorld(), Path(b), steps=240, step_time=DT,
                    margin_k=1.0, truth=True)
-            ra = [json.loads(x) for x in Path(a, "outcomes.jsonl").read_text().splitlines()]
+            ra = _scored(Path(a, "outcomes.jsonl"))
             exp = T.slot_outcomes(Path(b, "truth"), margin_k=1.0)
         Tracking.assertSame(self, exp, ra, bar=1e-9)
         for r in ra:
