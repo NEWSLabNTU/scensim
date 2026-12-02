@@ -367,9 +367,20 @@ Suggested owner 241. Depends on tasks 3, 4 and 5.
 **Files.** Create `docs/measurements/<date>-testing-framework-step8.md`; no code unless the run
 finds a defect (then an issue, numbered by 133).
 
+**The scenario must load on seats** (241, 133, 2026-12-03). Step 2 replays the batch's records
+on seats, so the scenario the batch explores must name a map a seat can load.
+`cs1_walker_search.xosc` sits on the sampling examples' synthetic straight road
+(`maps/town_street`, `make_straight_world.py`), which no simulator has: it is batch only, and its
+records cannot be confirmed. Task 6 runs on its Town01 twin, `scenarios/projects/k12_commanded/
+scenarios/cs1_town01_k11d.xosc` (the same cell attributes and variables, plus `street`), with
+the batch's world exported from Town01 and the seats testbench a copy of k12_commanded whose ego
+is the simple pilot in aeb_ttc mode (Tutorial 11). The straight-world runs made first (r1, r2)
+stay batch-only results.
+
 **Steps.**
 1. On the batch, with the surrogate pilot (`aeb_ttc` point mass): explore the walker dart-out
-   search scenario's cells (`src/scensim_examples/sampling/cs1_walker_search.xosc`:
+   search scenario's cells (`src/scensim_examples/sampling/cs1_walker_search.xosc`, batch only;
+   on Town01 its twin, above:
    illumination x surface) with descriptors `ttc_entry`, `ego_speed`
    (parameter) and `brake_onset_delay` (behaviour), 30 steps of n = 200, `pilot: surrogate`.
 2. Confirm the archive's elites with score at most 0 (at most 20, by bin mass) and a pass sample
