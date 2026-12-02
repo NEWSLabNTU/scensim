@@ -6,17 +6,25 @@ lanes included, which CI does not run) and pastes the gate's summary line into t
 
     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; ...
 
-CI checks that a line of the body names the tree of the PR's head commit: the gated tree is
-the tree under review, whatever commit carries it (a reworded or re-signed commit keeps its
-tree). A body whose `gate ok` lines all name other trees fails, naming the trees it found and
-the head's; a `gate FAILED` line never counts. A draft PR needs no line yet (drafts never
-merge); one is reported, not required.
+The line attests the PR's own change, not a tree. The change is the diff outside docs/ from the
+merge-base with the base branch to the commit, as `git patch-id --stable`; the gated commit's
+(from its own merge-base) must equal the PR head's. So:
 
-    check_gate_attestation.py --head <sha> (--body-file <file> | --event <github event json>)
-        [--draft]
+  - a rebase that applies cleanly keeps the change, and the attestation carries over;
+  - a rebase that resolved a conflict in code changes it: the PR needs a re-gate;
+  - docs commits beside the gated code change nothing;
+  - a PR whose diff outside docs/ is empty (docs only) needs no line, and passes saying so;
+  - a `gate FAILED` line never counts.
 
-With --event, the body, the head and draft come from the pull_request event's payload
-($GITHUB_EVENT_PATH). Exit 0: attested (or a draft); 1: not attested; 2: usage.
+Integration with the new base is the merge queue's job. A draft PR needs no line yet (drafts
+never merge); its result is reported, not required.
+
+    check_gate_attestation.py --head <sha> --base <ref> (--body-file <f> | --event <json>)
+        [--draft] [--fetch <remote>]
+
+With --event, the body, head, base and draft come from a pull_request payload. --fetch fetches
+a gated commit that is not here from that remote first. Exit 0: attested, docs only or a draft;
+1: not attested; 2: usage.
 """
 import argparse
 import json
@@ -24,66 +32,101 @@ import re
 import subprocess
 import sys
 
-LINE = re.compile(r"^\s*`?gate ok (?P<sha>[0-9a-f]{40}) tree (?P<tree>[0-9a-f]{8})\b")
+LINE = re.compile(r"^\s*`?gate ok (?P<sha>[0-9a-f]{40})\b")
+OUTSIDE_DOCS = [".", ":(exclude)docs"]
 
 
 def lines(body):
-    """Every `gate ok` line of the body: (sha, tree8), in order."""
-    return [(m["sha"], m["tree"]) for m in map(LINE.match, (body or "").splitlines()) if m]
+    """The gated commits the body's `gate ok` lines name, in order."""
+    return [m["sha"] for m in map(LINE.match, (body or "").splitlines()) if m]
 
 
-def tree_of(sha, git="git"):
-    out = subprocess.run([git, "rev-parse", "--verify", "--quiet", f"{sha}^{{tree}}"],
-                         capture_output=True, text=True, check=False)
-    return out.stdout.strip() if out.returncode == 0 else None
+def git(*args, ok=False):
+    out = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if out.returncode != 0:
+        if ok:
+            return None
+        raise RuntimeError(f"git {' '.join(args)}: {out.stderr.strip()}")
+    return out.stdout
 
 
-def verdict(body, head_tree, draft=False):
-    """(ok, message) for a body against the head's full tree hash."""
+def is_commit(sha):
+    return git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", ok=True) is not None
+
+
+def change(sha, base):
+    """The commit's change outside docs/ since its merge-base with base: a patch-id, or None
+    when that diff is empty."""
+    mb = git("merge-base", base, sha).strip()
+    diff = git("diff", "--binary", mb, sha, "--", *OUTSIDE_DOCS)
+    if not diff.strip():
+        return None
+    out = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True,
+                         text=True, check=True).stdout.split()
+    return out[0] if out else None
+
+
+def verdict(body, head, base, draft=False, fetch=None):
+    """(ok, message)."""
+    mine = change(head, base)
+    if mine is None:
+        return True, ("gate attestation: docs only (no change outside docs/ since the "
+                      f"merge-base with {base}); no gate line needed")
     found = lines(body)
-    if any(tree == head_tree[:8] for _sha, tree in found):
-        sha = next(sha for sha, tree in found if tree == head_tree[:8])
-        return True, f"gate attestation: ok, gate of {sha[:8]} names this head's tree {head_tree[:8]}"
+    why = []
+    for sha in found:
+        if not is_commit(sha) and fetch:
+            git("fetch", "-q", "--depth=200", fetch, sha, ok=True)
+        if not is_commit(sha):
+            why.append(f"gated commit {sha[:8]} not found here")
+            continue
+        if change(sha, base) == mine:
+            return True, (f"gate attestation: attested by the gate of {sha[:8]} (same change "
+                          f"outside docs/, patch-id {mine[:8]})")
+        why.append(f"gate of {sha[:8]} is of another change (a code conflict resolved in a "
+                   "rebase, or another commit): re-gate")
     if not found:
-        why = "no `gate ok <sha> tree <tree8>` line in the PR body"
-    else:
-        trees = ", ".join(f"{tree} (gate of {sha[:8]})" for sha, tree in found)
-        why = f"the PR body's gate lines name tree {trees}, not this head's tree {head_tree[:8]}"
+        why = ["no `gate ok <sha>` line in the PR body"]
     if draft:
-        return True, f"gate attestation: not yet ({why}); required when the PR is marked ready"
-    return False, (f"gate attestation FAILED: {why}. Run `just gate <head sha>` on a lab host "
-                   "and paste its `gate ok` line into the PR body")
+        return True, (f"gate attestation: not yet ({'; '.join(why)}); required when the PR is "
+                      "marked ready")
+    return False, (f"gate attestation FAILED: {'; '.join(why)}. Run `just gate <head sha>` on a "
+                   "lab host and paste its `gate ok` line into the PR body")
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--head", help="the PR's head commit (default: the event's)")
+    ap.add_argument("--base", help="the base branch (default: the event's, as origin/<ref>)")
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--body-file")
-    src.add_argument("--event", help="a pull_request event payload (GITHUB_EVENT_PATH)")
+    src.add_argument("--event", help="a pull_request event payload")
     ap.add_argument("--draft", action="store_true")
+    ap.add_argument("--fetch", metavar="REMOTE", help="fetch a gated commit not here from it")
     a = ap.parse_args(argv)
-    draft = a.draft
+    head, base, draft = a.head, a.base, a.draft
     if a.event:
         with open(a.event) as f:
             pr = json.load(f).get("pull_request")
         if not pr:
             print("gate attestation: the event has no pull_request", file=sys.stderr)
             return 2
-        body, head = pr.get("body") or "", a.head or pr["head"]["sha"]
+        body = pr.get("body") or ""
+        head = head or pr["head"]["sha"]
+        base = base or pr.get("base", {}).get("ref")
         draft = draft or bool(pr.get("draft"))
     else:
         with open(a.body_file) as f:
             body = f.read()
-        head = a.head
-    if not head:
-        print("gate attestation: no head commit (--head)", file=sys.stderr)
+    if not head or not base:
+        print("gate attestation: needs --head and --base", file=sys.stderr)
         return 2
-    tree = tree_of(head)
-    if not tree:
-        print(f"gate attestation: {head} is not a commit here (fetch it first)", file=sys.stderr)
-        return 2
-    ok, msg = verdict(body, tree, draft)
+    for name, ref in (("head", head), ("base", base)):
+        if not is_commit(ref):
+            print(f"gate attestation: {name} {ref} is not a commit here (fetch it first)",
+                  file=sys.stderr)
+            return 2
+    ok, msg = verdict(body, head, base, draft, a.fetch)
     print(msg)
     return 0 if ok else 1
 
