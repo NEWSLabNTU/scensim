@@ -140,6 +140,7 @@ def from_truth(a, run_dir, trace, S, A):
              "steps": A.context_steps(run_dir / "context.jsonl", step_time)
              if (run_dir / "context.jsonl").exists() else {},
              **A.seats_outcome(run_dir),
+             "frame_base": first + S,      # the seats frame of the batch's frame 0
              "decisions": A.seats_decisions(att / "decisions.jsonl", S, first)}
     with tempfile.TemporaryDirectory() as d:
         slots = truth.write(a.truth_out or d)

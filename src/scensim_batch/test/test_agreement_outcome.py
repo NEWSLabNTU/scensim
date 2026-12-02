@@ -162,5 +162,6 @@ def test_the_frame_offset_is_on_the_batchs_step_numbering(tmp_path):
                                                           "frame": 117}}}
     batch = {"verdict": "passed", "closest": {"gap": 2.5992, "entity": "follower", "frame": 97}}
     assert row(seats, "passed", batch, frame_base=20)["box_gap"]["frame_offset"] == 0
-    assert row(seats, "passed", batch, frame_base=19)["box_gap"]["frame_offset"] == 1
+    # base 19: seats frame 117 is the batch's 98, so the batch's closest (97) is a frame early
+    assert row(seats, "passed", batch, frame_base=19)["box_gap"]["frame_offset"] == -1
     assert row(seats, "passed", batch, frame_base=None)["box_gap"]["frame_offset"] is None

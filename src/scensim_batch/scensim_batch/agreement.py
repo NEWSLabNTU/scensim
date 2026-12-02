@@ -465,8 +465,11 @@ def batch_box_gap(slot_dir):
     return judges.box_gap_of([gt.load_trace(Path(slot_dir) / "truth.jsonl")])
 
 
-def _box_gap_component(seats, batch):
-    """outcome.box_gap: None when the seats run was not judged by it."""
+def _box_gap_component(seats, batch, frame_base=None):
+    """outcome.box_gap: None when the seats run was not judged by it. `frame_base`: the seats
+    truth's frame number of the batch's frame 0 (its first frame + S): the batch's export counts
+    from 0 at S, the seats truth absolutely, so the offset is taken on the batch's numbering
+    (None without a base)."""
     if seats is None:
         return None
     sc, bc = seats.get("closest") or {}, (batch or {}).get("closest") or {}
@@ -474,8 +477,8 @@ def _box_gap_component(seats, batch):
            "gap_seats": sc.get("gap"), "gap_batch": bc.get("gap"),
            "entity": sc.get("entity") if sc.get("entity") == bc.get("entity") or not bc
            else f"{sc.get('entity')} / {bc.get('entity')}",
-           "frame_offset": (bc["frame"] - sc["frame"]) if "frame" in sc and "frame" in bc
-           else None}
+           "frame_offset": (bc["frame"] - (sc["frame"] - frame_base))
+           if "frame" in sc and "frame" in bc and frame_base is not None else None}
     out["agree"] = None if batch is None else out["seats"] == out["batch"]
     return out
 
@@ -489,7 +492,7 @@ def compare_outcome(seats, batch):
     # a seats storyboard that cannot be read (no junit.xml) is unknown, not a disagreement
     story = {"seats": sb_seats, "batch": batch.get("outcome"),
              "agree": None if sb_seats is None else sb_seats == batch.get("outcome")}
-    box = _box_gap_component(seats.get("box_gap"), batch.get("box_gap"))
+    box = _box_gap_component(seats.get("box_gap"), batch.get("box_gap"), seats.get("frame_base"))
     parts = [story["agree"]] + ([box["agree"]] if box else [])
     agree = None if None in parts else all(parts)
     return {"seats_verdict": seats.get("verdict", seats.get("outcome")), "storyboard": story,
