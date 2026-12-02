@@ -81,3 +81,20 @@ def test_a_bad_table_is_refused_by_name(tmp_path, text, why):
     p.write_text(text)
     with pytest.raises(ec.TableError, match=why):
         ec.load_table(p)
+
+
+def test_todays_57(table):
+    """Acceptance, testing framework section 11 step 3: the 57 errored runs of 241's log root
+    (2026-11-15 to 2026-12-02, testing-framework.md section 3; host paths replaced by <path>)
+    class as 31 pilot, 23 harness, 3 unattributed, each as 241 classed it by hand
+    (class_241)."""
+    import collections
+    import json
+    rows = [json.loads(line) for line in
+            Path(__file__).with_name("data").joinpath("error_reasons_57.jsonl").open()]
+    assert len(rows) == 57
+    got = [ec.classify({"verdict": "error", **r}, table, ego="ego") for r in rows]
+    assert collections.Counter(got) == {"pilot": 31, "harness": 23, "unattributed": 3}
+    wrong = [(r["reason"][:80], g, r["class_241"]) for r, g in zip(rows, got)
+             if g != r["class_241"]]
+    assert wrong == []
