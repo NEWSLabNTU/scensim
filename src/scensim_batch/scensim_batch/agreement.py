@@ -444,8 +444,9 @@ def compare_outcome(seats, batch):
     seats-only judges named, not compared. `agree`: every compared component agrees (None when
     one cannot be known, e.g. no batch truth)."""
     sb_seats = seats.get("storyboard", seats.get("outcome"))
+    # a seats storyboard that cannot be read (no junit.xml) is unknown, not a disagreement
     story = {"seats": sb_seats, "batch": batch.get("outcome"),
-             "agree": sb_seats == batch.get("outcome")}
+             "agree": None if sb_seats is None else sb_seats == batch.get("outcome")}
     box = _box_gap_component(seats.get("box_gap"), batch.get("box_gap"))
     parts = [story["agree"]] + ([box["agree"]] if box else [])
     agree = None if None in parts else all(parts)
