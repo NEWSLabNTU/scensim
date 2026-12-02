@@ -59,6 +59,9 @@ class Present(unittest.TestCase):
         self.assertEqual(seen, [(False, 0.0), (False, 0.0), (True, 0.0), (True, 0.0)])
         self.assertEqual([fr.entities["cyclist"].sim_pose.x for fr in tr.frames
                           if "cyclist" in fr.entities], [12.0, 11.0])
+        # its first frame is a spawn: no yaw rate from the NaN yaw before its add
+        first = next(fr for fr in tr.frames if "cyclist" in fr.entities)
+        self.assertEqual(first.entities["cyclist"].angular_velocity[2], 0.0)
 
     def test_a_run_without_presence_writes_every_entity_as_before(self):
         run = _run()

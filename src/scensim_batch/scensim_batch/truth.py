@@ -67,7 +67,13 @@ class TruthRecorder:
                 "complete": obs.get("storyboard_complete",
                                     torch.zeros(self.run.c.n, dtype=torch.bool)).clone(),
                 "stopped": obs.get("storyboard_stopped",
-                                   torch.zeros(self.run.c.n, dtype=torch.bool)).clone()}
+                                   torch.zeros(self.run.c.n, dtype=torch.bool)).clone(),
+                # who is in each slot after this step (issue 243): an entity the story adds
+                # later is not in the frames before its add, as on seats; a run without
+                # presence (a stand-in) has every entity
+                "present": (self.run.present.clone() if hasattr(self.run, "present")
+                            else torch.ones(self.run.c.n, len(self.run.c.entities),
+                                            dtype=torch.bool))}
 
     def begin(self, obs, mask=None):
         """Start an episode for the slots in `mask` (all) at the reset's observation."""
@@ -152,14 +158,20 @@ class TruthRecorder:
             t = float(row["t"][k])
             ents = {}
             for i, ent in enumerate(c.entities):
+                if i != run.ego and not bool(row["present"][k, i]):
+                    continue
                 x, y, h, v = (float(row[q][k, i]) for q in ("x", "y", "yaw", "v"))
                 pose = [x, y, 0.0, 0.0, 0.0, h]
                 if i == run.ego:
                     w, src, flags = float(row["yaw_rate"][k]), "measured", []
                 else:
                     prev = self.rows[r - 1] if r > first else row
-                    dh = math.remainder(h - float(prev["yaw"][k, i]), 2 * math.pi)
+                    new = r > first and not bool(prev["present"][k, i])   # added this step
+                    dh = 0.0 if new else math.remainder(h - float(prev["yaw"][k, i]),
+                                                        2 * math.pi)
                     w, src, flags = (dh / dt if dt else 0.0), "derived", ["kinematic"]
+                    if new:
+                        flags = ["spawn"] + flags
                 if f == 0:
                     flags = ["spawn"] + flags
                 ents[ent.name] = {"ssv2": pose, "sim_pose": pose,
@@ -171,7 +183,7 @@ class TruthRecorder:
             for i, ent in enumerate(c.entities):
                 if i == run.ego:
                     continue
-                hit = bool(self._overlap(r, i)[k])
+                hit = bool(row["present"][k, i]) and bool(self._overlap(r, i)[k])
                 if hit and i not in touching:
                     yield {"type": "contact", "frame": f, "sim_frame": f, "sim_time": t,
                            "ego_id": run.ego, "subject": c.entities[run.ego].name,
