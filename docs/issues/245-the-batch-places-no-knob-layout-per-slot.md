@@ -1,8 +1,8 @@
 # 245: the batch places no knob layout per slot
 
 **Status:** fixed in code and tests (118, 2026-12-02; design approved by 133 the same day,
-built as designed below); cs3_layout's 18 survey runs rejoin after the prediction (NAS
-092-replay-survey/118/prediction-245.md). **Severity:** low. cs3_layout (k9_cs3,
+built as designed below); cs3_layout's 18 survey runs rejoined, scored against the prediction
+(NAS 092-replay-survey/118/: prediction-245.md, score-245.md): 2 of 3 hit. **Severity:** low. cs3_layout (k9_cs3,
 18 runs in 092's replay survey) binds `scensim.knob.works`, a prop layout (092 K9f-b: the works
 on west_street, `layouts/Town01/west_street_closed`), and the batch's compiler refuses it as
 "the world supports this knob per slot". **Found:** 2026-12-02, diagnosing issue 244.
@@ -93,3 +93,21 @@ nothing a sensor sees). `compile_scenario(..., project=)` reads the testbench's 
 present in every slot, so a slot whose value adds none is refused ("compile the source");
 anything else of the same name is two writers. `agreement_run.py --project <testbench>` passes
 the testbench, and the row gains `layouts`.
+
+## The survey's cs3_layout jobs (118, 2026-12-02)
+
+Predicted before the run (NAS 092-replay-survey/118/prediction-245.md, sha256 3f03ba61), run on
+the 9 seats runs behind the survey's 18 cs3_layout jobs (243's NAS copy, k9f-runs/) with
+`--project`, scored as written (score-245.md, rows-245/, SHA256SUMS-245):
+
+| Prediction | Predicted | Got | |
+|---|---|---|---|
+| Compile, played_back, layouts per job | 18 of 18 | 18 of 18 | hit |
+| Outcome agrees where seats passed or failed | 16 of 16 | 16 of 16 | hit |
+| The 2 seats-error jobs disagree | false in both | true in both | miss |
+
+The miss is the prediction's: copied from issue 244's, scored before issue 239, whose rule
+compares the seats storyboard with the batch's rather than the seats run's verdict. Both error
+runs are a harness error (the illumination profile's read-back) over a storyboard that passed
+on both sides, so they agree. The 10 run copies compiled as they are; the anchor drift the
+prediction named as a risk did not occur (the lock pins the runs' dataset).
