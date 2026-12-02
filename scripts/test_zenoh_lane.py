@@ -1,0 +1,116 @@
+"""Roadmap 096 A's zenoh lane on one host, no simulator: a local rmw_zenohd, a publisher started
+as the stack starts a zenoh pilot's process (overlay_env.bash with the pilot's --dds set, from
+the stack's own Cyclone environment), a subscriber on `scensim seat env`'s exports for that
+pilot, and a Cyclone subscriber in the same domain, which must not see it (the scenario side
+stays Cyclone: two RMWs share no graph).
+
+Skips, naming why, where rmw_zenoh_cpp is not installed (as the Isaac lane does)."""
+import os
+import signal
+import socket
+import subprocess
+import time
+
+import pytest
+
+from scensim import seat as seatmod, stack
+
+
+def _installed() -> bool:
+    try:
+        from ament_index_python.packages import get_package_prefix
+        get_package_prefix("rmw_zenoh_cpp")
+        return True
+    except Exception:  # noqa: BLE001 (not found, or no ROS environment)
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    not _installed(), reason="rmw_zenoh_cpp is not installed (sudo apt install "
+    "ros-humble-rmw-zenoh-cpp): the zenoh lane needs it")
+
+DOMAIN = 10
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start(argv, env, log):
+    return subprocess.Popen(argv, env=env, stdout=open(log, "wb"), stderr=subprocess.STDOUT,
+                            start_new_session=True)
+
+
+def _stop(proc):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+        if proc.poll() is not None:
+            return
+        try:
+            os.killpg(proc.pid, sig)
+        except ProcessLookupError:
+            return
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+@pytest.fixture
+def lane(tmp_path):
+    port = _free_port()
+    router = f"tcp/localhost:{port}"
+    base = dict(os.environ)
+    zenohd = _start(["ros2", "run", "rmw_zenoh_cpp", "rmw_zenohd"],
+                    dict(base, RMW_IMPLEMENTATION="rmw_zenoh_cpp",
+                         ZENOH_CONFIG_OVERRIDE=f'listen/endpoints=["{router}"]'),
+                    tmp_path / "zenohd.log")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with socket.socket() as s:
+            if s.connect_ex(("127.0.0.1", port)) == 0:
+                break
+        time.sleep(0.2)
+    else:
+        _stop(zenohd)
+        pytest.fail(f"rmw_zenohd did not listen on {router}: "
+                    f"{(tmp_path / 'zenohd.log').read_text()[-500:]}")
+    # the stack's environment: Cyclone on its profile, the scenario domain
+    profile = f"file://{seatmod.cyclone_profile()}"
+    rec = {"env": {"RMW_IMPLEMENTATION": "rmw_cyclonedds_cpp", "CYCLONEDDS_URI": profile}}
+    stack_env = dict(base, RMW_IMPLEMENTATION="rmw_cyclonedds_cpp", CYCLONEDDS_URI=profile,
+                     ROS_DOMAIN_ID="18")
+    pilot = {"entity": "ego", "rmw": "zenoh", "domain": DOMAIN,
+             "zenoh": {"router": router, "runtime": "(net: (worker_threads: 2))"}}
+    topic = f"/scensim_zenoh_lane_{os.getpid()}"
+    pub = _start(["bash", str(stack.OVERLAY_ENV), *stack.dds_flags(stack.pilot_dds(rec, pilot)),
+                  "--", "ros2", "topic", "pub", "-r", "5", topic, "std_msgs/msg/String",
+                  "{data: zenoh}"], stack_env, tmp_path / "pub.log")
+    try:
+        yield {"rec": rec, "pilot": pilot, "topic": topic, "env": stack_env, "profile": profile,
+               "tmp": tmp_path}
+    finally:
+        _stop(pub)
+        _stop(zenohd)
+
+
+def _echo(shell_prefix: str, topic: str, env: dict, timeout: int):
+    return subprocess.run(["bash", "-c", f"{shell_prefix}; exec timeout {timeout} ros2 topic "
+                           f"echo --once {topic} std_msgs/msg/String"],
+                          env=env, capture_output=True, text=True)
+
+
+def test_the_pilots_exports_reach_its_process_over_the_router(lane):
+    exports = stack.env_exports(stack.pilot_dds(lane["rec"], lane["pilot"]))
+    p = _echo(exports, lane["topic"], lane["env"], 30)
+    assert p.returncode == 0 and "data: zenoh" in p.stdout, (
+        p.stdout + p.stderr + (lane["tmp"] / "pub.log").read_text()[-800:])
+
+
+def test_cyclone_in_the_same_domain_does_not_see_it(lane):
+    """The scenario side's middleware: another graph, whatever the domain."""
+    cyclone = (f"export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID={DOMAIN} "
+               f"CYCLONEDDS_URI={lane['profile']}")
+    p = _echo(cyclone, lane["topic"], lane["env"], 8)
+    assert p.returncode == 124 and "data: zenoh" not in p.stdout, p.stdout + p.stderr
