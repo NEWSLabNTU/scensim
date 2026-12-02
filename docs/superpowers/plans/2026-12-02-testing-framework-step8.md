@@ -374,8 +374,10 @@ on seats, so the scenario the batch explores must name a map a seat can load.
 records cannot be confirmed. Task 6 runs on its Town01 twin, `scenarios/projects/k12_commanded/
 scenarios/cs1_town01_k11d.xosc` (the same cell attributes and variables, plus `street`), with
 the batch's world exported from Town01 and the seats testbench a copy of k12_commanded whose ego
-is the simple pilot in aeb_ttc mode (Tutorial 11). The straight-world runs made first (r1, r2)
-stay batch-only results.
+is the simple pilot in aeb_ttc mode on the truth (`source: truth_debug`, Tutorial 11): the batch's
+own policy, so that confirm tests the same policy, not perception (`source: lidar` would test the
+transfer to a perceiving pilot instead). Its runs are marked debug, which a confirm run, never
+part of a claim, allows. The straight-world runs made first (r1, r2) stay batch-only results.
 
 **Steps.**
 1. On the batch, with the surrogate pilot (`aeb_ttc` point mass): explore the walker dart-out
