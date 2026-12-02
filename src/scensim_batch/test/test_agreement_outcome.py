@@ -71,9 +71,10 @@ def batch_slot(tmp, walker_x):
     return slot
 
 
-def row(seats, batch_outcome, batch_box_gap):
+def row(seats, batch_outcome, batch_box_gap, frame_base=0):
+    """frame_base 0: both sides' traces here number their frames alike."""
     poses = {"ego": [(0, 0, 0)]}
-    return A.compare({**seats, "poses": poses, "steps": {}},
+    return A.compare({**seats, "poses": poses, "steps": {}, "frame_base": frame_base},
                      {"poses": poses, "steps": {}, "outcome": batch_outcome,
                       "box_gap": batch_box_gap})["outcome"]
 
@@ -150,3 +151,16 @@ def test_a_seats_run_without_its_junit_has_an_unknown_storyboard(tmp_path):
     o = row(A.seats_outcome(run), "passed", None)
     assert o["storyboard"] == {"seats": None, "batch": "passed", "agree": None}
     assert o["agree"] is None and o["seats_verdict"] == "passed"
+
+
+def test_the_frame_offset_is_on_the_batchs_step_numbering(tmp_path):
+    """The batch's export numbers its frames from 0 at S; the seats truth's are absolute. Batch
+    frame b is seats frame frame_base + b (frame_base = the seats truth's first frame + S), so
+    the same instant is offset 0 (platoon_town01 read -20 and -12 before: issue 175's score)."""
+    seats = {"storyboard": "passed", "verdict": "passed", "seats_only": {},
+             "box_gap": {"verdict": "passed", "closest": {"gap": 2.5991, "entity": "follower",
+                                                          "frame": 117}}}
+    batch = {"verdict": "passed", "closest": {"gap": 2.5992, "entity": "follower", "frame": 97}}
+    assert row(seats, "passed", batch, frame_base=20)["box_gap"]["frame_offset"] == 0
+    assert row(seats, "passed", batch, frame_base=19)["box_gap"]["frame_offset"] == 1
+    assert row(seats, "passed", batch, frame_base=None)["box_gap"]["frame_offset"] is None
