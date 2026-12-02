@@ -138,7 +138,10 @@ def outcomes_from_jsonl(path):
 
 def _unbound_pilots(notes):
     """The entities whose pilot seed was not applied, from result.json's `sample.unbound` notes
-    ("pilot <entity>: ...", scensim.sampled.applied_seeds)."""
+    ("pilot <entity>: ...", scensim.sampled.applied_seeds). The pilot under test is taken to be
+    the entity named `ego`, as scensim's suites name it (scensim.sampled.car_of reads it so); a
+    scenario whose ego is named otherwise gets its own unbound runs set apart, not judged: the
+    conservative side (139's review)."""
     return {n[len("pilot "):].split(":", 1)[0] for n in notes
             if isinstance(n, str) and n.startswith("pilot ")}
 
