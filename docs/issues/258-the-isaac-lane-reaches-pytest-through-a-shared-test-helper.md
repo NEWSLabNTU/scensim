@@ -1,6 +1,7 @@
 # 258: the Isaac lane reaches pytest through a shared test helper
 
-**Status:** open (241, number from 133, 2026-12-03). **Severity:** high: every gate on 241 has
+**Status:** fixed 2026-12-03 (241, number from 133): the rule follows the lane's test imports;
+the helpers are pytest-free. **Severity:** high: every gate on 241 has
 failed since main 8c18b7a0 (stack 5), on any change. **Found:** 2026-12-03, by 241, in the gate
 of roadmap 096 C (c8d9b203).
 
@@ -26,7 +27,9 @@ may use pytest; the lane's may not (issue 090's convention).
 
 The lane runs Isaac's venv Python with `PYTHONNOUSERSITE=1`, so what it can import is the venv's
 own site-packages. Isaac Sim 6.2's venv on 139 and 118 has pytest installed (133, 2026-12-03:
-venv site-packages, `include-system-site-packages = false`); 241's
+venv site-packages, `include-system-site-packages = false`; 139 measured it: pytest 9.2.0 in
+`/mnt/wd/aeon/isaac-sim-6.2/venv`, its dist-info dated 2026-11-21, when roadmap 095's M2 added it
+for aib's Isaac tests); 241's
 (`/mnt/evo/aeon/isaac-sim-6.2/venv`) has none. So stack 5's gate on 139 passed the lane, and
 241's fails it. The convention held only where pytest happens to be missing.
 
