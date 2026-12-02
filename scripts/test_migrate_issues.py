@@ -55,7 +55,7 @@ ROADMAP = """# Roadmap
 ## Research tracks (consolidated 2026-11-18)
 
 - [084: Track A, Cooperation Between Automated Vehicles](084-track-cooperation.md) — 074, 078
-- [086: Track C, Road and Terrain Physics](086-track-road-physics.md) — 047, 052
+- [086: Track C, Road and Terrain Physics](086-track-road-physics.md) — 047, 052, 066
 
 ## Simulator backends
 
@@ -66,6 +66,10 @@ ROADMAP = """# Roadmap
 - [091: A RoboRacer Indoor Twin](091-roboracer.md) - **on hold** (2026-12-02, user)
 - [092: Scenario to World, and Sampling](092-sampling.md) - **design accepted** (2026-11-20)
 - [095: Isaac Sim 6.2](095-isaac-sim-6-2.md) - **done** (2026-11-21): every host
+- [066: Small-Scale Road Physics](066-small.md) - **in progress** (2026-10-31): R0 done
+- [029: Prebuilt Releases](029-prebuilt.md) — **folded into 070** (2026-11-02)
+- [031: Maps for Scenarios](031-maps.md) — **deferred 2026-10-13**
+- [090: A Third-Party Simulator](090-third-party.md) - **parked** (2026-11-19, user: not now)
 """
 
 PHASES = {
@@ -166,6 +170,18 @@ def test_one_tracking_issue_per_active_phase(tree):
     # a phase on hold by the user waits for a resource or a decision of theirs: S-held
     assert "S-held" in phases["roadmap-091"]["labels"]
     assert "S-parked" not in phases["roadmap-091"]["labels"]
+
+
+def test_a_phase_a_track_names_is_the_tracks_item_not_its_own_issue(tree):
+    """The roadmap README: a research track's document is its plan and status; the phases it
+    names keep their documents as history. So 066 (named by 086) gets no tracking issue."""
+    phases = {i["doc"] for i in mi.plan(tree)["phases"]}
+    assert "roadmap-066" not in phases and "roadmap-086" in phases
+
+
+def test_folded_deferred_and_parked_phases_get_no_tracking_issue(tree):
+    phases = {i["doc"] for i in mi.plan(tree)["phases"]}
+    assert not phases & {"roadmap-029", "roadmap-031", "roadmap-090"}
 
 
 def test_a_phase_lists_its_steps_as_boxes(tree):
