@@ -1,7 +1,9 @@
 # The stack's bring-up, shared by scripts/carla_up.sh and scripts/isaac_up.sh (roadmap 073
 # S9): find the stack `just run sim:=<sim>` started (web SCENSIM_WEB_PORT+4), start or replace it,
 # and wait until the bridge and relay listen and, when the scenario has an ego, the ego's
-# ADAPI answers and its agent is registered. Sourced; the caller sets $here and say().
+# ADAPI answers and its agent is registered. A stack without its own ego keeps a separate ego
+# found by its web port (+2) or by its agent's registration with the relay, and is never
+# restarted to add one (roadmap 096 E). Sourced; the caller sets $here and say().
 #
 # Environment (host settings, from the justfile): SSV2_PORT, AGENT_PORT, SCENSIM_WEB_PORT,
 # SCENSIM_LOG_ROOT, SIM_UP_EGO (0: the scenario has no ego), SIM_UP_STARTED (a file the pids of
@@ -30,6 +32,41 @@ stack_on_port() {
             && { echo "$p"; return 0; }
     done
     return 1
+}
+# relay_has ENTITY: ask the relay on $agent_port whether an agent has registered ENTITY; prints
+# what it found. 0 registered, 1 not registered, 2 the relay does not answer. An ego is up when
+# its agent is registered, whatever launched it (roadmap 096 E): rtss laptop's acb half under
+# `ros2 launch` had no play_launch on the ego's web port, and was taken for no ego.
+relay_has() {
+    python3 - "$agent_port" "$1" <<'PY'
+import json, socket, sys
+port, entity = int(sys.argv[1]), sys.argv[2]
+try:
+    s = socket.create_connection(("127.0.0.1", port), timeout=3)
+except OSError as e:
+    print(f"the relay on port {port} does not answer ({e})")
+    sys.exit(2)
+s.settimeout(5)
+f = s.makefile("rw")
+for m in ({"type": "register", "role": "commander", "agent": "stack_up"},
+          {"type": "query", "id": 1, "entity": entity}):
+    f.write(json.dumps({**m, "v": 1}) + "\n")
+f.flush()
+try:
+    for line in f:
+        m = json.loads(line)
+        if m.get("type") == "reply":
+            if m.get("registered"):
+                print(f"an agent has registered '{entity}' with the relay on port {port}")
+                sys.exit(0)
+            print(f"'{entity}' is not registered with the relay on port {port}")
+            sys.exit(1)
+except (OSError, ValueError) as e:
+    print(f"the relay on port {port} did not answer the query ({e})")
+    sys.exit(2)
+print(f"the relay on port {port} closed the connection")
+sys.exit(2)
+PY
 }
 cmdline() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null; }
 started() { [ -n "${SIM_UP_STARTED:-}" ] && echo "$1" >> "$SIM_UP_STARTED"; return 0; }
@@ -70,11 +107,23 @@ stack_up() {
             exit 1
         fi
         if [ "$want_ego" = 1 ] && grep -qF "ego_launch:=none " <<< "$line"; then
+            local found rc=0
             if ego=$(stack_on_port "$web_ego"); then
                 say "stack (pid $pid) is up; the ego is the separate stack on $web_ego (pid $ego)"
             else
-                say "the stack (pid $pid) has no ego and the scenario needs one: restarting it"
-                stop_stack "$pid"; pid=""
+                found=$(relay_has ego) || rc=$?
+                if [ "$rc" = 0 ]; then
+                    say "stack (pid $pid) is up; the ego is separate: $found"
+                else
+                    # never restart a stack to add an ego: whatever is starting outside it would
+                    # be a second one (roadmap 096 E)
+                    say "the stack (pid $pid) has no ego of its own (ego_launch:=none) and the"
+                    say "  scenario needs one, but $found, and no separate ego stack is on"
+                    say "  $web_ego: refused (a stack is not restarted to add an ego; one may be"
+                    say "  starting outside it). Start the ego (just ego-av) and run again, or"
+                    say "  stop the stack (kill $pid) to have one started with its own ego"
+                    exit 1
+                fi
             fi
         elif [ "$want_ego" = 1 ] && ! grep -qF "map_path:=$map_dir " <<< "$line"; then
             # A stack's map is its ego's episode's (roadmap 051): one on another map starts again.
@@ -85,11 +134,14 @@ stack_up() {
         fi
     fi
     if [ -z "$pid" ]; then
-        if listening "$ssv2_port"; then
-            say "something outside \`just run\` holds port $ssv2_port:"
-            ss -ltnp 2>/dev/null | grep ":$ssv2_port " || true
-            exit 1
-        fi
+        local p
+        for p in "$ssv2_port" "$agent_port"; do
+            if listening "$p"; then
+                say "something outside \`just run\` holds port $p:"
+                ss -ltnp 2>/dev/null | grep ":$p " || true
+                exit 1
+            fi
+        done
         local ego_arg=()
         if [ "$want_ego" = 0 ]; then
             ego_arg=(ego_launch:=none)
