@@ -47,7 +47,7 @@ AREAS = [
     ("A-sampler", r"sampler|claim|sampling"),
     ("A-launch", r"launch|recipe|play_launch|stack|bg-av|ego-av"),
     ("A-agent", r"agent|relay"),
-    ("A-ci", r"gate|pytest|lane|\bci\b|test lane"),
+    ("A-ci", r"\bgate\b|pytest|test lane|isaac lane|\bci\b"),
     ("A-docs", r"\bdocs?\b|tutorial|readme"),
     ("A-testing", r"verdict|judge|physical_verdict|testbench|suite|claim"),
     ("A-bridge", r"\bbridge\b|ssv2|scenario_world_bridge"),
@@ -89,7 +89,7 @@ def holds_of(status):
     out = []
     if "parked" in s or "on hold" in s:
         out.append("S-parked")
-    if re.search(r"\bheld\b", s):
+    if re.search(r"\bheld\b(?! to\b)", s):  # "held to 28 m/s" is a speed
         out.append("S-held")
     if "blocked" in s:
         out.append("S-blocked")
@@ -190,6 +190,9 @@ def main(argv=None):
         print(f"== {kind}")
         for i in p[kind]:
             print(f"  {i['title']}  [{', '.join(i['labels'])}]")
+    unranked = [i["doc"] for i in p["issues"] if not any(l.startswith("P-") for l in i["labels"])]
+    if unranked:
+        print(f"without a priority: {', '.join(unranked)}")
     n = {k: len(v) for k, v in p.items()}
     print(f"labels: {n['labels']}  issues: {n['issues']}  phases: {n['phases']}  "
           f"total: {sum(n.values())}")
