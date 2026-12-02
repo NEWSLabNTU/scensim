@@ -17,7 +17,8 @@ test (`pilot`) counts; an unattributed error does not reproduce a mode. A harnes
 **fixed** after 8 passes in a row ((2/3)^8 = 0.039 < 0.05 for a mode still failing a third of
 the time); any outcome but `passed` breaks the run of passes. **Agreement both ways**: the
 flagged records that reproduce, and the sampled passed records that fail on seats, each a count
-of how many, its share and a Clopper-Pearson 95 % interval.
+of how many, its share and its one-sided 95 % upper bound (Clopper-Pearson): none of 20 sampled
+passes failing bounds the miss rate below 0.139.
 
 The pass sample is drawn at `open`, from its declared size and seed, and frozen with the rest of
 the plan (its sha256): a plan changed afterwards is refused. Every run line names its stream
@@ -310,25 +311,27 @@ def _solve(f, target):
     return 0.5 * (lo + hi)
 
 
-def clopper_pearson(count, of, level=0.95):
-    """Clopper-Pearson's exact two-sided interval for `count` of `of`: the p at which
-    P(X >= count) and P(X <= count) are each (1 - level) / 2. Stdlib only (scipy is not
-    importable on every host's user site; issue 235's gate)."""
+BOUND = "one-sided 95 % upper (clopper-pearson)"
+
+
+def upper_bound(count, of, level=0.95):
+    """Clopper-Pearson's exact one-sided upper bound for `count` of `of` at `level`: the p at
+    which P(X <= count) = 1 - level (0 of 20 at 95 %: 1 - 0.05^(1/20) = 0.139, the plan's "miss
+    rate below" bound); 1 when count == of, None for none. Computed from the binomial sum by
+    bisection, stdlib only: scipy does not import on every host's user site (a numpy 2 in
+    ~/.local breaks the system scipy; host 243, 2026-12-02), and scensim's tests run there.
+    Checked against scipy.stats.beta.ppf(level, count + 1, of - count): equal within 4e-15 over
+    of = 1 to 60, every count (2026-12-02)."""
     if not of:
         return None
-    a = (1 - level) / 2
-    lo = 0.0 if count == 0 else _solve(lambda p: _binom_cdf(count - 1, of, p), 1 - a)
-    hi = 1.0 if count == of else _solve(lambda p: _binom_cdf(count, of, p), a)
-    return [lo, hi]
-
-
-def _interval(count, of):
-    return clopper_pearson(count, of)
+    if count >= of:
+        return 1.0
+    return _solve(lambda p: _binom_cdf(count, of, p), 1 - level)
 
 
 def _share(count, of):
     return {"count": count, "of": of, "share": (count / of) if of else None,
-            "interval": _interval(count, of), "interval_method": "clopper-pearson 95%"}
+            "upper": upper_bound(count, of), "bound": BOUND}
 
 
 def _per_record(plan, lines, rid):
@@ -470,9 +473,8 @@ def main(argv=None) -> int:
                 print(f"confirm {rep['id']}: k = {rep['k']}; flagged x/k "
                       f"{fl['x_counts']}, reproduced {fl['reproduced']}, stable {fl['stable']}")
                 for name, s in ag.items():
-                    iv = ("" if s["interval"] is None else
-                          f" [{s['interval'][0]:.3f}, {s['interval'][1]:.3f}]")
-                    print(f"  {name}: {s['count']} of {s['of']}{iv}")
+                    ub = "" if s["upper"] is None else f", {s['bound']} {s['upper']:.3f}"
+                    print(f"  {name}: {s['count']} of {s['of']}{ub}")
                 print(f"  slots void {rep['slots']['void']}, pending {rep['slots']['pending']}")
     except ConfirmRefused as e:
         sys.stderr.write(f"scensim confirm: refused: {e}\n")
