@@ -3612,13 +3612,14 @@ table, every row and the scripts are on the NAS, `autoveh/logs/092-replay-survey
 | k23_follow_trajectory, k23_speed_profile | 2 of 2 each | |
 | town01_ego_drive, town01_entity_bodies, town01_follow_to_goal, town01_pedestrian | 1 of 1 each | |
 | cs1_town01_k11c | 3 of 29 | O1: the seats verdict is scensim's collision judge (collision.pedestrian), the batch's is the storyboard's; poses (0.0 m), triggers and decisions agree in all 29 |
-| cs1_town01 | 0 of 2 | D2: every walker decision and the walker_far_kerb trigger 3 steps late in the batch (poses within 0.21 m); runs of 2026-11-23 |
+| cs1_town01 | stale seats evidence | D2: every walker decision and the walker_far_kerb trigger 3 steps late in the batch (poses within 0.21 m); both runs (K12 exit set 3, 2026-11-23, 6fd0c750 and dirty) predate issue 130: that seats walker read the ego's body pose, 1.387 m ahead of the entity origin both sides read since 2afc9624, and today's seats runner on their own truth decides as the batch does (issue 240) |
 | cs3_layout, cs3_stale_map | 0 of 18, 0 of 10 | R1: the compiler refuses a pilot's map variant (scensim.pilot_map) |
 | platoon_town01 | 0 of 2 | R2: an Init speed on a model entity is the batch's only (issue 175) |
 | town01_npc_10, _20, _50, town01_npc_shoulder | out of scope | R3: no ego, out of scope by design: a batch slot is one ego's policy (core.BatchRun); agreement_run refuses them by name (issue 238) |
 
-Ranked by scenarios blocked: R1 2 (28 runs), O1 1 (26 runs), D2 1, R2 1. R3 (4: all of bench/,
-one of gap/) is out of scope by design, not a blocker (133, issue 238). Two k11c runs on Isaac whose seats run errored (SSv2's timeout) are not samples.
+Ranked by scenarios blocked: R1 2 (28 runs), O1 1 (26 runs), R2 1. R3 (4: all of bench/, one
+of gap/) is out of scope by design, not a blocker (133, issue 238); D2's two cs1_town01 runs are
+stale seats evidence, not a batch disagreement (issue 240, 139). Two k11c runs on Isaac whose seats run errored (SSv2's timeout) are not samples.
 Seven of the 16 scenarios agree wherever they run; where a model runs on its seats decisions, its
 poses match to the centimetre.
 
@@ -3628,4 +3629,4 @@ context.jsonl. To widen the survey: seats runs with
 context.jsonl of town01_motorbike_body and town01_truck_pass (gap/), town01_npc_2,
 town01_traffic_light, town01_two_av, town01_simulator_autopilot, goal_stop, tsukuba_lap, the
 s5_v10 set and the c170/c6b fixtures; the batch's truth outcomes (`--truth-out`, K11b) for O1;
-a cs1_town01 seats run at current main, to say whether D2 is the old run's or the batch's.
+a cs1_town01 seats run at current main (planned with T9's acceptance runs, issue 240).
