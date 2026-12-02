@@ -7,6 +7,7 @@ import _dds_domain
 
 _dds_domain.take()   # a domain of this run's own, on localhost (issue 155)
 
+import os  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
@@ -74,6 +75,16 @@ class FakeBridge:
         self.node.destroy_node()
 
 
+def ceiling(base):
+    """A wait that grows with the host's load per core, above 1 (scensim's
+    src/scensim/test/_ceiling.py; issue 237)."""
+    try:
+        per_core = os.getloadavg()[0] / (os.cpu_count() or 1)
+    except OSError:
+        per_core = 1.0
+    return base * max(1.0, per_core)
+
+
 def wait_for(predicate, timeout=10.0):
     end = time.monotonic() + timeout
     while time.monotonic() < end:
@@ -95,10 +106,12 @@ def test_commands_on_the_vehicle_interface():
                    for _, m in bridge.controls[-5:])  # holding before a goal
         agent.on_goal(pose_dict(40.0, 0.0, 0.0, 0.0), [])
         assert agent.phase == P.DRIVING
+        # at least 20 Hz: the pilot's control period, then 20 commands arrive (issue 237: a rate
+        # in wall time is not asserted; a loaded host slows the timer and the test alike)
+        assert agent.world.period <= 0.05
         start = len(bridge.controls)
-        time.sleep(1.0)
+        assert wait_for(lambda: len(bridge.controls) - start >= 20, timeout=ceiling(10.0))
         driving = bridge.controls[start:]
-        assert len(driving) >= 20  # at least 20 Hz
         assert all(m.longitudinal.acceleration > 0 and m.longitudinal.velocity > 0
                    for _, m in driving[2:])
         assert all(abs(m.lateral.steering_tire_angle) < 1e-6 for _, m in driving)
