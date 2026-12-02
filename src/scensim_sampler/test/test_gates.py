@@ -18,7 +18,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler.gates import (  # noqa: E402
-    cp_lower, exchangeability_gate, gate_scalar, halves, harness_gate)
+    GATE_CLIP, cp_lower, exchangeability_gate, gate_scalar, halves, harness_gate)
 
 
 class Scalar(unittest.TestCase):
@@ -27,6 +27,29 @@ class Scalar(unittest.TestCase):
                                            {"no_contact": 4.0, "ttc_min": 0.25}), 0.5)
         self.assertAlmostEqual(gate_scalar({"no_contact": -1.0, "ttc_min": 0.5},
                                            {"no_contact": 2.0, "ttc_min": 1.0}), -0.5)
+
+    def test_clipped_at_gate_clip(self):
+        # T1's no_contact is +inf with nobody to touch: clipped to GATE_CLIP before the minimum
+        self.assertEqual(GATE_CLIP, 10)
+        self.assertEqual(gate_scalar({"no_contact": math.inf}, {"no_contact": 2.0}), 10.0)
+        self.assertEqual(gate_scalar({"no_contact": math.inf, "ttc_min": 0.5},
+                                     {"no_contact": 2.0, "ttc_min": 1.0}), 0.5)
+        self.assertEqual(gate_scalar({"no_contact": -50.0}, {"no_contact": 2.0}), -10.0)
+        self.assertEqual(gate_scalar({"no_contact": 30.0}, {"no_contact": 2.0}), 10.0)
+
+    def test_inf_runs_go_through_the_gate(self):
+        scalars = [gate_scalar({"no_contact": math.inf}, {"no_contact": 1.0})] * 60
+        g = exchangeability_gate({"seat0": scalars}, permutations=500)
+        self.assertFalse(g["void"])
+        self.assertEqual([t["p"] for t in g["tests"]], [1.0])
+        mixed = [gate_scalar({"no_contact": r}, {"no_contact": 1.0})
+                 for r in [math.inf, 3.0] * 30]
+        g = exchangeability_gate({"seat0": mixed, "seat1": mixed[::-1]}, permutations=500)
+        self.assertFalse(g["void"])
+
+    def test_nan_refused(self):
+        with self.assertRaises(ValueError):
+            gate_scalar({"no_contact": math.nan}, {"no_contact": 1.0})
 
     def test_missing_scale_refused(self):
         with self.assertRaises(ValueError) as e:
