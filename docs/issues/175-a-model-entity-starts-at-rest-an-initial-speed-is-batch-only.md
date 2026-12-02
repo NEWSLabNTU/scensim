@@ -77,3 +77,23 @@ A world server with INITIAL_SPEED starts a model entity at its Init speed, and t
 it from there. CARLA's does (a COMMANDED body starts at the speed and coasts until its model's
 first command), so the seats refusal applies only where the server starts it at rest: Isaac's,
 until its INITIAL_SPEED lands. The refusal there names both issues.
+
+## Since issue 204: the agreement refusal (092's replay survey, R2; 243, 2026-12-02)
+
+092's replay survey found `agreement_run --ego-from-truth` refusing platoon_town01's two seats
+runs (092-e1/139/issue204, CARLA, both passed) by plan item 4: "follower: an Init speed on a
+model entity is the batch's only (issue 175), so no agreement with seats". Item 4 was right when
+every seats run started a model entity at rest. Since issue 204 it holds only where the world
+server lacks INITIAL_SPEED, and there `scensim run` refuses the scenario before SSv2 starts
+(`attachments.initial_speed_problems`, CARLA the one simulator that offers it), so no seats run
+with the exception started its model entity at rest.
+
+The two runs' truth says the same (read-only, 2026-12-02): the follower's Init target is
+`$lead_speed`; at S (frames 19 and 11 after the first) it moves at 8.0 m/s, and 7.994 five
+frames later, in both. The batch starts it at that speed too (item 1), so the divergence item 4
+guards against is gone for them.
+
+Proposed for 133 (before any code): agreement takes a scenario with the exception when the seats
+truth shows each such model entity at its Init speed at S (within a tolerance), and refuses by
+name otherwise, naming the entity, its Init speed and the seats speed. The evidence is the run's
+own, not the simulator's name. Seats and the batch are otherwise unchanged.
