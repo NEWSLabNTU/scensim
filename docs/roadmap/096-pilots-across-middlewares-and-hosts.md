@@ -4,8 +4,8 @@ Let a testbench hold an ego whose Autoware runs on another RMW (rmw_zenoh_cpp), 
 domain, with its own play_launch settings, started outside the stack, and split across two
 machines: acb_bridge and the vehicle agent beside CARLA, Autoware on an AGX Orin over zenoh.
 
-**Status**: draft (241, 2026-12-02), for the user's review through 133. Nothing here is built
-until the user approves it. It answers issues 248, 249 and 250 (NXP 175, on its branch
+**Status**: approved 2026-12-02 (the user, through 133), in the order E, A, B, C, D, with the
+decisions below. E is 241's; 133 assigns A to D once E is in. It answers issues 248, 249 and 250 (NXP 175, on its branch
 `fix/247-ego-av-spec-physics`, 222a4b50) and the ego detection rtss laptop's two-host run hit
 (item E).
 
@@ -22,8 +22,9 @@ seat's domain on the CARLA host.
 - NXP 175, 2026-12-02: the demo's traps (its `demo/carla/README.md`, "Traps found bringing it
   up", 2026-10-14), the domain, the play_launch config, what a run must record.
 - rtss orin and rtss laptop, 2026-12-02: the live split on the demo's branch `carla/two-host`
-  (180572b, on scensim v0.2.1 72939722). No act has completed on it yet; two attempts stopped at
-  start (item E).
+  (180572b, on scensim v0.2.1 72939722). No act had completed on it when this was written:
+  attempts 1 and 2 stopped at start (issue 253, item E); attempt 3, with the acb half under
+  play_launch on 8082, was running.
 - scensim main 65c15380: `autoware_env.bash`, `overlay_env.bash`, `launcher.py`, `stack.py`
   (`plan`, `assign_domains`, `ready_command`, `pilot_argv`, `ros_env`), `project.py` (G34,
   `COMMON_PILOT_KEYS`, `KIND_KEYS`), `seat.py`, `scripts/stack_up.bash`,
@@ -34,23 +35,26 @@ seat's domain on the CARLA host.
 
 | Host | Processes | Middleware |
 |---|---|---|
-| CARLA host (x86, laptop) | CARLA 0.9.16; the stack (world server, bridge, relay; SSv2 per run) | Cyclone, localhost profile, domain 9 |
-| | acb_bridge and the vehicle agent, under play_launch on web 8082 (`acb-laptop.launch.xml`) | rmw_zenoh_cpp, domain 10, a peer of a local rmw_zenohd (tcp/localhost:7447) |
+| CARLA host (x86, laptop) | CARLA 0.9.16; the stack (bridge, relay; SSv2 per run), and the world server in the ego domain (issue 252) | Cyclone, localhost profile, domain 9 (the world server 10) |
+| | acb_bridge and the vehicle agent, under play_launch on web 127.0.0.1:8082 (`acb-laptop.launch.xml`) | rmw_zenoh_cpp, domain 10, a peer of a local rmw_zenohd (tcp/localhost:7447) |
 | | rmw_zenohd, linked router to router with the Orin's (tcp/192.168.71.2:7447) | zenoh |
-| AGX Orin (aarch64) | Autoware 1.5.0 (`autoware_sim_profile`, scensim's Autoware overlay, the demo's overlay with a patched librclcpp), play_launch `--container-mode observable -c demo/carla/play_launch.yaml`, a systemd user unit, not restarted on exit | rmw_zenoh_cpp, domain 10 |
+| AGX Orin (aarch64) | Autoware 1.5.0 (`autoware_sim_profile`, scensim's Autoware overlay (rtss orin's word; the laptop cannot see it), the demo's overlay with a patched librclcpp), play_launch `--container-mode observable -c demo/carla/play_launch.yaml`, a systemd user unit, not restarted on exit | rmw_zenoh_cpp, domain 10 |
 | | rmw_zenohd on tcp/[::]:7447; the island gateway (a second rmw_zenohd, serial at 921 600 baud, linked to 7447); takeover nodes | zenoh, domain 10 |
 
 What crosses the link is zenoh between the two routers: /clock from acb_bridge (about 89 Hz,
-fine), the sensors (the 128-channel lidar alone is about 42 MB/s), the vehicle interface and
+fine), the sensors (the 128-channel lidar alone is about 42 MB/s, estimated from its 2.62 M
+points/s of 16 B; iperf3 and topic rates are still to be measured), the vehicle interface and
 ADAPI. The relay's TCP port (5560) and the world server's release sockets (5556, 5557) stay on
 the CARLA host: the agent and acb_bridge are beside them. Everything runs on simulation time;
-the Orin follows the laptop by chrony (offset about 40 µs). The map is a local copy on each host.
+the Orin follows the laptop by chrony (offset -44 µs, error bound ±6 ms). The map is a local
+copy on each host.
 
 The traps that shape this phase (NXP 175):
 
 - **Trap 3, zenoh join churn.** In play_launch's isolated container mode (about 200 processes,
-  each a zenoh peer) a composable can hang in its constructor for good. With
-  `ZENOH_RUNTIME="(net: (worker_threads: 8))"` it still happened (one start wedged
+  each a zenoh peer) a composable can hang in its constructor for good. Without
+  `ZENOH_RUNTIME="(net: (worker_threads: 8))"` the first start hung iv_msgs' composable for 7
+  minutes ("composable 124/125 loaded (1 pending)"); with it, rarer but not gone (one start wedged
   /adapi/node/mrm_request; one of five left behavior_path_planner waiting for scenario_topic).
   Observable mode (one process per container, about 80) and a paced, self-healing start
   (play_launch's `startup.max_concurrent: 16`, `composable_node_loading.stall_*: restart`)
@@ -114,7 +118,8 @@ The stack therefore takes a lock `<seat_locks>/zenoh-<router>-<domain>.lock` (fl
 seat's), and refuses a second stack on that router and domain, naming the holder. A fixed
 Cyclone domain must lie outside every seat's range in the host table and be at most 57.
 
-**Stays refused.** Another RMW for the scenario side; an RMW name other than the two listed
+**Stays refused.** Another RMW for the scenario side; `rmw: zenoh` on Isaac, whose rig publishes
+the ego's car on the stack's Cyclone profile (issue 252); an RMW name other than the two listed
 (`testbench check` also refuses `zenoh` when `rmw_zenoh_cpp` is not in the ament index); a
 zenoh pilot without the host's `zenoh.router`; `CYCLONEDDS_URI` or `RMW_IMPLEMENTATION` in a
 pilot's `args`; one pilot with parts on different RMWs (its vehicle side, agent and driver share
@@ -277,12 +282,11 @@ the relay unreachable refuses. Plain bash and Python, no ROS.
 
 ### Found on the way, not in scope
 
-- rtss laptop's `just run ego_launch:=none` logs "dds-env-split: /scensim_carla_world sets
-  ROS_DOMAIN_ID=10 where the rest of the launch has 9" under the demo's environment
-  (`EGO_ROS_DOMAIN_ID=10`). Whether the world server reads the ego's domain on purpose needs a
-  look; reported to 133 for an issue number.
-- `carla_up.sh`'s `carla_ok` needs `import carla` in the system python3 (rtss laptop installed
-  the wheel by hand). An install step, or a check that names it.
+- Issue 252: the world server runs in the ego domain by design (Isaac's rig publishes there);
+  CARLA's has no ROS client, so it is harmless there. On Isaac a pilot on another RMW would not
+  see its own car: item A refuses `rmw: zenoh` on Isaac until the rig follows the pilot's RMW.
+- Issue 253: `carla_up.sh` discards `carla_health.py`'s output, so a missing `carla` module in
+  the system python3 reads as CARLA down.
 
 ## Steps
 
@@ -297,16 +301,16 @@ the relay unreachable refuses. Plain bash and Python, no ROS.
 E is first: it is small, and it is the failure the demo hit. A and B are independent; C needs
 A's readiness on the pilot's RMW; D needs A to C.
 
-## Open for the user
+## Decisions (the user, 2026-12-02, through 133)
 
-1. `describe` required for `external:` pilots, and runs without it refused by claims: or only
-   recorded as undescribed?
-2. A fixed `domain:` as a project setting (the island's firmware fixes it), or a host setting
-   (it is where the island lives)?
-3. The `zenoh` host setting's router: one per host, or per seat (two stacks on one host, each with
-   its own zenoh graph)?
-4. Remote start (C, approach 3) and the pilot-host stack (D's alternative): later phases, or
-   never?
+1. **`describe:` is optional.** A run of an `external:` pilot without it is recorded as
+   `external: undescribed`, and a claim refuses such runs.
+2. **A fixed domain is a project setting**, the pilot's `domain:` key. Two checkouts on one host
+   are held apart by the router lock (`zenoh-<router>-<domain>`).
+3. **One zenoh router per host**, linked router to router to the other host's: the host
+   setting `zenoh.router` names it.
+4. **Remote start and a pilot-host stack** (C's approach 3, D's alternative) are a later phase
+   of their own, not this one.
 
 ## Exit
 
