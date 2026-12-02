@@ -208,7 +208,7 @@ def _rate(rows, failure):
     n = len(rows)
     if weighted == {False}:
         return {"n": n, "failures": k, "rate": k / n, "interval": wilson(k, n),
-                "weighted": False}
+                "weighted": False, "estimand": COND}
     if len(weighted) > 1:
         return {"n": n, "failures": k, "refused": "weighted and unweighted runs in one cell; "
                                                   "their rates are not blended"}
@@ -257,7 +257,7 @@ def _rate(rows, failure):
     return {"n": n, "failures": k, "rate": p, "interval": interval, "interval_method": method,
             "weighted": True, "n_eff": n_eff, "n_eff_share": n_eff / n,
             "heavy_weights": n_eff / n < HEAVY,
-            "proposal": next(iter(props))[0], "approximate": True}
+            "proposal": next(iter(props))[0], "approximate": True, "estimand": COND}
 
 
 def _plain_key(r):
@@ -630,6 +630,10 @@ def format_report(rep):
         lines.append(f"plain: sum(w f) / the batch's draws where every draw has normaliser 1, "
                      f"its normal 95 % "
                      f"interval; the rate estimates {JOINT}, not the rate given the cell")
+    if any(x.get("estimand") for x in rep["layer3"]):
+        lines.append("  estimands: plain, P(failure and cell); with an exact mass also P(failure | "
+                     "cell); unweighted and self-normalised, P(failure | cell) (section 5)")
+    if any(x.get("estimator") == "plain" for x in rep["layer3"]):
         if any(x.get("conditional") for x in rep["layer3"]):
             lines.append(f"  given the cell: {COND}, the joint over the base's exact P(cell)")
     for x in rep["layer3"]:

@@ -218,9 +218,13 @@ rules:
   value reading a lookup, a mixture group, a parameter reading a continuous variable, any other
   expression form, two attributes on one continuous variable, and a cell the base gives no mass.
   Values compare as numbers when both read as numbers (a drawn 1.0 and a cell "1").
-  It is not part of the record's identity: it follows from what the id already covers. The
-  unweighted and self-normalised rates of the other paths already estimate the conditional;
-  their rows are unchanged.
+  It is not part of the record's identity: it follows from what the id already covers.
+- **Every row says what it estimates** (`estimand`). The plain row: P(failure and cell), with its
+  `conditional` where the mass is exact. The unweighted row (k / n over draws from the base) and
+  the self-normalised row (Σ_c w f / Σ_c w): P(failure | cell) under the base, the base as its
+  constraints leave it. The label names the estimand, not unbiasedness: the self-normalised
+  ratio is consistent but biased at small n (section 8). A refused row, a cell with no judged
+  run, and a search's fresh stage (section 9) carry none.
 - **Small n.** Below 100 judged runs the plain normal interval can under-cover (0.91 to 0.94 at
   n = 50, section 8); the cell says so (`small_n`).
 - **No failures.** p̂ is 0 and so is s; the interval falls back to the Wilson bound on Kish's
@@ -503,8 +507,13 @@ Each plain and delta interval cost 0.01 to 0.03 ms.
 - **More than one fitted base per scenario.** A version 1 record names one, and the sampler
   refuses two.
 - **An exact P(cell) for more forms** (roadmap 092 K7): mixture groups (a multivariate CDF),
-  expressions over several continuous variables, a declared `bins` form if a scenario needs one
-  the interval-chain parser refuses, and labelling the non-plain rows' estimand.
+  expressions over several continuous variables, and a declared `bins` form if a scenario needs
+  one the interval-chain parser refuses.
+- **A search's fresh stage's estimand.** Its plain mean(w f) with `search.normaliser` estimates
+  the joint P(failure and c) or the conditional P(failure | c), depending on whether that
+  normaliser is the ratio against the full base or against the base conditioned on the cell,
+  which section 10 does not say. Labelling it needs a closed-form case (one categorical cell
+  variable, a known P(c)) whose expected value tells the two apart, worked first (139's review).
 
 ## 10. The search (purpose B)
 
