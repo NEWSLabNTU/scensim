@@ -1,0 +1,65 @@
+# The CI image, ghcr.io/newslabntu/scensim-ci (.github/ci/Dockerfile; docs/design/
+# pr-workflow-and-github-issues.md): rebuilt weekly, by hand, and when the Dockerfile or its
+# context script changes. On main it is tagged `latest` and `<date>-<sha8>`; on another branch
+# `branch-<name>` only, so a change to the image is tried before ci.yml takes it.
+name: ci-image
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"   # Mondays 03:17 UTC: dependency updates (ROS, apt) land weekly
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/ci/**
+      - .github/workflows/ci-image.yml
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ci-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/newslabntu/scensim-ci
+
+jobs:
+  image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true   # the pinned submodules' package.xml files name the rosdep keys
+      - name: Disk before
+        run: df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Context
+        run: .github/ci/package_xmls.sh /tmp/ctx | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build
+        run: |
+          start=$(date +%s)
+          docker build --progress=plain -t scensim-ci:build /tmp/ctx 2>&1 | tee /tmp/build.log | grep -E "^#[0-9]+ (DONE|ERROR)|Autoware 1.5.0 installed|scensim-ci:|error" || true
+          docker image inspect scensim-ci:build >/dev/null
+          echo "image built in $(( ($(date +%s) - start) / 60 )) min; $(docker image inspect -f '{{.Size}}' scensim-ci:build | awk '{printf "%.2f GB uncompressed", $1/1e9}')" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -h "Autoware 1.5.0 installed" /tmp/build.log | sed 's/^#[0-9]* [0-9.]* //' | tee -a "$GITHUB_STEP_SUMMARY" || true
+          docker run --rm scensim-ci:build cat /etc/scensim-ci-versions | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Disk after
+        run: df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Push
+        run: |
+          set -eu
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            tags="latest $(date -u +%Y%m%d)-${GITHUB_SHA:0:8}"
+          else
+            tags="branch-$(echo "$GITHUB_REF_NAME" | tr -c 'A-Za-z0-9_.\n-' '-')"
+          fi
+          for t in $tags; do
+            docker tag scensim-ci:build "$IMAGE:$t"
+            docker push -q "$IMAGE:$t"
+            echo "pushed $IMAGE:$t" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          docker manifest inspect -v "$IMAGE:${tags%% *}" \
+            | python3 -c 'import json,sys; m=json.load(sys.stdin); m=m[0] if isinstance(m,list) else m; print("compressed: %.2f GB" % (sum(l["size"] for l in m["OCIManifest" if "OCIManifest" in m else "SchemaV2Manifest"]["layers"])/1e9))' \
+            | tee -a "$GITHUB_STEP_SUMMARY" || true
