@@ -147,3 +147,9 @@ def test_an_unwritable_old_directory_is_hinted_once_per_process(tmp_path, monkey
         assert capsys.readouterr().err.count("mv " + str(old)) == 1
     finally:
         old.chmod(0o700)
+
+
+def test_the_world_bind_is_a_host_setting_on_loopback_by_default(dirs):
+    """issue 261: the CARLA world server binds 127.0.0.1 unless the host says otherwise."""
+    assert config.DEFAULTS["world"] == {"bind": "127.0.0.1"}
+    assert config.host_settings()["world"]["bind"] == "127.0.0.1"
