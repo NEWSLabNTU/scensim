@@ -99,6 +99,7 @@ class Trajectories:
         if not (self.peds or self.active or self.finished):
             return      # nothing here: no host work, so a device run's lazy steps stay sync-free
         live = self._live()
+        fresh = set()       # done in this update: the evaluation that completes it comes after
         for key, (f, owner) in list(self.active.items()):
             k, i = key
             if not live[k]:
@@ -114,12 +115,18 @@ class Trajectories:
             if f.done:
                 del self.active[key]
                 self.finished[key] = (f, owner)
+                fresh.add(key)
         for key, (f, _) in list(self.finished.items()):
             k, i = key
-            if not live[k]:
-                continue
+            if not live[k] or not bool(run.present[k, i]):
+                continue        # a deleted entity is neither held nor lane-followed
             x, y, _, yaw = f.pose()
             self._write(out, k, i, x, y, yaw, 0.0)
+            # SSv2 evaluates, then updates (issue 234): the trajectory done in this update is
+            # completed by the evaluation after it, which may delete the entity; lane following
+            # is refused only in an update after that evaluation, on an entity still present
+            if key in fresh:
+                continue
             if run.c.entities[i].role == "default":
                 d = run.defaults.index(i)
                 if float(run.vehicles.target[k, d]) != 0.0:     # NaN (no target) too
