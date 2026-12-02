@@ -111,3 +111,79 @@ def test_result_block_problems():
     wrong["items"]["no_contact"]["passed"] = False
     with pytest.raises(ResultError, match="passed"):
         RunResult("x_r0", "passed", requirements=wrong).to_json()
+
+
+# --- the runner: a suite's `requirements:` and the block after a run (T2, run.py) -----------
+
+import yaml  # noqa: E402
+
+from scensim import project, run  # noqa: E402
+from test_truth import EP, END, entity, frame, write  # noqa: E402
+
+XOSC = """<?xml version="1.0"?>
+<OpenSCENARIO><FileHeader author="t" date="2026-12-02T00:00:00" description="t">
+<Properties>{props}</Properties></FileHeader></OpenSCENARIO>"""
+
+
+def scenario(tmp_path, names=None, name="a.xosc"):
+    props = (f'<Property name="scensim.requirements" value="{names}"/>' if names else "")
+    (tmp_path / name).write_text(XOSC.format(props=props))
+    return tmp_path / name
+
+
+def test_suite_key_known():
+    assert "requirements" in project.SUITE_KEYS
+
+
+def test_suite_requirements_reach_each_run(tmp_path):
+    scenario(tmp_path, "no_contact,ttc_min")
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump({"scenarios": ["a.xosc"],
+                                                     "requirements": [ttc_suite(3.0)],
+                                                     "repetitions": 2}))
+    specs, _ = run.expand(tmp_path / "s.yaml", tmp_path)
+    assert [s.requirements for s in specs] == [[ttc_suite(3.0)]] * 2
+
+
+def test_suite_bad_requirement_refused(tmp_path):
+    scenario(tmp_path)
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump({
+        "scenarios": ["a.xosc"], "requirements": [{"name": "x", "always": ["speed > 1"]}]}))
+    with pytest.raises(run.Refused, match="unknown quantity"):
+        run.expand(tmp_path / "s.yaml", tmp_path)
+
+
+def test_reach_goal_without_goal_refused_at_expand(tmp_path):
+    scenario(tmp_path, "reach_goal")
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump({"scenarios": ["a.xosc"]}))
+    with pytest.raises(run.Refused, match="goal"):
+        run.expand(tmp_path / "s.yaml", tmp_path)
+
+
+def test_scenario_names_read(tmp_path):
+    assert requirements.scenario_names(scenario(tmp_path, "no_contact, ttc_min")) == \
+        ["no_contact", "ttc_min"]
+    assert requirements.scenario_names(scenario(tmp_path, None, "b.xosc")) == []
+
+
+def test_run_block(tmp_path):
+    sc = scenario(tmp_path, "no_contact")
+    write(tmp_path, [EP, entity("ego", "ego", 0), entity("npc", "vehicle", 1),
+                     frame(1, {"ego": (0, 0, 0), "npc": (9, 0, 0)}),
+                     frame(2, {"ego": (0, 0, 0), "npc": (7, 0, 0)}), END])
+    spec = run.RunSpec(sc, requirements=[{"name": "keep_1m", "always": ["gap > 1"]}])
+    b = run.requirements_block(spec, tmp_path, map_dir=None)
+    assert set(b["items"]) == {"no_contact", "keep_1m"}
+    assert b["items"]["no_contact"]["robustness"] == pytest.approx(3.0)   # 7 - 4 m of boxes
+    assert b["items"]["keep_1m"]["passed"] is True
+    assert RunResult("x_r0", "passed", requirements=b).to_dict()["requirements"] == b
+
+
+def test_run_block_none_without_requirements(tmp_path):
+    spec = run.RunSpec(scenario(tmp_path))
+    assert run.requirements_block(spec, tmp_path, map_dir=None) is None
+
+
+def test_run_block_without_truth_names_it(tmp_path):
+    spec = run.RunSpec(scenario(tmp_path, "no_contact"))
+    b = run.requirements_block(spec, tmp_path, map_dir=None)
+    assert "no ego frames" in b["items"]["no_contact"]["error"]
