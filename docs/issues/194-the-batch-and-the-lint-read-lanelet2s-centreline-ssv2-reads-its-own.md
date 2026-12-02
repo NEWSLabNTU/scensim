@@ -1,7 +1,10 @@
 # 194: the batch and the lint read lanelet2's centreline; SSv2 reads its own
 
-**Status:** open; the fix approved by the user (through 133, 2026-11-26), its plan below,
-before any code. **Severity:** to be judged by the user. On the lanelets vehicles drive, the
+**Status:** fixed 2026-11-26 (the batch and the lint read SSv2's own centreline; dataset
+df499322, tag v2026.11h, the 27 locks in bee7816e); the route across a lanelet joint is 092
+K2.4's follow-up. Closed 2026-12-03 on 241's check (the plan's landing c90f85bc, bee7816e,
+90aefe13, d2601125, the results through step 9). Before: the fix approved by the user (through
+133, 2026-11-26). **Severity:** to be judged by the user. On the lanelets vehicles drive, the
 two lines differ by at most 7 cm on the lanelets checked, and every reversed stretch (issue 166)
 there is an artefact of the line scensim reads. On six connected lanelets of Town01 and Town05
 they differ by 5 to 52 m, where lanelet2's line is a chord across a corner. **Found:** 133's
