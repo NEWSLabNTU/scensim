@@ -106,24 +106,29 @@ def _step(tests, outcome, cells):
             tests[c].step(outcome)
 
 
-def _scales(spec):
+def _parsed(spec):
+    """The claim's requirements parsed, as a suite's entries are (a name, a name with args or a
+    formula): checked before the first run, as run.expand checks a suite's."""
     from scensim import requirements as reqmod   # noqa: PLC0415
-    cat = reqmod.catalogue()
-    out = {}
+    out = []
     for r in spec.requirements:
-        # checked before the first run, as run.expand checks a suite's: a scale under `scales`
-        # does not make an unknown name judgeable
         try:
-            reqmod.parse(r)
+            out.append(reqmod.parse(r))
         except reqmod.RequirementError as e:
             raise claimmod.ClaimRefused(f"claim {spec.id}: requirement {r}: {e}") from None
-        if r in (spec.scales or {}):
-            out[r] = float(spec.scales[r])
-        elif r in cat:
-            out[r] = cat[r].scale
-        else:
-            raise claimmod.ClaimRefused(f"claim {spec.id}: requirement {r} has no scale (not in "
-                                        "the catalogue; give it one under scales)")
+    return out
+
+
+def _names(spec):
+    """The claimed requirements' names: what a run's result keys them by."""
+    return [r.name for r in _parsed(spec)]
+
+
+def _scales(spec):
+    out = {}
+    for r in _parsed(spec):
+        # `scales` over the requirement's own (the catalogue's, or a formula's `scale`)
+        out[r.name] = float((spec.scales or {}).get(r.name, r.scale))
     return out
 
 
@@ -148,15 +153,16 @@ def judge(spec, table, result, sample, scales):
         out["refused"] = str(e)
         return out
     items = ((result.get("requirements") or {}).get("items")) or {}
-    missing = [r for r in spec.requirements if r not in items
+    names = _names(spec)
+    missing = [r for r in names if r not in items
                or not isinstance(items[r].get("robustness"), (int, float))]
     if missing:
         out.update(outcome="unattributed",
                    note=f"no robustness recorded for {', '.join(missing)}: not judged")
         return out
-    safety = {r: float(items[r]["robustness"]) for r in spec.requirements
+    safety = {r: float(items[r]["robustness"]) for r in names
               if items[r].get("kind", "safety") == "safety"}
-    out["robustness"] = {r: float(items[r]["robustness"]) for r in spec.requirements}
+    out["robustness"] = {r: float(items[r]["robustness"]) for r in names}
     if not safety:
         out.update(outcome="unattributed", note="no safety requirement among the claimed")
         return out
