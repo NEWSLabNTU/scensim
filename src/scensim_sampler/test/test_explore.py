@@ -11,6 +11,7 @@ archive filled from their outcomes.
 - A resumed explore makes the same choices and draws (review focus 6)."""
 import json
 import math
+import re
 import shutil
 import sys
 import unittest
@@ -55,7 +56,7 @@ def write_dir():
     return d
 
 
-def outcomes(out, st, drop_delay=False):
+def outcomes(out, st, drop_delay=False, score=score):
     rows = []
     for line in (out / st["current"]["records"]).read_text().splitlines():
         r = json.loads(line)
@@ -67,12 +68,12 @@ def outcomes(out, st, drop_delay=False):
     return p
 
 
-def explore(d, name="ex", until=None, **kw):
+def explore(d, name="ex", until=None, score=score, **kw):
     d.write("explore.yaml", spec(**kw))
     out = d.path / name
     st = X.init(d.path / "explore.yaml", out)
     while st["phase"] != "done" and (until is None or st["step"] < until):
-        st = X.next_step(out, outcomes(out, st))
+        st = X.next_step(out, outcomes(out, st, score=score))
     return out, st
 
 
@@ -224,6 +225,76 @@ class Review(unittest.TestCase):
         rep = X.report(out, mass_draws=500)
         self.assertTrue(rep["archive"]["grid_too_small"])
         self.assertGreater(rep["archive"]["overflow"], 0)
+
+
+# fails in every cell: speed beyond 1.0 on dry, 1.5 on wet, 2.0 on icy
+LIMIT = {"dry": 1.0, "wet": 1.5, "icy": 2.0}
+
+
+def score_all(rec):
+    return LIMIT[rec["cell"]["road"]] - rec["values"]["speed"]
+
+
+class Exposure(unittest.TestCase):
+    """Issue 256: each cell here is its own scenario fixing its road, so K7 gives it mass 1
+    within that scenario, not a share of one base: its conditional is reported, its joint only
+    with a declared exposure weight, and a summed joint only when every cell has one (the
+    user's rule: no cross-category headline without exposure statistics)."""
+
+    def setUp(self):
+        self.d = write_dir()
+
+    def tearDown(self):
+        self.d.close()
+
+    def test_a_fixed_value_cell_has_no_joint_without_a_weight(self):
+        out, _ = explore(self.d, steps=40, score=score_all)
+        rep = X.report(out, mass_draws=500)
+        with_cond = [c for c in rep["cells"] if c["conditional"] is not None]
+        self.assertTrue(with_cond)
+        for c in rep["cells"]:
+            self.assertIsNone(c["joint"], c["cell"])
+            self.assertEqual(c["fixed"], ["road"])
+            self.assertIn("road", c["joint_why"])
+            self.assertIn("exposure", c["joint_why"])
+
+    def test_a_summed_joint_is_refused_naming_the_cells_and_the_missing_weights(self):
+        out, st = explore(self.d, steps=40, score=score_all)
+        with self.assertRaises(X.ExploreError) as e:
+            X.report(out, summed=True, mass_draws=500)
+        msg = str(e.exception)
+        for i in range(3):
+            self.assertIn(f"cell {i}", msg)
+        self.assertIn("exposure", msg)
+
+    def test_declared_weights_give_the_joints_and_their_sum(self):
+        w = {"dry": 0.6, "wet": 0.3, "icy": 0.1}
+        extra = "exposure: {" + ", ".join(f"{i}: {w[s]}" for i, s in enumerate(SURFACES)) + "}\n"
+        out, st = explore(self.d, steps=40, score=score_all, extra=extra)
+        self.assertEqual(sorted(st["done"]), sorted(st["cells"]), "every cell reaches its "
+                                                                    "fresh stage")
+        rep = X.report(out, summed=True, mass_draws=500)
+        total = 0.0
+        for c in rep["cells"]:
+            cond = c["conditional"]
+            self.assertIsNotNone(cond, c["cell"])
+            self.assertEqual(c["exposure"], w[c["cell"]["road"]])
+            self.assertAlmostEqual(c["joint"]["p"], cond["p"] * c["exposure"] * c["mass"],
+                                   places=12)
+            total += c["joint"]["p"]
+        s = rep["summed_joint"]
+        self.assertAlmostEqual(s["p"], total, places=12)
+        self.assertIsNone(s["interval"])
+        self.assertEqual(s["weights"], {str(i): w[x] for i, x in enumerate(SURFACES)})
+        self.assertNotIn("summed_joint", X.report(out, mass_draws=500))
+
+    def test_weights_are_shares(self):
+        """In (0, 1], summing to at most 1, on cells that exist and that their scenario fixes."""
+        for bad, word in (("{0: 0.7, 1: 0.5}", "at most 1"), ("{0: 0}", "(0, 1]"),
+                          ("{5: 0.1}", "no cell 5"), ("{0: x}", "(0, 1]")):
+            self.d.write("explore.yaml", spec(extra=f"exposure: {bad}\n"))
+            with self.assertRaisesRegex(X.ExploreError, re.escape(word)):
+                X.read_spec(self.d.path / "explore.yaml")
 
 
 class Acceptance(unittest.TestCase):
