@@ -99,6 +99,35 @@ def test_the_lanes_with_the_user_site_import_no_scipy_or_torch():
         assert (rc, heavy) == (0, []), f"{lane}:\n{said}"
 
 
+def _fixture_lane(tmp_path, autoload_off):
+    """A lane collecting one light test, with an autoloaded pytest plugin (an entry point, as
+    ROS's launch_testing is) that imports `fakeheavy`, a stand-in for scipy."""
+    plugs = tmp_path / "plugs"
+    (plugs / "heavyplug-0.dist-info").mkdir(parents=True)
+    (plugs / "heavyplug-0.dist-info" / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: heavyplug\nVersion: 0\n")
+    (plugs / "heavyplug-0.dist-info" / "entry_points.txt").write_text(
+        "[pytest11]\nheavyplug = heavyplug\n")
+    (plugs / "heavyplug.py").write_text("import fakeheavy  # noqa: F401\n")
+    (plugs / "fakeheavy.py").write_text("")
+    (tmp_path / "test_light.py").write_text("def test_ok():\n    pass\n")
+    prefix = "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 " if autoload_off else ""
+    env = dict(os.environ, PYTHONPATH=str(plugs))
+    return f"{prefix}python3 -m pytest -q {tmp_path / 'test_light.py'}", env
+
+
+def test_the_probe_runs_a_lane_with_plugins_off_as_the_lane_does(tmp_path):
+    """A lane that turns pytest's plugin autoload off never loads the plugin, so it never imports
+    what the plugin imports: the probe must not report it (it did, dropping the variable)."""
+    lane, env = _fixture_lane(tmp_path, autoload_off=True)
+    assert heavy_imports(lane, ("fakeheavy",), cwd=tmp_path, env=env)[:2] == (0, [])
+
+
+def test_the_probe_sees_what_an_autoloaded_plugin_imports(tmp_path):
+    lane, env = _fixture_lane(tmp_path, autoload_off=False)
+    assert heavy_imports(lane, ("fakeheavy",), cwd=tmp_path, env=env)[:2] == (0, ["fakeheavy"])
+
+
 def test_the_check_reads_a_lane_split_over_lines():
     body = ("    # a comment: python3 -m pytest -q x\n"
             "    (cd x && PYTHONNOUSERSITE=1 \\\n        python3 -m pytest -q a)\n"
