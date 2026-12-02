@@ -66,6 +66,10 @@ Decided by the user (via 133, 2026-12-02), as given:
 - **Declared where.** A scenario may declare requirements it describes; a suite adds
   requirements and **overrides a scenario's by name** (section 7, item 8). The run records the
   resolved set, its hash, and each override (the name, the scenario's formula and the suite's).
+  A **claim's requirements** take a suite's forms: a catalogue name, a name with args, or a
+  one-level formula (a named formula, not a catalogue entry, for a one-off such as T9's
+  unmeetable `ttc > 11 s`). The run resolves each as a suite entry; the claim judges and
+  scales it by its name, parsed before the first run (2026-12-02, 133).
 - `ttc_min` is for same-path conflicts (a lead car, a cut-in). For a crossing walker TTC is
   ill-defined (survey section 5); there `no_contact` and a distance margin decide.
 

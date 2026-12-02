@@ -375,7 +375,10 @@ Owner 241. Depends on tasks 2, 3, 5, 6, 7.
   `error_classes.classify`; `claimtest.Test`; `gates.gate_scalar`; `scensim.sampled.draw`;
   `scensim.run.run_suite(ctx, specs, suite_dir=None, resume=False, retry=None) -> int`.
 - Produces: `scensim claim open <spec.yaml>`, `scensim claim run <claim id> [--seat N]`;
-  `run_claim(claim_dir: Path, ctx, runner=run_suite) -> str` (the terminal state);
+  `run_claim(claim_dir: Path, ctx, runner=run_suite) -> str` (the terminal state); the
+  spec's requirements are a suite's forms (a name, a name with args, a formula), parsed before
+  the first run (an unparsable one refused by name), given to each run as written and judged
+  and scaled by the parsed name (2026-12-02, 133);
   `claims/<id>/runs.jsonl`, one line per draw: `{index, record_id, run_dir, stream: "claim",
   host, seat, unbound, error_class, robustness, outcome, scalar, state}`, `outcome` as task 6's
   `Test.step` takes it.
