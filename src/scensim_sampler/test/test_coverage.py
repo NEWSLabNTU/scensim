@@ -25,9 +25,10 @@ def rec(category="R2.walker_crossing.dart_out", cell=None, proposal=None, log_we
             "log_weight": log_weight, "weight": math.exp(log_weight)}
 
 
-def out(failed=False, contact=False, error=False, unseeded=False, run="r"):
+def out(failed=False, contact=False, error=False, unseeded=False, npc_unseeded=False, run="r"):
     return {"failed": failed, "contact": contact, "error": error,
-            "seeds_not_applied": unseeded, "run": run}
+            "seeds_not_applied": unseeded or npc_unseeded,
+            "npc_seeds_not_applied": npc_unseeded, "run": run}
 
 
 class Catalogue(unittest.TestCase):
@@ -110,8 +111,10 @@ class Layers(unittest.TestCase):
         rep = cov.report(items, self.CAT)
         r = rep["layer3"][0]
         self.assertEqual((r["runs"], r["n"], r["failures"]), (10, 10, 3))
-        self.assertEqual(r["seeds_not_applied"], 4)
-        self.assertEqual(r["seeds_not_applied_runs"], ["s0", "s1", "s2", "s3"])
+        # 133's call on 139's review: the list stays (scensim.coverage/1), the count is added
+        self.assertEqual(r["seeds_not_applied_n"], 4)
+        self.assertEqual(r["seeds_not_applied"], ["s0", "s1", "s2", "s3"])
+        self.assertEqual(r["seeds_not_applied_apart"], [])
         self.assertAlmostEqual(r["rate"], 0.3)
         self.assertEqual(rep["seeds_not_applied"], 4)
         text = cov.format_report(rep)
@@ -119,7 +122,29 @@ class Layers(unittest.TestCase):
         self.assertNotIn("not in the rates", text)
         # an error with seeds not applied is an error, not counted twice
         e = cov.report([(rec(), out(error=True, unseeded=True, run="x"))], self.CAT)
-        self.assertEqual((e["layer3"][0]["seeds_not_applied"], e["layer3"][0]["errors"]), (0, 1))
+        self.assertEqual((e["layer3"][0]["seeds_not_applied_n"], e["layer3"][0]["errors"]), (0, 1))
+
+    def test_npc_unbound_stays_apart(self):
+        # only the pilot under test's (the ego's) unbound seed enters the rates; a run with an NPC
+        # pilot's seed not applied ran the NPC on a fixed seed, is not the record's sample, and is
+        # counted apart and listed, not judged (133's call on 139's review of T10)
+        items = ([(rec(), out(failed=i < 1, run=f"a{i}")) for i in range(4)]
+                 + [(rec(), out(failed=True, unseeded=True, run="ego"))]
+                 + [(rec(), out(failed=True, npc_unseeded=True, run="npc"))])
+        rep = cov.report(items, self.CAT)
+        r = rep["layer3"][0]
+        self.assertEqual((r["runs"], r["n"], r["judged"], r["failures"]), (6, 5, 5, 2))
+        self.assertEqual(r["seeds_not_applied"], ["ego", "npc"])
+        self.assertEqual(r["seeds_not_applied_n"], 2)
+        self.assertEqual(r["seeds_not_applied_apart"], ["npc"])
+        self.assertAlmostEqual(r["rate"], 0.4)
+        text = cov.format_report(rep)
+        self.assertIn("seeds not applied (in the rates, marked): ego", text)
+        self.assertIn("an NPC pilot's seeds not applied (not in the rates): npc", text)
+        # and with no ego run among them, the NPC run alone stays out
+        only = cov.report([(rec(), out(run="a")), (rec(), out(failed=True, npc_unseeded=True,
+                                                             run="npc"))], self.CAT)
+        self.assertEqual((only["layer3"][0]["n"], only["layer3"][0]["failures"]), (1, 0))
 
     def test_covered_at_three(self):
         cat = dict(self.CAT, t=1)
@@ -175,7 +200,7 @@ class Layers(unittest.TestCase):
         self.assertEqual((rep["records"], rep["errors"], rep["seeds_not_applied"]), (30, 4, 3))
         cells = [(x["category"].split(".")[0], ",".join(f"{k}={v}" for k, v in x["cell"].items()),
                   x["runs"], x["errors"], x["judged"], x["n"], x["failures"],
-                  x["seeds_not_applied"], x["covered"]) for x in rep["layer3"]]
+                  x["seeds_not_applied_n"], x["covered"]) for x in rep["layer3"]]
         self.assertEqual(cells, [
             ("R1", "gap=long", 3, 1, 2, 2, 0, 0, False),
             ("R1", "gap=short", 10, 1, 9, 9, 2, 0, True),
@@ -309,9 +334,13 @@ class Inputs(unittest.TestCase):
 
     def test_scensim_run_directories(self):
         d = Path(tempfile.mkdtemp())
-        r = Sampler.from_file(EXAMPLES / "walker_dartout_dist.xosc").draw(n=2).records
+        r = Sampler.from_file(EXAMPLES / "walker_dartout_dist.xosc").draw(n=5).records
         for i, (verdict, notes) in enumerate((("failed", []),
-                                              ("passed", ["pilot ego: a stack pilot, ..."]))):
+                                              ("passed", ["pilot ego: a stack pilot, ..."]),
+                                              ("passed", ["pilot lead: a stack pilot, ..."]),
+                                              ("passed", ["pilot ego: a stack pilot, ...",
+                                                          "pilot lead: a stack pilot, ..."]),
+                                              ("passed", ["world w: no lanelet2 map to hash"]))):
             rd = d / f"run{i}"
             (rd / "contacts").mkdir(parents=True)
             (rd / "sample.json").write_text(json.dumps(r[i]))
@@ -320,9 +349,12 @@ class Inputs(unittest.TestCase):
         (d / "plain").mkdir()
         (d / "plain" / "result.json").write_text('{"verdict": "passed"}')   # not sampled
         items = cov.outcomes_from_runs([d])
-        self.assertEqual([o["run"] for _, o in items], ["run0", "run1"])
-        self.assertEqual([(o["failed"], o["seeds_not_applied"]) for _, o in items],
-                         [(True, False), (False, True)])
+        self.assertEqual([o["run"] for _, o in items], ["run0", "run1", "run2", "run3", "run4"])
+        # an NPC pilot's note (any pilot but the ego) sets the run apart
+        self.assertEqual([(o["failed"], o["seeds_not_applied"], o["npc_seeds_not_applied"])
+                          for _, o in items],
+                         [(True, False, False), (False, True, False), (False, True, True),
+                          (False, True, True), (False, False, False)])
 
 
     def test_error_runs_are_counted_by_kind(self):
