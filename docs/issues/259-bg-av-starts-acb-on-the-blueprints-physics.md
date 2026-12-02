@@ -1,6 +1,6 @@
 # 259: `just bg-av` starts acb on the blueprint's physics beside a stack on the spec's
 
-**Status:** open (139, 2026-12-03, for 133; from NXP 175's note and issue 247's "still to do").
+**Status:** fixed 2026-12-03 in scensim (`just bg-av` hands acb the stack's physics; 139, for 133; from NXP 175's note and issue 247's "still to do"). Not run on CARLA.
 **Severity:** high: a background AV does not start beside the default stack. **Found:** 2026-12-03,
 reading the recipes after issue 247 part 2.
 
@@ -33,4 +33,6 @@ As issue 247 part 1 did for `ego-av` (`just ego-av vehicle_physics:=`):
 
 Test, no CARLA: `src/scensim_launch/test/test_vehicle_physics.py` runs `just --no-deps bg-av`
 with a stub play_launch and reads its launch arguments: the spec file by default, none with
-`vehicle_physics:=none`, a given `carla_physics:=` kept, another `vehicle_model`'s file.
+`vehicle_physics:=none`, a given `carla_physics:=` kept, a `vehicle_physics:=<file>` handed on.
+Red before the change (3 of 4 failed: no `carla_physics` passed), green after; `just two-av`
+calls `just bg-av` and `just ego-av` with no `vehicle_physics`, both now spec, as its stack's.

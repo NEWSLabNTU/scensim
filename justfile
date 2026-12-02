@@ -1621,6 +1621,10 @@ ego-isaac *args:
 # map_path:=<dir> (default the Town01 map), launch_rviz:=true, rviz_config:=<file>,
 # relay:=<endpoint> (relay:=none with goal_poses_file:=<file> drives once to a local goal, no
 # scenario), ...; autoware_overlay:=false runs stock Autoware.
+# vehicle_physics:=spec|<carla_physics.yaml>|none: the physics the world server put on the
+# car, as `just run`'s vehicle_physics (default spec, vehicle_model's generated
+# carla_physics.yaml); acb reads it back and refuses another (issues 247, 259). Give `just run`
+# and bg-av the same; carla_physics:= given wins.
 #
 # Usage: just bg-av [entity] [domain] [web_port] [map_path:=<dir>] [name:=value ...]
 [positional-arguments]
@@ -1629,10 +1633,13 @@ bg-av *args: _require-carla
     set -e
     source "{{lib}}"; scensim_reject_env; scensim_reject_args "{{project}}" "$@"
     entity=bg_av_1; domain={{bg_domain}}; web_port=$((SCENSIM_WEB_PORT + 3)); autoware_overlay=true; given=(); n=0
+    vehicle_physics=spec; vehicle_model=tesla_model3
     for a in "$@"; do
         case "$a" in
             autoware_overlay:=*) autoware_overlay="${a#*:=}" ;;
             relay:=) given+=("relay:=none") ;;
+            vehicle_physics:=?*) vehicle_physics="${a#*:=}" ;;
+            vehicle_model:=?*) vehicle_model="${a#*:=}"; given+=("$a") ;;
             *:=*) given+=("$a") ;;
             *) n=$((n + 1))
                case $n in 1) entity="$a" ;; 2) domain="$a" ;; 3) web_port="$a" ;;
@@ -1657,8 +1664,16 @@ bg-av *args: _require-carla
     # reads it and cannot find the Cyclone processes (roadmap 070, friction 14).
     export RMW_IMPLEMENTATION="${RMW_IMPLEMENTATION:-rmw_cyclonedds_cpp}"
     export ROS_DOMAIN_ID="$domain"
+    # The world server puts vehicle_physics on this car too, and acb must be told which: with
+    # background_av.launch.xml's default (none) acb refuses a car on the spec's physics at
+    # attach (issue 259, as issue 247 for ego-av). Resolved as `just run`'s.
+    carla_physics="$vehicle_physics"
+    if [ "$vehicle_physics" = spec ]; then
+        carla_physics="$(ros2 pkg prefix sim_vehicle_spec)/share/sim_vehicle_spec/generated/$vehicle_model/carla_physics.yaml"
+        [ -f "$carla_physics" ] || { echo "bg-av: vehicle_physics spec: no $carla_physics (sim_vehicle_spec has no car '$vehicle_model'); give vehicle_physics:=<carla_physics.yaml>, or none" >&2; exit 2; }
+    fi
     scensim_with_defaults launch_args \
-        entity:="$entity" relay:="tcp://localhost:{{agent_port}}" \
+        entity:="$entity" relay:="tcp://localhost:{{agent_port}}" carla_physics:="$carla_physics" \
         map_path:="{{maps_dir}}/{{default_map}}" carla_port:={{carla_port}} launch_rviz:=false \
         release_notify_endpoint:="tcp://127.0.0.1:$(({{ssv2_port}} + 1))" \
         release_ack_endpoint:="tcp://127.0.0.1:$(({{ssv2_port}} + 2))" \
