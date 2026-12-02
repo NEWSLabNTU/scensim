@@ -377,5 +377,34 @@ class Inputs(unittest.TestCase):
         self.assertIn("errors by kind: clock_lag 2, unknown 1", cov.format_report(rep))
 
 
+
+class NonRisk(unittest.TestCase):
+    """X is not a risk family (133, 2026-12-02): its runs are left out of every risk table and
+    named apart, so an acceptance route never reads as risk coverage."""
+    X = "X.acceptance.ego_alone"
+
+    def items(self):
+        return ([(rec(), out(run=f"r{i}")) for i in range(3)]
+                + [(rec(self.X), out(run=f"x{i}")) for i in range(4)])
+
+    def test_left_out_of_the_tables_and_named(self):
+        rep = cov.report(self.items())
+        self.assertEqual([x["category"] for x in rep["layer1"]["categories"]],
+                         ["R2.walker_crossing.dart_out"])
+        self.assertNotIn(self.X, [x["category"] for x in rep["layer2"]])
+        self.assertNotIn(self.X, [x["category"] for x in rep["layer3"]])
+        self.assertEqual(rep["non_risk"], {self.X: 4})
+        self.assertEqual(rep["records"], 3)
+        text = cov.format_report(rep)
+        self.assertIn(self.X, text)
+        self.assertIn("not a risk family", text)
+
+    def test_a_catalogue_does_not_list_x(self):
+        f = Path(tempfile.mkdtemp()) / "c.yaml"
+        f.write_text(f"catalogue: 1\ncategories: [R2.a.b, {self.X}]\n")
+        with self.assertRaisesRegex(cov.CoverageError, "not a risk family"):
+            cov.load_catalogue(f)
+
+
 if __name__ == "__main__":
     unittest.main()
