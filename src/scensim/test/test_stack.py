@@ -1159,6 +1159,7 @@ def test_the_1_5_0_overlay_is_never_sourced_over_another_release(tmp_path):
     built = tmp_path / "overlay" / "install"
     built.mkdir(parents=True)
     (built / "local_setup.bash").write_text("export OVERLAY_SOURCED=1\n")
+    (built / ".scensim_overlay_rev").write_text("a@1 ")   # stamped (issue 235 refuses one without)
     script = (f'source "{ws}/scripts/autoware_overlay.bash"; '
               f'scensim_autoware_overlay_source "{tmp_path / "overlay"}" true; '
               'echo "sourced=${OVERLAY_SOURCED:-0}"')
