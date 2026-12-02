@@ -25,17 +25,23 @@ one line a record in the stage's order:
   A quality requirement is refused by name: the score is safety's.
 - **An errored run** has `score: null`, `error: true` and its class (scensim.error_classes:
   pilot, harness or unattributed). A run that finished but whose named requirement could not be
-  evaluated (no truth recorded) is a harness error, `why` naming the requirement: the harness
-  did not record what the score needs.
+  evaluated is an error with `why` naming the requirement: a harness error when the truth
+  is missing (the harness did not record what the score needs), unattributed for any other
+  cause (a requirement needing a map it was not given), so a bug is seen, not absorbed under
+  the harness cap.
 - **Never retried**: run_suite gets `retry == {}`. A search's errored draw is an outcome of its
   generation, not a slot to fill again.
 - **The system** is the claim's (`scensim.claim.system_under_test`), so an archive can refuse a
   run of another system by the part that differs.
 - **Descriptors** (`{name, kind, source}`): a `parameter` is the record's value of `source`;
   a `behaviour` is measured from the run's truth trace:
-  - `brake_onset_delay`: s from the hazard's onset (the first frame at which an entity other
-    than the ego, at rest (at most 0.2 m/s) in every earlier frame, moves faster than that) to
-    the ego's first frame at or after it with a longitudinal acceleration below -1 m/s^2;
+  - `brake_onset_delay`: s from the hazard's onset to the ego's braking. The onset is the
+    earliest, over the entities other than the ego, of one at rest (at most 0.2 m/s) starting
+    to move (a dart-out, a parked car pulling out) and of one moving starting to brake below
+    -1 m/s^2 (R1's lead); the ego brakes at its first frame at or after the onset with a
+    longitudinal acceleration below -1 m/s^2. Each change must hold 3 frames in a row, so a
+    one-frame dip (a controller's wobble, a bump) is none. The entity is not checked to be in
+    the ego's path (no map): the earliest event of any entity is the onset;
   - `min_ttc`: the minimum over frames of the requirements' `ttc` quantity, uncapped (a
     closing entity ahead needs `--map-dir`);
   - `max_decel`: the largest deceleration, -ax, m/s^2.
@@ -59,7 +65,9 @@ EGO = "ego"
 KINDS = ("parameter", "behaviour")
 BEHAVIOURS = ("brake_onset_delay", "min_ttc", "max_decel")
 AT_REST = 0.2            # m/s: an entity at most this fast is at rest (brake_onset_delay)
-BRAKING = -1.0           # m/s^2: the ego brakes below this longitudinal acceleration
+BRAKING = -1.0           # m/s^2: an entity brakes below this longitudinal acceleration
+BRAKE_FRAMES = 3         # ... held this many frames in a row (0.15 s at 20 Hz): not one dip
+TRUTH_MISSING = "truth unreadable"   # run.requirements_block's words for a missing trace
 TABLE = Path(ecmod.__file__).with_name("error_classes.yaml")
 
 
@@ -192,23 +200,47 @@ def _ax_series(traces):
     return out
 
 
+def _first_held(series, holds, k=None):
+    """The time of the first entry starting a run of `k` (BRAKE_FRAMES) consecutive entries of
+    `series` ([(sim_time, value)]) for which `holds(value)`, or None."""
+    k = k or BRAKE_FRAMES
+    run = 0
+    for i, (_, v) in enumerate(series):
+        run = run + 1 if holds(v) else 0
+        if run == k:
+            return series[i - k + 1][0]
+    return None
+
+
 def _onset(traces):
-    """The sim_time of the hazard's onset, or None."""
+    """The sim_time of the hazard's onset, or None: the earliest, over the entities other than
+    the ego, of an entity at rest (at most AT_REST in every earlier frame) moving faster than
+    AT_REST for BRAKE_FRAMES frames, and of a moving entity (faster than AT_REST) braking below
+    BRAKING for BRAKE_FRAMES frames. Whether the entity is in the ego's path is not checked
+    (no map): the earliest such event of any entity is the onset."""
+    best = None
     for t in traces:
         egos = {h.name for h in t.headers if h.kind == "ego"}
-        rest, prev = None, None
+        speeds, prev = {}, None
         for f in t.frames:
-            names = [n for n in f.entities if n not in egos]
-            if rest is None:
-                rest = set(names)
-            for n in names:
-                v = _entity_speed(f, prev, n)
-                if v is None or n not in rest:
-                    continue
-                if v > AT_REST:
-                    return f.sim_time
+            for n in f.entities:
+                if n not in egos:
+                    v = _entity_speed(f, prev, n)
+                    if v is not None:
+                        speeds.setdefault(n, []).append((f.sim_time, v))
             prev = f
-    return None
+        for vs in speeds.values():
+            moving = [i for i, (_, v) in enumerate(vs) if v > AT_REST]
+            if moving and moving[0] > 0:     # at rest first: when it starts to move
+                cand = _first_held(vs[moving[0]:], lambda v: v > AT_REST)
+                if cand is not None and (best is None or cand < best):
+                    best = cand
+            acc = [(t1, (v1 - v0) / (t1 - t0)) for (t0, v0), (t1, v1) in zip(vs, vs[1:])
+                   if t1 > t0 and v0 > AT_REST]
+            cand = _first_held(acc, lambda a: a < BRAKING)
+            if cand is not None and (best is None or cand < best):
+                best = cand
+    return best
 
 
 def behaviour(traces, source, map_dir=None):
@@ -220,10 +252,9 @@ def behaviour(traces, source, map_dir=None):
         t0 = _onset(traces)
         if t0 is None:
             return None
-        for t, a in _ax_series(traces):
-            if t >= t0 - 1e-9 and a < BRAKING:
-                return t - t0
-        return None
+        t1 = _first_held([(t, a) for t, a in _ax_series(traces) if t >= t0 - 1e-9],
+                         lambda a: a < BRAKING)
+        return None if t1 is None else t1 - t0
     if source == "min_ttc":
         ttc = reqmod.Predicate("ttc", ">", 0.0, {"cap_s": math.inf})
         lanelets = reqmod._lanelets(map_dir)   # noqa: SLF001
@@ -265,8 +296,9 @@ def outcome_of(run_dir, scales, descriptors, table, map_dir=None) -> dict:
         score, why = score_of(result, scales)
         if why is None:
             o.update(score=score, error=False, error_class=None)
-        else:
-            o.update(score=None, error=True, error_class="harness", why=why)
+        else:   # a missing truth is the harness's; any other cause (a bug) is seen, not absorbed
+            o.update(score=None, error=True, why=why,
+                     error_class="harness" if TRUTH_MISSING in why else "unattributed")
     o["descriptors"] = descriptors_of(run_dir, sample, o["error"], descriptors, map_dir)
     o["system"] = claimmod.system_under_test(result, sample)
     return o
