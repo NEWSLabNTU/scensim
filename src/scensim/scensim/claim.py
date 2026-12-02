@@ -220,6 +220,14 @@ def check_system(spec: ClaimSpec, result: dict, sample: dict) -> dict:
     if not sut["simulator"].get("version"):
         raise ClaimRefused(f"claim {spec.id}: the run's {UNKNOWN_VERSION} "
                            f"({sut['simulator'].get('name')!r}); it is not counted")
+    # roadmap 096 C: a part the stack did not start, which no describe: command said anything
+    # of, is not a system a claim can name (the user's decision, 2026-12-02)
+    ext = (result.get("provenance") or {}).get("external") or {}
+    undescribed = sorted(e for e, x in ext.items() if not (x or {}).get("described"))
+    if undescribed:
+        raise ClaimRefused(f"claim {spec.id}: the run's {', '.join(undescribed)} ran outside the "
+                           f"stack and is undescribed ({(ext[undescribed[0]] or {}).get('why')}): "
+                           f"the claim cannot say what it ran; it is not counted")
     diff = same_system(spec.system, sut)
     if diff:
         raise ClaimRefused(f"claim {spec.id}: the run's system under test is not the claim's: "
