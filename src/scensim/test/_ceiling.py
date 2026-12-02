@@ -2,6 +2,11 @@
 import os
 
 
+# what a loaded host adds to a short call (issue 237 round 3): a test whose only witness is
+# elapsed time bounds it by half the timeout it guards, with this added
+LOAD_SLACK = 2.0
+
+
 def ceiling(base=120.0):
     """How long to wait for a child to get ready: at least `base` s, longer on a loaded host
     (by the load per core, above 1). A fixed 20-30 s lost to gates at load 105 on 32 cores; it

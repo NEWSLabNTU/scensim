@@ -77,6 +77,7 @@ def test_a_goal_refused_on_the_way_back_is_lost_and_the_query_says_why(server):
     b = FakeAgent(server.port)
     state(b, P.IDLE)
     answer(b)                                   # the speed limit
+    before = time.time()
     answer(b, P.FAILED, "no route from here")   # the goal
     assert wait_until(lambda: server.lost("ego") is not None)
     assert "refused its goal handed back: FAILED no route from here" in server.lost("ego")
@@ -88,7 +89,8 @@ def test_a_goal_refused_on_the_way_back_is_lost_and_the_query_says_why(server):
     while r.get("id") != 7:
         r = c.recv()
     assert "no route from here" in r["lost"]
-    assert abs(r["lost_at"] - time.time()) < 10
+    # a wall-clock stamp of the loss: between the refusal and now, whatever the load (issue 237)
+    assert before <= r["lost_at"] <= time.time()
     b.close()
     c.close()
 

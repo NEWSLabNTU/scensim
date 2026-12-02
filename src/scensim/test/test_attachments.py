@@ -4,7 +4,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from _ceiling import ceiling
+from _ceiling import LOAD_SLACK, ceiling
 
 from scensim import attachments as at
 
@@ -124,7 +124,9 @@ def test_one_that_ignores_sigint_is_terminated(tmp_path):
         time.sleep(0.05)
     t = time.time()
     at.stop(r)
-    assert r.code == -15 and time.time() - t < 5
+    # SIGTERM after its own 0.5 s, not the default 10 s: only time tells them apart, so at most
+    # half the default, with a loaded host's slack (issue 237, rule 2)
+    assert r.code == -15 and time.time() - t + LOAD_SLACK < at.DEFAULT_STOP_TIMEOUT / 2
 
 
 # --- commands (roadmap 092 K12) -----------------------------------------------------------

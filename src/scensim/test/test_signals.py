@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from scensim import signals
+from _ceiling import ceiling
 
 SRC = str(Path(__file__).resolve().parents[1])
 
@@ -46,11 +47,12 @@ def test_scensim_run_stops_on_sigint_inherited_ignored():
         with open(f"/proc/{p.pid}/status") as f:   # the child's own record: SIGINT taken
             sigign = int(next(x for x in f if x.startswith("SigIgn:")).split()[1], 16)
         assert not sigign & (1 << (signal.SIGINT - 1))
-        t0 = time.time()
         p.send_signal(signal.SIGINT)
-        code = p.wait(timeout=10)
+        # the child waits for ever unless it took SIGINT: its 130 is the path, and this deadline
+        # only liveness, scaled by the load (issue 237, rules 2 and 3)
+        code = p.wait(timeout=ceiling(base=30.0))
     finally:
         if p.poll() is None:
             p.kill()
-    assert code == 130 and time.time() - t0 < 10
+    assert code == 130
     assert "scensim run: interrupted; what this run started is stopped" in p.stderr.read()

@@ -2,7 +2,8 @@
 
 **Status:** open (118, number from 133, 2026-12-02): the rule below approved by 133; round 1
 (test_soil, the conventions in docs/development.md) landed in 2a418f9b; round 2 (class A) landed;
-round 3 (class B, 243, 2026-12-03) on branch issue-237-r3, below. Class C stays as listed. **Severity:** medium. A gate can fail on code nobody
+round 3 (class B, 243, 2026-12-03) on branch issue-237-r3, and round 4 (class C, 118) on
+branch issue-237-c, both below. Classes D and the polling deadlines stay. **Severity:** medium. A gate can fail on code nobody
 changed, which costs a gate (about 50 minutes) and trust in the next red. **Found:** 2026-12-02,
 in 241's gate of the testing framework's task 2.
 
@@ -148,6 +149,54 @@ scensim_carla_world 97aab55, scensim_isaac_world f11181d. This branch moves the 
 Left: scensim_agent `test_vehicle_agent_stop.py`'s signal test bounds the close at
 `CLOSE_BUDGET + 1` (4 s) against play_launch's 7 s to SIGKILL, between classes B and C; and
 class C (5 s or more), not in this round.
+
+## Round 4: class C (118, 2026-12-03; scensim, scensim_agent, the relay, the bridge, one component)
+
+Class C's bounds (5 s or more) had not failed; at load 105 on 32 cores a 5 s margin is not safe
+either, so the change is preventive, as round 2's scensim_agent change was. No red: the
+`LOAD_SLACK` stopwatch of round 3 (2 s added) does not fail a 5 s bound on an idle host. Each
+assertion was checked against a mutant that waits instead. Rule 2, by test:
+
+- **The path, no stopwatch.**
+  - scensim `test_assets.py` (fetch without a holder's wait): the lock says "waiting" once,
+    before its first wait; its absence is the path.
+  - scensim `test_crashloop.py` 227: the reason names the server's exit; the time stays only
+    as a witness against the 60 s wait, at most half of it with `LOAD_SLACK`.
+  - scensim `test_signals.py` 55: the child waits forever unless it took SIGINT, so its 130 is
+    the path; `p.wait` is a liveness deadline through `ceiling()`.
+  - scensim `test_run.py` 1047 ("not ready within 1 s", where waiting out the stack would end
+    with code 0 after 60 s), 1178, 1210 and 1242 (each reason names the crash, the stuck load
+    or the exit, not the 600 s readiness timeout): the reasons are the path, and the
+    stopwatches go.
+  - scensim `test_simulator.py` 505: the error names CARLA's own `ready_timeout`, not
+    `once_timeout`'s 120 s. At 652, a probe comes after one readiness check, not a whole pass:
+    the order of probes and checks is recorded and asserted.
+  - scenario_agent_relay `test_replay.py` 91: `lost_at` lies between the refusal and the query,
+    not "within 10 s of now".
+  - scensim_agent `test_vehicle_agent_stop.py`'s signal test (4 s, between classes B and C):
+    `rc == 0` and no "close: still in" line, which `close_in_order` writes when it leaves a step
+    and spends its budget. `p.wait` goes through `ceiling()`. Mutant: a 0.1 ms budget fails it
+    (on SIGINT).
+  - scensim_carla_world `tick_watchdog.rs` 257: `run` returns `Expired` while the tick is still
+    held, which is the path; the 5 s stopwatch goes and the lower bound (`waited >= SHORT`,
+    class D) stays.
+- **Time the only witness: half the timeout, with the slack.**
+  - scensim `test_attachments.py` 127: SIGTERM after the attachment's 0.5 s and not the default
+    10 s differ only in time: at most half the default. Mutant: `stop` ignoring `stop_timeout`
+    fails it.
+  - scensim `test_stack.py` 1408 (`once_timeout` 30 s), 1540 (a 30 s readiness check), and
+    `test_own_world.py` 185 (a server sleeping 30 s): at most half, with the slack.
+  - scensim `test_run.py` 765 (a pilot sleeping 60 s, stopped), 1431 (SSv2's 30 s) and
+    `scripts/test_t3.py` 406 (a step whose SIGINT stop takes 60 s; `p.wait` raised to 120 s for
+    liveness only): the same.
+  - scenario_world_bridge `zmq_server.rs` 760: a drain run to `max` answers the same two
+    requests, so `max` goes from 5 s to 60 s and the bound is half of it, with 2 s.
+  - scensim `test_stop_group.py` 39 bounds the whole stop ladder (1 + 10 + 5 s): through
+    `ceiling()`; the stopped group is the path.
+
+`LOAD_SLACK` moved to `src/scensim/test/_ceiling.py`, beside `ceiling()`; `test_stack.py`
+imports it. Not changed: class D (lower bounds) and every polling deadline already through
+`ceiling()`.
 
 ## Check your .env (before round 2)
 
