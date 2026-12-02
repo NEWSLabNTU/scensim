@@ -106,9 +106,10 @@ assumption can cost; the claim reports, beside its verdict, the verdict it would
 every excluded run counted as a failure (K7's bracket, sample-record.md section 5).
 
 - **Per cell** (section 9, item 3). Harness errors are reported per cell, and the claim is also
-  void when any one cell's harness error rate exceeds the cap, counted in a cell with at least
-  5 draws. A region of the base that always breaks the harness cannot hide behind a low overall
-  rate.
+  void when any one cell's harness error rate is demonstrably over the cap: the one-sided 95 %
+  Clopper-Pearson lower bound on that cell's harness rate exceeds the cap. One error in a small
+  cell does not void (1 of 5 gives a lower bound of 1.0 %, under a 2 % cap); a region of the
+  base that keeps breaking the harness cannot hide behind a low overall rate.
 - **Attribution** (section 9, item 4). Whoever triages a run records `error_class` and the
   evidence (the log lines, the process that failed) on the run. Until then an unattributed run
   stays a pilot failure.
@@ -159,13 +160,15 @@ between runs within one stack** (section 7, item 7), and every claim passes an
 **exchangeability gate** (section 9, item 1):
 
 - a permutation test on the runs' robustness, the early half against the late half in run
-  order, at level 0.05. Robustness, not pass or fail: a zero-failure claim has no failures to
+  order, at level 0.01. Robustness, not pass or fail: a zero-failure claim has no failures to
   compare;
 - it is a **validity gate, not part of the claim's α**. If it fails, the claim is void and is
   run again with a full stack restart per run;
 - it catches a stack that changes between the halves (a degrading process, a leak). It **misses
-  slow drift** within the claim and any dependence between neighbouring runs, and at level 0.05
-  it voids about 1 in 20 valid claims.
+  slow drift** within the claim and any dependence between neighbouring runs;
+- **the level is a trade-off**: at 0.01 it voids about 1 valid claim in 100 (each a full rerun,
+  about 10 hours at p₀ = 0.01), against 1 in 20 at 0.05, and it has less power against a stack
+  that degrades between the halves: a smaller change goes undetected.
 
 ### 2.5 Search (O4, O5)
 
@@ -475,30 +478,28 @@ sections 2 to 5.
 
 ## 8. What still does not fit
 
-Section 9 answers the seven items this section listed at 7dfff5f9. What remains:
+Section 9 answers the seven items this section listed at 7dfff5f9; its items 1 and 3 were then
+corrected on the two this section listed at 5ed3ee97 (the per-cell cap at small counts, the
+gate's false voids). What remains:
 
-1. **The per-cell cap at small counts.** At a 2 % cap and the 5-draw minimum, one harness
-   error in a cell of fewer than 50 draws is over the cap (1 in 5 is 20 %), so a single error
-   voids the claim there. With a few hundred runs spread over cells, most cells are that small.
-   A per-cell test (the cell's harness rate's Clopper-Pearson lower bound above the cap, say)
-   would void only cells that demonstrably break the harness. Left as written until the user
-   corrects it.
-2. **The gate's false voids.** At level 0.05 the exchangeability gate voids about 1 in 20 claims
-   that were valid, each costing a full rerun (about 10 hours at p₀ = 0.01). A lower level
-   halves that at a loss of power against a degrading stack.
-3. **Reducing the errors** (issue 235) decides when the first claim on Autoware on Isaac is
+1. **Many cells, one cap.** The per-cell test runs once per cell, each at 95 %. In a cell whose
+   true harness rate sits at the cap the test fires by chance about 1 time in 20; with many such
+   cells some claim will be voided spuriously. It bites only when the harness rate is near the
+   cap, where a void is cheap to defend; left as is.
+2. **Reducing the errors** (issue 235) decides when the first claim on Autoware on Isaac is
    possible; nothing in this design changes the rates of section 3.
 
 ## 9. Proposals on section 8 (133, 2026-12-02; the user may correct them)
 
 1. **Exchangeability is a validity gate**, not part of the claim's α: a permutation test on
-   robustness, early half against late half, at 0.05. If it fails, the claim is void and is
-   rerun after a full restart. It misses slow drift (section 2.4).
+   robustness, early half against late half, at 0.01 (corrected from 0.05: about 1 false void
+   in 100 claims, at less power against a degrading stack). If it fails, the claim is void and
+   is rerun after a full restart. It misses slow drift (section 2.4).
 2. **The coverage report follows decision 2**: runs whose pilot did not take the record's seed
    enter its rates, marked as such (section 2.8).
-3. **Harness errors per cell.** They are reported per cell, and a claim is also void if any one
-   cell's harness error rate exceeds the cap, at a minimum of 5 draws in that cell
-   (section 2.4).
+3. **Harness errors per cell.** They are reported per cell, and a claim is also void when any
+   one cell's one-sided 95 % Clopper-Pearson lower bound on its harness rate exceeds the cap
+   (corrected: no 5-draw minimum, which voided on a single error in a small cell) (section 2.4).
 4. **Unattributed errors** count as pilot failures until someone attributes them; the
    attribution is recorded per run as `error_class` and evidence, by whoever triages it
    (section 2.4).
