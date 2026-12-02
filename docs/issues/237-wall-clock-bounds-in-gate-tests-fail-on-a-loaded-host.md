@@ -1,8 +1,8 @@
 # 237: wall-clock bounds in gate tests fail on a loaded host
 
 **Status:** open (118, number from 133, 2026-12-02): the rule below approved by 133; round 1
-(test_soil, the conventions in docs/development.md) landed in 2a418f9b; round 2 (class A) lands
-with this; round 3 (class B) to come. **Severity:** medium. A gate can fail on code nobody
+(test_soil, the conventions in docs/development.md) landed in 2a418f9b; round 2 (class A) landed;
+round 3 (class B, 243, 2026-12-03) on branch issue-237-r3, below. Class C stays as listed. **Severity:** medium. A gate can fail on code nobody
 changed, which costs a gate (about 50 minutes) and trust in the next red. **Found:** 2026-12-02,
 in 241's gate of the testing framework's task 2.
 
@@ -100,6 +100,53 @@ a clock 3 times fast: 571 µs a step, failed. Both tests pass idle and pinned wi
   repositories'. They follow the rule all the same (sim_vehicle_ecu here; acb's in round 3).
 - `scripts/test_perf_rule.py` checks the three: the variable refused by name, both recipes
   refusing retired settings, `just test` leaving perf out and `just perf` running it.
+
+## Round 3: class B (243, 2026-12-03; scensim, scensim_agent, three components)
+
+Rule 2, by test. Each red came first: the old stopwatch with `LOAD_SLACK` (2 s, what a loaded
+host adds to a short call) added to the measured time, which fails every bound of 2 s or less
+deterministically, without loading the host (the stretch of 228's n2b and round 1's fast clock).
+
+- **The path, no stopwatch.**
+  - scensim `test_stop_group.py` `test_a_group_already_gone_is_nothing_to_stop`: no signal
+    (`killpg` recorded; signal 0, `group_alive`'s probe, passes through) and no sleep.
+  - scensim `test_run.py` `test_a_stopped_stack_with_an_error_is_refused_at_once`: `time.sleep`
+    raises, so a wait fails the test.
+  - scensim_agent `test_vehicle_agent_stop.py` `test_a_stuck_step_costs_the_budget_and_no_more`:
+    `close_in_order` returns with the stuck step still running (it ends only when the test
+    releases it) and logs that it left it.
+  - scensim_carla_world `tick_gate.rs`: the gate counts a wait that ran out its timeout as a
+    miss, so the miss count is the path. Every short upper bound goes (610, 622, 736 and 862,
+    as listed, and 786, 812 and 846, the same class, missed by the inventory); a `missed`
+    assertion stands where there was none, and the follower joining after step N asserts
+    `waits == 0`. The lower bounds at 786 and 846 (40 and 70 ms) are class D and stay.
+  - scensim_carla_world `tick_watchdog.rs` 262: `Wedged` is returned before any wait (a wait
+    ends in `Expired`), so the result is the path.
+  - scensim_world_server `test_server.py` 954: waiting out the 30 s block would call `expire`,
+    which fails the test; the stopwatch goes. Lines 940 (< 0.9 s against a stream closed at
+    1.0 s) and 1000 (< 2.5 s against 3.0 s), missed by the inventory, now keep the pipe open
+    until the test has seen `watch` return, and assert it was still open: at the deadline, and
+    at the fatal line, not at the stream's end.
+- **Time the only witness: half the timeout, with the slack.**
+  - scensim `test_stack.py` `test_a_readiness_check_ends_when_the_stop_comes`: the reason and
+    the reaped process were already the path; its time is bounded by half the 30 s check, with
+    `LOAD_SLACK`.
+  - acb `tick_follower.rs` `a_push_wakes_a_waiting_drain`: a drain that waited out its timeout
+    returns the pushed frame as well, so only its time tells. The timeout goes from 5 s to
+    60 s and the bound to half of it, with the slack; an unwoken drain still fails, at 60 s.
+
+Checked: the new assertions fail against mutants that wait (`check_stack` without its stopped
+branch: "waited (1.0 s)"; `close_in_order` joined without its budget: `ok` true after 30 s).
+Suites: scensim_carla_world 226 passed, clippy and fmt clean; scensim_world_protocol 211 Rust
+and 50 Python tests passed; acb's tick_follower tests 7 passed, clippy and nightly fmt clean.
+
+Landed on the components' mains (2026-12-03): scensim_world_protocol 2420d87 (red 8586ccf),
+scensim_carla_world 7954aae (red 4243be9), autoware_carla_bridge a3f8be8 (red ee5eb44); this
+branch moves the three pins.
+
+Left: scensim_agent `test_vehicle_agent_stop.py`'s signal test bounds the close at
+`CLOSE_BUDGET + 1` (4 s) against play_launch's 7 s to SIGKILL, between classes B and C; and
+class C (5 s or more), not in this round.
 
 ## Check your .env (before round 2)
 
