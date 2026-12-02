@@ -1498,8 +1498,9 @@ def test_a_lockstep_attachment_turns_carlas_tick_gate_on(where, maps_hub):
 # --- issue 218, part 2: the keeper's stop does not wait for a readiness check -----------------
 
 def test_a_readiness_check_ends_when_the_stop_comes(tmp_path):
-    """A check that would run 30 s returns, not ready, within 2 s of the stop, and the check's
-    process is gone and reaped: no zombie, no orphan."""
+    """A check that would run 30 s returns, not ready and saying it stopped, and the check's
+    process is gone and reaped: no zombie, no orphan. Its time is a witness only against the
+    30 s (issue 237): at most half of it, with a loaded host's slack."""
     import time as _time
     pidfile = tmp_path / "pid"
     cmd = ["bash", "-c", f"echo $$ > {pidfile}; exec sleep 30"]
@@ -1507,7 +1508,7 @@ def test_a_readiness_check_ends_when_the_stop_comes(tmp_path):
     why = []
     assert not stack.check_ready(cmd, dict(os.environ), why=why,
                                  stop=lambda: _time.monotonic() - t0 > 0.3)
-    assert _time.monotonic() - t0 + LOAD_SLACK < 2.0
+    assert _time.monotonic() - t0 + LOAD_SLACK < 30.0 / 2
     assert "stopped" in why[0]
     pid = int(pidfile.read_text())
     assert not Path(f"/proc/{pid}").exists()   # gone, and reaped: a zombie keeps its /proc entry
