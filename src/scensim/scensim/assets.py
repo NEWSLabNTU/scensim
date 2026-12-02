@@ -425,14 +425,42 @@ def commit_dir(cache, repo, commit) -> Path:
 # digest is kept beside the cache, ``<cache>/verified/<repo>/<commit>.json``, under the file's
 # stat key (size, mtime, ctime, inode), and a later call hashes only a file whose key changed.
 # Rewriting a file moves its mtime and ctime, and ctime cannot be set back by hand, so a
-# changed file is still hashed and caught. ``assets check --hash`` and ``assets fetch
-# --verify`` hash every file regardless.
+# changed file is still hashed and caught -- once its key's tick has passed (issue 251): Linux
+# stamps ctime from the coarse clock (one tick, 1 to 4 ms), so a rewrite in the tick the key
+# was recorded in keeps it. A key is therefore recorded only once the coarse clock has passed
+# the file's ctime (`_settled_key`). ``assets check --hash`` and ``assets fetch --verify`` hash
+# every file regardless.
 VERIFIED_DIR = "verified"
+# The clock Linux stamps ctime from (CLOCK_REALTIME_COARSE; Python names it on 3.13 only).
+_COARSE_CLOCK = getattr(time, "CLOCK_REALTIME_COARSE", 5 if sys.platform == "linux" else None)
+# How long a key waits for the coarse clock to pass its ctime: 250 waits of 0.2 ms, 50 ms.
+_SETTLE_WAITS, _SETTLE_WAIT_S = 250, 0.0002
 
 
 def _stat_key(path: Path) -> list:
     st = os.stat(path)
     return [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+
+
+def _coarse_ns() -> int:
+    """The clock a file's ctime comes from: the coarse real-time clock on Linux, else the
+    real-time clock."""
+    if _COARSE_CLOCK is not None:
+        return time.clock_gettime_ns(_COARSE_CLOCK)
+    return time.time_ns()
+
+
+def _settled_key(path: Path):
+    """``path``'s stat key once the coarse clock has passed its ctime (issue 251), so any later
+    change gets a later ctime and a key of its own; at most a tick's wait. None when the clock
+    has not passed it within 50 ms (a file stamped ahead of this host's clock): record nothing."""
+    key = _stat_key(path)
+    for _ in range(_SETTLE_WAITS):
+        if _coarse_ns() > key[2]:
+            return key
+        time.sleep(_SETTLE_WAIT_S)
+        key = _stat_key(path)
+    return key if _coarse_ns() > key[2] else None
 
 
 class Verified:
@@ -457,17 +485,21 @@ class Verified:
         if (not self.force and isinstance(rec, dict) and rec.get("stat") == key
                 and (want is None or rec.get("sha256") == want)):
             return rec["sha256"]
+        key = _settled_key(path)   # read after its ctime's tick (issue 251)
         d = sha256(path)
         self.hashed += 1
-        if _stat_key(path) == key:   # not changed while it was read
+        if key is not None and _stat_key(path) == key:   # not changed while it was read
             self.known[rel] = {"stat": key, "sha256": d}
             self.dirty = True
         return d
 
     def record(self, rel: str, path: Path, digest: str):
-        """A digest computed elsewhere (a file just downloaded and checked)."""
-        self.known[rel] = {"stat": _stat_key(path), "sha256": digest}
-        self.dirty = True
+        """A digest computed elsewhere (a file just downloaded and checked); recorded once its
+        ctime's tick has passed (issue 251), or not at all."""
+        key = _settled_key(path)
+        if key is not None:
+            self.known[rel] = {"stat": key, "sha256": digest}
+            self.dirty = True
 
     def save(self):
         if not self.dirty:
