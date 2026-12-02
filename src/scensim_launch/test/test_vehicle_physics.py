@@ -66,3 +66,58 @@ def test_the_stacks_ego_and_its_pilots_both_take_it():
     arguments: one function, used at both places."""
     import inspect
     assert inspect.getsource(stack._stack).count("carla_pilot_physics(sim_args)") == 2
+# Issue 247: `just ego-av` beside `just run`. The world server puts the spec's physics on the
+# ego (vehicle_physics spec, above), so ego-av must hand acb the same file: with carla_physics
+# none acb drove the spec car on the blueprint's pedal maps, and the ego overshot Autoware's
+# 4.17 m/s to 7.05 m/s under a -1.0 m/s^2 command.
+WS = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+
+
+def ego_av_launch_args(tmp_path, *args):
+    """The launch arguments `just ego-av <args>` hands play_launch, through a stub play_launch
+    (no CARLA: --no-deps skips _require-carla; no Autoware: an empty AUTOWARE_SETUP)."""
+    import shutil
+    import subprocess
+    if shutil.which("just") is None or not os.path.isfile(os.path.join(WS, "install", "setup.bash")):
+        pytest.skip("needs just and a built workspace")
+    stub = tmp_path / "bin"
+    stub.mkdir(parents=True)
+    out = tmp_path / "argv"
+    (stub / "play_launch").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{out}"\n')
+    (stub / "play_launch").chmod(0o755)
+    setup = tmp_path / "autoware_setup.bash"
+    setup.write_text("")
+    env = dict(os.environ, AUTOWARE_SETUP=str(setup), SCENSIM_LOG_ROOT=str(tmp_path / "logs"),
+               PATH=f"{stub}{os.pathsep}{os.environ.get('PATH', '')}")
+    # the recipe sets its own domains; this suite's test domains (_dds_domain, 60-99) are past
+    # the recipes' 0-57 check (scensim_check_domains)
+    for var in ("ROS_DOMAIN_ID", "EGO_ROS_DOMAIN_ID", "SCENARIO_ROS_DOMAIN_ID", "BG_ROS_DOMAIN_ID"):
+        env.pop(var, None)
+    p = subprocess.run(["just", "--no-deps", "-f", os.path.join(WS, "justfile"), "ego-av",
+                        "autoware_overlay:=false", *args],
+                       env=env, cwd=WS, capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    argv = out.read_text().splitlines()
+    return dict(a.split(":=", 1) for a in argv if ":=" in a)
+
+
+def spec_file():
+    from ament_index_python.packages import get_package_share_directory
+    return os.path.join(get_package_share_directory("sim_vehicle_spec"), "generated",
+                        "tesla_model3", "carla_physics.yaml")
+
+
+def test_ego_av_hands_acb_the_spec_physics_by_default(tmp_path):
+    args = ego_av_launch_args(tmp_path)
+    assert args["carla_physics"] == spec_file()
+    assert args["carla_physics_mode"] == "verify"
+
+
+def test_ego_av_vehicle_physics_none_keeps_the_blueprint(tmp_path):
+    assert ego_av_launch_args(tmp_path, "vehicle_physics:=none")["carla_physics"] == "none"
+
+
+def test_ego_av_an_explicit_carla_physics_wins(tmp_path):
+    args = ego_av_launch_args(tmp_path, "carla_physics:=/elsewhere/carla_physics.yaml")
+    assert args["carla_physics"] == "/elsewhere/carla_physics.yaml"
+    assert ego_av_launch_args(tmp_path / "b", "carla_physics:=none")["carla_physics"] == "none"
