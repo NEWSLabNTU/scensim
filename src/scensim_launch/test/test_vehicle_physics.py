@@ -48,3 +48,21 @@ def test_spec_refuses_a_car_it_does_not_have(tmp_path):
         stack.spec_physics("spec", "my_lincoln", "", share)
     with pytest.raises(RuntimeError, match="spec_hash_file"):
         stack.spec_physics("spec", "", "/elsewhere/spec_hash.yaml", share)
+
+
+def test_a_carla_pilot_verifies_the_spec_physics_the_world_server_applies():
+    """Issue 247: a CARLA pilot whose world server applies the spec's physics is told that
+    file in verify mode (acb then drives with the spec's maps and reads the physics back); with
+    vehicle_physics none it is told nothing, and acb runs the blueprint's own."""
+    path = "/x/share/sim_vehicle_spec/generated/tesla_model3/carla_physics.yaml"
+    assert stack.carla_pilot_physics({"vehicle_physics": path}) == {
+        "carla_physics": path, "carla_physics_mode": "verify"}
+    assert stack.carla_pilot_physics({"vehicle_physics": "none"}) == {}
+    assert stack.carla_pilot_physics({}) == {}
+
+
+def test_the_stacks_ego_and_its_pilots_both_take_it():
+    """The stack's own ego (the preset) and its other pilots (common) get the same physics
+    arguments: one function, used at both places."""
+    import inspect
+    assert inspect.getsource(stack._stack).count("carla_pilot_physics(sim_args)") == 2
