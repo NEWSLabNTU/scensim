@@ -155,6 +155,7 @@ fn honest_with(caps: &'static [wire::Capability], instance: &'static str) -> Beh
                                 error: 0.125,
                                 has_yaw_error: true,
                                 yaw_error: 1.5,
+                                start_held: true,
                                 ..Default::default()
                             });
                         }
@@ -461,6 +462,11 @@ fn a_server_that_reads_back_and_tracks_is_believed() {
     let s = b.entities["npc"].server_stats.as_ref().unwrap().summary();
     assert_eq!(s.frames, 1);
     assert_eq!(s.error_max, 0.125);
+    // A logic start the server held back is counted, and named in the contact report's row
+    // (scensim issue 246).
+    assert_eq!(s.start_held, 1);
+    let row = b.tracking_rows().into_iter().find(|r| r.name == "npc").unwrap();
+    assert_eq!(row.start_held, 1);
     // The simulator's own id names it.
     assert_eq!(b.entities["npc"].sim_id, 1002);
 }
