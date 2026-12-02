@@ -21,6 +21,9 @@ here needs a simulator.
 
 Weights between categories (exposure, crash frequencies) are the study's input, not this
 module's: an overall rate is given only when the catalogue names `exposure:`.
+
+X is not a risk family (acceptance routes and fixtures): its runs are left out of every layer and
+counted apart (`non_risk`), and a catalogue may not list an X category.
 """
 import itertools
 import json
