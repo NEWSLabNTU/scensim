@@ -90,11 +90,14 @@ def retired_arg_problems(args) -> list:
     return [(k, *RETIRED_PILOT_ARGS[k]) for k in (args if isinstance(args, dict) else {})
             if k in RETIRED_PILOT_ARGS]
 KIND_KEYS = {
-    "autoware": ("autoware_launch", "autoware_profile", "overlays"),
+    "autoware": ("autoware_launch", "autoware_profile", "overlays", "external", "describe"),
     "launch": ("launch", "agent", "overlays"),
     "command": ("run",),
 }
 KIND_REQUIRED = {"launch": "launch", "command": "run"}
+# roadmap 096 C: the parts of an autoware pilot the stack does not start (the split's Autoware on
+# another host; or the whole ego, started by its owner); the stack waits for them, never starts
+EXTERNAL_PARTS = ("vehicle_side", "driver")
 LIFETIMES = ("stack", "run")
 # an autoware pilot's Autoware: stock (the user's autoware_launch, the default) or scensim
 # (autoware_sim_profile, an optional import)
@@ -518,6 +521,34 @@ def truth_debug_notes(settings: dict, project: Path) -> list:
     return out
 
 
+def _external_problems(pf, where, p) -> list:
+    """An autoware pilot's `external:` parts and `describe:` command (roadmap 096 C)."""
+    out = []
+    ext, d = p.get("external"), p.get("describe")
+    if ext is not None:
+        if not isinstance(ext, list) or not ext:
+            out.append(Finding(pf, f"{where}: external: is a list of the parts the stack does "
+                               f"not start", "external: [driver] or [vehicle_side, driver]"))
+        else:
+            bad = [x for x in ext if x not in EXTERNAL_PARTS]
+            if bad:
+                out.append(Finding(pf, f"{where}: external part {bad[0]} is not one of "
+                                   f"{', '.join(EXTERNAL_PARTS)}"))
+            elif "driver" not in ext:
+                out.append(Finding(pf, f"{where}: external: [vehicle_side] would have the stack "
+                                   f"start Autoware against a vehicle side it does not run",
+                                   "external: [vehicle_side, driver]; or [driver] alone"))
+    if d is not None:
+        if ext is None:
+            out.append(Finding(pf, f"{where}: describe: says what an outside part ran; this "
+                               f"pilot has no external: parts", "remove describe:, or add "
+                               "external: [driver]"))
+        elif not isinstance(d, list) or not d or not all(isinstance(x, str) and x for x in d):
+            out.append(Finding(pf, f"{where}: describe: is an argument list",
+                               "describe: [ssh, orin, describe-ego]"))
+    return out
+
+
 def _check_pilot(name, p, sim) -> list:
     pf = config.PROJECT_FILE
     where = f"pilots.{name}"
@@ -555,6 +586,8 @@ def _check_pilot(name, p, sim) -> list:
         if bad or not isinstance(inputs, list):
             out.append(Finding(pf, f"{where}: inputs {bad or inputs} not among"
                                f" {', '.join(INPUTS)}"))
+    if kind == "autoware":
+        out += _external_problems(pf, where, p)
     if kind == "autoware" and p.get("autoware_profile") not in (None,) + AUTOWARE_PROFILES:
         out.append(Finding(pf, f"{where}: autoware_profile {p['autoware_profile']} is not "
                            f"{' or '.join(AUTOWARE_PROFILES)}",

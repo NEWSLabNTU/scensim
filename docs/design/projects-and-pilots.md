@@ -732,6 +732,15 @@ pilot carries over from the run before: its car may still be rolling when the ne
 recording starts, until SSv2 places it, so a judge should anchor on the scenario's own events
 (`context.jsonl`) rather than on the car's first motion.
 
+An `autoware` pilot may name the parts the stack does not start (roadmap 096 C): `external:
+[driver]` (the stack starts the vehicle side and the agent; Autoware runs elsewhere, as on a
+second host) or `external: [vehicle_side, driver]` (the whole ego is its owner's). Its default
+readiness is then the agent's registration with the relay and `ego_ready`; the stack never
+starts an outside part, at an episode change either, and waits for it. `describe: [argv...]`
+(optional) is run before each run and its JSON object is recorded in the run's provenance
+(`external`); a run without it, or whose command fails, is `described: false`, and a claim
+refuses it.
+
 The launch contract every `launch` pilot receives: `entity`, `relay`, `map_path`, `vehicle`,
 `seed`, `run_dir`, `sim`, `use_sim_time:=true`.
 

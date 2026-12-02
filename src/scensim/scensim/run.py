@@ -1171,6 +1171,47 @@ _NO_PACKAGE = re.compile(r"[Pp]ackage '([^']+)' not found")
 _LAUNCH_FAILED = re.compile(r"Caught exception in launch[^:]*:\s*(.*)")
 
 
+DESCRIBE_TIMEOUT = 30.0   # s: an outside part's describe: command (roadmap 096 C)
+
+
+def external_provenance(pilots, timeout=DESCRIBE_TIMEOUT) -> dict:
+    """``{entity: {parts, described, describe | why}}`` for each pilot with ``external:`` parts
+    (roadmap 096 C): its ``describe:`` command's JSON, run now; without one, or when it fails or
+    prints no JSON object, ``described: false`` and why (a claim refuses such a run)."""
+    out = {}
+    for p in pilots:
+        spec = p.get("spec") or {}
+        parts = spec.get("external")
+        if not parts:
+            continue
+        e = {"parts": list(parts)}
+        cmd = spec.get("describe")
+        if not cmd:
+            out[p["entity"]] = dict(e, described=False, why="no describe: command")
+            continue
+        try:
+            r = subprocess.run([str(x) for x in cmd], capture_output=True, text=True,
+                               timeout=timeout)
+        except (OSError, subprocess.SubprocessError) as err:
+            out[p["entity"]] = dict(e, described=False, why=f"describe: did not run: {err}")
+            continue
+        if r.returncode != 0:
+            tail = (r.stderr or r.stdout).strip().splitlines()[-1:] or [""]
+            out[p["entity"]] = dict(e, described=False,
+                                    why=f"describe: exited {r.returncode} {tail[0]}".strip())
+            continue
+        try:
+            got = json.loads(r.stdout)
+        except ValueError:
+            got = None
+        if not isinstance(got, dict):
+            out[p["entity"]] = dict(e, described=False,
+                                    why="describe: printed no JSON object")
+            continue
+        out[p["entity"]] = dict(e, described=True, describe=got)
+    return out
+
+
 def autoware_overlays(rec: dict, pilots, logs: Path) -> dict:
     """``{entity: {state, detail}}``: which Autoware each autoware pilot ran, the fix overlay
     or stock packages (issue 236), from its console; pilots whose console has no such line
@@ -1787,6 +1828,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     logs = run_dir / "logs"
     logs.mkdir()
     t0 = time.time()
+    external = external_provenance(pilots)   # roadmap 096 C: before the run, what ran outside
     run_events.append({"t_wall": t0, "event": "run.start", "run_id": run_id})
     if raised:   # recorded, not printed: a suite's output stays one line per run
         run_events.append({"t_wall": t0, "event": "ssv2.timeout_raised", **raised})
@@ -2233,6 +2275,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         prov["carla"] = carla_launch   # the CARLA and its command line (077 item 54)
     if load_start is not None:
         prov["load"] = {"start": load_start, "end": load_end or results.host_load()}
+    if external:
+        prov["external"] = external   # the parts the stack did not start, and their describe
     aw = autoware_overlays(rec, pilots, logs)
     if aw:
         prov["autoware_overlay"] = aw   # the fix overlay or stock Autoware, per pilot (issue 236)
