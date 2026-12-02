@@ -280,3 +280,45 @@ def test_quality_requirement_not_in_the_score(tmp_path):
 def test_cli_registered():
     from scensim import cli
     assert cli.COMMANDS["search"][0] == "scensim.search_seats"
+
+
+# --- an explore's cell (step 8 task 3: each cell a plain K11 directory) ---------------------
+
+def explore_layout(tmp_path, descriptors):
+    """An explore directory as task 3 writes it: explore.json naming its spec, cells/c0/ a
+    K11 directory."""
+    import yaml
+    (tmp_path / "explore.yaml").write_text(yaml.safe_dump({"explore": 1,
+                                                           "descriptors": descriptors}))
+    out = tmp_path / "ex"
+    cell = out / "cells" / "c0"
+    cell.mkdir(parents=True)
+    (out / "explore.json").write_text(json.dumps({"spec": "../explore.yaml"}))
+    return cell
+
+
+def test_descriptors_from_the_explore_spec(tmp_path):
+    """In an explore's cell the descriptors are the explore's, by its names: `delay` measured
+    as brake_onset_delay is written under `delay`, which explore next reads."""
+    cell = explore_layout(tmp_path, [
+        {"name": "speed", "kind": "parameter", "low": 0, "high": 1, "bins": 2,
+         "source": "ego_speed"},
+        {"name": "delay", "kind": "behaviour", "low": 0, "high": 2, "bins": 4,
+         "source": "brake_onset_delay"}])
+    assert S.descriptors_for(cell, None) == [
+        {"name": "speed", "kind": "parameter", "source": "ego_speed"},
+        {"name": "delay", "kind": "behaviour", "source": "brake_onset_delay"}]
+
+
+def test_explore_cell_refuses_other_descriptors(tmp_path):
+    cell = explore_layout(tmp_path, [{"name": "delay", "kind": "behaviour", "low": 0,
+                                      "high": 2, "bins": 4, "source": "brake_onset_delay"}])
+    with pytest.raises(S.SearchSeatsError, match="explore"):
+        S.descriptors_for(cell, [{"name": "max_decel", "kind": "behaviour",
+                                  "source": "max_decel"}])
+
+
+def test_plain_search_takes_the_given_descriptors(tmp_path):
+    d = k11_dir(tmp_path, [record(0)])
+    given = [{"name": "max_decel", "kind": "behaviour", "source": "max_decel"}]
+    assert S.descriptors_for(d, given) == given and S.descriptors_for(d, None) == []
