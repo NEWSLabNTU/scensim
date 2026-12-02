@@ -3615,16 +3615,16 @@ table, every row and the scripts are on the NAS, `autoveh/logs/092-replay-survey
 | cs1_town01 | 0 of 2 | D2: every walker decision and the walker_far_kerb trigger 3 steps late in the batch (poses within 0.21 m); runs of 2026-11-23 |
 | cs3_layout, cs3_stale_map | 0 of 18, 0 of 10 | R1: the compiler refuses a pilot's map variant (scensim.pilot_map) |
 | platoon_town01 | 0 of 2 | R2: an Init speed on a model entity is the batch's only (issue 175) |
-| town01_npc_10, _20, _50, town01_npc_shoulder | 0 of 1 each | R3: no ego; agreement_run takes the ego from the scenario (agreement_run.py:106) |
+| town01_npc_10, _20, _50, town01_npc_shoulder | out of scope | R3: no ego, out of scope by design: a batch slot is one ego's policy (core.BatchRun); agreement_run refuses them by name (issue 238) |
 
-Ranked by scenarios blocked: R3 4 (all of bench/, one of gap/), R1 2 (28 runs), O1 1 (26 runs),
-D2 1, R2 1. Two k11c runs on Isaac whose seats run errored (SSv2's timeout) are not samples.
+Ranked by scenarios blocked: R1 2 (28 runs), O1 1 (26 runs), D2 1, R2 1. R3 (4: all of bench/,
+one of gap/) is out of scope by design, not a blocker (133, issue 238). Two k11c runs on Isaac whose seats run errored (SSv2's timeout) are not samples.
 Seven of the 16 scenarios agree wherever they run; where a model runs on its seats decisions, its
 poses match to the centimetre.
 
 The bench/ and gap/ projects have no truth-traced seats run of their own; their scenarios are
 reached through 118's k24 rows (above). 166 run directories were skipped, 126 for want of
-context.jsonl. To widen the survey: an agreement mode without an ego (R3); seats runs with
+context.jsonl. To widen the survey: seats runs with
 context.jsonl of town01_motorbike_body and town01_truck_pass (gap/), town01_npc_2,
 town01_traffic_light, town01_two_av, town01_simulator_autopilot, goal_stop, tsukuba_lap, the
 s5_v10 set and the c170/c6b fixtures; the batch's truth outcomes (`--truth-out`, K11b) for O1;
