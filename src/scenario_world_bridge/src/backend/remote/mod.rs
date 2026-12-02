@@ -1041,6 +1041,7 @@ impl RemoteBackend {
                     snaps: s.snaps,
                     missed: s.missed,
                     fallback: s.fallback,
+                    start_held: s.start_held,
                 }
             })
             .collect()
@@ -1072,6 +1073,10 @@ impl RemoteBackend {
                     )
                 } else {
                     String::new()
+                } + if row.start_held > 0 {
+                    ", its logic start held (no snap; started from rest behind SSv2)"
+                } else {
+                    ""
                 }
             );
         }
@@ -2557,6 +2562,9 @@ impl SimBackend for RemoteBackend {
                     }
                     if s.fallback {
                         stats.record_fallback();
+                    }
+                    if s.start_held {
+                        stats.record_start_held();
                     }
                 }
             }
