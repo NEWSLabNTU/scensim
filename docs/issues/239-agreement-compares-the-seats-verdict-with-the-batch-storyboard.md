@@ -1,7 +1,9 @@
 # 239: agreement compares the seats verdict with the batch's storyboard
 
-**Status:** open (243, assigned by 133, 2026-12-02; the fix approved by 133 before any code,
-the prediction on the NAS before any run). **Severity:** medium. 26 of the 29 usable k11c runs
+**Status:** fixed 2026-12-02 (243, assigned by 133; the fix approved by 133 before any code,
+the prediction on the NAS before any run): like with like (a448a3c9/7a0d8e50), an unreadable
+seats storyboard unknown (2aad89f4/980ae77e), the frame offset on the batch's numbering
+(9ed622ea/de45cfcc). **Severity:** medium. 26 of the 29 usable k11c runs
 in 092's replay survey "disagree" on the outcome while their poses (0.0 m), triggers and walker
 decisions agree. **Found:** 2026-12-02, 092's replay survey (O1).
 
@@ -49,3 +51,8 @@ Scored as written; claim 2 stays a miss (133). Rows and score on the NAS,
    counted as a disagreement; it is now unknown (None), which still is not an agreement.
 
 A rerun after these fixes is a new observation, with its own prediction first.
+
+Closed 2026-12-03 (243, 133 asking): nothing is owed. Claim 2's two causes are fixed (issue
+243's export, the unknown storyboard), and 118's issue 245 replay ran the 18 cs3_layout jobs
+under this rule: agreement 16 of 16 where seats passed or failed. A rerun of the 9 with a
+prediction of its own would be a new observation, not part of this issue.

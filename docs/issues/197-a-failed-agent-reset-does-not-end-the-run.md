@@ -1,6 +1,8 @@
 # 197: a failed agent reset does not end the run
 
-**Status:** open; a plan, no code (133, 2026-11-27). **Severity:** medium. When a vehicle agent
+**Status:** fixed 2026-11-27 (21565cac: the run ends in error, "its reset failed: <the
+agent's message>", read from the relay's reset record; 6898fabb: the agent refuses a goal after
+a failed reset). Plan A's relay change was not needed (below). **Severity:** medium. When a vehicle agent
 fails its reset (here: issue 195's change, eight missed aligns), the scenario does not end in
 error naming it: the ego stands still and the run ends `failed` at the scenario's own timeout,
 its judges passed, with nothing in the result saying why. **Found:** 118's issue 195 draw run D1
@@ -112,3 +114,16 @@ agent took the goal anyway, the car moved at sim 97.6 s and reached it, and the 
 scenario's timeout; on CARLA the car stood where the truth put it, so nothing in the run
 noticed. A failed reset that can pass is why the run must end on it (660c81eb) and the agent
 must refuse the goal (f7de9207).
+
+## The fix (2026-11-27; status recorded 2026-12-03)
+
+The revised plan's steps 1 and 3, tests first, on main: **6898fabb** (scensim_agent): a failed
+reset leaves the agent INITIALIZING with the failure as its detail, and it refuses a goal with
+"no goal after a failed reset: <the failure>" until the next reset; **21565cac** (scensim run):
+the relay stamps a finished reset record with its wall time (`at`), and the run's probe
+(`lost_goals`, polled while SSv2 runs) reports this run's FAILED reset as "its reset failed:
+<the agent's message>", which stops SSv2 and ends the run as an error. Step 2 (the relay's
+answer) was not needed: the run no longer depends on the concealer's 30 attempts 10 s apart,
+which a 150 s scenario outlasts. scensim's error classes take it as a pilot error
+(`pilot ego: its reset failed: ...`, error_classes.py), and real runs end so
+(test/data/error_reasons_57.jsonl).
