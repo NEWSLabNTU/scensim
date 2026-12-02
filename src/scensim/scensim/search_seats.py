@@ -33,7 +33,9 @@ one line a record in the stage's order:
   generation, not a slot to fill again.
 - **The system** is the claim's (`scensim.claim.system_under_test`), so an archive can refuse a
   run of another system by the part that differs.
-- **Descriptors** (`{name, kind, source}`): a `parameter` is the record's value of `source`;
+- **Descriptors** (`{name, kind, source}`): a `parameter` is the record's value of `source`,
+  else the model's derived value of that name (as the archive's `_value` takes it); a source
+  neither holds is refused before any run;
   a `behaviour` is measured from the run's truth trace:
   - `brake_onset_delay`: s from the hazard's onset to the ego's braking. The onset is the
     earliest, over the entities other than the ego, of one at rest (at most 0.2 m/s) starting
@@ -42,9 +44,11 @@ one line a record in the stage's order:
     longitudinal acceleration below -1 m/s^2. Each change must hold 3 frames in a row, so a
     one-frame dip (a controller's wobble, a bump) is none. The entity is not checked to be in
     the ego's path (no map): the earliest event of any entity is the onset;
-  - `min_ttc`: the minimum over frames of the requirements' `ttc` quantity, uncapped (a
-    closing entity ahead needs `--map-dir`);
-  - `max_decel`: the largest deceleration, -ax, m/s^2.
+  - `min_ttc`: the minimum over frames of the requirements' `ttc` quantity, uncapped. It
+    needs `--map-dir` and is refused without it: ttc's shared-path test needs the map only
+    when something closes ahead, so without one the value would be null exactly then;
+  - `max_decel`: the largest deceleration (-ax, m/s^2) held 3 frames in a row (the largest
+    over 3-frame windows of the window's least), 0 when the ego never slows.
   A value undefined (no onset, no braking after it, an errored run, no trace) or not finite is
   null, never an edge value: the archive puts it outside.
 """
@@ -136,6 +140,56 @@ def descriptors_for(d, given) -> list:
                               for x in doc.get("descriptors") or []])
 
 
+def _model(d):
+    """The base model of the K11 search directory `d` (its state's spec), for derived values."""
+    from scensim_sampler import cellmass, search as k11
+    state = json.loads((Path(d) / "state.json").read_text())
+    spec = k11.read_spec((Path(d) / state["spec"]).resolve())
+    return cellmass.base_model(k11._sampler(spec))     # noqa: SLF001  (K11's own sampler)
+
+
+def parameter_value(model, values, source):
+    """A parameter descriptor's value, as the archive's _value takes it: the record's value,
+    else the model's derived value of that name (None when it does not evaluate)."""
+    v = (values or {}).get(source)
+    if v is not None:
+        return v
+    if model is not None and source in (getattr(model, "derived", None) or {}):
+        from scensim_sampler.cellmass import _derived
+        try:
+            return _derived(model, source, dict(values or {}))
+        except (ValueError, ArithmeticError):
+            return None
+    return None
+
+
+def _check_sources(d, records, descriptors, map_dir):
+    """Refuse, before any run, a descriptor that would be null on every run: min_ttc without
+    the map, and a parameter whose source is neither in a record's values nor one of the
+    model's derived values. The model (None when no parameter needs it)."""
+    for x in descriptors:
+        if x["kind"] == "behaviour" and x["source"] == "min_ttc" and map_dir is None:
+            raise SearchSeatsError(f"descriptor {x['name']}: min_ttc needs the map (--map-dir): "
+                                   f"without it ttc is undefined whenever something closes "
+                                   f"ahead")
+    needed = [x for x in descriptors if x["kind"] == "parameter"
+              and any(x["source"] not in (r.get("values") or {}) for r in records)]
+    if not needed:
+        return None
+    try:
+        model = _model(d)
+    except Exception as e:   # noqa: BLE001  (the search's spec or model, named)
+        raise SearchSeatsError(f"descriptor {needed[0]['name']}: {needed[0]['source']} is not "
+                               f"in every record's values, and the search's model does not "
+                               f"load to derive it: {e}") from None
+    derived = getattr(model, "derived", None) or {}
+    for x in needed:
+        if x["source"] not in derived:
+            raise SearchSeatsError(f"descriptor {x['name']}: {x['source']} is neither in every "
+                                   f"record's values nor a derived value of the model")
+    return model
+
+
 def current_stage(d) -> tuple:
     """(stage name, its records) of a K11 search directory: the last generation's file."""
     d = Path(d)
@@ -216,7 +270,9 @@ def _onset(traces):
     """The sim_time of the hazard's onset, or None: the earliest, over the entities other than
     the ego, of an entity at rest (at most AT_REST in every earlier frame) moving faster than
     AT_REST for BRAKE_FRAMES frames, and of a moving entity (faster than AT_REST) braking below
-    BRAKING for BRAKE_FRAMES frames. Whether the entity is in the ego's path is not checked
+    BRAKING for BRAKE_FRAMES frames. An entity moving at its first sample is never a rest
+    start, even if it stops later and moves off (a car at a light): only its braking counts.
+    Whether the entity is in the ego's path is not checked
     (no map): the earliest such event of any entity is the onset."""
     best = None
     for t in traces:
@@ -246,8 +302,12 @@ def _onset(traces):
 def behaviour(traces, source, map_dir=None):
     """A behaviour descriptor's value on these traces, None when undefined."""
     if source == "max_decel":
-        ax = _ax_series(traces)
-        return max(-a for _, a in ax) if ax else None
+        ax = [a for _, a in _ax_series(traces)]
+        k = BRAKE_FRAMES
+        if len(ax) < k:
+            return None
+        # held k frames: the largest over windows of the window's least deceleration
+        return max(0.0, max(min(-a for a in ax[i:i + k]) for i in range(len(ax) - k + 1)))
     if source == "brake_onset_delay":
         t0 = _onset(traces)
         if t0 is None:
@@ -263,11 +323,11 @@ def behaviour(traces, source, map_dir=None):
     raise SearchSeatsError(f"no behaviour {source!r}")
 
 
-def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None) -> dict:
+def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=None) -> dict:
     out, traces = {}, None
     for d in descriptors:
         if d["kind"] == "parameter":
-            out[d["name"]] = _finite((sample.get("values") or {}).get(d["source"]))
+            out[d["name"]] = _finite(parameter_value(model, sample.get("values"), d["source"]))
             continue
         if errored:
             out[d["name"]] = None
@@ -284,7 +344,7 @@ def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None) -> dict:
     return out
 
 
-def outcome_of(run_dir, scales, descriptors, table, map_dir=None) -> dict:
+def outcome_of(run_dir, scales, descriptors, table, map_dir=None, model=None) -> dict:
     run_dir = Path(run_dir)
     result = json.loads((run_dir / "result.json").read_text())
     sp = run_dir / "sample.json"
@@ -299,7 +359,8 @@ def outcome_of(run_dir, scales, descriptors, table, map_dir=None) -> dict:
         else:   # a missing truth is the harness's; any other cause (a bug) is seen, not absorbed
             o.update(score=None, error=True, why=why,
                      error_class="harness" if TRUTH_MISSING in why else "unattributed")
-    o["descriptors"] = descriptors_of(run_dir, sample, o["error"], descriptors, map_dir)
+    o["descriptors"] = descriptors_of(run_dir, sample, o["error"], descriptors, map_dir,
+                                      model)
     o["system"] = claimmod.system_under_test(result, sample)
     return o
 
@@ -347,6 +408,7 @@ def run_stage(d, ctx, requirements, descriptors, runner=None, specs_for=None, ho
     descriptors = check_descriptors(descriptors)
     table = table or ecmod.load_table(TABLE)
     stage, records = current_stage(d)
+    model = _check_sources(d, records, descriptors, map_dir)
     out = d / f"{stage}.out.jsonl"
     if out.exists():
         raise SearchSeatsError(f"{out}: the stage has its outcomes; step the search "
@@ -371,7 +433,7 @@ def run_stage(d, ctx, requirements, descriptors, runner=None, specs_for=None, ho
     seat = _seat(ctx)
     lines = []
     for r, rd in zip(records, run_dirs):
-        o = outcome_of(rd, scales, descriptors, table, map_dir)
+        o = outcome_of(rd, scales, descriptors, table, map_dir, model)
         lines.append({"record": r["id"], "run_dir": str(rd), "stream": STREAM, "host": host,
                       "seat": seat, "outcome": o})
     tmp = out.with_name(out.name + ".tmp")
