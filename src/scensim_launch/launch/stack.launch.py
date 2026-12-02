@@ -342,6 +342,19 @@ def pilot_launches(pilots, pilots_dir, common):
     return out
 
 
+def carla_pilot_physics(sim_args):
+    """A CARLA pilot's physics arguments: the spec's file in verify mode when the world server
+    applies it (vehicle_physics), so acb drives with the spec's pedal maps and reads the physics
+    back; nothing with vehicle_physics none (the blueprint's own). The pedal maps belong to the
+    physics: without this the ego ran the blueprint's maps on the spec's car and overran
+    Autoware's commands (1.2 m/s^2 for +0.1, to 30 m/s against a limit of 8; roadmap 074 C3),
+    and acb refuses a hero on the spec's physics it was told none of (issue 247)."""
+    physics = sim_args.get("vehicle_physics", "none")
+    if physics and physics != "none":
+        return {"carla_physics": physics, "carla_physics_mode": "verify"}
+    return {}
+
+
 def spec_physics(value, vehicle_model, spec_hash_file, share=None):
     """The world server's vehicle_physics on CARLA: `spec` (carla.launch.xml's default) is the
     spec car's generated carla_physics.yaml, from sim_vehicle_spec, so that every car of the
@@ -474,14 +487,8 @@ def _stack(context):
                               vehicle_model=get("vehicle_model"),
                               release_notify_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 1}",
                               release_ack_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 2}")
-                # The pedal maps belong to the physics: when the world server applies the
-                # spec's physics, acb must drive with the spec's maps and only verify the
-                # physics. Without this the ego ran the blueprint's maps on the spec's car and
-                # overran Autoware's commands (1.2 m/s^2 for +0.1, to 30 m/s against a limit of
-                # 8; roadmap 074 C3).
-                physics = sim_args.get("vehicle_physics", "none")
-                if physics and physics != "none":
-                    preset.update(carla_physics=physics, carla_physics_mode="verify")
+                # the pedal maps belong to the physics (carla_pilot_physics)
+                preset.update(carla_pilot_physics(sim_args))
         else:
             preset = {}
         ego_args = {**{k: v for k, v in preset.items() if v},
@@ -510,9 +517,7 @@ def _stack(context):
             common.update(carla_host=carla_host, carla_port=carla_port,
                           release_notify_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 1}",
                           release_ack_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 2}")
-            physics = sim_args.get("vehicle_physics", "none")
-            if physics and physics != "none":
-                common.update(carla_physics=physics, carla_physics_mode="verify")
+            common.update(carla_pilot_physics(sim_args))
         for name, path, args, domain, ros in pilot_launches(
                 pilots, os.path.join(scensim, "launch", "pilots"), common):
             extra = ("--container-mode", "isolated", "--composable-respawn", "on-crash") if ros else ()
