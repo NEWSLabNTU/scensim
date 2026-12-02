@@ -13,6 +13,10 @@ from scensim import assets, config, project, seat, stack
 from scensim import vehicles as vehiclesmod
 from scensim import simulator as simmod
 
+# issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
+# cores); a stopwatch assertion must hold with it added
+LOAD_SLACK = 2.0
+
 LAUNCH = Path(__file__).resolve().parents[2] / "scensim_launch" / "launch"
 
 
@@ -1503,7 +1507,7 @@ def test_a_readiness_check_ends_when_the_stop_comes(tmp_path):
     why = []
     assert not stack.check_ready(cmd, dict(os.environ), why=why,
                                  stop=lambda: _time.monotonic() - t0 > 0.3)
-    assert _time.monotonic() - t0 < 2.0
+    assert _time.monotonic() - t0 + LOAD_SLACK < 2.0
     assert "stopped" in why[0]
     pid = int(pidfile.read_text())
     assert not Path(f"/proc/{pid}").exists()   # gone, and reaped: a zombie keeps its /proc entry
