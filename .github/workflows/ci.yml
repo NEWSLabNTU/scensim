@@ -1,0 +1,222 @@
+# CI (docs/design/pr-workflow-and-github-issues.md): one required check, `CI`, never
+# path-filtered; what it runs depends on the event.
+#
+#   pull_request   the PR lane (`pr`): docs, pins, package.xml and lane rules, ruff, rustfmt,
+#                  clippy, the Python unit tests that need no Autoware, CARLA or Isaac, and the
+#                  gate attestation (the PR body's `gate ok` line names the head's tree)
+#   merge_group    the queue lane (`queue`): `just build`, `just test` without the Isaac lane,
+#                  `just check`
+#   schedule, workflow_dispatch   both lanes on the branch, not required
+#
+# Both lanes run in ghcr.io/newslabntu/scensim-ci (.github/ci/Dockerfile): the branch's own
+# image (`branch-<name>`, from ci-image.yml) when it has one, otherwise `latest`.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  merge_group:
+  schedule:
+    - cron: "41 18 * * *"   # nightly, 02:41 in Taipei
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash   # also in the container, whose default is sh
+
+jobs:
+  image:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.pick.outputs.image }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          set -eu
+          repo=ghcr.io/newslabntu/scensim-ci
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null
+          tag="branch-$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9_.-' '-')"
+          if [ "${{ github.event_name }}" != merge_group ] && docker manifest inspect "$repo:$tag" >/dev/null 2>&1; then
+            image=$repo:$tag
+          else
+            image=$repo:latest
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+          echo "image: $image" >> "$GITHUB_STEP_SUMMARY"
+
+  # The PR lane, in three jobs side by side (its wall time is the slowest one's)
+  pr:
+    needs: image
+    if: github.event_name != 'merge_group'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, clippy, python-a, python-b]
+    name: pr (${{ matrix.part }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    env:
+      PYTHONNOUSERSITE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - name: Image
+        run: |
+          cat /etc/scensim-ci-versions
+          git config --global --add safe.directory '*'
+      - name: Gate attestation
+        if: matrix.part == 'checks' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR_API: ${{ github.event.pull_request.url }}
+        run: |
+          set -eu
+          git fetch -q --depth=1 origin "$HEAD"
+          # the PR as it is now, not the event's copy (a re-run reads a stale body)
+          curl -sSf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "$PR_API" | python3 -c 'import json,sys; print(json.dumps({"pull_request": json.load(sys.stdin)}))' > /tmp/pr.json
+          python3 scripts/check_gate_attestation.py --head "$HEAD" --event /tmp/pr.json \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Docs, pins, package.xml, lane rules, ruff, rustfmt
+        if: matrix.part == 'checks'
+        run: |
+          set -e
+          python3 scripts/check_docs.py
+          python3 scripts/check_pins.py
+          python3 scripts/check_package_xml.py
+          python3 scripts/check_release_rosdep.py
+          source /opt/ros/humble/setup.bash
+          # the lane rules' static checks; the user-site rule's run of the lanes needs the
+          # colcon install and runs in the queue lane's `just test`
+          python3 -m pytest -q -p no:cacheprovider scripts/test_isaac_lane.py scripts/test_perf_rule.py \
+            scripts/test_user_site_rule.py \
+            --deselect scripts/test_user_site_rule.py::test_the_lanes_with_the_user_site_import_no_scipy_or_torch
+          # ruff: syntax errors and undefined names, what fails at run time, not style
+          ruff check --isolated --select E9,F63,F7,F82 --output-format github .
+          cargo +nightly fmt --check
+      - name: clippy
+        if: matrix.part == 'clippy'
+        run: |
+          set -e
+          source /opt/ros/humble/setup.bash
+          source /opt/autoware/1.5.0/setup.bash
+          unset CARLA_DIR
+          # the bridge's message bindings (.cargo/ros2-bindings), which clippy compiles against
+          colcon build --base-paths src --packages-up-to scenario_world_bridge \
+            --cargo-args --profile dev-release --cmake-args -DBUILD_TESTING=OFF > /tmp/colcon.log 2>&1 \
+            || { tail -40 /tmp/colcon.log; exit 1; }
+          cargo clippy --all-targets -- -D warnings
+      - name: Python unit tests (no Autoware, CARLA or Isaac)
+        if: startsWith(matrix.part, 'python')
+        run: |
+          set -e
+          source /opt/ros/humble/setup.bash
+          # the workspace's Python packages from the source tree, no colcon install; the suites
+          # that need the install (scensim, scensim_launch, scensim_agent, the relay) run in the
+          # queue lane
+          export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
+            -printf "$PWD/%h\n" | sort | paste -sd:)${PYTHONPATH:+:$PYTHONPATH}
+          if [ "$PART" = python-a ]; then
+            # `just test`'s scripts lane, its list read from the justfile
+            python3 -m pytest -q -p no:cacheprovider \
+              $(grep -m1 'pytest -q scripts/test_ssv2_protos.py' justfile | grep -oE 'scripts/[A-Za-z0-9_/]+\.py') \
+              --deselect scripts/test_user_site_rule.py::test_the_lanes_with_the_user_site_import_no_scipy_or_torch
+            python3 -m pytest -q -p no:cacheprovider src/czp/test scenarios/projects/roboracer/test \
+              scenarios/projects/roboracer/component/roboracer_vesc/test
+            python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
+          else
+            python3 -m pytest -q -p no:cacheprovider src/scensim_sampler/test src/scensim_batch/test
+          fi
+
+  queue:
+    needs: image
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      # the runner's own toolchains, mounted to be deleted: the build needs the disk
+      volumes:
+        - /usr/share/dotnet:/host/dotnet
+        - /usr/local/lib/android:/host/android
+        - /opt/ghc:/host/ghc
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
+    steps:
+      - name: Free disk
+        run: |
+          rm -rf /host/dotnet/* /host/android/* /host/ghc/* || true
+          df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: just build
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          start=$(date +%s)
+          just build
+          echo "just build: $(( ($(date +%s) - start) / 60 )) min on $(nproc) cores" | tee -a "$GITHUB_STEP_SUMMARY"
+          df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: just test (no Isaac lane)
+        run: |
+          set -e
+          unset ISAAC_ROOT   # the Isaac-Python lane runs in the local gate, not here
+          start=$(date +%s)
+          just test
+          echo "just test: $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: just check
+        run: |
+          set -e
+          start=$(date +%s)
+          just check
+          echo "just check: $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: sccache
+        if: always()
+        run: sccache --show-stats | tail -20
+
+  # The one required check. A lane that was skipped for this event passes; one that failed or
+  # was cancelled fails it.
+  CI:
+    needs: [image, pr, queue]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        run: |
+          echo "image ${{ needs.image.result }}, pr ${{ needs.pr.result }}, queue ${{ needs.queue.result }}"
+          for r in "${{ needs.image.result }}" "${{ needs.pr.result }}" "${{ needs.queue.result }}"; do
+            case "$r" in success|skipped) ;; *) exit 1;; esac
+          done
