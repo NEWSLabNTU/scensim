@@ -12,14 +12,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # The runs that keep the user site, each for a reason:
 # - test_record again, where a jsonschema >= 4 checks the record's schema (the system's 3.2
-#   skips those tests);
+#   skips those tests), with pytest's plugins off as the scripts lane;
 # - scensim_launch: play_launch is installed with pip --user by design, and its launcher tests
 #   spawn ~/.local/bin/play_launch, which inherits the variable and cannot import itself without
 #   the user site (10 tests skip, one fails). That lane must not import what a numpy 2 breaks:
 #   test_the_lanes_with_the_user_site_import_no_scipy_or_torch;
 # - the scripts tests that import the CARLA client (arena, crossing_aw), also pip --user: without
 #   the user site they skip (14 tests).
-WITH_USER_SITE = ("python3 -m pytest -q src/scensim_sampler/test/test_record.py",
+WITH_USER_SITE = ("PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q "
+                  "src/scensim_sampler/test/test_record.py",
                   "python3 -m pytest -q src/scensim_launch/test",
                   "python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py")
 # What a numpy 2 in ~/.local breaks: compiled modules built against the system's numpy 1.x.

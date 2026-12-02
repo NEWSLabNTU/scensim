@@ -452,9 +452,11 @@ test:
     # above: its claim tests import the system's scipy, which a numpy 2 in ~/.local breaks at
     # import ("numpy.dtype size changed"; since T6's claimtest, every host with one failed here).
     # test_record runs again with the user site, where a jsonschema >= 4 checks the record's
-    # schema (the system's 3.2 skips those two tests)
+    # schema (the system's 3.2 skips those two tests); no pytest plugins, as the other lanes with
+    # the user site: ROS's launch_testing hook imports each test module of the directory it
+    # collects in, test_claimtest's scipy among them (issue 260, 139's gate)
     PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_sampler/test
-    python3 -m pytest -q src/scensim_sampler/test/test_record.py
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_sampler/test/test_record.py
     # The batch executor (scensim_batch, 092 K2): SSv2's default vehicle behaviour in torch,
     # against SSv2's logic transcribed; skipped where torch is absent
     # (its modules import torch at load, so without torch the suite is not collected at all:
