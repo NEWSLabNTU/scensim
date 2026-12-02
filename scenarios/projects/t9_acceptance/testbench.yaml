@@ -1,0 +1,14 @@
+# t9_acceptance: testing framework T9's claim acceptance on seats (plan task 9, step 6; 133,
+# 2026-12-02). The ego is scensim_agent's simple_pilot on CARLA's Town01, alone, on
+# town01_ego_drive's route; its speed cap is drawn from an ACCEPTANCE BASE, declared, not
+# naturalistic (scenarios/models/acceptance_speed.yaml). The claims are opened from specs kept
+# with their predictions, written before any run.
+simulator: carla
+assets:
+  - dataset: carla-town-autoware-maps
+    take: [Town01, Town02, Town03, Town05, Town10]
+pilots:
+  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, ground_truth]}
+logging:
+  keep: {passed: result, failed: full, error: full}
+default: smoke   # the suite `scensim run t9_acceptance` runs: the scenario once, at its default
