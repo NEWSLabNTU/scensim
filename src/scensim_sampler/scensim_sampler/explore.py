@@ -8,8 +8,11 @@ outcomes fill the MAP-Elites archive (task 1). Stepped from outside, as K11 is:
 
 Each cell is a plain K11 directory, `dir/cells/c<i>/`, so any executor that runs a K11 stage runs
 it (`scensim search run <dir>`, the batch's runner); `explore next` names the directory and the
-records to run next. A cell is a scenario that fixes its cell attributes, with optional knobs;
-the bandit keys it by `cell_key` of the attributes a draw from it carries.
+records to run next. A cell is a scenario that fixes its cell attributes
+(`scensim.cell.<attribute>`), with optional knobs; the bandit keys it by `cell_key` of the
+attributes a draw from it carries. An attribute the scenario also declares as a parameter takes
+the parameter's value, not the fixed property: fix attributes that are not parameters, or the
+explore's cells come out the same and are refused as one.
 
 **The reward** of a step is task 2's rule: 1 when a run of the step's stage failed in a bin of
 the archive that held no failure (task 1's `new_failing_bin`), 0.5 when it failed only in bins
