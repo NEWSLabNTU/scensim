@@ -110,6 +110,8 @@ class FollowTrajectoryAgainstSSv2(unittest.TestCase):
 
 
 STALE_FIXTURE = Path(__file__).resolve().parent / "data" / "seats_225_pedestrian_stale_start.json"
+# the stale-start crossing's tolerance: see test_the_whole_crossing_holds_ssv2s_walker
+CROSSING_TOL = 1e-5
 
 
 class StaleStatusTimeAgainstSSv2(unittest.TestCase):
@@ -161,11 +163,14 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
         self.assertEqual(self.first_move(frames, "port"), self.first_move(frames, "ssv2"))
 
     def test_the_whole_crossing_holds_ssv2s_walker(self):
-        """Every frame to its completion within the K2.3 tolerance (5 cm), Euclidean, no map.
-        The 5 cm is K2.3's tolerance, applied here after the replay had shown 1.2 cm on the
-        slow legs (issue 225); tighten it once their cause is known."""
+        """Every frame to its completion within 10 um, Euclidean, no map. The fixture's poses
+        are rounded to 1e-6 m per coordinate, so it cannot tell positions closer than
+        sqrt(2) * 0.5e-6 = 0.71 um apart; the port is that close on every frame (0.707 um worst,
+        at 1.15 s) since it casts as SSv2's build does (issue 225's slow-leg residual, 1.2 cm
+        before). 10 um is 14 times that bound: a margin for the last bits of the arithmetic,
+        while a step's difference in the slow legs' chatter (0.1 mm and up) still fails."""
         for t, d, _, _ in self.replay(self.fx["pedestrian_0"]["status_time"]):
-            self.assertLessEqual(d, POSITION_TOL, f"{d:.3f} m off at t={t}")
+            self.assertLessEqual(d, CROSSING_TOL, f"{d * 1e6:.3f} um off at t={t}")
 
     def test_the_fixture_is_the_stale_start(self):
         fx = self.fx

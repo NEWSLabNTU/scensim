@@ -69,6 +69,23 @@ DEFAULT_CONSTRAINTS = {"max_acceleration": 10.0, "max_acceleration_rate": 3.0,
                        "max_speed": 50.0}
 
 
+def _size_t_cast(x):
+    """static_cast<std::size_t>(x) as SSv2's build computes it, negative x included.
+
+    follow_waypoint_controller.cpp 109 (roundTimeToFullStepsWithTolerance) casts the step count
+    to std::size_t, and getPredictedWaypointArrivalState hands it a negative constant-speed time
+    whenever a candidate overshoots its waypoint. A negative double converted to an unsigned type
+    is undefined behaviour in C++; x86-64 gcc emits cvttsd2si, a truncation to int64 then read as
+    uint64, so -1 step and below wrap to 2**64 - k steps (9.2e17 s at 0.05 s) and the candidate
+    looks hopelessly late. This mirrors the pinned build (r246's libtraffic_simulator), not the
+    code's intent: the controller at rest on its waypoint then takes its maximum acceleration,
+    which is what SSv2's entities do (scensim issue 225's slow-leg residual)."""
+    n = int(x)                      # cvttsd2si truncates toward zero
+    if n < -(1 << 63):              # out of int64: the instruction's indefinite value, 2**63
+        n = -(1 << 63)
+    return n % (1 << 64)
+
+
 class TrajectoryError(RuntimeError):
     """common::Error raised by makeUpdatedStatus: SSv2 ends the scenario with it."""
 
@@ -360,7 +377,7 @@ class FollowWaypointController:
                                   "or inf - it cannot be rounded.")
         elif remaining_time_source >= SIZE_T_MAX * dt:
             raise ControllerError("Exceeded the range of the variable type <std::size_t>.")
-        number_of_steps_source = int(remaining_time_source / dt)   # static_cast<size_t>
+        number_of_steps_source = _size_t_cast(remaining_time_source / dt)
         remaining_time = number_of_steps_source * dt
         if (remaining_time_source / dt) - (remaining_time / dt) > 1.0 - time_tolerance:
             return remaining_time + dt + time_tolerance

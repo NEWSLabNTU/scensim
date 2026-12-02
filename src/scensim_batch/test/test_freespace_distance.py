@@ -202,11 +202,11 @@ class TheSeatsRunsFlips(unittest.TestCase):
     def test_the_lateral_flip_at_13_10_after_issue_225(self):
         self.walker_flip(13.1)
 
-    @unittest.expectedFailure
-    def test_the_lateral_flip_at_78_50_issue_225s_leg_residual(self):
-        """SSv2's lateral at the 78.50 stamp is 0.302745 m, 2.7 mm past 0.3; the batch's walker
-        is about 3 mm behind SSv2's on this leg (issue 225's residual on legs 2 and 3), so the
-        batch flips a step late."""
+    def test_the_lateral_flip_at_78_50_after_issue_225s_leg_residual(self):
+        """SSv2's lateral at the 78.50 stamp is 0.302745 m, 2.7 mm past 0.3. The batch's walker
+        was 3 mm behind SSv2's on this leg and flipped a step late, until the port cast a
+        negative step count to std::size_t as SSv2's build does (issue 225's slow-leg
+        residual)."""
         self.walker_flip(78.5)
 
 
