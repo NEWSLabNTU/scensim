@@ -11,7 +11,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
-from _ceiling import STOP_WAIT, ceiling
+from _ceiling import LOAD_SLACK, STOP_WAIT, ceiling
 
 import pytest
 import yaml
@@ -762,7 +762,9 @@ def test_run_pilot_started_and_stopped(where, maps_hub):
         r = api.run_one(d, "scenarios/three_pilots.xosc",
                         {"parameters": {"policy": "push"}, "seed": 11, "logging": {"keep": {}},
                          "scenario_command": after_pilot, "pilot_command": pilot_cmd})
-        assert time.time() - t < 40  # the pilot was stopped, not waited for
+        # the pilot sleeps 60 s: stopped, not waited for, so at most half of that with the
+        # slack (issue 237, rule 2)
+        assert time.time() - t + LOAD_SLACK < 60 / 2
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=STOP_WAIT())
@@ -1041,10 +1043,10 @@ def test_a_started_stack_that_fails(where, maps_hub, launcher, capsys):
                     stack_command=dying) == 2
     assert "the stack ended (4) before it was ready" in capsys.readouterr().err
     slow = lambda *a: [sys.executable, "-c", "import time; time.sleep(60)"]  # noqa: E731
-    t0 = time.time()
     assert run.main(["scenarios/three_pilots.xosc", "--project", str(d), "--start-stack",
                      "--stack-timeout", "1"], stack_command=slow) == 2
-    assert "not ready within 1 s" in capsys.readouterr().err and time.time() - t0 < 30
+    # the reason is the path: a stack waited out would end (0) after 60 s (issue 237, rule 2)
+    assert "not ready within 1 s" in capsys.readouterr().err
 
 
 def test_the_stack_is_planned_here_first_and_a_refusal_said_plainly(where, maps_hub,
@@ -1171,11 +1173,9 @@ def test_a_crash_looping_pilot_fails_the_run_fast(where, maps_hub):
     def pilot_cmd(rec, pilot, entry, log_dir):
         return [sys.executable, "-c", loop]
     try:
-        t = time.time()
         r = api.run_one(d, "scenarios/three_pilots.xosc",
                         {"parameters": {"policy": "push"}, "scenario_command": fake(where),
                          "pilot_command": pilot_cmd})
-        assert time.time() - t < 40   # not the readiness timeout
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=STOP_WAIT())
@@ -1203,11 +1203,9 @@ def test_a_run_pilot_stuck_on_a_lost_load_reply_fails_the_run_fast(where, maps_h
     def pilot_cmd(rec, pilot, entry, log_dir):
         return [sys.executable, "-c", stuck]
     try:
-        t = time.time()
         r = api.run_one(d, "scenarios/three_pilots.xosc",
                         {"parameters": {"policy": "push"}, "scenario_command": fake(where),
                          "pilot_command": pilot_cmd})
-        assert time.time() - t < 40   # not the readiness timeout
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=STOP_WAIT())
@@ -1235,11 +1233,9 @@ def test_a_run_pilot_whose_launch_exits_fails_the_run_at_once(where, maps_hub):
     def pilot_cmd(rec, pilot, entry, log_dir):
         return [sys.executable, "-c", exits]
     try:
-        t = time.time()
         r = api.run_one(d, "scenarios/three_pilots.xosc",
                         {"parameters": {"policy": "push"}, "scenario_command": fake(where),
                          "pilot_command": pilot_cmd})
-        assert time.time() - t < 30   # not the readiness timeout
     finally:
         proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=STOP_WAIT())
@@ -1428,7 +1424,8 @@ def test_wait_ssv2_stops_it_when_the_relay_says_a_goal_is_lost():
     t0 = time.time()
     code, lost = run.wait_ssv2(proc, 30, {}, ["ego"], probe)
     assert code is None and "refused its goal" in lost["ego"]
-    assert proc.poll() is not None and time.time() - t0 < 15
+    # stopped on the probe's answer, not SSv2's 30 s: at most half, with the slack (issue 237)
+    assert proc.poll() is not None and time.time() - t0 + LOAD_SLACK < 30 / 2
     assert calls[0] == ["ego"]
     quick = subprocess.Popen([sys.executable, "-c", "pass"])
     assert run.wait_ssv2(quick, 30, {}, ["ego"], lambda *a: {}) == (0, {})

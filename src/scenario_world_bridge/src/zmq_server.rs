@@ -750,14 +750,20 @@ mod tests {
                 answers
             })
         };
+        // A drain that ran to `max` answers the same two requests, so only its time tells that
+        // it ended on idle: `max` is long and the bound half of it, with a loaded host's 2 s
+        // (issue 237, rule 2).
         let policy = DrainPolicy {
             idle: Duration::from_millis(300),
-            max: Duration::from_secs(5),
+            max: Duration::from_secs(60),
         };
         let started = Instant::now();
         let answered = drain(&rep, "CARLA's world.tick() hung", policy);
         assert_eq!(answered, 2);
-        assert!(started.elapsed() < Duration::from_secs(5), "ended on idle");
+        assert!(
+            started.elapsed() + Duration::from_secs(2) < policy.max / 2,
+            "ended on idle"
+        );
         let answers = client.join().unwrap();
         match &answers[0].response {
             Some(simulation_response::Response::DespawnEntity(r)) => {

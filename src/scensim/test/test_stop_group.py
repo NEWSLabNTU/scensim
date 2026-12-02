@@ -36,7 +36,9 @@ def test_a_child_the_leader_leaves_behind_is_stopped(tmp_path):
     assert proc.poll() is not None
     assert not groups.group_alive(proc.pid)
     assert not os.path.exists(f"/proc/{child}") or open(f"/proc/{child}/stat").read().split()[2] == "Z"
-    assert time.time() - t0 < 1.0 + 10.0 + 5.0 + 2.0  # SIGINT, SIGTERM, SIGKILL
+    # within the ladder (SIGINT, SIGTERM, SIGKILL: 1 + 10 + 5 s), scaled by the load: a hang
+    # past it fails; the stopped group above is the path (issue 237, rules 2 and 3)
+    assert time.time() - t0 < ceiling(base=1.0 + 10.0 + 5.0 + 2.0)
 
 
 def test_a_group_already_gone_is_nothing_to_stop(tmp_path, monkeypatch):

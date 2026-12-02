@@ -49,16 +49,17 @@ def test_the_agent_ends_cleanly_on_a_stop_signal(tmp_path, sig):
             assert p.poll() is None, log.read_text()
             time.sleep(0.2)
         time.sleep(1.0)
-        t0 = time.time()
         p.send_signal(sig)
-        rc = p.wait(timeout=vehicle_agent.CLOSE_BUDGET + 2.0)
-        took = time.time() - t0
+        # liveness only, scaled by the load: the path is asserted below (issue 237, rule 2)
+        rc = p.wait(timeout=ceiling(base=vehicle_agent.CLOSE_BUDGET + 2.0))
     finally:
         if p.poll() is None:
             p.kill()
     text = log.read_text()
     assert rc == 0, text
-    assert took < vehicle_agent.CLOSE_BUDGET + 1.0
+    # the close ran its steps within its budget: close_in_order names a step it left behind
+    # ("close: still in ..."), which would cost the budget; none here
+    assert "close: still in" not in text, text
     assert "terminate called" not in text and "Traceback" not in text, text
 
 

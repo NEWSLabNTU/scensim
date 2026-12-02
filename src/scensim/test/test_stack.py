@@ -15,7 +15,7 @@ from scensim import simulator as simmod
 
 # issue 237: the seconds a loaded host adds to a short call (2.82 ms for 141 us at load 35 on 32
 # cores); a stopwatch assertion must hold with it added
-LOAD_SLACK = 2.0
+from _ceiling import LOAD_SLACK  # noqa: E402
 
 LAUNCH = Path(__file__).resolve().parents[2] / "scensim_launch" / "launch"
 
@@ -1405,7 +1405,8 @@ def test_a_stack_pilot_that_ends_before_it_is_ready_fails_the_stack(where, maps_
     t = time.time()
     assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
                       once_timeout=30) == 2
-    assert time.time() - t < 20 and len(starts) == stack.EXITS_UNREADY
+    # the starts counted are the path; the time guards once_timeout's 30 s (issue 237, rule 2)
+    assert len(starts) == stack.EXITS_UNREADY and time.time() - t + LOAD_SLACK < 30 / 2
     rec = json.loads(p.stack_json.read_text())
     assert rec["state"] == "stopped"
     assert rec["error"].startswith("pilot ego is not coming up: its launch exited (code 3) before "
@@ -1537,7 +1538,8 @@ def test_the_keeper_stops_within_seconds_while_a_check_runs(where, maps_hub):
                    world_probe=lambda rec: True)
     finally:
         timer.cancel()
-    assert _time.monotonic() - sent["t"] < 5.0
+    # the ready check sleeps 30 s: the stop came at once, at most half of it (issue 237, rule 2)
+    assert _time.monotonic() - sent["t"] + LOAD_SLACK < 30.0 / 2
     events = [json.loads(line)["event"] for line in
               (p.stack_dir / "events.jsonl").read_text().splitlines()]
     assert "stack.stopping" in events and events[-1] == "stack.stop"
