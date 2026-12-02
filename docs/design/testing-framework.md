@@ -164,6 +164,11 @@ so the claims may share runs.
 - **Refuted** (the rate is above p₀) needs its own test: a confidence sequence whose lower end
   passes p₀ (survey reference B10). "Fails" in O1 is split into *refuted* and *not shown*.
 
+A claim's verdict is one of **open** (its stream is still running: no test has stopped and no
+gate has been applied; a report of an open claim says so, and `report_problems` flags it
+anywhere a final verdict is expected), **holds**, **not shown**, **refuted**, or **void** with
+its reasons.
+
 **Runs at p₀ = 0.01, α = 0.05** (computed for this draft):
 
 | Critical cells m | Zero-failure n per claim | Runs, claims separate | Mixture e-process, 0 failures |

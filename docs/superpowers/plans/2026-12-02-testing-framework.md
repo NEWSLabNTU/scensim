@@ -32,7 +32,8 @@ failures.
 - Mixture e-process (uniform prior over p₁ in [0, p₀]) at p₀ 0.01, α 0.05: holds at 449, 683,
   882 runs with 0, 1, 2 failures; 535 at 0 failures with m = 1.
 - Refuted: the mirror mixture (uniform over p₁ in [p₀, 1]) reaching 1/α'.
-- Outcomes: `holds`, `not_shown`, `refuted`, `void` (with its reason).
+- Outcomes: `open` (the stream still running), `holds`, `not_shown`, `refuted`, `void` (with
+  its reason).
 - Harness cap: 2 % of the claim's runs by default, declared in the spec; per cell, void when the
   one-sided 95 % Clopper-Pearson lower bound on the cell's harness rate exceeds the cap (1 of 5
   gives 0.0102, under 0.02).
@@ -409,16 +410,20 @@ Owner 241. Depends on task 8.
 **Interfaces.**
 - Consumes: `claims/<id>/runs.jsonl`, `spec.json`, `gates.harness_gate`,
   `gates.exchangeability_gate`.
-- Produces: `report(claim_dir: Path) -> dict` with schema `scensim.claim/1`: `verdict` (`holds`,
-  `not_shown`, `refuted`, `void`), `void_reasons`, `n`, `failures`, `errors: {pilot, harness,
-  unattributed}`, `bracket` (the verdict with every harness run counted a failure), `gates`,
+- Produces: `report(claim_dir: Path) -> dict` with schema `scensim.claim/1`: `verdict` (`open`,
+  `holds`, `not_shown`, `refuted`, `void`; `open` while the stream runs, and `report_problems`
+  flags it where a final verdict is expected), `void_reasons`, `n`, `failures`,
+  `errors: {pilot, harness, unattributed}`, `bracket` (the verdict with every harness run counted a failure), `gates`,
   `system`, `spec_sha256`; `format_report(rep) -> str`; `report_problems(rep: dict) ->
   list[str]`.
 
 **Steps.**
 1. Failing tests on canned `runs.jsonl`:
-   - `test_void_on_harness_cap`: 7 harness errors in 299 (2.3 %) gives `verdict == "void"`,
-     reason naming the cap.
+   - `test_void_on_harness_cap` (139's arithmetic; the cap is tested on the Clopper-Pearson
+     lower bound over all the claim's runs, harness errors included): 59 counted runs plus 4
+     harness errors (63 runs, lower bound 0.0220) gives `verdict == "void"`, reason naming the
+     cap; plus 3 (62 runs, 0.0133) does not void. Corrected: the plan's earlier 7 in 299 has a
+     lower bound of 0.0110 and does not void under that rule.
    - `test_bracket`: a holding claim with 2 harness errors has `bracket == "not_shown"`.
    - `test_void_on_gate`: a step in the scalars between halves gives `void`, reason
      `exchangeability`.
