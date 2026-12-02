@@ -26,7 +26,7 @@ run_seed: 7
 reason_table: {version: 1}
 scales: {no_contact: 1.0, in_lane: 0.5}
 system:
-  pilot: {kind: simple, overlays: null, component: null}
+  pilot: {kind: simple, overlays: null, autoware_overlay: null, component: null}
   car: "%s"
   world: "carla-0.9.16:Town01:map:sha256:%s"
   simulator: {name: carla, version: 0.9.16}
@@ -291,3 +291,45 @@ def test_the_command_opens_and_refuses_an_unopened_claim(tmp_path, monkeypatch, 
     assert claim_run.main(["open", str(p)], out=io.StringIO()) == 2      # opened once only
     assert claim_run.main(["run", "nothing_here"], out=io.StringIO()) == 2
     assert "not opened" in capsys.readouterr().err
+
+
+def test_t2_block_shapes(tmp_path):
+    """T2's result block (main 8fc5fecb): an item with `error` instead of a robustness (no truth
+    recorded) cannot be judged: unattributed; a robustness of +inf (no other entity) is a pass
+    whose scalar is clipped at gates.GATE_CLIP."""
+    import math
+    state, ls, _, d = run(tmp_path, robustness={1: {"no_contact": math.inf, "in_lane": 6.0}},
+                          kinds={})
+    assert ls[1]["outcome"] == "passed" and ls[1]["scalar"] == 10.0
+    (tmp_path / "e").mkdir()
+    d = opened(tmp_path / "e")
+    spec = claim.load_opened(d)
+    runner = FakeRunner(spec)
+    real = runner.__call__
+
+    def with_error(ctx, specs, **k):
+        real(ctx, specs, **k)
+        p = Path(ctx.runs_root) / "run_0000" / "result.json"
+        if p.is_file():
+            r = json.loads(p.read_text())
+            r["requirements"]["items"]["in_lane"] = {"kind": "safety",
+                                                     "error": "truth unreadable: no gap_trace"}
+            p.write_text(json.dumps(r))
+        return 0
+
+    state = claim_run.run_claim(d, ctx_for(tmp_path / "e"), runner=with_error, draw=fake_draw())
+    first = lines(d)[0]
+    assert first["outcome"] == "unattributed" and "in_lane" in first["note"]
+    assert state == "not_shown"
+
+
+def test_an_unknown_requirement_is_refused_before_any_run(tmp_path):
+    p = tmp_path / "claim.yaml"
+    p.write_text(SPEC.replace("requirements: [no_contact, in_lane]",
+                              "requirements: [no_contact, keeps_its_distance]")
+                 .replace("in_lane: 0.5", "keeps_its_distance: 1.0"))
+    d = claim.open_claim(claim.load_spec(p), tmp_path / "claims")
+    runner = FakeRunner(claim.load_opened(d))
+    with pytest.raises(claim.ClaimRefused, match="keeps_its_distance"):
+        claim_run.run_claim(d, ctx_for(tmp_path), runner=runner, draw=fake_draw())
+    assert runner.calls == []
