@@ -190,8 +190,11 @@ Suggested owner 139. Depends on nothing.
     failure landing in a new archive bin, **0.5** for a failure in a bin already holding one
     (improving its elite or not), **0.0** for a pass (even a new or improved near-miss elite):
     the bandit chases failure modes, not margins. Task 3 calls it; the rule lives in one place;
+  - `cell_key(cell: dict) -> str`: a cell's name, its canonical JSON (sorted keys); stable
+    across processes and cell order, it keys `masses` (133, 2026-12-02);
   - `Bandit(cells: list[dict], masses: dict | None, seed: int)`: Thompson sampling, one
-    Beta(1, 1) per cell; a cell whose base mass is 0 is never chosen;
+    Beta(1, 1) per cell, `masses` keyed by `cell_key`; a cell whose base mass is 0 is never
+    chosen;
   - `Bandit.choose(step: int) -> dict` (the cell; its draws seeded by (seed, step));
   - `Bandit.update(cell: dict, reward: float)`: r in [0, 1], applied by the Bernoulli trick: a
     Bernoulli(r) draw, seeded by (seed, n) with n the update's ordinal (kept in the state), is
