@@ -1428,6 +1428,12 @@ _require-carla:
 #   autoware_overlay:=false       stock Autoware, without `just build-autoware-overlay`'s fixes
 #   container_mode:=<mode>        play_launch's, default isolated
 #   play_launch_args:="<opts>"    further play_launch options, split on whitespace
+#   vehicle_physics:=spec|<carla_physics.yaml>|none
+#                                 the physics the world server put on the car, as `just run`'s
+#                                 vehicle_physics (default spec, the spec car's generated
+#                                 carla_physics.yaml): acb reads it back and drives the car on
+#                                 that physics' pedal maps (issue 247). Give `just run` and
+#                                 ego-av the same; carla_physics:= given wins.
 #
 # Usage: just ego-av [map_path:=<dir>] [rviz:=true] [name:=value ...]
 [positional-arguments]
@@ -1436,6 +1442,7 @@ ego-av *args: _require-carla
     set -e
     source "{{lib}}"; scensim_reject_env; scensim_reject_args "{{project}}" "$@"
     overlay=""; autoware_overlay=true; container_mode=isolated; play_launch_args=""
+    vehicle_physics=spec; vehicle_model=tesla_model3
     given=()
     for a in "$@"; do
         case "$a" in
@@ -1443,12 +1450,14 @@ ego-av *args: _require-carla
             autoware_overlay:=*) autoware_overlay="${a#*:=}" ;;
             container_mode:=?*) container_mode="${a#*:=}" ;;
             play_launch_args:=*) play_launch_args="${a#*:=}" ;;
+            vehicle_physics:=?*) vehicle_physics="${a#*:=}" ;;
             # The bridge spells "off" as `none`: an empty map path means that.
             accel_map_path:=|brake_map_path:=|traffic_light_map_path:=) given+=("${a}none") ;;
             relay:=none) given+=("relay:=") ;;
             # The profile includes one extra_launch, the vehicle agent; a file of the
             # user's own is included by the agent's launch (roadmap 051).
             extra_launch:=*) given+=("user_launch:=${a#*:=}") ;;
+            vehicle_model:=?*) vehicle_model="${a#*:=}"; given+=("$a") ;;
             *:=*) given+=("$a") ;;
             *) [ ${#given[@]} = 0 ] || { echo "ego-av: '$a' is not name:=value" >&2; exit 2; }
                given+=("map_path:=$a") ;;
@@ -1498,12 +1507,20 @@ ego-av *args: _require-carla
     # from the table scensim writes beside the Lanelet2 map at every Initialize, which the
     # launch file's traffic_light_map_path default (<map_path>/carla/traffic_lights.yaml)
     # finds. The CARLA world server puts the spec's physics on the ego at the spawn, so acb
-    # only reads it back (carla_physics_mode:=verify; roadmap 051). A ROS launch argument
+    # only reads it back (carla_physics_mode:=verify; roadmap 051), and it must be told which:
+    # carla_physics:= picks the pedal maps too, and acb_launch's default (none, the
+    # blueprint's) drove the spec car on the blueprint's maps (issue 247). vehicle_physics
+    # resolves as `just run`'s (stack.launch.py spec_physics). A ROS launch argument
     # cannot carry an empty value, so an empty one given here drops the default and is not
     # passed (scensim_with_defaults).
+    carla_physics="$vehicle_physics"
+    if [ "$vehicle_physics" = spec ]; then
+        carla_physics="$(ros2 pkg prefix sim_vehicle_spec)/share/sim_vehicle_spec/generated/$vehicle_model/carla_physics.yaml"
+        [ -f "$carla_physics" ] || { echo "ego-av: vehicle_physics spec: no $carla_physics (sim_vehicle_spec has no car '$vehicle_model'); give vehicle_physics:=<carla_physics.yaml>, or none" >&2; exit 2; }
+    fi
     scensim_with_defaults launch_args \
         map_path:="{{maps_dir}}/{{default_map}}" vehicle_name:=hero carla_port:={{carla_port}} \
-        carla_physics_mode:=verify \
+        carla_physics:="$carla_physics" carla_physics_mode:=verify \
         release_notify_endpoint:="tcp://127.0.0.1:$(({{ssv2_port}} + 1))" \
         release_ack_endpoint:="tcp://127.0.0.1:$(({{ssv2_port}} + 2))" \
         relay:="tcp://localhost:{{agent_port}}" rviz:=false \
