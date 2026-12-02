@@ -1,0 +1,102 @@
+# 237: wall-clock bounds in gate tests fail on a loaded host
+
+**Status:** open (118, number from 133, 2026-12-02): evidence and an inventory below; a rule
+proposed to 133, no code changed yet. **Severity:** medium. A gate can fail on code nobody
+changed, which costs a gate (about 50 minutes) and trust in the next red. **Found:** 2026-12-02,
+in 241's gate of the testing framework's task 2.
+
+## What happened
+
+`src/scensim_isaac_world/test/test_soil.py::WarpTest::test_compiled_is_fast` (line 351,
+scensim_isaac_world 47bfbe55, the test since 15af3c6, 2026-11-17) times 43 steps of the compiled
+(warp) soil kernel and asserts a mean under 400 µs a step:
+
+```python
+self.assertLess((time.perf_counter() - t0) / n, 400e-6)  # 141 us measured, loaded host
+```
+
+In 241's gate it measured **2.82 ms** a step, at a load average of 29 to 35 on 32 cores (133's
+report). The kernel did not change; the host was busy. The same mechanism failed one gate of K7
+on 2026-12-01 in another component (issue 228: lane_height_check's n2 asserted a lag in seconds,
+and a loaded host stretched the whole test process). 228's fix counted frames instead of seconds;
+this issue is about the class.
+
+## The inventory
+
+Every assertion on wall time in the suites `just test` runs (this repository and its component
+submodules; `git grep --recurse-submodules` at main 7c54d6ce for `perf_counter`, `time.time()`,
+`monotonic()`, `Instant::now`, `elapsed()` in test files and Rust test modules, then read by
+hand). Polling loops that wait for a condition up to a deadline and fail only if it never comes
+are not listed: they are liveness checks, and scensim's already scale with the load
+(`src/scensim/test/_ceiling.py`, `ceiling()`, issue 112).
+
+### A. How fast code runs: an absolute bound (the class that failed)
+
+| Test | Bound | Note |
+|---|---|---|
+| scensim_isaac_world `test_soil.py:351` `test_compiled_is_fast` | mean step < 400 µs | **failed**: 2.82 ms at load 29-35 |
+| autoware_sim_vehicle `test_lane_height_check.py:1169` `test_l3_a_live_sized_frame_on_the_route_takes_under_20_ms` | median of 7 < 20 ms | skipped when `SCENSIM_SLOW_CI=1`; the gate does not set it |
+| sim_vehicle_ecu `test_fmu.py:203` `test_it_is_cheap_enough` | mean call < 0.1 ms (`component.budget(600)`) | |
+| scensim_agent `test_simple_pilot_ros.py:101` | at least 20 controls in 1 s of wall time ("at least 20 Hz") | a rate, the same thing |
+
+### B. "It did not wait": an upper bound on elapsed time with a short margin (2 s or less)
+
+Each asserts that a call returned promptly instead of waiting out a long timeout. The idea is
+sound, but a margin of a second or less is inside what a loaded host adds.
+
+| Test | Bound |
+|---|---|
+| scensim_carla_world `tick_gate.rs:610, 622, 736` | < 250 ms |
+| scensim_carla_world `tick_gate.rs:862` | < 100 ms |
+| scensim_carla_world `tick_watchdog.rs:262` | < `SHORT` (100 ms) |
+| scensim `test_stop_group.py:47` `test_a_group_already_gone_is_nothing_to_stop` | < 1.0 s |
+| scensim_agent `test_vehicle_agent_stop.py:73` | < 1.5 s |
+| scensim `test_run.py:1800` `test_a_stopped_stack_with_an_error_is_refused_at_once` | < 2 s (against `wait=600`) |
+| scensim `test_stack.py:1505` | < 2.0 s |
+| scensim_world_server `test_server.py:954` | < 2 s |
+| autoware_carla_bridge `tick_follower.rs:358` | < 2 s (against a 5 s drain) |
+
+### C. "It did not wait", with a wide margin (5 s or more)
+
+scensim `test_assets.py:723` (< 5 s), `test_attachments.py:127` (< 5 s), `test_crashloop.py:227`
+(< 5 s), `test_stack.py:1534` (< 5 s), `test_signals.py:55` (< 10 s), `test_stop_group.py:39`
+(< 18 s), `test_own_world.py:185` (< 20 s), `test_stack.py:1403` (< 20 s), `test_run.py:765,
+1047, 1178, 1210, 1242, 1431` (15 to 40 s), `test_simulator.py:505` (< 30 s), `scripts/test_t3.py:406`
+(< 30 s); scenario_agent_relay `test_replay.py:91` (within 10 s of now); scenario_world_bridge
+`zmq_server.rs:760` (< 5 s); scensim_carla_world `tick_watchdog.rs:257` (< 5 s). None has failed
+that we know of; at load 105 on 32 cores (where `_ceiling.py` notes fixed 20-30 s waits failed)
+a 5 s margin is not safe either.
+
+### D. Lower bounds ("it waited at least")
+
+scensim `test_settings.py:174` (≥ 0.5 s), `test_stop_group.py:98` (≥ 2 s), scensim_core
+`npc_tracking.rs:1304` (≥ its bound). Load only lengthens these: safe.
+
+## The proposal (to 133; nothing changed yet)
+
+One rule, by what a test means to show:
+
+1. **Speed (class A) is not asserted in seconds in `just test`.** A test that shows the fast
+   path is fast compares it with a slower path **in the same process, interleaved**, and
+   asserts a ratio with a margin: load slows both, so it cancels. `test_compiled_is_fast`
+   becomes "the warp kernel's step is at most 1/f of the numpy kernel's", the two timed in
+   alternating batches, f set from a measurement on an idle host and on a loaded one (to be
+   measured before the change; the test's own comment gives 141 µs for warp). Where no slower
+   path exists in the process (the FMU's per-call cost, the ROS pilot's rate), the absolute
+   check moves to a test marked `perf`, which `just test` deselects and a new `just perf` runs,
+   on an idle host, its numbers recorded; the gate does not run it. `SCENSIM_SLOW_CI` is
+   retired in favour of the marker.
+2. **"It did not wait" (classes B and C) asserts the path, not a stopwatch, where it can:**
+   the reason text, the absence of the waiting line, or a fake clock (scensim_agent's tests
+   already inject `clock`). Where elapsed time is the only witness, the bound is at most half
+   the timeout it guards against and at least `ceiling()`-scaled (a small helper per component,
+   since components build on their own; Rust gets the same by reading `/proc/loadavg`). Class
+   B's 100 ms to 2 s margins are the ones to change first.
+3. **Lower bounds (class D) and polling deadlines stay** (deadlines through `ceiling()`).
+4. **New tests follow it**: `docs/design/` gains one paragraph in the testing conventions, and
+   the review checklist asks for it.
+
+Order, if 133 agrees: `test_soil` first (it failed; scensim_isaac_world's main, then the pin
+here), then class A's other three, then class B. Each red first: a red that reproduces the
+failure stretches the process, as issue 228's n2b did (`stretch=2`), rather than loading the
+whole host.
