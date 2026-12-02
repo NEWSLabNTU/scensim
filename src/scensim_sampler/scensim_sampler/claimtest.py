@@ -11,7 +11,10 @@ is an e-process against the null p > p0 (or p >= p0):
   not shown at a budget declared before the first run.
 - **refuted** (the rate is above p0): the mirror mixture, uniform over p1 in [p0, 1], reaching
   1/a'. Under any p <= p0 it is a nonnegative supermartingale, so by Ville's inequality a claim
-  whose rate is at most p0 is refuted with probability at most a'.
+  whose rate is at most p0 is refuted with probability at most a'. "Refuted" can come from a
+  single early failure (one in the first run gives e = (1 + p0) / (2 p0), 50.5 at p0 0.01): it
+  means P(fail) > p0 at confidence 1 - a', not an estimate of the failure rate; the report's
+  rate line beside it gives the size.
 
 Both mixtures are computed in log space: p0^k (1 - p0)^(n - k) is below 1e-308 near n = 70 000
 at p0 = 0.01. The integrals are incomplete beta functions, betainc(k + 1, n - k + 1, p0) *
