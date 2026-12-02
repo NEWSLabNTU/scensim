@@ -154,6 +154,15 @@ class Judge(unittest.TestCase):
         self.assertIn("static world", pv.judge(r)[2])
         self.assertEqual(pv.judge(r, expected={"static"})[0], "pass")
 
+    def test_a_wheel_on_a_rock_is_named_as_one(self):
+        """Issue 203, the user's policy (b): a wheel on a rock is a static contact, judged by the
+        floor and allowed by `static`, and its line says it was a wheel on a rock."""
+        rock = dict(contact(impulse=36.7, static=True), type="wheel_on_rock:2")
+        kind, type_, msg = pv.judge([report(1.0, [rock])], min_impulse=10.0)
+        self.assertEqual((kind, type_), ("failure", "UndeclaredContact"))
+        self.assertTrue(msg.startswith("static world (wheel 2 on a rock) 36.7 N*s"), msg)
+        self.assertEqual(pv.judge([report(1.0, [rock])], expected={"static"})[0], "pass")
+
     def test_the_first_line_names_the_contact_its_impulse_and_the_floor(self):
         _, _, msg = pv.judge([report(1.0, [contact(impulse=5470.54)])], min_impulse=10.0)
         self.assertTrue(msg.splitlines()[0].startswith(
