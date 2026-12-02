@@ -202,12 +202,16 @@ class TheSeatsRunsFlips(unittest.TestCase):
     def test_the_lateral_flip_at_13_10_after_issue_225(self):
         self.walker_flip(13.1)
 
-    def test_the_lateral_flip_at_78_50_after_issue_225s_leg_residual(self):
-        """SSv2's lateral at the 78.50 stamp is 0.302745 m, 2.7 mm past 0.3. The batch's walker
-        was 3 mm behind SSv2's on this leg and flipped a step late, until the port cast a
-        negative step count to std::size_t as SSv2's build does (issue 225's slow-leg
-        residual)."""
-        self.walker_flip(78.5)
+    def test_the_lateral_flip_at_78_50_moves_a_step_on_the_fork(self):
+        """The seats run's 78.50 stamp came from upstream SSv2, whose walker led the fork's by
+        3.03 mm there (issue 225: the upstream size_t wrap; our fork clamps, b0fc6569). The
+        condition evaluated offline on the seats ego and the fork's walker
+        (data/ssv2_fork_225_pedestrian_after_clamp.json), with the pairing that reproduces the
+        seats run's stamps from its own walker (13.10, 78.50), puts the fork's stamp at 78.55:
+        the batch flips a step before it, at 78.50, and no longer at 78.45."""
+        flips = self.batch_flips()["lateral"]
+        self.assertIn(78.5, flips)
+        self.assertNotIn(78.45, flips)
 
 
 if __name__ == "__main__":
