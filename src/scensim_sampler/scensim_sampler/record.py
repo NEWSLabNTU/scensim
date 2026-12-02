@@ -232,14 +232,19 @@ def check(rec, scenario=None, bound=False):
                        "search.normaliser carries the constants)")
     if "search" in rec and rec["search"] is not None:
         s = rec["search"]
-        if (not isinstance(s, dict) or set(s) != {"id", "generation", "stage", "normaliser"}
+        ex = s.get("explore") if isinstance(s, dict) else None
+        if (not isinstance(s, dict)
+                or set(s) - {"explore"} != {"id", "generation", "stage", "normaliser"}
+                or ("explore" in s and not (isinstance(ex, dict) and set(ex) == {"id", "cell"}
+                                            and all(isinstance(ex[k], str) and ex[k]
+                                                    for k in ("id", "cell"))))
                 or not isinstance(s["id"], str) or not s["id"]
                 or isinstance(s["generation"], bool)
                 or not (isinstance(s["generation"], int) and s["generation"] >= 0)
                 or s["stage"] not in ("cross_entropy", "fresh")
                 or not (_number(s["normaliser"]) and s["normaliser"] > 0)):
             out.append("search: null or {id, generation >= 0, stage (cross_entropy or fresh), "
-                       "normaliser > 0}")
+                       "normaliser > 0, and explore {id, cell} when an explore drew it}")
     if "world" in rec:
         v = rec["world"]
         if (not isinstance(v, dict) or set(v) != {"name", "hash"}

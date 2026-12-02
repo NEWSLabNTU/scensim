@@ -156,6 +156,28 @@ def search_cmd(a):
     return 0
 
 
+def explore_cmd(a):
+    from . import explore as X
+    if a.step == "report":
+        rep = X.report(a.dir, pooled=a.pooled, mass_draws=a.mass_draws)
+        if a.json:
+            Path(a.json).write_text(json.dumps(rep, indent=1, sort_keys=True) + "\n")
+        for c in rep["cells"]:
+            cond = c["conditional"]
+            print(f"{c['key']}: {c['steps']} steps" + ("" if cond is None else
+                  f"; P(failure | cell) {cond['p']:.4g} {cond.get('interval')}"))
+        return 0
+    st = (X.init(a.spec, a.output) if a.step == "init" else X.next_step(a.dir, a.outcomes))
+    out = a.output if a.step == "init" else a.dir
+    if st["phase"] == "done":
+        print(f"explore {st['id']}: done ({st['stop']}); explore report {out}")
+    else:
+        c = st["current"]
+        print(f"explore {st['id']}: step {c['step']}, cell {c['cell']}: run {out}/{c['records']} "
+              f"(the K11 directory {out}/{c['dir']}), then: explore next {out} --outcomes <jsonl>")
+    return 0
+
+
 def list_plugins(a):
     for name, target in sorted(plugins.known().items()):
         print(f"{plugins.PREFIX}{name}  {target}")
@@ -223,6 +245,24 @@ def main(argv=None):
     sr.add_argument("dir")
     sr.add_argument("--json", help="also write the report here (scensim.search/1)")
     s.set_defaults(func=search_cmd)
+    x = sub.add_parser("explore", help="the bandit over cells, K11 within each, the failure "
+                                       "archive (testing framework step 8), stepped from outside")
+    xs = x.add_subparsers(dest="step", required=True)
+    xi = xs.add_parser("init", help="start an explore: the first cell's draws")
+    xi.add_argument("spec", help="the explore's spec (explore: 1)")
+    xi.add_argument("-o", "--output", required=True, help="a new directory for the explore")
+    xn = xs.add_parser("next", help="read a stage's outcomes; archive, bandit, the cell's search; "
+                                    "the next draws")
+    xn.add_argument("dir")
+    xn.add_argument("--outcomes", required=True, help="a JSONL of {record, outcome: {score, "
+                                                      "error, descriptors, system}}")
+    xr = xs.add_parser("report", help="per cell, the archive ranked by the base, the bandit")
+    xr.add_argument("dir")
+    xr.add_argument("--json", help="also write the report here (scensim.explore/1)")
+    xr.add_argument("--mass-draws", type=int, default=100_000,
+                    help="draws from the base for the archive's bin masses (default 100000)")
+    xr.add_argument("--pooled", action="store_true", help=argparse.SUPPRESS)
+    x.set_defaults(func=explore_cmd)
     p = sub.add_parser("plugins", help="the sampler plug-ins found")
     p.set_defaults(func=list_plugins)
     a = ap.parse_args(argv)

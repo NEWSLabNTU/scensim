@@ -298,6 +298,32 @@
             "generation": {
               "type": "integer",
               "minimum": 0
+            },
+            "stage": {
+              "enum": [
+                "cross_entropy",
+                "fresh"
+              ]
+            },
+            "normaliser": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "explore": {
+              "type": "object",
+              "required": [
+                "id",
+                "cell"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "cell": {
+                  "type": "string"
+                }
+              }
             }
           }
         }

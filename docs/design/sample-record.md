@@ -557,6 +557,12 @@ The outcomes are a JSONL of `{record, outcome: {score, error}}` for every record
 to box, in metres, as `python3 -m scensim.truth closest` gives it. A run with an error is left
 out and counted.
 
+**Driven by an explore** (testing framework step 8, `scensim-sample explore`): each cell's
+search is a plain K11 directory whose spec carries `explore: {id, cell}`, the explore and its
+cell's key, written by `explore init`; its records' `search` block carries the same, so a record
+names the explore that drew it. The bandit over cells, the failure archive and their rates are
+testing-framework.md section 2.5's and the step 8 plan's.
+
 Each generation is a proposal file, drawn as the defensive mixture 0.9 g_t + 0.1 base, so every
 weight is at most 10 times the normaliser. The rate comes only from the fresh stage, N new
 draws from the last mixture, with the plain estimator mean(w f), its standard error and a normal
