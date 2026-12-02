@@ -10,7 +10,10 @@ belongs to the last bin. A value outside the range, NaN or missing puts the run 
 **A bin keeps its most critical run**: the lowest score (task 7's gate scalar, so a run fails at a
 score at most 0); a tie keeps the earlier run. The first failure in a bin that held none is
 `new_failing_bin`, which the bandit's reward reads (task 2). An errored run has no score: it is
-counted, not inserted.
+counted, not inserted. A failure whose values are numbers but outside the bins is a mode the grid
+did not foresee: `overflow`, kept in the `overflow` list as well as `outside` (133's call on
+139's review); the explore's reward counts it as a new bin and its report says the grid is too
+small.
 
 **One system under test per archive** (UC4): the archive records the system (the pilot, car,
 world, simulator and scensim of task 3's `system_under_test`), and refuses a run of another,
@@ -81,6 +84,7 @@ class Archive:
         self.descriptors, self.system, self.pilot = descriptors, dict(system), pilot
         self.bins = {}        # bin -> {"elite": run, "runs": n}
         self.outside = []     # runs whose values put them in no bin
+        self.overflow = []    # failures whose values are numbers outside the bins
         self.errors = 0
 
     def bin_of(self, values):
@@ -88,7 +92,7 @@ class Archive:
         return None if None in idx else idx
 
     def insert(self, run):
-        """`new_failing_bin`, `elite`, `kept`, `outside` or `error`."""
+        """`new_failing_bin`, `elite`, `kept`, `overflow`, `outside` or `error`."""
         bad = _differs(self.system, run.get("system") or {})
         if bad:
             raise ArchiveError(f"run {run.get('record_id')}: another system under test "
@@ -96,13 +100,19 @@ class Archive:
         if run.get("error"):
             self.errors += 1
             return "error"
-        b = self.bin_of(run.get("values"))
-        if b is None:
-            self.outside.append(run)
-            return "outside"
         score = run.get("score")
         if isinstance(score, bool) or not isinstance(score, (int, float)) or math.isnan(score):
             raise ArchiveError(f"run {run.get('record_id')}: score {score!r} is not a number")
+        b = self.bin_of(run.get("values"))
+        if b is None:
+            self.outside.append(run)
+            vals = [(run.get("values") or {}).get(d.name) for d in self.descriptors]
+            numbers = all(not isinstance(v, bool) and isinstance(v, (int, float))
+                          and math.isfinite(v) for v in vals)
+            if numbers and score <= 0:
+                self.overflow.append(run)
+                return "overflow"
+            return "outside"
         cur = self.bins.get(b)
         if cur is None:
             self.bins[b] = {"elite": run, "runs": 1}
@@ -185,7 +195,7 @@ def bin_masses(sampler, descriptors, draws: int = 100_000, seed: int = 0) -> dic
 def save(archive, path):
     doc = {"schema": SCHEMA, "descriptors": [asdict(d) for d in archive.descriptors],
            "system": archive.system, "pilot": archive.pilot, "errors": archive.errors,
-           "outside": archive.outside,
+           "outside": archive.outside, "overflow": archive.overflow,
            "bins": [{"bin": list(b), "elite": v["elite"], "runs": v["runs"]}
                     for b, v in sorted(archive.bins.items())]}
     Path(path).write_text(json.dumps(doc, indent=1, allow_nan=True) + "\n")
@@ -196,6 +206,6 @@ def load(path):
     if doc.get("schema") != SCHEMA:
         raise ArchiveError(f"{path}: schema {doc.get('schema')!r}, not {SCHEMA}")
     a = Archive([Descriptor(**d) for d in doc["descriptors"]], doc["system"], doc["pilot"])
-    a.errors, a.outside = doc["errors"], doc["outside"]
+    a.errors, a.outside, a.overflow = doc["errors"], doc["outside"], doc.get("overflow", [])
     a.bins = {tuple(x["bin"]): {"elite": x["elite"], "runs": x["runs"]} for x in doc["bins"]}
     return a

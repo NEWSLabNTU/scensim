@@ -15,8 +15,10 @@ the parameter's value, not the fixed property: fix attributes that are not param
 explore's cells come out the same and are refused as one.
 
 **The reward** of a step is task 2's rule: 1 when a run of the step's stage failed in a bin of
-the archive that held no failure (task 1's `new_failing_bin`), 0.5 when it failed only in bins
-already holding one, 0 when none failed. A cell whose search is done is no longer chosen.
+the archive that held no failure (task 1's `new_failing_bin`) or outside every bin (`overflow`,
+a mode the grid did not foresee: the most novel there is, 133's call; the report then says the
+grid is too small), 0.5 when it failed only in bins already holding one, 0 when none failed. A
+cell whose search is done, or whose base mass is 0, is no longer chosen.
 
 **Rates** (section 2.5; section 9, item 5): per cell only. A cell's conditional P(failure | cell)
 is its K11 fresh stage's estimate (exact weights from a proposal fixed before the draw); its
@@ -151,7 +153,7 @@ def init(spec_path, out):
              "spec_sha256": spec["sha256"], "cells": keys, "masses": masses, "mass_why": why,
              "bandit": bandit.state(), "bandit_means": {k: 0.5 for k in keys}, "done": [],
              "started": [], "steps": [], "step": 0, "phase": "explore", "current": None,
-             "stop": None}
+             "stop": None, "pending": None}
     _choose(spec, out, state)
     _save(out, state)
     return state
@@ -165,7 +167,9 @@ def _spec_file(out, i, doc):
 
 def _choose(spec, out, state):
     """The next cell (the bandit, the done cells masked by mass 0) and its stage's records."""
-    open_ = [k for k in state["cells"] if k not in state["done"]]
+    # a cell of base mass 0 is never chosen, so it never finishes: not open (139's review, E1)
+    masses0 = state["bandit"]["masses"]
+    open_ = [k for k in state["cells"] if k not in state["done"] and masses0.get(k, 1.0) > 0]
     if not open_:
         state["phase"], state["stop"], state["current"] = "done", "every cell's search is done", None
         return
@@ -175,11 +179,13 @@ def _choose(spec, out, state):
     k = cell_key(cell)
     i = state["cells"].index(k)
     d = out / "cells" / f"c{i}"
-    if k not in state["started"]:
-        st = S.init(out / "cells" / f"c{i}.yaml", d)
-        state["started"].append(k)
-    else:
+    if (d / S.STATE).is_file():
+        # started before (a step killed after this choice, before its state was saved, began it)
         st = json.loads((d / S.STATE).read_text())
+    else:
+        st = S.init(out / "cells" / f"c{i}.yaml", d)
+    if k not in state["started"]:
+        state["started"].append(k)
     g = st["generations"][-1]
     recs = d / g["records"]
     state["current"] = {"step": state["step"], "cell": k, "dir": f"cells/c{i}",
@@ -199,7 +205,13 @@ def _outcomes(path, ids):
         rid = row["record"]["id"] if isinstance(row["record"], dict) else row["record"]
         if rid not in ids:
             raise ExploreError(f"{path}: line {i + 1}: record {rid} is not this stage's")
-        got[rid] = row["outcome"] or {}
+        o = row["outcome"] or {}
+        sc = o.get("score")
+        if not o.get("error") and (isinstance(sc, bool) or not isinstance(sc, (int, float))
+                                   or sc != sc):
+            raise ExploreError(f"{path}: line {i + 1}: outcome {{score, error}}: a score is "
+                               f"required when error is not set (has {sc!r})")
+        got[rid] = o
     missing = ids - set(got)
     if missing:
         raise ExploreError(f"{path}: {len(missing)} of {len(ids)} records have no outcome")
@@ -207,6 +219,12 @@ def _outcomes(path, ids):
 
 
 def next_step(out, outcomes_path):
+    """One step: the stage's outcomes into the archive, the bandit's reward, the cell's K11 step,
+    the next cell. Safe to repeat after a kill (139's review, E2): the archive and the step's
+    figures are written first (the archive to a temporary file, the explore's state with a
+    `pending` step), then the cell's K11 step, then the archive moved into place and the state
+    finished. A repeat finds the pending step and does not insert its runs again, and skips the
+    K11 step when the cell's search has already moved past the stage."""
     out = Path(out)
     state = json.loads((out / STATE).read_text())
     spec = read_spec((out / state["spec"]).resolve())
@@ -215,6 +233,42 @@ def next_step(out, outcomes_path):
     if state["phase"] == "done":
         raise ExploreError(f"{out}: the explore is done (explore report)")
     cur = state["current"]
+    pend = state.get("pending")
+    if pend is None or pend["step"] != cur["step"]:
+        pend = _apply(spec, out, state, cur, outcomes_path)
+        state["pending"] = pend
+        _save(out, state)
+    k11 = out / cur["dir"]
+    st = json.loads((k11 / S.STATE).read_text())
+    if st["phase"] != "done" and st["generations"][-1]["generation"] == cur["generation"] \
+            and "outcomes" not in st["generations"][-1]:
+        st = S.next_step(k11, outcomes_path)
+    tmp = out / (ARCHIVE + ".tmp")
+    if tmp.is_file():
+        os.replace(tmp, out / ARCHIVE)
+    bandit = Bandit.from_state(state["bandit"])
+    if bandit.n == pend["bandit_n"]:
+        bandit.update(json.loads(cur["cell"]), pend["reward"])
+    state["bandit"] = bandit.state()
+    state["bandit_means"] = {k: bandit.mean(json.loads(k)) for k in state["cells"]}
+    if st["phase"] == "done" and cur["cell"] not in state["done"]:
+        state["done"].append(cur["cell"])
+    state["steps"].append(dict(cur, **{k: v for k, v in pend.items()
+                                       if k not in ("step", "bandit_n")}))
+    state["pending"] = None
+    state["step"] += 1
+    if state["step"] >= spec["steps"]:
+        state["phase"], state["stop"], state["current"] = ("done",
+                                                           f"the step budget ({spec['steps']})",
+                                                           None)
+    else:
+        _choose(spec, out, state)
+    _save(out, state)
+    return state
+
+
+def _apply(spec, out, state, cur, outcomes_path):
+    """The stage's runs into the archive (written to archive.json.tmp) and the step's figures."""
     recs = [json.loads(x) for x in (out / cur["records"]).read_text().splitlines() if x.strip()]
     got = _outcomes(outcomes_path, {r["id"] for r in recs})
     i = state["cells"].index(cur["cell"])
@@ -236,30 +290,18 @@ def next_step(out, outcomes_path):
         run = {"record_id": r["id"], "values": values, "score": o.get("score"),
                "error": bool(o.get("error")), "system": o.get("system") or {}, "run": r["id"]}
         results.append((run, arch.insert(run) if arch is not None else "error"))
+    if arch is not None:
+        save_archive(arch, out / (ARCHIVE + ".tmp"))
     failures = sum(1 for run, _ in results if not run["error"] and run["score"] <= 0)
     new = sum(1 for _, res in results if res == "new_failing_bin")
-    r = reward(failures > 0, new > 0)
-    bandit = Bandit.from_state(state["bandit"])
-    cell = json.loads(cur["cell"])
-    bandit.update(cell, r)
-    state["bandit"] = bandit.state()
-    state["bandit_means"] = {k: bandit.mean(json.loads(k)) for k in state["cells"]}
-    st = S.next_step(out / cur["dir"], outcomes_path)
-    if st["phase"] == "done":
-        state["done"].append(cur["cell"])
-    state["steps"].append(dict(cur, reward=r, failures=failures, new_failing_bins=new,
-                               errors=sum(1 for run, _ in results if run["error"]),
-                               outside=sum(1 for _, res in results if res == "outside"),
-                               missing_descriptors=sorted(missing)))
-    if arch is not None:
-        save_archive(arch, out / ARCHIVE)
-    state["step"] += 1
-    if state["step"] >= spec["steps"]:
-        state["phase"], state["stop"], state["current"] = "done", f"the step budget ({spec['steps']})", None
-    else:
-        _choose(spec, out, state)
-    _save(out, state)
-    return state
+    over = sum(1 for _, res in results if res == "overflow")
+    # a failure outside every bin is a mode the grid did not foresee: a new bin (133's call)
+    return {"step": cur["step"], "bandit_n": state["bandit"]["n"],
+            "reward": reward(failures > 0, new + over > 0), "failures": failures,
+            "new_failing_bins": new, "overflow": over,
+            "errors": sum(1 for run, _ in results if run["error"]),
+            "outside": sum(1 for _, res in results if res in ("outside", "overflow")),
+            "missing_descriptors": sorted(missing)}
 
 
 def report(out, pooled=False, mass_draws=100_000):
@@ -295,7 +337,9 @@ def report(out, pooled=False, mass_draws=100_000):
     if (out / ARCHIVE).is_file():
         a = load_archive(out / ARCHIVE)
         archive = {"pilot": a.pilot, "system": a.system, "errors": a.errors,
-                   "outside": len(a.outside), "bins": len(a.bins)}
+                   "outside": len(a.outside), "bins": len(a.bins), "overflow": len(a.overflow),
+                   # failures outside every bin: modes the grid did not foresee (133's call)
+                   "grid_too_small": bool(a.overflow)}
         if any(d.kind == "parameter" for d in a.descriptors):
             i0 = state["cells"].index(state["started"][0]) if state["started"] else 0
             base = S._sampler(S.read_spec(out / "cells" / f"c{i0}.yaml"))

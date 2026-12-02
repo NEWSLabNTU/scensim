@@ -288,7 +288,9 @@
           "type": "object",
           "required": [
             "id",
-            "generation"
+            "generation",
+            "stage",
+            "normaliser"
           ],
           "additionalProperties": false,
           "properties": {
@@ -318,10 +320,12 @@
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 },
                 "cell": {
-                  "type": "string"
+                  "type": "string",
+                  "minLength": 1
                 }
               }
             }
