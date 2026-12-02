@@ -1,8 +1,9 @@
 # 247: `just ego-av` drives the spec car on the blueprint's pedal maps
 
-**Status:** part 1 fixed (scensim, this change: `just ego-av` hands acb the spec's physics by
-default); part 2 open (owner 139: acb's verify should refuse a physics mismatch; acb main first,
-then the pin cascade). **Severity:** high. Beside `just run` (whose `vehicle_physics` defaults to
+**Status:** fixed 2026-12-03 in two parts: part 2 (139) acb refuses a hero on the spec's
+physics it was told none of (acb 26949bbe, pinned in 8c18b7a0; stack.launch.py's
+`carla_pilot_physics`, 1f39a18c); part 1 (this change) `just ego-av` hands acb the spec's
+physics by default. **Severity:** high. Beside `just run` (whose `vehicle_physics` defaults to
 the spec since 077 G55), `just ego-av` started acb with `carla_physics` none, so acb took the
 blueprint's pedal maps for a car the world server had put on the spec's physics: the ego ran
 away from Autoware's speed (4.17 m/s asked, 7.04 to 9.93 m/s driven) while Autoware asked for
@@ -71,16 +72,29 @@ see that the car it drives runs another physics than its maps.
    recipe (`just --no-deps ego-av`, a stub play_launch) and reads its launch arguments: spec by
    default, none with `vehicle_physics:=none`, a given `carla_physics:=` kept; red before the
    change (2 failed), green after.
-2. **acb, open (owner 139).** In verify mode acb should refuse a hero whose physics is not the
-   one it was told, `none` included: read back the hero's physics and compare it with the
-   blueprint's when `carla_physics` is none, as it does with the spec's file, and exit naming
-   both. Then a mismatch of either kind (the one here, or `just run vehicle_physics:=none` beside
-   a default `just ego-av`) ends the stack at the spawn instead of driving on the wrong maps. acb
-   main first, then the pin cascade (check_pins).
+2. **acb (139; acb 26949bbe, scensim pin 8c18b7a0).** With `carla_physics` none in verify mode
+   acb finds the spec's physics file for its car (`share/sim_vehicle_spec/generated/<car>/`) and,
+   when the hero attaches, reads it back for up to 20 x 0.5 s; a hero on the spec's physics ends
+   the run as a physics drift does (exit 4, naming the spec hash, the fields read back and the
+   `carla_physics:=` to pass), bounded by the drift ledger (refused after 2 exits). No spec file
+   found: a WARN. The stack's own ego and its other pilots take their physics arguments from
+   one function, `carla_pilot_physics` (1f39a18c). So the case here no longer drives: plain
+   `just ego-av` on the old default (`carla_physics` none) beside `just run`'s spec physics
+   exits 4 at the attach, and part 1 gives it the right file.
+
+## Checked with both parts
+
+On 55547fc6 (this change over 8c18b7a0), the same takeover scenario, probe and stock recipes,
+2026-12-03:
+
+| `just run` | `just ego-av` | acb | the car | SSv2 |
+|---|---|---|---|---|
+| default (spec) | plain (the new default) | `carla_physics .../tesla_model3/carla_physics.yaml (Verify, the carla-0.9.16 body): 4087f1401f16` | 4.24 m/s at its peak, cruising 4.15-4.17 | passed |
+| default (spec) | `carla_physics:=none` (the old default) | `carla_physics none, but the hero runs the vehicle spec's physics (spec 4087f1401f16, ...)`, exit 4 at the attach; the ego never drove | 0 | error (`/api/localization/initialize` 30 times, the ego stack gone) |
+| `vehicle_physics:=none` | `vehicle_physics:=none` | `carla_physics none: the hero runs its blueprint's own physics`, no refusal | 4.18 m/s at its peak | passed |
 
 ## Still to do
 
-- Part 2 (139).
 - `just bg-av` starts background_av.launch.xml with `carla_physics` none as well; its agent
   vehicles run the spec's physics under `just run`'s default too (roadmap 074's Y merge), so it
   likely has the same mismatch. Not measured here.
