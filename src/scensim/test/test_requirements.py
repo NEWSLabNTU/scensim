@@ -150,6 +150,14 @@ def test_lane_margin_goes_negative_through_a_lane_change(tmp_path):
     assert R.robustness(R.catalogue()["in_lane"], t, map_dir=m) < 0
 
 
+def test_lane_margin_off_every_lanelet_is_negative(tmp_path):
+    """The ego's centre 2 m beyond the right bound (y = -2): minus that distance, a failure,
+    not an error."""
+    m = lane_map(tmp_path, {1: (0, 100, 0.0, 3.5, [])})
+    t = trace(tmp_path, [{"ego": (50, -2.0, 0)}], others=())
+    assert R.robustness(R.catalogue()["in_lane"], t, map_dir=m) == pytest.approx(-2.0, abs=1e-9)
+
+
 def test_comfort_decel_hand(tmp_path):
     """Speeds 10, 9.8, 9.75 m/s along the ego's heading, 0.05 s apart: a_x = -4, then -1;
     margin a_x + 3 = -1, then 2. The first frame has no a_x."""

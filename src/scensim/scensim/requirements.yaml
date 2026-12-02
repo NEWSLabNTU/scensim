@@ -1,0 +1,29 @@
+# The requirement catalogue (testing framework, docs/design/testing-framework.md section 2.1).
+# Each entry is a one-level formula (scensim.requirements.parse): kind (safety decides a claim;
+# quality reports only), scale (the gate's divisor, section 2.4), one top-level always or
+# eventually over predicates '<quantity> <op> <threshold>' or {quantity, op, threshold, args}.
+# tau = 2.0 s, cap_s = 10 s, a_comfort = 3.0 m/s^2.
+requirements:
+  no_contact:
+    kind: safety
+    scale: 1.0          # m
+    always: ["gap > 0"]
+  ttc_min:
+    kind: safety
+    scale: 1.0          # s
+    always:
+      - {quantity: ttc, op: ">", threshold: 2.0, args: {cap_s: 10.0}}
+  in_lane:
+    kind: safety
+    scale: 0.5          # m
+    always: ["lane_margin > 0"]
+  comfort_decel:
+    kind: quality
+    scale: 1.0          # m/s^2
+    always: ["ax > -3.0"]
+  reach_goal:
+    kind: safety
+    scale: 10.0         # m
+    # args.goal ([x, y]) is the run's goal, set where the run is resolved; within 2 m
+    eventually:
+      - {quantity: goal_distance, op: "<", threshold: 2.0, args: {goal: null}}
