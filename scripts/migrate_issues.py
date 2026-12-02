@@ -16,9 +16,10 @@ then the counts. It creates nothing and opens no connection: the user reviews th
   S-parked (parked), S-held (held, on hold), S-blocked, S-needs-ruling from the status, and
   S-needs-ruling in place of P- while the severity is still to be judged. A- from
   words in the title, summary and file name; the dry run is where a wrong guess is caught.
-- A phase is active when it is a research track or its status is not done, complete, released or
-  superseded. Each becomes one C-tracking issue, its steps (`Step`, `Item` or `Part` headings)
-  as boxes.
+- A phase is active when it is a research track, or when no track names it and its status is
+  not done, complete, released, superseded, folded, deferred or parked. Each becomes one
+  C-tracking issue, its steps (`Step`, `Item` or `Part` headings) as boxes; a phase a track
+  names is that track's item and keeps its doc as history (the roadmap README).
 """
 import argparse
 import json
@@ -32,7 +33,7 @@ REPO_URL = "https://github.com/NEWSLabNTU/scensim/blob/main/"
 ROW = re.compile(r"^\| \[(\d{3})\]\(([^)]+)\) \| (.*) \| ([^|]*) \| ([^|]*) \|\s*$")
 CLOSED = ("fixed", "closed", "not a defect", "diagnosed", "explained")
 PHASE = re.compile(r"^- \[(\d{3}): ([^\]]+)\]\(([^)]+)\)\s*(.*)$")
-DONE = ("done", "complete", "released", "superseded")
+DONE = ("done", "complete", "released", "superseded", "folded", "deferred", "parked")
 STEP = re.compile(r"^#{2,4} ((?:Step|Item|Part)\b.*)$")
 
 # A- from words; a word at a boundary, lower case
@@ -139,7 +140,17 @@ def plan_phases(root):
     road = Path(root) / "docs" / "roadmap"
     out = []
     section = ""
-    for line in (road / "README.md").read_text().splitlines():
+    lines = (road / "README.md").read_text().splitlines()
+    # the phases a research track names: the track's items, their docs history (README)
+    named = set()
+    in_tracks = False
+    for line in lines:
+        if line.startswith("## "):
+            in_tracks = line[3:].lower().startswith("research tracks")
+        m = PHASE.match(line)
+        if in_tracks and m:
+            named |= set(re.findall(r"\b(\d{3})\b", m.group(4)))
+    for line in lines:
         if line.startswith("## "):
             section = line[3:].lower()
             continue
@@ -147,6 +158,8 @@ def plan_phases(root):
         if not m:
             continue
         num, title, fname, rest = m.groups()
+        if num in named:
+            continue
         rest = rest.lstrip("—- ").strip()
         bold = re.match(r"\*\*([^*]+)\*\*", rest)
         status = bold.group(1).strip() if bold else ""
