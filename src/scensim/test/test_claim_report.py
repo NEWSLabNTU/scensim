@@ -73,11 +73,15 @@ def test_void_on_harness_cap(tmp_path):
     assert rep["verdict"] == "void" and any("harness" in r and "0.02" in r
                                             for r in rep["void_reasons"])
     assert rep["gates"]["harness"]["void"] is True
+    # the denominator is every draw the claim ran, counted runs and harness errors (plan, main
+    # 7c54d6ce): 59 + 4, not 59
+    assert {k: rep["gates"]["harness"]["overall"][k] for k in ("k", "n")} == {"k": 4, "n": 63}
     (tmp_path / "b").mkdir()
     d = opened(tmp_path / "b")
     stream(d, kinds={i: "harness" for i in (3, 17, 30)})
     rep = claim_report.report(d)
     assert rep["verdict"] == "holds" and rep["gates"]["harness"]["void"] is False
+    assert {k: rep["gates"]["harness"]["overall"][k] for k in ("k", "n")} == {"k": 3, "n": 62}
 
 
 def test_bracket(tmp_path):
