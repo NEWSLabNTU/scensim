@@ -9,7 +9,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 IMPORT_LINE = "[carla-health] cannot import the carla module: No module named 'carla'"
-NO_ANSWER = "[carla-health] no answer from localhost:2000 (RuntimeError). Start it with `just carla-start`."
+NO_ANSWER = ("[carla-health] no answer from localhost:2000 (RuntimeError). "
+             "Start it with `just carla-start`.")
 HEALTHY = "[carla-health] healthy: 0.9.16, Town01, synchronous, 174 actors"
 UNHEALTHY = "[carla-health] asynchronous server would not list its actors (RuntimeError)"
 
@@ -41,7 +42,8 @@ echo "$line"
     for name, body in {
         "just": f'echo "just $*" >> "{tmp}/calls"',
         "systemctl": "exit 3",
-        "python3": f'echo "python3 $*" >> "{tmp}/calls"; ' + (f'echo "{client}"' if client else "true"),
+        "python3": (f'echo "python3 $*" >> "{tmp}/calls"; '
+                    + (f'echo "{client}"' if client else "true")),
     }.items():
         (bin_ / name).write_text(f"#!/bin/bash\n{body}\n")
         (bin_ / name).chmod(0o755)
@@ -99,7 +101,8 @@ def test_the_check_runs_with_the_servers_client(tmp_path):
                       CARLA_DIR=str(tmp_path / "CARLA_0.9.16"), PYTHONPATH="/elsewhere")
     assert p.returncode == 0, p.stderr
     lookup = [c for c in calls if c.startswith("python3")]
-    assert lookup and "scensim.simulator" in lookup[0] and str(tmp_path / "CARLA_0.9.16") in lookup[0]
+    assert lookup and "scensim.simulator" in lookup[0]
+    assert str(tmp_path / "CARLA_0.9.16") in lookup[0]
     assert f"health PYTHONPATH={client}:/elsewhere" in calls, calls
 
 
