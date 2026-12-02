@@ -61,7 +61,7 @@ from scensim import record as recordmod, runs as runsmod, slices, stack as stack
 from scensim import episodes as episodesmod, frames as framesmod, ssv2 as ssv2mod, tools as toolsmod
 from scensim import crashloop, launcher as launchermod, signals as signalsmod, world as worldmod
 from scensim import attachments as attachmentsmod, knobs as knobsmod, sampled as sampledmod
-from scensim import truth as truthmod
+from scensim import requirements as reqmod, truth as truthmod
 from scensim import anchors as anchorsmod
 from scensim import pilot_maps as pilotmapsmod
 from scensim_sampler.bindings import written
@@ -113,6 +113,9 @@ class RunSpec:
     anchors: dict = None
     # `--replay --pre-roll` (092 E1b row 2): {"mode", "lanes"[, "info"]}, set by check_pre_roll
     pre_roll: dict = None
+    # the suite's `requirements:` entries (testing framework T2): over the scenario's own
+    # (its scensim.requirements property) by name; evaluated after the run
+    requirements: list = field(default_factory=list)
 
     def __post_init__(self):
         # its own parameters: binding the world's anchors writes into them, and the specs of
@@ -528,6 +531,9 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
             raise Refused(f"{target}: expect: {v!r} is not one of {', '.join(results.VERDICTS)}")
     pilot_args = suite.get("pilot_args") or {}
     logging = suite.get("logging") or {}
+    reqs = suite.get("requirements") or []
+    if not isinstance(reqs, list):
+        raise Refused(f"{target}: requirements: a list of names or formulas")
     specs = []
     for f in files:
         for combo in combos:
@@ -555,7 +561,40 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
                                                                          scenario),
                                      pilot_args=pilot_args, logging=logging,
                                      ssv2=ssv2mod.merge(suite.get("ssv2"))))
+    checked = set()
+    for s in specs:
+        s.requirements = list(reqs)
+        if s.scenario in checked:
+            continue
+        checked.add(s.scenario)
+        try:   # refused here, before any run: an entry that does not parse, a goal missing
+            reqmod.resolve(reqmod.scenario_names(s.scenario), reqs)
+        except reqmod.RequirementError as e:
+            raise Refused(f"{target}: requirements ({s.scenario.name}): {e}") from None
     return specs, suite
+
+
+def requirements_block(spec: RunSpec, run_dir: Path, map_dir=None):
+    """result.json's `requirements` for a run (testing framework T2): the scenario's names with
+    the suite's entries over them, evaluated on the run's truth trace; None when neither
+    declares any. A requirement the trace cannot evaluate (no truth recorded) names why."""
+    names = reqmod.scenario_names(spec.scenario)
+    if not names and not spec.requirements:
+        return None
+    resolved = reqmod.resolve(names, spec.requirements)
+    try:
+        traces = truthmod.load(run_dir)
+    except Exception as e:   # noqa: BLE001  (an unreadable trace is the block's to name)
+        traces, why = [], f"truth unreadable: {e}"
+    else:
+        why = None
+    block = reqmod.result_block(resolved, traces, map_dir=map_dir)
+    if why:
+        for it in block["items"].values():
+            it.pop("robustness", None)
+            it.pop("passed", None)
+            it["error"] = why
+    return block
 
 
 def _world_anchors(project: Path):
@@ -2264,7 +2303,10 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
-        commands=commands_block, debug=debug_options(pilots, project) or None)
+        commands=commands_block, debug=debug_options(pilots, project) or None,
+        requirements=requirements_block(
+            spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
+            else None) if junit.is_file() else None)
     result.write(run_dir / "result.json")
     judged = ([contact] if contact else []) + ([box] if box else []) + judgesmod.run_all(
         judgesmod.after_verdict(judge_list), run_dir, project, verdict)
