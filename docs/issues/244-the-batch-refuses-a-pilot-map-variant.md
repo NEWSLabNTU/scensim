@@ -56,3 +56,18 @@ from a copy of the scenario, the compiler refuses next:
   should then compile (to be shown); cs3_layout's 18 stay refused by the works layout, a world
   feature listed apart (a knob layout's props per slot), not built here.
 - **C. A batched policy with its own map input.** No such policy exists; out of scope.
+
+## The fix
+
+`scensim_sampler.subset.check(path, ego="truth")`, which `compile_scenario(..., ego="truth")`
+passes through and only `agreement_run --ego-from-truth` sets, checks as `policy` except that the
+bindings in `subset.EGO_INPUTS` (the pilot's map variant, the illumination knob, TimeOfDay,
+`pilot.*` parameters) are played back: listed in the verdict's `played_back` with where and
+why, and in the agreement row as `played_back`. A policy or seats compile is unchanged. The
+premise is a test: `scensim_batch/test/test_ego_truth_inputs.py` finds no reader of any of them
+in scensim_batch or scensim.behaviour, so a model that starts reading one fails it.
+
+Tests: src/scensim_sampler/test/test_subset_ego_truth.py (the four played back by name; a
+policy and a seats compile unchanged; a world knob stays the world's; world.illumination too;
+the mode named) and src/scensim_batch/test/test_ego_truth_inputs.py (the premise; the mode
+passed by compile_scenario and set by agreement_run's from_truth), red first.
