@@ -4,7 +4,6 @@ and a sample of passed ones rerun k = 3 times on seats, x/3, reproduced (x >= 1)
 open. A fake runner stands for seats: each call returns the next canned outcome of its record."""
 import json
 import random
-from pathlib import Path
 
 import pytest
 
@@ -40,6 +39,7 @@ class FakeRunner:
 
 
 def records_file(tmp, ids):
+    tmp.mkdir(parents=True, exist_ok=True)
     p = tmp / "records.jsonl"
     p.write_text("".join(json.dumps({"id": i, "values": {"v": n}}) + "\n"
                          for n, i in enumerate(ids)))
@@ -213,3 +213,37 @@ def test_confirm_acceptance(tmp_path):
     assert rep["x_counts"] == {str(x): sum(v == x for v in hand.values()) for x in range(4)}
     assert rep["reproduced"] == sum(v >= 1 for v in hand.values())
     assert rep["stable"] == sum(v == 3 for v in hand.values())
+
+
+def test_an_archive_flags_its_elites_at_a_score_at_most_zero(tmp_path):
+    """Task 1's archive (scensim.archive/1): its elites at a score at most 0 are flagged, an
+    errored or passing elite is not; the pass sample comes from the batch's outcomes."""
+    arch = tmp_path / "archive.json"
+    arch.write_text(json.dumps({"schema": "scensim.archive/1", "system": {"car": "c1"},
+                                "pilot": "surrogate", "elites": [
+        {"bin": [0, 0], "elite": {"record_id": "f1", "score": -0.4, "error": False}},
+        {"bin": [0, 1], "elite": {"record_id": "f2", "score": 0.0, "error": False}},
+        {"bin": [1, 1], "elite": {"record_id": "e1", "score": None, "error": True}},
+        {"bin": [1, 0], "elite": {"record_id": "q1", "score": 0.7, "error": False}}]}))
+    recs = records_file(tmp_path, ["f1", "f2", "e1", "q1", "p1", "p2"])
+    out = outcomes_file(tmp_path, [], ["p1", "p2"])
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="a",
+                       outcomes=out)
+    plan = json.loads((d / C.PLAN).read_text())
+    assert plan["flagged"] == ["f1", "f2"] and plan["source"]["kind"] == "archive"
+    assert plan["pass_sample"]["ids"][0] in ("p1", "p2") and plan["system"] == {"car": "c1"}
+
+
+def test_the_command(tmp_path, capsys):
+    recs = records_file(tmp_path, ["f1", "p1"])
+    out = outcomes_file(tmp_path, ["f1"], ["p1"])
+    rc = C.main(["--confirms", str(tmp_path / "c"), "open", str(out), "--records", str(recs),
+                 "--pass-sample", "1", "--id", "cli"])
+    assert rc == 0 and "1 flagged, a pass sample of 1" in capsys.readouterr().out
+    C.run_confirm(tmp_path / "c" / "cli", FakeRunner({"f1": ["failed"] * 3, "p1": ["passed"] * 3}))
+    assert C.main(["--confirms", str(tmp_path / "c"), "report", "cli", "--json"]) == 0
+    rep = json.loads(capsys.readouterr().out)
+    assert rep["flagged"]["stable"] == 1 and rep["agreement"]["passed_fail_on_seats"]["count"] == 0
+    assert C.main(["--confirms", str(tmp_path / "c"), "report", "nope"]) == 2
+    from scensim import cli
+    assert cli.COMMANDS["confirm"][0] == "scensim.confirm"

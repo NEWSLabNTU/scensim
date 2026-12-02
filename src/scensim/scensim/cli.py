@@ -19,6 +19,8 @@ COMMANDS = {
     "drive": ("scensim.drive", "main", "drive a car by hand"),
     "isaac": ("scensim.isaac", "main", "Isaac Sim on this host"),
     "autoware": ("scensim.autoware", "main", "Autoware's carried fixes and runtime"),
+    "confirm": ("scensim.confirm", "main", "rerun a search's flagged and passed records on seats, "
+                                           "k = 3, and the agreement both ways"),
 }
 
 
