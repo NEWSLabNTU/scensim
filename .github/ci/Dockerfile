@@ -42,12 +42,15 @@ RUN wget -q -O /tmp/localrepo.deb "$AUTOWARE_DEB" \
     && du -sm /opt/autoware/1.5.0 | awk '{print "Autoware 1.5.0 installed: "$1" MB"}'
 
 # every other rosdep key of the workspace (SSv2's included), Autoware's keys skipped: they are
-# the 1.5.0 packages above, not packages.ros.org's newer ones
+# the 1.5.0 packages above, not packages.ros.org's newer ones. Also skipped: scensim's optional
+# python3-huggingface-hub-pip (`assets fetch` uses it when importable; no test does). Through
+# httpx2 it brings anyio 4, whose pytest plugin needs pytest 7 and breaks every collection under
+# Ubuntu's pytest 6.2.5 that loads plugins; the lab hosts do not have it either.
 COPY packages/ /tmp/packages/
 RUN apt-get update -qq && (rosdep update -q --rosdistro humble >/dev/null) \
     && source /opt/ros/humble/setup.bash \
     && rosdep install -y -q --rosdistro humble --from-paths /tmp/packages --ignore-src \
-        --skip-keys "$(sed 's/#.*//; /^$/d' /tmp/autoware_keys.txt | paste -sd' ')" \
+        --skip-keys "$(sed 's/#.*//; /^$/d' /tmp/autoware_keys.txt | paste -sd' ') python3-huggingface-hub-pip" \
     && rm -rf /var/lib/apt/lists/* /tmp/packages
 
 ENV RUSTUP_HOME=/opt/rust/rustup CARGO_HOME=/opt/rust/cargo PATH=/opt/rust/cargo/bin:$PATH
@@ -64,6 +67,11 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-
     && chmod -R a+rwX /opt/rust
 
 RUN python3 -m pip install -q --no-cache-dir "colcon-cargo-ros2==$COLCON_CARGO_ROS2" "ruff==$RUFF"
+
+# pytest with its plugins autoloaded, as `just test`'s lanes that keep the user site run it: a
+# plugin some install brought that this pytest cannot load fails here, not in the queue lane
+RUN cd /tmp && printf 'def test_ok():\n    pass\n' > test_plugins.py \
+    && python3 -m pytest -q -p no:cacheprovider test_plugins.py && rm test_plugins.py
 
 # what the image holds, for a job's log
 RUN { echo "scensim-ci: $(lsb_release -ds), ROS $ROS_DISTRO"; rustc --version; rustfmt +nightly --version; \
