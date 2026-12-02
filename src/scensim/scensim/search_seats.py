@@ -323,8 +323,11 @@ def behaviour(traces, source, map_dir=None):
     raise SearchSeatsError(f"no behaviour {source!r}")
 
 
-def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=None) -> dict:
-    out, traces = {}, None
+def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=None,
+                   traces=None) -> dict:
+    """The descriptors' values for one run; `traces`, when given, instead of the run's own
+    (the batch's slot: its truth.jsonl, issue 254)."""
+    out = {}
     for d in descriptors:
         if d["kind"] == "parameter":
             out[d["name"]] = _finite(parameter_value(model, sample.get("values"), d["source"]))
