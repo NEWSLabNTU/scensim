@@ -206,11 +206,10 @@ def test_resume_passes_through(tmp_path):
 
 
 def test_parameter_descriptor_from_the_record(tmp_path):
-    desc = [{"name": "ttc_entry", "kind": "parameter", "source": "ttc_entry"},
-            {"name": "missing", "kind": "parameter", "source": "nope"}]
+    desc = [{"name": "ttc_entry", "kind": "parameter", "source": "ttc_entry"}]
     _, _, (ln,), _ = run_stage(tmp_path, [record(0, ttc_entry=2.5)],
                                {"rec00": passed(no_contact=1, ttc_min=1)}, descriptors=desc)
-    assert ln["outcome"]["descriptors"] == {"ttc_entry": 2.5, "missing": None}
+    assert ln["outcome"]["descriptors"] == {"ttc_entry": 2.5}   # a lacking source: refused
 
 
 def walker_trace(brake_at=None, walk_from=4, n=12, decel=2.0):
@@ -326,9 +325,9 @@ def test_plain_search_takes_the_given_descriptors(tmp_path):
 
 # --- 139's review: sustained braking, the lead's brake onset, requirement bugs ---------------
 
-def spiked_trace(spike_at=5, brake_at=8, n=14):
-    """walker_trace's scene with one frame of -2 m/s^2 at `spike_at` (the speed back up the
-    next frame), and the real braking from `brake_at`."""
+def spiked_trace(spike_at=5, brake_at=8, n=14, dip=0.1):
+    """walker_trace's scene with one frame of -dip/0.05 m/s^2 (-2 at the default) at
+    `spike_at` (the speed back up the next frame), and the real braking from `brake_at`."""
     lines = walker_trace(brake_at=None, n=n)
     v = 8.0
     for ln in lines:
@@ -337,7 +336,7 @@ def spiked_trace(spike_at=5, brake_at=8, n=14):
         k = ln["frame"]
         if k >= brake_at:
             v = max(0.0, v - 0.1)
-        ln["entities"]["ego"]["velocity"] = [v - (0.1 if k == spike_at else 0.0), 0, 0]
+        ln["entities"]["ego"]["velocity"] = [v - (dip if k == spike_at else 0.0), 0, 0]
     return lines
 
 
@@ -383,11 +382,13 @@ def test_min_ttc_never_closing_is_null(tmp_path):
         if ln.get("type") == "frame":
             ln["entities"]["lead"]["ssv2"][0] += 0.05 * ln["frame"]
             ln["entities"]["lead"]["sim_pose"][0] += 0.05 * ln["frame"]
+    from test_requirements import lane_map
+    m = lane_map(tmp_path, {1: (-100, 200, -2, 2, ())})
     _, out, (ln,), _ = run_stage(tmp_path, [record(0)],
                                  {"rec00": passed(no_contact=1, ttc_min=1)},
                                  traces={"rec00": lines},
                                  descriptors=[{"name": "ttc", "kind": "behaviour",
-                                               "source": "min_ttc"}])
+                                               "source": "min_ttc"}], map_dir=m)
     assert ln["outcome"]["descriptors"]["ttc"] is None
     assert "Infinity" not in Path(out).read_text()
 
@@ -406,3 +407,94 @@ def test_a_requirement_bug_is_unattributed_not_harness(tmp_path):
     o = ln["outcome"]
     assert o["score"] is None and o["error"] is True and o["error_class"] == "unattributed"
     assert "ttc_min" in o["why"]
+
+
+# --- 139's code review: min_ttc needs the map, parameters not in the record, max_decel -------
+
+def test_min_ttc_without_the_map_is_refused(tmp_path):
+    """Without the map, min_ttc is null exactly when something closes ahead (ttc's shared-path
+    test needs it) and null when nothing closes: no information, so refused before any run."""
+    d = k11_dir(tmp_path, [record(0)])
+    runner = FakeRunner(tmp_path / "runs", {})
+    with pytest.raises(S.SearchSeatsError, match="min_ttc.*map"):
+        S.run_stage(d, ctx(), SCALES, [{"name": "ttc", "kind": "behaviour",
+                                        "source": "min_ttc"}],
+                    runner=runner, specs_for=specs_of, host="h")
+    assert runner.calls == []
+
+
+def test_min_ttc_with_a_closing_lead(tmp_path):
+    """With the map, a lead the ego closes on has a finite min_ttc."""
+    from test_requirements import lane_map
+    m = lane_map(tmp_path, {1: (-100, 200, -2, 2, ())})
+    _, _, (ln,), _ = run_stage(tmp_path, [record(0)], {"rec00": passed(no_contact=1, ttc_min=1)},
+                               traces={"rec00": lead_trace(lead_brake_at=2, ego_brake_at=99)},
+                               descriptors=[{"name": "ttc", "kind": "behaviour",
+                                             "source": "min_ttc"}], map_dir=m)
+    t = ln["outcome"]["descriptors"]["ttc"]
+    assert t is not None and 0 < t < 100
+
+
+def k11_with_derived(tmp_path, n=4):
+    """A real K11 directory (scensim-sample search init) whose model derives `double` from
+    speed, a value the scenario does not read, so no record holds it."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scensim_sampler" / "test"))
+    from _files import SCENARIO
+    from scensim_sampler import search as K11
+    (tmp_path / "s.xosc").write_text(SCENARIO.format(
+        cells="surface", fixed='<Property name="scensim.cell.surface" value="dry"/>'))
+    (tmp_path / "m.yaml").write_text(
+        'model: 1\nheader: {name: t, dataset: t, version: "1", licence: t}\nvariables:\n'
+        '  - {name: speed, normal: {mean: 0, sd: 1}}\n'
+        '  - {name: gap, normal: {mean: 0, sd: 1}}\nderived: {double: "speed * 2"}\n')
+    (tmp_path / "spec.yaml").write_text("search: 1\nid: t\nscenario: s.xosc\nmodel: m.yaml\n"
+                                        f"variables: [speed, gap]\nn: {n}\nseed: 1\n")
+    K11.init(tmp_path / "spec.yaml", tmp_path / "out")
+    d = tmp_path / "out"
+    recs = [json.loads(x) for x in (d / "g0.jsonl").read_text().splitlines()]
+    return d, recs
+
+
+def test_a_parameter_from_a_derived_value(tmp_path):
+    """A parameter descriptor reads the record's values, then the model's derived values, as
+    the archive's _value does (139, 133): `double` is no record's value, and is 2 x speed."""
+    d, recs = k11_with_derived(tmp_path)
+    assert all("double" not in r["values"] for r in recs)
+    runner = FakeRunner(tmp_path / "runs", {r["id"]: passed(no_contact=1, ttc_min=1)
+                                            for r in recs})
+    out = S.run_stage(d, ctx(), SCALES, [{"name": "double", "kind": "parameter",
+                                          "source": "double"},
+                                         {"name": "speed", "kind": "parameter",
+                                          "source": "speed"}],
+                      runner=runner, specs_for=specs_of, host="h")
+    lines = [json.loads(x) for x in Path(out).read_text().splitlines()]
+    for r, ln in zip(recs, lines):
+        got = ln["outcome"]["descriptors"]
+        assert got["speed"] == pytest.approx(r["values"]["speed"])
+        assert got["double"] == pytest.approx(2 * r["values"]["speed"])
+
+
+def test_a_parameter_no_record_or_model_holds_is_refused(tmp_path):
+    """A source neither in the records' values nor among the model's derived values would be
+    null on every run: refused before any run, by name."""
+    d, recs = k11_with_derived(tmp_path)
+    runner = FakeRunner(tmp_path / "runs", {})
+    with pytest.raises(S.SearchSeatsError, match="reveal_m"):
+        S.run_stage(d, ctx(), SCALES, [{"name": "reveal", "kind": "parameter",
+                                        "source": "reveal_m"}],
+                    runner=runner, specs_for=specs_of, host="h")
+    assert runner.calls == []
+
+
+def test_max_decel_is_held_and_never_negative(tmp_path):
+    """max_decel is the largest deceleration held BRAKE_FRAMES frames: a one-frame dip of
+    10 m/s^2 before braking at 2 m/s^2 gives 2; an ego that never slows gives 0."""
+    accel = walker_trace(brake_at=1, decel=-1.0)        # speeding up 1 m/s^2 throughout
+    traces = {"rec00": spiked_trace(dip=0.5), "rec01": accel}
+    _, _, lines, _ = run_stage(tmp_path, [record(0), record(1)],
+                               {"rec00": passed(no_contact=1, ttc_min=1),
+                                "rec01": passed(no_contact=1, ttc_min=1)},
+                               traces=traces, descriptors=BEHAVIOUR[1:])
+    got = [ln["outcome"]["descriptors"]["max_decel"] for ln in lines]
+    assert got == [pytest.approx(2.0, abs=1e-9), 0.0]
