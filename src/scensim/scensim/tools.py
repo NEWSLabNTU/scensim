@@ -162,6 +162,31 @@ def rmw_findings(installed_fn=None) -> list:
                     refused=True)]
 
 
+ZENOH_RMW = "rmw_zenoh_cpp"
+
+
+def zenoh_installed() -> bool:
+    """Whether rmw_zenoh_cpp is in the ament index (a pilot on rmw: zenoh needs it)."""
+    try:
+        from ament_index_python.packages import get_package_prefix
+        get_package_prefix(ZENOH_RMW)
+        return True
+    except Exception:  # noqa: BLE001 (not found, or no ROS environment)
+        return False
+
+
+def zenoh_findings(settings: dict, installed_fn=None) -> list:
+    """A pilot on ``rmw: zenoh`` on a host without rmw_zenoh_cpp (roadmap 096 A)."""
+    pilots = settings.get("pilots") if isinstance(settings.get("pilots"), dict) else {}
+    zenoh = [k for k, p in pilots.items() if isinstance(p, dict) and p.get("rmw") == "zenoh"]
+    if not zenoh or (installed_fn or zenoh_installed)():
+        return []
+    distro = os.environ.get("ROS_DISTRO") or "humble"
+    return [Finding("host", f"{ZENOH_RMW} is not installed, and "
+                    f"{', '.join(f'pilots.{k}' for k in zenoh)} runs on rmw: zenoh",
+                    f"sudo apt install ros-{distro}-rmw-zenoh-cpp", refused=True)]
+
+
 # GPU memory a stack's simulator needs on its card, roughly, as measured on Town01 (CARLA 0.9.16
 # at Epic quality, Isaac Sim 6.1 headless with the SimReady town), and a busy card's load
 GPU_NEED_MB = {"carla": 2500, "isaac": 10000}

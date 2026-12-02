@@ -4,7 +4,7 @@
 #
 #   autoware_env.bash <workspace> <autoware setup> <overlay dir|""> <overlay on: true|false>
 #                     <cuda ndt dir|""> <tensorrt lib dir|""> [--overlay <setup.bash>]...
-#                     -- <command> [args...]
+#                     [--dds NAME=VALUE]... -- <command> [args...]
 #
 # 1. Autoware (its setup.bash); 2. the Autoware overlay (roadmap 042: the blind_spot, NDT step
 # and pose_instability fixes); 3. CUDA NDT, when built (its CUDA libraries first); 4. acb's and
@@ -15,10 +15,23 @@
 # no set -e: a setup script that returns non-zero must not stop the pilot
 ws="$1" setup="$2" overlay="$3" overlay_on="$4" ndt="$5" trt="$6"
 shift 6
+# The pilot's middleware (roadmap 096 A): `--dds NAME=VALUE` for each of these, applied after
+# every setup.bash, an empty VALUE unsetting it. Without them, the stack's DDS settings win.
+dds_names=" RMW_IMPLEMENTATION ROS_DOMAIN_ID CYCLONEDDS_URI ZENOH_CONFIG_OVERRIDE ZENOH_RUNTIME "
+dds=()
 extra=()
-while [ "$1" = "--overlay" ]; do
-    extra+=("$2")
-    shift 2
+while [ "$1" = "--overlay" ] || [ "$1" = "--dds" ]; do
+    if [ "$1" = "--overlay" ]; then
+        extra+=("$2")
+        shift 2
+    elif [ "$1" = "--dds" ]; then
+        case "$dds_names" in
+            *" ${2%%=*} "*) dds+=("$2") ;;
+            *) echo "${0##*/}: --dds ${2%%=*}: not a middleware variable (one of$dds_names)" >&2
+               exit 2 ;;
+        esac
+        shift 2
+    fi
 done
 [ "$1" = "--" ] && shift
 
@@ -55,5 +68,11 @@ for f in "${extra[@]}"; do
 done
 source "$ws/scripts/autoware_tensorrt.bash"
 scensim_tensorrt_source "${trt:-$ws/third_party/tensorrt/lib}"
-for kv in "${keep_dds[@]}"; do export "$kv"; done
+if [ ${#dds[@]} -gt 0 ]; then
+    for kv in "${dds[@]}"; do
+        if [ -n "${kv#*=}" ]; then export "$kv"; else unset "${kv%%=*}"; fi
+    done
+else
+    for kv in "${keep_dds[@]}"; do export "$kv"; done
+fi
 exec "$@"

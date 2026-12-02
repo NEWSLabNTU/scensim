@@ -142,7 +142,10 @@ def test_the_stack_records_each_overlay_and_wraps_the_pilot(where, maps_hub, tmp
                                        "domain": ego["domain"]}, tmp_path)
     cut = argv.index("--")
     assert argv[0:2] == ["bash", str(stack.AUTOWARE_ENV)]
-    assert argv[cut - 2:cut] == ["--overlay", str(ws / "install" / "setup.bash")]
+    # the overlay, then the pilot's middleware (roadmap 096 A), then the command
+    at = argv.index("--overlay")
+    assert argv[at:at + 2] == ["--overlay", str(ws / "install" / "setup.bash")]
+    assert argv[at + 2] == "--dds" and at + 2 < cut
     # a launch pilot with overlays runs under overlay_env.bash; without, as before
     rec["autoware_env"] = None
     launch = dict(ego, kind="launch")

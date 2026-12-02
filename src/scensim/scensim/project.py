@@ -43,7 +43,14 @@ KINDS = ("autoware", "carla_basic", "simple", "launch", "command", "none")
 LATER_KINDS = ("container",)
 CARLA_ONLY = ("carla_basic",)
 COMMON_PILOT_KEYS = ("kind", "vehicle", "args", "lifetime", "ready", "inputs", "rviz", "component",
-                     "vehicle_interface", "direct_localization")
+                     "vehicle_interface", "direct_localization", "rmw", "domain")
+# A pilot's middleware (roadmap 096 A, issue 248): its RMW and, when fixed, its ROS domain.
+# The scenario side stays on the stack's Cyclone profile.
+RMWS = ("cyclone", "zenoh")
+MAX_ROS_DOMAIN = 232
+# the stack's Cyclone profile puts higher domains' ports past 65535 (DomainGain 1000)
+MAX_CYCLONE_DOMAIN = 57
+MIDDLEWARE_ARGS = ("CYCLONEDDS_URI", "RMW_IMPLEMENTATION", "ROS_DOMAIN_ID")
 # Issue 195: the truth reaches an autopilot's localization only through the pilot's
 # `direct_localization` (a debug option; scensim marks its runs). The vehicle sides' own switches
 # for it, and acb's retired true-pose seed, are refused as pilot arguments, by name.
@@ -575,9 +582,40 @@ def _check_pilot(name, p, sim) -> list:
                            DIRECT_LOCALIZATION_STOCK[1]))
     if p.get("vehicle") is not None and not isinstance(p["vehicle"], str):
         out.append(Finding(pf, f"{where}: vehicle: is not a catalog name"))
+    out += _middleware_problems(where, p, sim)
     if kind in overlaysmod.KINDS:
         out += overlaysmod.schema_problems(name, p)
     out += componentmod.schema_problems(name, p, sim if isinstance(sim, str) else "")
+    return out
+
+
+def _middleware_problems(where, p, sim) -> list:
+    """A pilot's ``rmw:`` and ``domain:`` (roadmap 096 A): what stays refused."""
+    pf = config.PROJECT_FILE
+    out = []
+    rmw = p.get("rmw", "cyclone")
+    if rmw not in RMWS:
+        out.append(Finding(pf, f"{where}: rmw {rmw} is not cyclone or zenoh",
+                           "rmw: cyclone (the stack's, the default) or rmw: zenoh"))
+    elif rmw == "zenoh" and sim == "isaac":
+        out.append(Finding(pf, f"{where}: rmw zenoh on Isaac: its rig publishes the ego's car "
+                           "on the stack's Cyclone profile, which a zenoh pilot would not see "
+                           "(issue 252)", "rmw: cyclone on Isaac"))
+    d = p.get("domain")
+    if d is not None:
+        if isinstance(d, bool) or not isinstance(d, int) or not 0 <= d <= MAX_ROS_DOMAIN:
+            out.append(Finding(pf, f"{where}: domain {d!r} is not a ROS domain (an integer, "
+                               f"0 to {MAX_ROS_DOMAIN})"))
+        elif rmw != "zenoh" and d > MAX_CYCLONE_DOMAIN:
+            out.append(Finding(pf, f"{where}: domain {d} on Cyclone: at most "
+                               f"{MAX_CYCLONE_DOMAIN} (the stack's profile puts higher domains' "
+                               "ports past 65535)", "a domain outside every seat's, at most 57"))
+    args = p.get("args") if isinstance(p.get("args"), dict) else {}
+    for k in MIDDLEWARE_ARGS:
+        if k in args:
+            out.append(Finding(pf, f"{where}.args.{k}: a pilot's middleware is its rmw: and "
+                               "domain:, not an argument", "remove it; set rmw: and domain: on "
+                               "the pilot"))
     return out
 
 
@@ -1307,6 +1345,7 @@ def check_project(path, scenarios: bool = True) -> list:
         launcher = "auto"
     out += on_host(toolsmod.findings(launcher))
     out += on_host(toolsmod.rmw_findings())
+    out += on_host(toolsmod.zenoh_findings(settings))
     out += on_host(toolsmod.agent_findings(settings))
     out += on_host(assets.check(project, settings))
     out += on_host(assets.hub_findings(project, settings))
