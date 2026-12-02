@@ -38,6 +38,28 @@ def base_model(sampler):
     return models[0]
 
 
+def fixed_attributes(sampler):
+    """The cell attributes to which `mass` gives 1 by construction: those the scenario fixes,
+    and those bound to a parameter the base does not draw (the scenario's value in every
+    record). Their mass is a probability within this scenario, not a share of a base that other
+    scenarios share (issue 256)."""
+    sc = sampler.scenario
+    try:
+        entry = {n for e in base_model(sampler).entries for n in e.names}
+    except _Null:
+        entry = set()
+    out = []
+    for a in sc.cell_attributes:
+        src = sc.cell_source(a, sampler.derived_ok)
+        if src is None:
+            continue
+        kind, ref = src
+        if kind == "fixed" or (kind in ("knob", "parameter") and ref not in entry
+                               and ref not in sc.anchor_bindings):
+            out.append(a)
+    return out
+
+
 def mass(sampler, cell):
     """(mass, None) or (None, why)."""
     try:

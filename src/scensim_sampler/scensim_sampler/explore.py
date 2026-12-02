@@ -36,6 +36,7 @@ from pathlib import Path
 import yaml
 
 from . import search as S
+from . import cellmass as CM
 from .archive import Archive, Descriptor, _value, bin_masses
 from .archive import load as load_archive
 from .archive import save as save_archive
@@ -47,8 +48,14 @@ ARCHIVE = "archive.json"
 SCHEMA = "scensim.explore/1"
 COND = "P(failure | cell) under the base (testing-framework.md section 2.5)"
 JOINT = "P(failure and cell) under the base: the conditional times the cell's exact mass"
+# issue 256: a cell its scenario fixes has mass 1 within that scenario; its share of the
+# population is the user's exposure statistic (testing-framework.md section 7, item 4)
+JOINT_EXPOSED = ("P(failure and cell) in the declared population: the conditional times the "
+                 "cell's declared exposure weight times the mass of its drawn attributes")
+SUMMED = ("P(failure) over the declared population: the sum of the cells' joints (no interval: "
+          "the cells' intervals are not joint)")
 SPEC_KEYS = {"explore", "id", "model", "variables", "n", "seed", "steps", "pilot", "cells",
-             "descriptors", "map"}
+             "descriptors", "map", "exposure"}
 
 
 class ExploreError(SpecError):
@@ -89,6 +96,19 @@ def read_spec(path):
     except (TypeError, KeyError) as e:
         raise ExploreError(f"{where}: a descriptor is {{name, kind, low, high, bins, source}} "
                            f"({e})") from None
+    exposure = doc.get("exposure") or {}
+    if not isinstance(exposure, dict):
+        raise ExploreError(f"{where}: exposure is {{<cell index>: <weight>}}")
+    weights = {}
+    for i, w in exposure.items():
+        if isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(cells):
+            raise ExploreError(f"{where}: exposure: no cell {i} (cells 0 to {len(cells) - 1})")
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 < w <= 1:
+            raise ExploreError(f"{where}: exposure of cell {i}: {w!r}: a share in (0, 1]")
+        weights[i] = float(w)
+    if sum(weights.values()) > 1 + 1e-9:
+        raise ExploreError(f"{where}: exposure weights sum to {sum(weights.values()):g}: shares "
+                           "of one population sum to at most 1")
     base = path.parent
     return {"id": doc["id"], "model": (base / doc["model"]).resolve() if doc.get("model") else None,
             "variables": doc.get("variables"), "n": doc["n"], "seed": doc["seed"],
@@ -96,6 +116,7 @@ def read_spec(path):
             "cells": [{"scenario": (base / c["scenario"]).resolve(),
                        "knobs": c.get("knobs") or {}} for c in cells],
             "map": (base / doc["map"]).resolve() if doc.get("map") else None,
+            "exposure": weights,
             "sha256": hashlib.sha256(data).hexdigest(), "path": path.resolve()}
 
 
@@ -142,6 +163,9 @@ def init(spec_path, out):
         doc["explore"] = {"id": spec["id"], "cell": k}
         _spec_file(out, i, doc)
         m, w = sampler.cell_mass(cell)
+        if i in spec["exposure"] and not CM.fixed_attributes(sampler):
+            raise ExploreError(f"exposure of cell {i}: its scenario fixes none of its attributes, "
+                               "so its mass is already its share of the base (issue 256)")
         cells.append(cell)
         keys.append(k)
         if m is not None:
@@ -304,9 +328,14 @@ def _apply(spec, out, state, cur, outcomes_path):
             "missing_descriptors": sorted(missing)}
 
 
-def report(out, pooled=False, mass_draws=100_000):
+def report(out, pooled=False, summed=False, mass_draws=100_000):
     """schema scensim.explore/1: per cell its K11 search, its conditional rate where its fresh
-    stage gave one and its joint through the cell's mass; the ranked archive; the bandit."""
+    stage gave one and its joint through the cell's mass; the ranked archive; the bandit.
+
+    Issue 256: a cell whose attributes its scenario fixes (`fixed`) has mass 1 within its own
+    scenario, which is not its share of the population; its joint needs the spec's declared
+    `exposure` weight, and without one it is null with `joint_why`. `summed`: also the summed
+    joint over the cells, refused unless every cell has a joint, naming those without."""
     if pooled:
         raise ExploreError("no rate is pooled over an explore's cells: the bandit changes the "
                            "mixture of cells from step to step, so only per-cell rates hold "
@@ -316,8 +345,11 @@ def report(out, pooled=False, mass_draws=100_000):
     spec = read_spec((out / state["spec"]).resolve())
     cells = []
     for i, k in enumerate(state["cells"]):
+        fixed = CM.fixed_attributes(S._sampler(S.read_spec(out / "cells" / f"c{i}.yaml")))
+        weight = spec["exposure"].get(i)
         c = {"cell": json.loads(k), "key": k, "dir": f"cells/c{i}",
              "mass": state["masses"].get(k), "mass_why": state["mass_why"].get(k),
+             "fixed": fixed, "exposure": weight, "joint_why": None,
              "steps": sum(1 for s in state["steps"] if s["cell"] == k),
              "done": k in state["done"], "conditional": None, "joint": None, "search": None}
         if k in state["started"]:
@@ -327,12 +359,33 @@ def report(out, pooled=False, mass_draws=100_000):
             e = rep["estimate"]
             if e is not None:
                 c["conditional"] = dict(e, estimand=COND)
-                if c["mass"] is not None:
-                    m = c["mass"]
-                    c["joint"] = {"estimand": JOINT, "p": e["p"] * m,
-                                  "interval": None if e.get("interval") is None
-                                  else [x * m for x in e["interval"]]}
+        if c["conditional"] is None:
+            c["joint_why"] = "no conditional yet: the cell's search has not reached its fresh stage"
+        elif c["mass"] is None:
+            c["joint_why"] = f"no exact mass: {c['mass_why']}"
+        elif fixed and weight is None:
+            c["joint_why"] = (f"its scenario fixes {', '.join(fixed)}: mass 1 within that "
+                              "scenario, not a share of the population; a joint needs the cell's "
+                              "declared exposure weight (exposure: {" + f"{i}: <share>" + "})")
+        else:
+            m = c["mass"] * (weight if fixed else 1.0)
+            e = c["conditional"]
+            c["joint"] = {"estimand": JOINT_EXPOSED if fixed else JOINT, "p": e["p"] * m,
+                          "interval": None if e.get("interval") is None
+                          else [x * m for x in e["interval"]]}
         cells.append(c)
+    summed_joint = None
+    if summed:
+        missing = [f"cell {i} {c['key']}: {c['joint_why']}" for i, c in enumerate(cells)
+                   if c["joint"] is None]
+        if missing:
+            raise ExploreError("no summed joint: every cell needs a joint, and these have none "
+                               "(issue 256; testing-framework.md section 7, item 4: no "
+                               "cross-category headline without exposure statistics): "
+                               + "; ".join(missing))
+        summed_joint = {"estimand": SUMMED, "p": sum(c["joint"]["p"] for c in cells),
+                        "interval": None,
+                        "weights": {str(i): w for i, w in sorted(spec["exposure"].items())}}
     archive = None
     if (out / ARCHIVE).is_file():
         a = load_archive(out / ARCHIVE)
@@ -349,7 +402,10 @@ def report(out, pooled=False, mass_draws=100_000):
             archive["ranked"] = None
             archive["note"] = "behaviour descriptors only: not ranked by the base (section 2.5)"
     b = state["bandit"]
-    return {"schema": SCHEMA, "id": state["id"], "phase": state["phase"], "stop": state["stop"],
-            "steps": len(state["steps"]), "cells": cells, "archive": archive,
-            "bandit": {"pulls": dict(zip(state["cells"], b["pulls"])),
-                       "means": state["bandit_means"]}}
+    rep = {"schema": SCHEMA, "id": state["id"], "phase": state["phase"], "stop": state["stop"],
+           "steps": len(state["steps"]), "cells": cells, "archive": archive,
+           "bandit": {"pulls": dict(zip(state["cells"], b["pulls"])),
+                      "means": state["bandit_means"]}}
+    if summed_joint is not None:
+        rep["summed_joint"] = summed_joint
+    return rep

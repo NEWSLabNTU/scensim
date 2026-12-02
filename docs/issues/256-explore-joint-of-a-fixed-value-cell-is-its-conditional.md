@@ -1,6 +1,6 @@
 # 256: an explore cell fixed by its scenario reports its conditional as a joint
 
-**Status:** open (118, number from 133, 2026-12-03). **Severity:** medium: a report that reads
+**Status:** fixed in code and tests (118, 2026-12-03; red ccecb93f). **Severity:** medium: a report that reads
 as a rate under one base, and is not. **Found:** 2026-12-02, by 241, writing the predictions for
 testing framework step 8 task 6 on `cs1_walker_search` (illumination x surface).
 
@@ -49,3 +49,17 @@ share of the population is an exposure statistic, which only the user can supply
 Red first: a test of the four-cell explore whose cells each fix their surface, asserting no
 joint without weights, the refusal of a summed joint naming the cells and the missing weights,
 and the joints and their sum with declared weights.
+
+## Built (118, 2026-12-03)
+
+`cellmass.fixed_attributes(sampler)` names the attributes K7's mass counts as 1 by
+construction: those the scenario fixes, and those bound to a parameter the base does not draw
+(a knob's value, the same in every record of that scenario). `explore.read_spec` takes
+`exposure: {<cell index>: <weight>}` (a cell that exists, a weight in (0, 1], the weights summing
+to at most 1); `init` refuses a weight on a cell with no fixed attribute (its mass is already
+its share). `report` writes each cell's `fixed`, `exposure` and `joint_why`; a fixed-value cell
+without a weight has no joint; with one, its joint is the conditional times the weight times
+its K7 mass (the drawn attributes'), estimand `JOINT_EXPOSED`. `report(summed=True)` adds
+`summed_joint` (no interval) or refuses, naming each cell without a joint and why.
+`Acceptance.test_explore_acceptance` asserted the old joint (the wet cell's conditional times 1);
+it now asserts no joint and the reason.

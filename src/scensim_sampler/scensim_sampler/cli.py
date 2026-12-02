@@ -159,13 +159,16 @@ def search_cmd(a):
 def explore_cmd(a):
     from . import explore as X
     if a.step == "report":
-        rep = X.report(a.dir, pooled=a.pooled, mass_draws=a.mass_draws)
+        rep = X.report(a.dir, pooled=a.pooled, summed=a.summed, mass_draws=a.mass_draws)
         if a.json:
             Path(a.json).write_text(json.dumps(rep, indent=1, sort_keys=True) + "\n")
         for c in rep["cells"]:
             cond = c["conditional"]
             print(f"{c['key']}: {c['steps']} steps" + ("" if cond is None else
-                  f"; P(failure | cell) {cond['p']:.4g} {cond.get('interval')}"))
+                  f"; P(failure | cell) {cond['p']:.4g} {cond.get('interval')}")
+                  + ("" if c["joint"] is None else f"; joint {c['joint']['p']:.4g}"))
+        if "summed_joint" in rep:
+            print(f"summed joint over the declared exposure: {rep['summed_joint']['p']:.4g}")
         return 0
     st = (X.init(a.spec, a.output) if a.step == "init" else X.next_step(a.dir, a.outcomes))
     out = a.output if a.step == "init" else a.dir
@@ -262,6 +265,9 @@ def main(argv=None):
     xr.add_argument("--mass-draws", type=int, default=100_000,
                     help="draws from the base for the archive's bin masses (default 100000)")
     xr.add_argument("--pooled", action="store_true", help=argparse.SUPPRESS)
+    xr.add_argument("--summed", action="store_true",
+                    help="also the summed joint over the cells: refused unless every cell has a "
+                         "joint (a fixed-value cell needs a declared exposure weight, issue 256)")
     x.set_defaults(func=explore_cmd)
     p = sub.add_parser("plugins", help="the sampler plug-ins found")
     p.set_defaults(func=list_plugins)
