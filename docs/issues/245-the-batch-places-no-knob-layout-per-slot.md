@@ -1,6 +1,8 @@
 # 245: the batch places no knob layout per slot
 
-**Status:** open (listed by 133, 2026-12-02; not built). **Severity:** low. cs3_layout (k9_cs3,
+**Status:** fixed in code and tests (118, 2026-12-02; design approved by 133 the same day,
+built as designed below); cs3_layout's 18 survey runs rejoin after the prediction (NAS
+092-replay-survey/118/prediction-245.md). **Severity:** low. cs3_layout (k9_cs3,
 18 runs in 092's replay survey) binds `scensim.knob.works`, a prop layout (092 K9f-b: the works
 on west_street, `layouts/Town01/west_street_closed`), and the batch's compiler refuses it as
 "the world supports this knob per slot". **Found:** 2026-12-02, diagnosing issue 244.
@@ -75,3 +77,19 @@ survey under `--ego-from-truth`.
 **Size.** One function in subset (the classification), one in compile (placements into
 entities and `present0`), no Isaac code. scensim_batch gains a dependency on
 `scensim.layouts` and `scensim.anchors`, as it already has on `scensim.behaviour`.
+
+## Built (118, 2026-12-02)
+
+As designed, red first (`test_subset_layout_knob.py`, `test_layout_props.py`: 12 failing on the
+missing arguments). `subset.is_layout_knob` and `check(..., world_knobs=)` classify the knob;
+under a batched policy it is refused by name (`LAYOUT_KNOB_POLICY`: no physical contact,
+nothing a sensor sees). `compile_scenario(..., project=)` reads the testbench's knobs, calls
+`layouts.for_run` once per distinct bound value, adds the props in memory with
+`layouts.add` (split out of `inject`, so seats and the batch write a prop the same way;
+`inject`'s bytes are unchanged), sets `present0` for the slots that bind none, and records
+`Compiled.layouts`. One case the design did not name: the survey replays a seats run's own copy
+(`scenario.xosc`), which already holds the props. A prop the scenario holds exactly as
+`layouts.add` writes it (entity and Init teleport) is that copy's and is compiled as it is,
+present in every slot, so a slot whose value adds none is refused ("compile the source");
+anything else of the same name is two writers. `agreement_run.py --project <testbench>` passes
+the testbench, and the row gains `layouts`.

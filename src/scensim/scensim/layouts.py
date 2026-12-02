@@ -203,6 +203,23 @@ def inject(source: Path, placements: list, zone_properties=()) -> bytes:
         raise LayoutError(f"{Path(source).name}: {', '.join(clash)}: a layout's prop and the "
                           "scenario's entity: two writers, rename one")
     _absolute(root, Path(source).parent)
+    add(root, placements)
+    if zone_properties:
+        from scensim import zones as zonesmod  # noqa: PLC0415
+        try:
+            zonesmod.write(root, list(zone_properties))
+        except zonesmod.ZoneError as e:
+            raise LayoutError(f"{source}: {e}") from None
+    return (b'<?xml version="1.0" encoding="UTF-8"?>\n'
+            + ET.tostring(root, encoding="utf-8", xml_declaration=False) + b"\n")
+
+
+def add(root, placements: list):
+    """Each placement (place's) as a MiscObject ScenarioObject at the end of the root's Entities
+    and a TeleportAction at the end of its Init's Actions: inject's, and the batch's in memory
+    (issue 245), so both place a prop the same way. Checks nothing."""
+    ents = root.find("Entities")
+    actions = root.find("Storyboard/Init/Actions")
     for p in placements:
         so = ET.SubElement(ents, "ScenarioObject", {"name": p["name"]})
         mo = ET.SubElement(so, "MiscObject", {"name": p["model"],
@@ -226,14 +243,6 @@ def inject(source: Path, placements: list, zone_properties=()) -> bytes:
             ET.SubElement(pos, "WorldPosition", {"x": _fmt(p["x"]), "y": _fmt(p["y"]),
                                                  "z": "0.0", "h": _fmt(p["h"]), "p": "0.0",
                                                  "r": "0.0"})
-    if zone_properties:
-        from scensim import zones as zonesmod  # noqa: PLC0415
-        try:
-            zonesmod.write(root, list(zone_properties))
-        except zonesmod.ZoneError as e:
-            raise LayoutError(f"{source}: {e}") from None
-    return (b'<?xml version="1.0" encoding="UTF-8"?>\n'
-            + ET.tostring(root, encoding="utf-8", xml_declaration=False) + b"\n")
 
 
 def sha256(data: bytes) -> str:

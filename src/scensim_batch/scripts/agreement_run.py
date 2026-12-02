@@ -93,7 +93,7 @@ def from_truth(a, run_dir, trace, S, A):
     record = json.loads(Path(a.record).read_text()) if a.record else A.run_record(run_dir)
     # the ego is played back: the bindings that reach only its inputs are played back too,
     # listed in the row (issue 244)
-    c = compile_scenario(a.scenario, [record], world, ego="truth")
+    c = compile_scenario(a.scenario, [record], world, ego="truth", project=a.project)
     if A.batch_only(c):
         raise SystemExit(f"{a.scenario}: {', '.join(A.batch_only(c))}: an Init speed on a model "
                          "entity is the batch's only (issue 175), so no agreement with seats")
@@ -149,7 +149,8 @@ def from_truth(a, run_dir, trace, S, A):
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
     row = {"scenario": Path(a.scenario).name, "engine": "none (the seats ego played back)",
            "S": S, "steps": steps, "batch_end_step": end.get("step"), "models": models,
-           "record": record, "played_back": c.verdict.played_back, **A.compare(seats, batch)}
+           "record": record, "played_back": c.verdict.played_back, "layouts": c.layouts[0],
+           **A.compare(seats, batch)}
     text = json.dumps(row, indent=1)
     if a.out:
         Path(a.out).write_text(text + "\n")
@@ -174,6 +175,10 @@ def main(argv=None):
                     help="with --ego-from-truth: the attachment's directory (its "
                          "decisions.jsonl); default the run's first that holds one")
     ap.add_argument("--record", default=None, help="the run's sample record (JSON); none: {}")
+    ap.add_argument("--project", default=None,
+                    help="the run's testbench: its world knobs that are prop layouts are placed "
+                         "per slot, as seats placed them (issue 245); without it such a knob is "
+                         "refused")
     ap.add_argument("--engine", choices=("A", "B"), default="A")
     ap.add_argument("--physics-dt", type=float, default=1 / 60,
                     help="the seats world server's physics step (scensim_isaac_world's "
@@ -262,7 +267,8 @@ def main(argv=None):
     hold_cmd = {"accel": -3.0, "velocity": 0.0, "steer": 0.0}
     from scensim_batch.compile import compile_scenario
     try:
-        ego_entity = A.the_ego(compile_scenario(a.scenario, cfg.records, world))
+        ego_entity = A.the_ego(compile_scenario(a.scenario, cfg.records, world,
+                                                project=a.project))
     except A.NoAgreement as e:
         raise SystemExit(str(e)) from None
     before = A.taken_before(trace, S, ego_entity)
