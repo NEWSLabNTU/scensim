@@ -30,6 +30,39 @@ PROFILE_RELEASES = ("1.5.0", "2.0.0", "2.1.0")
 RELEASE = re.compile(r"^\d+\.\d+\.\d+$")
 
 
+# The line scripts/autoware_overlay.bash prints when an autoware pilot sources Autoware (issue
+# 236): "overlay <its built revisions>", "overlay unstamped", or "stock (<why>)".
+OVERLAY_LINE = "scensim: autoware overlay:"
+
+
+def parse_overlay_line(line: str):
+    """``{state: overlay|stock, detail}`` of one OVERLAY_LINE, or None for another line."""
+    if not line.startswith(OVERLAY_LINE):
+        return None
+    rest = line[len(OVERLAY_LINE):].strip()
+    state, _, detail = rest.partition(" ")
+    if state not in ("overlay", "stock"):
+        return None
+    detail = detail.strip()
+    if state == "stock" and detail.startswith("(") and detail.endswith(")"):
+        detail = detail[1:-1]
+    return {"state": state, "detail": detail}
+
+
+def overlay_state(console):
+    """Which Autoware a pilot ran, from its console: the last OVERLAY_LINE (a respawned pilot
+    sources again), or None (no console, or one from before issue 236)."""
+    try:
+        lines = Path(console).read_text(errors="replace").splitlines()
+    except OSError:
+        return None
+    for line in reversed(lines):
+        got = parse_overlay_line(line)
+        if got is not None:
+            return got
+    return None
+
+
 def release_of(setup) -> str:
     """The Autoware release a setup.bash belongs to: the nearest version-named directory above
     it (/opt/autoware/2.1.0/setup.bash -> 2.1.0), or None (an Autoware in the ROS prefix)."""

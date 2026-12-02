@@ -99,11 +99,17 @@ scensim_autoware_overlay_build() {
 # Source the overlay into the calling shell, after Autoware's setup. On by default when
 # built. $1: overlay dir; $2: true (default) or false, a recipe's autoware_overlay:= argument
 # (false runs the stock packages).
+# The one line that records which Autoware a pilot runs (issue 236): scensim reads the last one
+# in the pilot's console into the run's provenance (scensim.autoware.overlay_state).
+scensim_autoware_overlay_say() {
+    echo "scensim: autoware overlay: $*" >&2
+}
 scensim_autoware_overlay_source() {
     local dir="$1"
     case "${2:-true}" in
         0|false|off)
             echo "[just] autoware_overlay:=false: stock Autoware packages, no overlay" >&2
+            scensim_autoware_overlay_say "stock (autoware_overlay:=false)"
             return 0 ;;
         1|true|on) ;;
         *) echo "[just] autoware_overlay:=$2 is not true or false" >&2; exit 2 ;;
@@ -113,6 +119,8 @@ scensim_autoware_overlay_source() {
     if [ -n "$running" ] && [ "$running" != "$SCENSIM_AUTOWARE_OVERLAY_RELEASE" ]; then
         echo "[just] Autoware $running: the overlay carries fixes for Autoware" \
              "$SCENSIM_AUTOWARE_OVERLAY_RELEASE and is not sourced (stock $running packages)" >&2
+        scensim_autoware_overlay_say "stock (Autoware $running; the overlay fixes" \
+            "$SCENSIM_AUTOWARE_OVERLAY_RELEASE)"
         return 0
     fi
     if [ ! -f "$dir/install/local_setup.bash" ]; then
@@ -122,6 +130,7 @@ scensim_autoware_overlay_source() {
         echo "[just]   and whose pose_instability_detector can die on a second localization" >&2
         echo "[just]   initialize, which an agent's reset makes when it retries (docs/issues/027)." >&2
         echo "[just]   Build it: ros2 run scensim autoware overlay (or just build-autoware-overlay)" >&2
+        scensim_autoware_overlay_say "stock (not built)"
         return 0
     fi
     local built pinned
@@ -139,4 +148,6 @@ scensim_autoware_overlay_source() {
     fi
     # local_setup: the overlay alone, on top of the Autoware already sourced
     source "$dir/install/local_setup.bash"
+    built="${built%"${built##*[![:space:]]}"}"
+    scensim_autoware_overlay_say "overlay ${built:-unstamped}"
 }

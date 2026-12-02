@@ -16,7 +16,7 @@ run_seed: 7
 reason_table: {version: 1}
 scales: {no_contact: 1.0, ttc_min: 1.5}
 system:
-  pilot: {kind: simple, overlays: null, component: null}
+  pilot: {kind: simple, overlays: null, autoware_overlay: null, component: null}
   car: "%s"
   world: "carla-0.9.16:Town01:map:sha256:%s"
   simulator: {name: carla, version: 0.9.16}

@@ -186,8 +186,8 @@ def load_opened(claim_dir) -> ClaimSpec:
 
 
 def system_under_test(result: dict, sample: dict) -> dict:
-    """What a run ran, as a claim names it: the ego's pilot (kind, its overlays' commits, its
-    control component), the car (spec_hash), the world (its hash), the simulator (name and
+    """What a run ran, as a claim names it: the ego's pilot (kind, its overlays' commits, the
+    Autoware fix overlay or stock packages (issue 236), its control component), the car (spec_hash), the world (its hash), the simulator (name and
     version) and the scensim commit."""
     prov = result.get("provenance") or {}
     pilot = (result.get("pilots") or {}).get(EGO) or {}
@@ -197,6 +197,7 @@ def system_under_test(result: dict, sample: dict) -> dict:
     return {
         "pilot": {"kind": pilot.get("kind"),
                   "overlays": (prov.get("overlays") or {}).get(EGO),
+                  "autoware_overlay": (prov.get("autoware_overlay") or {}).get(EGO),
                   "component": (prov.get("components") or {}).get(EGO)},
         "car": ((sample or {}).get("car") or {}).get("spec_hash"),
         "world": ((sample or {}).get("world") or {}).get("hash"),

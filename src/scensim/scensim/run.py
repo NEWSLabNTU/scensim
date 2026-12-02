@@ -1132,6 +1132,21 @@ _NO_PACKAGE = re.compile(r"[Pp]ackage '([^']+)' not found")
 _LAUNCH_FAILED = re.compile(r"Caught exception in launch[^:]*:\s*(.*)")
 
 
+def autoware_overlays(rec: dict, pilots, logs: Path) -> dict:
+    """``{entity: {state, detail}}``: which Autoware each autoware pilot ran, the fix overlay
+    or stock packages (issue 236), from its console; pilots whose console has no such line
+    are left out."""
+    from scensim import autoware as awmod   # noqa: PLC0415
+    out = {}
+    for p in pilots:
+        if p.get("kind") != "autoware":
+            continue
+        got = awmod.overlay_state(pilot_console(rec, p, logs))
+        if got is not None:
+            out[p["entity"]] = got
+    return out
+
+
 def pilot_console(rec: dict, p: dict, logs: Path) -> Path:
     """Where a pilot's launch writes its screen: the run's logs for a per-run pilot, else the
     stack's proc/."""
@@ -2179,6 +2194,9 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         prov["carla"] = carla_launch   # the CARLA and its command line (077 item 54)
     if load_start is not None:
         prov["load"] = {"start": load_start, "end": load_end or results.host_load()}
+    aw = autoware_overlays(rec, pilots, logs)
+    if aw:
+        prov["autoware_overlay"] = aw   # the fix overlay or stock Autoware, per pilot (issue 236)
     overlays = {p["entity"]: p["overlays"] for p in pilots if p.get("overlays")}
     if overlays:
         prov["overlays"] = overlays   # each pilot's own workspaces, path and commit (G60)
