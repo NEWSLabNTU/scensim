@@ -731,7 +731,9 @@ class BatchRun:
         """Entity i added in the slots of `mask` (storyboard.AddEntity): at its compiled pose
         (its add position), at rest, a default vehicle's speed target, jobs and constraints
         cleared (SSv2 spawns it with a new behaviour), its pose written into the storyboard's
-        view so a condition later in this tick reads it (SSv2's entity exists from the add)."""
+        view and into the step's observation, so a condition or a private action later in this
+        tick reads it (SSv2's entity exists from the add, add_entity_action.cpp 48-183; issue
+        233: a FollowTrajectoryAction started in the add's tick read NaN)."""
         c = self.c
         px, py, pyaw = c.x[:, i], c.y[:, i], c.yaw[:, i]
         if i in self.defaults and self.vehicles is not None:
@@ -749,10 +751,10 @@ class BatchRun:
             self.vjob = torch.where(m, torch.zeros_like(self.vjob), self.vjob)
             vx, vy, vyaw = veh.poses()
             px, py, pyaw = vx[:, d], vy[:, d], vyaw[:, d]
-        view = self.ctx.obs
-        if view is not None:
-            for k, val in (("x", px), ("y", py), ("yaw", pyaw), ("v", torch.zeros_like(px))):
-                view[k][:, i] = torch.where(mask, val.to(view[k].dtype), view[k][:, i])
+        for view in (self.ctx.obs, self.obs):
+            if view is not None:
+                for k, val in (("x", px), ("y", py), ("yaw", pyaw), ("v", torch.zeros_like(px))):
+                    view[k][:, i] = torch.where(mask, val.to(view[k].dtype), view[k][:, i])
 
 
 
