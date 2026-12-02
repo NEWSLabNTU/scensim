@@ -1,6 +1,7 @@
 # 251: a cached file changed in the tick its stat key was recorded is missed
 
-**Status:** open (243, assigned by 133, 2026-12-02). **Severity:** medium. `assets check` takes a
+**Status:** fixed 2026-12-02 (243, assigned by 133): a stat key is recorded only once the
+coarse clock has passed its file's ctime. **Severity:** medium. `assets check` takes a
 cached file as unchanged when its stat key (size, mtime, ctime, inode) is the one it was last
 hashed under (roadmap 077, G35). A file rewritten at the same size within the same clock tick as
 that key was recorded keeps all four, so the change is missed: the check passes files that are
@@ -48,3 +49,12 @@ this host's), the digest is not recorded and the file is hashed again next time.
 
 The red test is deterministic: it drives a fake coarse clock and a ctime that only moves with
 it, so a rewrite in the recording tick is certain, not a 4-in-10 chance.
+
+## Result (2026-12-02, host 243)
+
+The three tests with the fake clock: 2 of 3 failed on main's `assets.py` in 8 of 8 runs (the
+check returned the stale digest), and pass with the fix; the third (an unchanged file is not
+hashed again) passes on both. test_assets.py: 53 passed, 3 runs, 24.9 s, as main's 50 in 24.9 s.
+test_a_changed_file_is_caught alone, 50 runs each: 0 failures on main's code and 0 with the fix
+on this host, idle; NXP 175's 4 in 10 was measured elsewhere, so the flake's rate is a host's
+and its load's, and the deterministic tests are what pin the fix.
