@@ -331,7 +331,9 @@ def main(argv=None):
                                           for n in entities}),
              "steps": A.context_steps(run_dir / "context.jsonl", step_time)
              if (run_dir / "context.jsonl").exists() else {},
-             **A.seats_outcome(run_dir)}
+             **A.seats_outcome(run_dir),
+             # the seats frame of the batch's frame 0 (issue 239's offset; 139's review)
+             "frame_base": min(f.frame for f in trace.frames) + S}
     # no truth export on an engine run: box_gap is named, its agreement unknown (issue 239)
     batch = {"poses": rec.poses, "steps": rec.steps,
              "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome),
