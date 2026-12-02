@@ -1356,6 +1356,24 @@ def pilot_dds(record: dict, pilot: dict) -> dict:
     return out
 
 
+def pilot_middleware(pilot: dict) -> dict:
+    """What a run records of a pilot's middleware (roadmap 096 A): its RMW, its domain and, on
+    zenoh, the router. A stack from before 096 A ran every pilot on Cyclone."""
+    out = {"rmw": pilot.get("rmw") or "cyclone", "domain": pilot.get("domain")}
+    if out["rmw"] == "zenoh":
+        out["zenoh_router"] = (pilot.get("zenoh") or {}).get("router", "")
+    return out
+
+
+def env_exports(dds: dict) -> str:
+    """``pilot_dds`` as a shell line: the exports, then what it must not have, unset."""
+    import shlex as _shlex
+    sets = [f"{k}={_shlex.quote(v)}" for k, v in dds.items() if v != ""]
+    unsets = [k for k, v in dds.items() if v == ""]
+    line = "export " + " ".join(sets)
+    return line + (f"; unset {' '.join(unsets)}" if unsets else "")
+
+
 def dds_flags(dds: dict) -> list:
     """``pilot_dds`` as the env scripts take it, applied after every setup.bash."""
     out = []

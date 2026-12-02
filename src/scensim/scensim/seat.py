@@ -534,6 +534,34 @@ def env_line(seat: Seat, group: str, settings: dict = None) -> str:
             f"CYCLONEDDS_URI=file://{cyclone_profile(settings)}")
 
 
+def is_group(group: str) -> bool:
+    """``scenario``, ``pilot:<k>`` or ``<k>``; anything else names an entity."""
+    k = group[len("pilot:"):] if group.startswith("pilot:") else group
+    return group == "scenario" or k.isdigit()
+
+
+def entity_env_line(seat: Seat, entity: str, settings: dict, project) -> str:
+    """The exports of ``entity``'s pilot in this project's stack on ``seat`` (its stack.json):
+    its domain and middleware (roadmap 096 A), what its processes and checks run on."""
+    from scensim import stack as stackmod  # noqa: PLC0415 (stack imports seat)
+    if project is None:
+        raise ConfigError(f"group {entity!r}: an entity needs a project (--project)")
+    link = (stackmod.project_root(settings["logs"], Path(project).resolve().name)
+            / f"seat-{seat.index}-current" / stackmod.STACK_JSON)
+    try:
+        rec = stackmod.read_json(link)
+    except (OSError, ValueError):
+        raise ConfigError(f"group {entity!r}: no stack of this project on seat {seat.index} "
+                          f"({link}); an entity's exports come from its stack's stack.json")
+    pilots = {p["entity"]: p for p in rec.get("pilots") or []}
+    p = pilots.get(entity)
+    if p is None:
+        raise ConfigError(f"group {entity!r}: not a pilot of the stack on seat {seat.index} "
+                          f"(its pilots: {', '.join(pilots) or 'none'})")
+    # a stack from before 096 A ran every pilot on its Cyclone profile, which pilot_dds gives
+    return stackmod.env_exports(stackmod.pilot_dds(rec, p))
+
+
 # ---------------------------------------------------------------------------- command
 
 def _format_numbers(s: Seat) -> str:
@@ -568,7 +596,7 @@ def main(argv=None) -> int:
     sub.add_parser("show", help="every seat, its numbers and its holder")
     sub.add_parser("release", help="set your seat back to auto")
     p = sub.add_parser("env", help="the ROS exports for a group of your seat")
-    p.add_argument("group", help="scenario, pilot:<k> or <k>")
+    p.add_argument("group", help="scenario, pilot:<k>, <k>, or an entity of your stack")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -644,7 +672,8 @@ def main(argv=None) -> int:
                 s = held[0]
             else:
                 s = resolve(settings, source)
-            print(env_line(s, args.group, settings))
+            print(env_line(s, args.group, settings) if is_group(args.group)
+                  else entity_env_line(s, args.group, settings, project))
             return EXIT_OK
     except SeatTaken as e:
         return _err(str(e))
