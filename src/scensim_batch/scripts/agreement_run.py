@@ -26,6 +26,7 @@ import argparse
 import importlib.util
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 from aib import app_exit
@@ -64,15 +65,6 @@ def start_frames(trace):
     sys.path.insert(0, str(HERE.parents[1] / "scensim"))
     from scensim.truth import start_frames as sf
     return sf(trace)
-
-
-def _seats_outcome(run_dir):
-    """The seats run's verdict (result.json), in the batch's words: passed, failed, or
-    running (SSv2's timeout)."""
-    p = run_dir / "result.json"
-    if not p.exists():
-        return None
-    return json.loads(p.read_text()).get("verdict")
 
 
 def resolved_anchors(map_dir):
@@ -116,20 +108,18 @@ def from_truth(a, run_dir, trace, S, A):
     run.reset()
     rec = A.BatchRecorder(run)
     rec.record(run.obs)
-    truth = None
-    if a.truth_out:
-        # 092 K11b: the batch's own truth, for scensim.truth's closest gap per slot
-        from scensim_batch.truth import TruthRecorder
-        truth = TruthRecorder(run, map_name=trace.episode.map, step_time=step_time)
-        truth.begin(run.obs)
+    # the batch's own truth: box_gap's measure on the batch's side (issue 239), and with
+    # --truth-out the export for scensim.truth's closest gap per slot (092 K11b)
+    from scensim_batch.truth import TruthRecorder
+    truth = TruthRecorder(run, map_name=trace.episode.map, step_time=step_time)
+    truth.begin(run.obs)
     end = {}
     cmd = {"valid": [True], "acceleration": [0.0], "velocity": [0.0], "gear": [2],
            "tire_angle": [0.0]}
     for _ in range(steps - 1 + END_SLACK):
         obs = run.step(cmd, step_time)
         rec.record(obs)
-        if truth is not None:
-            truth.record(obs)
+        truth.record(obs)
         out = run.outcome()[0]
         if out != "running":
             end["outcome"], end["step"] = out, rec.k - 1
@@ -145,14 +135,16 @@ def from_truth(a, run_dir, trace, S, A):
     seats = {"poses": A.seats_poses(trace, S, steps, entities, pose=pose),
              "steps": A.context_steps(run_dir / "context.jsonl", step_time)
              if (run_dir / "context.jsonl").exists() else {},
-             "outcome": _seats_outcome(run_dir),
+             **A.seats_outcome(run_dir),
              "decisions": A.seats_decisions(att / "decisions.jsonl", S, first)}
+    with tempfile.TemporaryDirectory() as d:
+        slots = truth.write(a.truth_out or d)
+        box = A.batch_box_gap(slots[0])
     batch = {"poses": rec.poses, "steps": rec.steps, "decisions": rec.decisions,
-             "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome)}
+             "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome),
+             "box_gap": box}
     if a.dump:
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
-    if truth is not None:
-        truth.write(a.truth_out)
     row = {"scenario": Path(a.scenario).name, "engine": "none (the seats ego played back)",
            "S": S, "steps": steps, "batch_end_step": end.get("step"), "models": models,
            "record": record, **A.compare(seats, batch)}
@@ -328,9 +320,11 @@ def main(argv=None):
                                           for n in entities}),
              "steps": A.context_steps(run_dir / "context.jsonl", step_time)
              if (run_dir / "context.jsonl").exists() else {},
-             "outcome": _seats_outcome(run_dir)}
+             **A.seats_outcome(run_dir)}
+    # no truth export on an engine run: box_gap is named, its agreement unknown (issue 239)
     batch = {"poses": rec.poses, "steps": rec.steps,
-             "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome)}
+             "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome),
+             "box_gap": None}
     if a.dump:
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
     row = {"scenario": Path(a.scenario).name, "engine": a.engine, "S": S, "hold_steps": hold,

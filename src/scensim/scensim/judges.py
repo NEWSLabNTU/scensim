@@ -99,14 +99,21 @@ def box_gap(run_dir: Path) -> dict:
 
 def _box_gap(run_dir: Path) -> dict:
     from scensim import truth   # noqa: PLC0415
-    rec = {"name": BOX_GAP, "version": "builtin",
-           "measure": "box to box, the declared boxes at the entities' poses (the batch's score)"}
     try:
         traces = truth.load(run_dir)
     except (OSError, ValueError) as e:
         traces, why = [], str(e)
     else:
         why = "no gap trace in the run"
+    return box_gap_of(traces, why)
+
+
+def box_gap_of(traces, why="no gap trace") -> dict:
+    """box_gap's record for these traces: a seats run's, or the batch's own truth (agreement,
+    issue 239: the same measure on both sides)."""
+    from scensim import truth   # noqa: PLC0415
+    rec = {"name": BOX_GAP, "version": "builtin",
+           "measure": "box to box, the declared boxes at the entities' poses (the batch's score)"}
     if not traces:
         return {**rec, "verdict": results.ERROR, "message": f"box_gap: {why} (gap trace)"}
     c = truth.closest(traces, kinds=BOX_GAP_KINDS)

@@ -363,14 +363,104 @@ def trigger_steps(seats, batch, states=(RUNNING, COMPLETE)):
     return out
 
 
+# the testcases a judge adds to SSv2's JUnit: physical_verdict's (scensim_launch's
+# physical_verdict, TESTCASE); the rest of the file is the scenario's storyboard
+JUDGE_TESTCASES = ("carla_contact",)
+
+
+def _junit_verdict(cases):
+    """scensim.results.verdict_from's precedence on these testcases: an error, else a failure,
+    else passed (None for none)."""
+    if not cases:
+        return None
+    if any(c["errors"] for c in cases):
+        return "error"
+    if any(c["failures"] for c in cases):
+        return "failed"
+    return "passed"
+
+
+def seats_storyboard(run_dir):
+    """The seats run's storyboard outcome (issue 239): SSv2's JUnit without the judges'
+    testcases, passed, failed or error; None without a JUnit."""
+    from scensim import results
+    p = Path(run_dir) / "junit.xml"
+    if not p.is_file():
+        return None
+    cases = [c for c in results.read_junit(p)["cases"] if c["name"] not in JUDGE_TESTCASES]
+    return _junit_verdict(cases) or "error"
+
+
+def seats_outcome(run_dir):
+    """The seats side of outcome (issue 239): its verdict (result.json), its storyboard, its
+    box_gap record when that judge ran, and the judges that need the simulator, by name, with
+    their verdicts (`seats_only`: compared by nobody)."""
+    from scensim import judges, results
+    run = Path(run_dir)
+    res = run / "result.json"
+    verdict = json.loads(res.read_text()).get("verdict") if res.is_file() else None
+    box, only = None, {}
+    for f in sorted((run / "judges").glob("*.json")):
+        rec = json.loads(f.read_text())
+        if f.stem == judges.BOX_GAP:
+            box = rec
+        else:
+            only[f.stem] = rec.get("verdict")
+    p = run / "junit.xml"
+    if p.is_file():
+        for c in results.read_junit(p)["cases"]:
+            if c["name"] in JUDGE_TESTCASES:
+                only[c["name"]] = _junit_verdict([c])
+    return {"verdict": verdict, "storyboard": seats_storyboard(run), "box_gap": box,
+            "seats_only": only}
+
+
+def batch_box_gap(slot_dir):
+    """box_gap on the batch's truth export of one slot episode (scensim_batch.truth:
+    `slot_<k>_ep<e>/truth.jsonl`): scensim.judges.box_gap_of, the seats judge's own function."""
+    from scensim import judges, truth
+    gt = truth._module("gap_trace")
+    return judges.box_gap_of([gt.load_trace(Path(slot_dir) / "truth.jsonl")])
+
+
+def _box_gap_component(seats, batch):
+    """outcome.box_gap: None when the seats run was not judged by it."""
+    if seats is None:
+        return None
+    sc, bc = seats.get("closest") or {}, (batch or {}).get("closest") or {}
+    out = {"seats": seats.get("verdict"), "batch": None if batch is None else batch.get("verdict"),
+           "gap_seats": sc.get("gap"), "gap_batch": bc.get("gap"),
+           "entity": sc.get("entity") if sc.get("entity") == bc.get("entity") or not bc
+           else f"{sc.get('entity')} / {bc.get('entity')}",
+           "frame_offset": (bc["frame"] - sc["frame"]) if "frame" in sc and "frame" in bc
+           else None}
+    out["agree"] = None if batch is None else out["seats"] == out["batch"]
+    return out
+
+
+def compare_outcome(seats, batch):
+    """outcome, like with like (issue 239): the storyboard against the storyboard, box_gap
+    against the same measure on the batch's truth when the seats run was judged by it; the
+    seats-only judges named, not compared. `agree`: every compared component agrees (None when
+    one cannot be known, e.g. no batch truth)."""
+    sb_seats = seats.get("storyboard", seats.get("outcome"))
+    story = {"seats": sb_seats, "batch": batch.get("outcome"),
+             "agree": sb_seats == batch.get("outcome")}
+    box = _box_gap_component(seats.get("box_gap"), batch.get("box_gap"))
+    parts = [story["agree"]] + ([box["agree"]] if box else [])
+    agree = None if None in parts else all(parts)
+    return {"seats_verdict": seats.get("verdict", seats.get("outcome")), "storyboard": story,
+            "box_gap": box, "seats_only": seats.get("seats_only", {}), "agree": agree}
+
+
 def compare(seats, batch):
-    """The agreement table's row: `seats` and `batch` are {poses, steps, outcome}."""
+    """The agreement table's row: `seats` and `batch` are {poses, steps, outcome}; seats may
+    carry seats_outcome's components, batch its box_gap (issue 239)."""
     traj = trajectory_error(seats["poses"], batch["poses"])
     trig = trigger_steps(seats["steps"], batch["steps"])
     dec = ({"decisions": decisions_agree(seats.get("decisions", {}), batch.get("decisions", {}))}
            if seats.get("decisions") or batch.get("decisions") else {})
-    return {"outcome": {"seats": seats["outcome"], "batch": batch["outcome"],
-                        "agree": seats["outcome"] == batch["outcome"]},
+    return {"outcome": compare_outcome(seats, batch),
             "trajectory": traj, "triggers": trig, **dec,
             "trigger_offsets": sorted({r[2] for row in trig.values() for r in row.values()
                                        if r[2] is not None})}
