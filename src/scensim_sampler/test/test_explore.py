@@ -33,7 +33,7 @@ SURFACES = ("dry", "wet", "icy")
 def score(rec):
     """Fails (score <= 0) only on wet, where speed exceeds 1.5 (P = 0.067)."""
     v = rec["values"]
-    return (1.5 - v["speed"]) if rec["cell"]["surface"] == "wet" else (6.0 - v["speed"])
+    return (1.5 - v["speed"]) if rec["cell"]["road"] == "wet" else (6.0 - v["speed"])
 
 
 def spec(n=200, steps=12, seed=0, extra=""):
@@ -47,11 +47,11 @@ def spec(n=200, steps=12, seed=0, extra=""):
 
 
 def write_dir():
-    d = Dir(cells="surface", fixed="")
+    d = Dir(cells="road", fixed="")
     d.write("m.yaml", MODEL)
     for s in SURFACES:
         d.write(f"s_{s}.xosc", SCENARIO.format(
-            cells="surface", fixed=f'<Property name="scensim.cell.surface" value="{s}"/>'))
+            cells="road", fixed=f'<Property name="scensim.cell.road" value="{s}"/>'))
     return d
 
 
@@ -134,7 +134,7 @@ class Loop(unittest.TestCase):
         while st["phase"] != "done":
             st = X.next_step(out, outcomes(out, st))
         for s in st["steps"]:
-            wet = json.loads(s["cell"])["surface"] == "wet"
+            wet = json.loads(s["cell"])["road"] == "wet"
             if not wet:
                 self.assertEqual(s["reward"], 0.0)
             elif s["new_failing_bins"]:
@@ -153,14 +153,14 @@ class Acceptance(unittest.TestCase):
         d = write_dir()
         try:
             out, st = explore(d, steps=20)
-            keys = {json.loads(k)["surface"]: k for k in st["cells"]}
+            keys = {json.loads(k)["road"]: k for k in st["cells"]}
             self.assertIn(keys["wet"], st["done"])
             means = st["bandit_means"]
             self.assertEqual(max(means, key=means.get), keys["wet"], means)
             a = load_archive(out / X.ARCHIVE)
             self.assertTrue(any(e["elite"]["score"] <= 0 for e in a.elites()))
             rep = X.report(out, mass_draws=2000)
-            (wet,) = [c for c in rep["cells"] if c["cell"]["surface"] == "wet"]
+            (wet,) = [c for c in rep["cells"] if c["cell"]["road"] == "wet"]
             truth = 0.5 * math.erfc(1.5 / math.sqrt(2))
             cond = wet["conditional"]
             self.assertIsNotNone(cond, wet)

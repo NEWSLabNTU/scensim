@@ -48,7 +48,7 @@ ACCEPTANCE_DRAWS = 100_000
 Z95 = 1.959963984540054
 STATE = "state.json"
 SPEC_KEYS = {"search", "id", "scenario", "model", "variables", "n", "seed", "threshold", "knobs",
-             "acceptance_draws", "map"}
+             "acceptance_draws", "map", "explore"}
 
 
 class SearchError(SpecError):
@@ -90,8 +90,12 @@ def read_spec(path):
     knobs = doc.get("knobs") or {}
     if not isinstance(knobs, dict):
         raise SearchError(f"{where}: knobs is {{name: value}}")
+    ex = doc.get("explore")
+    if ex is not None and not (isinstance(ex, dict) and set(ex) == {"id", "cell"}):
+        raise SearchError(f"{where}: explore is {{id, cell}}: the explore whose cell this is "
+                          f"(written by scensim-sample explore)")
     base = path.parent
-    return {"id": doc["id"], "scenario": (base / doc["scenario"]).resolve(),
+    return {"id": doc["id"], "explore": ex, "scenario": (base / doc["scenario"]).resolve(),
             "model": (base / doc["model"]).resolve() if doc.get("model") else None,
             "model_as_written": doc.get("model"),
             "scenario_as_written": doc["scenario"],
@@ -282,8 +286,10 @@ def draw_stage(spec, out, state, t, stage):
         # the scenario's path as the spec writes it, not this host's (not part of the identity,
         # but what a run's outcome.json names; 133)
         # the record's own normaliser stays null (version 1): search.normaliser applies
-        r = dict(r, search={"id": spec["id"], "generation": t, "stage": stage,
-                            "normaliser": norm}, normaliser=None,
+        block = {"id": spec["id"], "generation": t, "stage": stage, "normaliser": norm}
+        if spec.get("explore"):
+            block["explore"] = spec["explore"]   # step 8: the explore and its cell
+        r = dict(r, search=block, normaliser=None,
                  scenario=dict(r["scenario"], path=spec["scenario_as_written"]))
         r.pop("id")
         r["id"] = R.record_id(r)

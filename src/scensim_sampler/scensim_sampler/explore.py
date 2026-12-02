@@ -1,0 +1,308 @@
+"""The explore loop (testing-framework.md section 2.5; step 8 task 3): the bandit over cells
+(task 2) chooses which cell's K11 search (sample-record.md section 10) steps next, and the runs'
+outcomes fill the MAP-Elites archive (task 1). Stepped from outside, as K11 is:
+
+    scensim-sample explore init explore.yaml -o dir    # the first cell's draws
+    scensim-sample explore next dir --outcomes o.jsonl  # archive, bandit, K11; the next draws
+    scensim-sample explore report dir [--json r.json]   # per cell, the archive, the bandit
+
+Each cell is a plain K11 directory, `dir/cells/c<i>/`, so any executor that runs a K11 stage runs
+it (`scensim search run <dir>`, the batch's runner); `explore next` names the directory and the
+records to run next. A cell is a scenario that fixes its cell attributes, with optional knobs;
+the bandit keys it by `cell_key` of the attributes a draw from it carries.
+
+**The reward** of a step is task 2's rule: 1 when a run of the step's stage failed in a bin of
+the archive that held no failure (task 1's `new_failing_bin`), 0.5 when it failed only in bins
+already holding one, 0 when none failed. A cell whose search is done is no longer chosen.
+
+**Rates** (section 2.5; section 9, item 5): per cell only. A cell's conditional P(failure | cell)
+is its K11 fresh stage's estimate (exact weights from a proposal fixed before the draw); its
+joint, through the base's exact mass of the cell (K7's `cell_mass`). The bandit moves the mixture
+of cells from step to step, so no rate is pooled over the cells, and asking for one is refused.
+
+**Outcomes** are a JSONL of `{record, outcome: {score, error, descriptors, system}}` for every
+record of the stage: `descriptors` holds the behaviour descriptors' values (a parameter
+descriptor's comes from the record), `system` the system under test (one per archive)."""
+import hashlib
+import json
+import os
+from pathlib import Path
+
+import yaml
+
+from . import search as S
+from .archive import Archive, Descriptor, _value, bin_masses
+from .archive import load as load_archive
+from .archive import save as save_archive
+from .bandit import Bandit, cell_key, reward
+from .dist import SpecError
+
+STATE = "explore.json"
+ARCHIVE = "archive.json"
+SCHEMA = "scensim.explore/1"
+COND = "P(failure | cell) under the base (testing-framework.md section 2.5)"
+JOINT = "P(failure and cell) under the base: the conditional times the cell's exact mass"
+SPEC_KEYS = {"explore", "id", "model", "variables", "n", "seed", "steps", "pilot", "cells",
+             "descriptors", "map"}
+
+
+class ExploreError(SpecError):
+    pass
+
+
+def read_spec(path):
+    path = Path(path)
+    data = path.read_bytes()
+    doc = yaml.safe_load(data)
+    where = str(path)
+    if not isinstance(doc, dict) or doc.get("explore") != 1:
+        raise ExploreError(f"{where}: `explore: 1` (the format's version) is required")
+    extra = set(doc) - SPEC_KEYS
+    if extra:
+        raise ExploreError(f"{where}: unknown {sorted(extra)}")
+    if not isinstance(doc.get("id"), str) or not doc["id"].strip() or "/" in doc["id"]:
+        raise ExploreError(f"{where}: id is a name (no /)")
+    for k, lo in (("n", 2), ("seed", 0), ("steps", 1)):
+        x = doc.get(k)
+        if isinstance(x, bool) or not isinstance(x, int) or x < lo:
+            raise ExploreError(f"{where}: {k} is an integer >= {lo}")
+    if doc.get("pilot") not in ("under_test", "surrogate"):
+        raise ExploreError(f"{where}: pilot is under_test or surrogate (a surrogate's failures "
+                           f"are candidates, section 2.5)")
+    cells = doc.get("cells")
+    if not isinstance(cells, list) or not cells or not all(
+            isinstance(c, dict) and isinstance(c.get("scenario"), str)
+            and set(c) <= {"scenario", "knobs"} for c in cells):
+        raise ExploreError(f"{where}: cells is a list of {{scenario, knobs}}: a scenario that "
+                           f"fixes the cell, and optional knobs")
+    ds = doc.get("descriptors")
+    if not isinstance(ds, list) or not 1 <= len(ds) <= 3:
+        raise ExploreError(f"{where}: descriptors is a list of 1 to 3")
+    try:
+        desc = tuple(Descriptor(**{**d, "low": float(d["low"]), "high": float(d["high"])})
+                     for d in ds)
+    except (TypeError, KeyError) as e:
+        raise ExploreError(f"{where}: a descriptor is {{name, kind, low, high, bins, source}} "
+                           f"({e})") from None
+    base = path.parent
+    return {"id": doc["id"], "model": (base / doc["model"]).resolve() if doc.get("model") else None,
+            "variables": doc.get("variables"), "n": doc["n"], "seed": doc["seed"],
+            "steps": doc["steps"], "pilot": doc["pilot"], "descriptors": desc,
+            "cells": [{"scenario": (base / c["scenario"]).resolve(),
+                       "knobs": c.get("knobs") or {}} for c in cells],
+            "map": (base / doc["map"]).resolve() if doc.get("map") else None,
+            "sha256": hashlib.sha256(data).hexdigest(), "path": path.resolve()}
+
+
+def _cell_spec(spec, i, out):
+    """Cell i's K11 spec, written in dir/cells/; its paths relative to it."""
+    d = out / "cells"
+    rel = lambda p: os.path.relpath(p, d.resolve())  # noqa: E731
+    c = spec["cells"][i]
+    doc = {"search": 1, "id": f"{spec['id']}.c{i}", "scenario": rel(c["scenario"]),
+           "variables": spec["variables"], "n": spec["n"],
+           # each cell's own seed, from the explore's and the cell's index
+           "seed": spec["seed"] * 1009 + i}
+    if spec["model"] is not None:
+        doc["model"] = rel(spec["model"])
+    if c["knobs"]:
+        doc["knobs"] = c["knobs"]
+    if spec["map"] is not None:
+        doc["map"] = rel(spec["map"])
+    return doc
+
+
+def _write(path, text):
+    path.write_text(text)
+
+
+def _save(out, state):
+    _write(out / STATE, json.dumps(state, indent=1, sort_keys=True) + "\n")
+
+
+def init(spec_path, out):
+    spec = read_spec(spec_path)
+    out = Path(out)
+    if out.exists() and any(out.iterdir()):
+        raise ExploreError(f"{out}: not empty; an explore starts in a new directory")
+    (out / "cells").mkdir(parents=True, exist_ok=True)
+    cells, keys, masses, why = [], [], {}, {}
+    for i in range(len(spec["cells"])):
+        doc = _cell_spec(spec, i, out)
+        sampler = S._sampler(S.read_spec(_spec_file(out, i, doc)))
+        cell = sampler.draw(n=1, seed=0).records[0]["cell"]
+        k = cell_key(cell)
+        if k in keys:
+            raise ExploreError(f"cells {keys.index(k)} and {i} are the same cell {k}")
+        doc["explore"] = {"id": spec["id"], "cell": k}
+        _spec_file(out, i, doc)
+        m, w = sampler.cell_mass(cell)
+        cells.append(cell)
+        keys.append(k)
+        if m is not None:
+            masses[k] = m
+        else:
+            why[k] = w
+    bandit = Bandit(cells, masses, spec["seed"])
+    state = {"state": 1, "id": spec["id"], "spec": os.path.relpath(spec["path"], out.resolve()),
+             "spec_sha256": spec["sha256"], "cells": keys, "masses": masses, "mass_why": why,
+             "bandit": bandit.state(), "bandit_means": {k: 0.5 for k in keys}, "done": [],
+             "started": [], "steps": [], "step": 0, "phase": "explore", "current": None,
+             "stop": None}
+    _choose(spec, out, state)
+    _save(out, state)
+    return state
+
+
+def _spec_file(out, i, doc):
+    p = out / "cells" / f"c{i}.yaml"
+    _write(p, yaml.safe_dump(doc, sort_keys=True))
+    return p
+
+
+def _choose(spec, out, state):
+    """The next cell (the bandit, the done cells masked by mass 0) and its stage's records."""
+    open_ = [k for k in state["cells"] if k not in state["done"]]
+    if not open_:
+        state["phase"], state["stop"], state["current"] = "done", "every cell's search is done", None
+        return
+    masked = dict(state["bandit"], masses={**state["bandit"]["masses"],
+                                           **{k: 0.0 for k in state["done"]}})
+    cell = Bandit.from_state(masked).choose(state["step"])
+    k = cell_key(cell)
+    i = state["cells"].index(k)
+    d = out / "cells" / f"c{i}"
+    if k not in state["started"]:
+        st = S.init(out / "cells" / f"c{i}.yaml", d)
+        state["started"].append(k)
+    else:
+        st = json.loads((d / S.STATE).read_text())
+    g = st["generations"][-1]
+    recs = d / g["records"]
+    state["current"] = {"step": state["step"], "cell": k, "dir": f"cells/c{i}",
+                        "generation": g["generation"], "stage": g["stage"],
+                        "records": f"cells/c{i}/{g['records']}",
+                        "records_sha256": hashlib.sha256(recs.read_bytes()).hexdigest()}
+
+
+def _outcomes(path, ids):
+    got = {}
+    for i, line in enumerate(Path(path).read_text().splitlines()):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        if not isinstance(row, dict) or "record" not in row or "outcome" not in row:
+            raise ExploreError(f"{path}: line {i + 1}: {{record, outcome}}")
+        rid = row["record"]["id"] if isinstance(row["record"], dict) else row["record"]
+        if rid not in ids:
+            raise ExploreError(f"{path}: line {i + 1}: record {rid} is not this stage's")
+        got[rid] = row["outcome"] or {}
+    missing = ids - set(got)
+    if missing:
+        raise ExploreError(f"{path}: {len(missing)} of {len(ids)} records have no outcome")
+    return got
+
+
+def next_step(out, outcomes_path):
+    out = Path(out)
+    state = json.loads((out / STATE).read_text())
+    spec = read_spec((out / state["spec"]).resolve())
+    if spec["sha256"] != state["spec_sha256"]:
+        raise ExploreError(f"{state['spec']}: changed since the explore started")
+    if state["phase"] == "done":
+        raise ExploreError(f"{out}: the explore is done (explore report)")
+    cur = state["current"]
+    recs = [json.loads(x) for x in (out / cur["records"]).read_text().splitlines() if x.strip()]
+    got = _outcomes(outcomes_path, {r["id"] for r in recs})
+    i = state["cells"].index(cur["cell"])
+    sampler = S._sampler(S.read_spec(out / "cells" / f"c{i}.yaml"))
+    arch = load_archive(out / ARCHIVE) if (out / ARCHIVE).is_file() else None
+    results, missing = [], set()
+    for r in recs:
+        o = got[r["id"]]
+        if arch is None and not o.get("error"):
+            arch = Archive(spec["descriptors"], o.get("system") or {}, spec["pilot"])
+        values = {}
+        for d in spec["descriptors"]:
+            if d.kind == "parameter":
+                values[d.name] = _value(sampler, r, d.source)
+            elif d.name in (o.get("descriptors") or {}):
+                values[d.name] = o["descriptors"][d.name]
+            elif not o.get("error"):
+                missing.add(d.name)
+        run = {"record_id": r["id"], "values": values, "score": o.get("score"),
+               "error": bool(o.get("error")), "system": o.get("system") or {}, "run": r["id"]}
+        results.append((run, arch.insert(run) if arch is not None else "error"))
+    failures = sum(1 for run, _ in results if not run["error"] and run["score"] <= 0)
+    new = sum(1 for _, res in results if res == "new_failing_bin")
+    r = reward(failures > 0, new > 0)
+    bandit = Bandit.from_state(state["bandit"])
+    cell = json.loads(cur["cell"])
+    bandit.update(cell, r)
+    state["bandit"] = bandit.state()
+    state["bandit_means"] = {k: bandit.mean(json.loads(k)) for k in state["cells"]}
+    st = S.next_step(out / cur["dir"], outcomes_path)
+    if st["phase"] == "done":
+        state["done"].append(cur["cell"])
+    state["steps"].append(dict(cur, reward=r, failures=failures, new_failing_bins=new,
+                               errors=sum(1 for run, _ in results if run["error"]),
+                               outside=sum(1 for _, res in results if res == "outside"),
+                               missing_descriptors=sorted(missing)))
+    if arch is not None:
+        save_archive(arch, out / ARCHIVE)
+    state["step"] += 1
+    if state["step"] >= spec["steps"]:
+        state["phase"], state["stop"], state["current"] = "done", f"the step budget ({spec['steps']})", None
+    else:
+        _choose(spec, out, state)
+    _save(out, state)
+    return state
+
+
+def report(out, pooled=False, mass_draws=100_000):
+    """schema scensim.explore/1: per cell its K11 search, its conditional rate where its fresh
+    stage gave one and its joint through the cell's mass; the ranked archive; the bandit."""
+    if pooled:
+        raise ExploreError("no rate is pooled over an explore's cells: the bandit changes the "
+                           "mixture of cells from step to step, so only per-cell rates hold "
+                           "(testing-framework.md section 2.5; section 9, item 5)")
+    out = Path(out)
+    state = json.loads((out / STATE).read_text())
+    spec = read_spec((out / state["spec"]).resolve())
+    cells = []
+    for i, k in enumerate(state["cells"]):
+        c = {"cell": json.loads(k), "key": k, "dir": f"cells/c{i}",
+             "mass": state["masses"].get(k), "mass_why": state["mass_why"].get(k),
+             "steps": sum(1 for s in state["steps"] if s["cell"] == k),
+             "done": k in state["done"], "conditional": None, "joint": None, "search": None}
+        if k in state["started"]:
+            rep = S.report(out / "cells" / f"c{i}")
+            c["search"] = {"phase": rep["phase"], "stop": rep["stop"],
+                           "generations": len(rep["generations"]), "failures": len(rep["failures"])}
+            e = rep["estimate"]
+            if e is not None:
+                c["conditional"] = dict(e, estimand=COND)
+                if c["mass"] is not None:
+                    m = c["mass"]
+                    c["joint"] = {"estimand": JOINT, "p": e["p"] * m,
+                                  "interval": None if e.get("interval") is None
+                                  else [x * m for x in e["interval"]]}
+        cells.append(c)
+    archive = None
+    if (out / ARCHIVE).is_file():
+        a = load_archive(out / ARCHIVE)
+        archive = {"pilot": a.pilot, "system": a.system, "errors": a.errors,
+                   "outside": len(a.outside), "bins": len(a.bins)}
+        if any(d.kind == "parameter" for d in a.descriptors):
+            i0 = state["cells"].index(state["started"][0]) if state["started"] else 0
+            base = S._sampler(S.read_spec(out / "cells" / f"c{i0}.yaml"))
+            masses = bin_masses(base, a.descriptors, draws=mass_draws, seed=spec["seed"])
+            archive["ranked"] = a.ranked(masses)
+        else:
+            archive["ranked"] = None
+            archive["note"] = "behaviour descriptors only: not ranked by the base (section 2.5)"
+    b = state["bandit"]
+    return {"schema": SCHEMA, "id": state["id"], "phase": state["phase"], "stop": state["stop"],
+            "steps": len(state["steps"]), "cells": cells, "archive": archive,
+            "bandit": {"pulls": dict(zip(state["cells"], b["pulls"])),
+                       "means": state["bandit_means"]}}
