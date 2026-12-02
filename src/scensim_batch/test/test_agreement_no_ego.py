@@ -63,7 +63,8 @@ class AgreementRun(unittest.TestCase):
             rec.write_text(json.dumps({}))
             a = types.SimpleNamespace(world="w.json", map="", record=str(rec),
                                       scenario="town01_npc_10.xosc", route_points=121,
-                                      truth_out=None, attachment="", dump=None, out=None)
+                                      truth_out=None, attachment="", dump=None, out=None,
+                                      project=None)
             with mock.patch.object(world_lanelet.LaneletWorld, "load", return_value=object()), \
                     mock.patch.object(C, "compile_scenario",
                                       return_value=Compiled(["default"] * 10)):

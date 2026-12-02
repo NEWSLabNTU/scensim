@@ -83,6 +83,8 @@ class Compiled:
     present0: torch.Tensor = None    # [N, E] bool: present (and added) at reset; None: all. An
                                      # entity only a story's AddEntityAction places starts absent
                                      # (092 section 13; BatchRun.present, BatchRun.added)
+    layouts: list = None             # N lists of {knob, layout, sha256}: each slot's prop layouts
+                                     # (issue 245); [] where it binds none
 
     def index(self, name):
         return [e.name for e in self.entities].index(name)
@@ -364,18 +366,116 @@ def _model_spec(obj, name, where, P, records):
             "seeds": seeds}
 
 
+MAPS_PREFIX = "$(env SCENSIM_MAPS)/"    # scensim.project's: a project map's LogicFile
+
+
+def _world_knobs(project):
+    """The testbench's world.knobs ({} without one)."""
+    from scensim import config   # noqa: PLC0415
+    try:
+        world = config.project_settings(Path(project)).get("world") or {}
+    except config.ConfigError as e:
+        raise CompileError(f"{project}: {e}") from None
+    return (world.get("knobs") or {}) if isinstance(world, dict) else {}
+
+
+def _canon(el):
+    """An element as (tag, attributes, children), whitespace ignored: a prop in a seats copy
+    against the same prop added here."""
+    return (el.tag, sorted(el.attrib.items()), [_canon(c) for c in el])
+
+
+def _layouts(root, spath, records, project, world_knobs, map_name):
+    """Issue 245: the prop layouts each slot's knob values bind, placed by seats' own code
+    (scensim.layouts.for_run, per distinct value) and added to `root` (layouts.add) once each.
+    Returns (N lists of {knob, layout, sha256}, {prop: [N bool] present} for the props not in
+    every slot). A prop the scenario already holds is a seats run's copy when it is exactly the
+    layout's (its entity and Init teleport): then it must be in every slot. Otherwise, and for
+    two layouts naming one prop differently, two writers."""
+    n = len(records)
+    knobs = [k for k, d in (world_knobs or {}).items() if subset.is_layout_knob(d)]
+    if not knobs:
+        return [[] for _ in range(n)], {}
+    from scensim import layouts as L   # noqa: PLC0415
+    from scensim_sampler.xosc import Scenario   # noqa: PLC0415
+    sc = Scenario(spath)
+    bound = {k: p for k, p in sc.knobs.items() if k in knobs}
+    if not bound:
+        return [[] for _ in range(n)], {}
+    if map_name is None:
+        lf = root.find("RoadNetwork/LogicFile")
+        f = (lf.get("filepath") or "") if lf is not None else ""
+        map_name = f[len(MAPS_PREFIX):].strip("/") if f.startswith(MAPS_PREFIX) else None
+    wk = {k: world_knobs[k] for k in bound}
+    by_key, slot_layouts, placed, present = {}, [], {}, {}
+    for k, r in enumerate(records):
+        vals = r.get("values") or {}
+        key = tuple(str(vals.get(p, sc.parameters[p][1])) for p in bound.values())
+        if key not in by_key:
+            params = {p: v for p, v in zip(bound.values(), key)}
+            try:
+                by_key[key] = L.for_run(Path(project), spath, params, wk, map_name)
+            except L.LayoutError as e:
+                raise CompileError(f"{spath}: {e}") from None
+        lays = by_key[key]
+        slot_layouts.append([{"knob": x["knob"], "layout": x["layout"], "sha256": x["sha256"]}
+                             for x in lays])
+        for x in lays:
+            for p in x["props"]:
+                if p["name"] in placed and placed[p["name"]] != p:
+                    raise CompileError(f"{spath}: prop {p['name']}: placed differently by two "
+                                       "layouts: two writers")
+                placed[p["name"]] = p
+                present.setdefault(p["name"], [False] * n)[k] = True
+    if not placed:
+        return slot_layouts, {}
+    ents = root.find("Entities")
+    actions = root.find("Storyboard/Init/Actions")
+    if ents is None or actions is None:
+        raise CompileError(f"{spath}: no Entities or Storyboard/Init/Actions to add props to")
+    have = {so.get("name"): so for so in ents.findall("ScenarioObject")}
+    new = []
+    for name in sorted(placed):
+        if name not in have:
+            new.append(placed[name])
+            continue
+        # a seats run's copy: the entity and its Init teleport exactly as layouts.add writes them
+        want = ET.Element("OpenSCENARIO")
+        ET.SubElement(want, "Entities")
+        ET.SubElement(ET.SubElement(ET.SubElement(want, "Storyboard"), "Init"), "Actions")
+        L.add(want, [placed[name]])
+        mine = [pr for pr in actions.findall("Private") if pr.get("entityRef") == name]
+        same = (_canon(have[name]) == _canon(want.find("Entities/ScenarioObject"))
+                and len(mine) == 1
+                and _canon(mine[0]) == _canon(want.find("Storyboard/Init/Actions/Private")))
+        if not same:
+            raise CompileError(f"{spath}: {name}: a layout's prop and the scenario's entity: two "
+                               "writers, rename one")
+        if not all(present[name]):
+            off = present[name].index(False)
+            raise CompileError(f"{spath}: {name} is in the scenario's copy, so in every slot, and "
+                               f"slot {off}'s knob value adds no layout holding it: compile the "
+                               "source scenario, whose props the knob adds per slot")
+    L.add(root, new)
+    return slot_layouts, {k: m for k, m in present.items() if not all(m)}
+
+
 def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None,
-                     surface_maps=None, ego="policy"):
+                     surface_maps=None, ego="policy", project=None, map_name=None):
     """The batch for `records` (N sample records, slot i = records[i]) of scenario `path`.
     `catalogs`: {catalog name: file or directory}, searched before the scenario's
     CatalogLocations. `surface_maps`: {name: file}, the surface maps a RoadCondition's
     `scensim.surface_map` can name (the testbench's `ground.<map>.surface_maps`). `ego`:
     "policy", or "truth" for an ego played back from a seats run's truth (agreement_run
     --ego-from-truth only; issue 244): the bindings that reach only the ego's inputs are then
-    played back, in the result's verdict.played_back."""
+    played back, in the result's verdict.played_back. `project`: the testbench, whose
+    world.knobs say which knobs are prop layouts and whose layouts and anchors place them
+    (issue 245; `map_name`: the map, else the scenario's LogicFile's); without it such a knob is
+    refused as any other world knob."""
     if not records:
         raise CompileError(f"{path}: no records (a batch of no slots)")
-    v = subset.check(path, ego=ego)
+    world_knobs = _world_knobs(project) if project is not None else None
+    v = subset.check(path, ego=ego, **({"world_knobs": world_knobs} if world_knobs else {}))
     if not v.compiles:
         raise CompileError(f"{path}: {v.line()}")
     met = set(PROVIDED) | set(provides) | set(_models_provided())
@@ -390,6 +490,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     declared = Scenario(spath).parameters
     P = _Params(declared, records)
     n = len(records)
+    slot_layouts, prop_present = _layouts(root, spath, records, project, world_knobs,
+                                          map_name)
 
     entities = []
     dirs, cache = _catalog_dirs(root, spath, catalogs), {}
@@ -561,12 +663,19 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             px, py, pyaw = (torch.as_tensor(t, dtype=torch.float64) for t in info.add_pose[k])
             x[:, k], y[:, k], yaw[:, k] = px, py, pyaw
             present0[:, k] = False
+    if prop_present:
+        # issue 245: a layout's prop is present in the slots whose knob value adds it
+        if present0 is None:
+            present0 = torch.ones(n, len(entities), dtype=torch.bool)
+        for name, mask in prop_present.items():
+            present0[:, [e.name for e in entities].index(name)] = torch.tensor(mask)
     to = (lambda t: t.to(device))
     return Compiled(str(spath), n, entities, params, to(x), to(y), to(yaw), to(speed),
                     placed.to(device), speed_set.to(device), v, seeds, storyboard=story,
                     records=list(records), goal_waypoints=goal, road_init=road_init,
                     road_used=road_used or info.road_used,
-                    present0=None if present0 is None else present0.to(device))
+                    present0=None if present0 is None else present0.to(device),
+                    layouts=slot_layouts)
 
 
 def road_condition(env, where, P, surface_maps, bases):

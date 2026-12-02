@@ -337,7 +337,8 @@ class FromTruth(unittest.TestCase):
             Path(d, "rec.json").write_text(json.dumps(REC[0]))
             a = argparse.Namespace(world="", map="", record=str(Path(d, "rec.json")),
                                    route_points=121, attachment="", dump=None, truth_out=None,
-                                   out=str(Path(d, "row.json")), scenario=str(CASE))
+                                   out=str(Path(d, "row.json")), scenario=str(CASE),
+                                   project=None)
             import scensim_batch.world_lanelet as wl
             load = wl.LaneletWorld.load
             wl.LaneletWorld.load = staticmethod(lambda *x, **y: StraightWorld())

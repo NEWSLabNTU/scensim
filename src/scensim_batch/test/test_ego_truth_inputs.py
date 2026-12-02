@@ -79,7 +79,7 @@ class Explicit(unittest.TestCase):
                                       frames=[types.SimpleNamespace(frame=f) for f in range(3)])
         a = types.SimpleNamespace(world="w.json", map="", record=None, scenario="s.xosc",
                                   route_points=121, truth_out=None, attachment="", dump=None,
-                                  out=None)
+                                  out=None, project=None)
         with mock.patch.object(world_lanelet.LaneletWorld, "load", return_value=object()), \
                 mock.patch.object(C, "compile_scenario", compile_scenario), \
                 mock.patch.object(A, "run_record", return_value={}):

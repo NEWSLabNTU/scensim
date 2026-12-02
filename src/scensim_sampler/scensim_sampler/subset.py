@@ -168,6 +168,33 @@ WORLD_KNOBS = {
     "fog": (CONDITIONAL, "a slot camera, and a renderer with fog per slot"),
 }
 UNKNOWN_KNOB = (CONDITIONAL, "the world supports this knob per slot")
+# issue 245: a knob whose testbench values are prop layouts (`{layout: <name>}`, or nothing),
+# placed per slot by the batch at seats' own placements (scensim.layouts), when the ego is
+# played back from truth; a batched policy's car would meet boxes with no rigid body, and its
+# sensors nothing
+LAYOUT_KNOB = (BATCH, "a prop layout: seats' placements, as props per slot (issue 245)")
+LAYOUT_KNOB_POLICY = (SEATS, "a prop layout under a batched policy: its props are boxes the "
+                             "verdict reads, with no physical contact for the policy's car and "
+                             "nothing a sensor sees (issue 245); run it on seats")
+
+
+def is_layout_knob(decl) -> bool:
+    """Whether a testbench knob declaration (world.knobs.<knob>) is a prop layout: not a
+    profile, and every value nothing or exactly `{layout: <name>}`, one at least a layout."""
+    if not isinstance(decl, dict) or decl.get("profile") is True:
+        return False
+    values = decl.get("values")
+    if not isinstance(values, dict) or not values:
+        return False
+    named = 0
+    for m in values.values():
+        if m is None:
+            continue
+        if not (isinstance(m, dict) and set(m) == {"layout"} and isinstance(m["layout"], str)
+                and m["layout"]):
+            return False
+        named += 1
+    return named > 0
 PILOT_PARAM = "pilot.* parameters go to the batch's policy as observation inputs"
 
 # issue 244: the bindings that reach only the ego's inputs: its pilot's map, what its cameras
@@ -466,11 +493,21 @@ def _knob_input(knob):
     return name if name in EGO_INPUTS else None
 
 
-def check(path, ego="policy"):
+def _knob_class(knob, world_knobs, ego_truth):
+    """(class, reason) of world knob `knob`: a prop layout by the testbench's declaration
+    (issue 245), else by its name."""
+    if is_layout_knob((world_knobs or {}).get(knob)):
+        return LAYOUT_KNOB if ego_truth else LAYOUT_KNOB_POLICY
+    return WORLD_KNOBS.get(knob, UNKNOWN_KNOB)
+
+
+def check(path, ego="policy", world_knobs=None):
     """The Verdict for one scenario file. `ego`: "policy" (the ego is the batch's policy),
     "seats" (an ego driven by an autopilot is refused) or "truth" (issue 244: the ego played
     back from a seats run's truth, agreement_run --ego-from-truth only; checked as "policy",
-    except that the bindings reaching only the ego's inputs, EGO_INPUTS, are played back)."""
+    except that the bindings reaching only the ego's inputs, EGO_INPUTS, are played back).
+    `world_knobs`: the testbench's world.knobs, which says which knobs are prop layouts (issue
+    245); without it a knob is classed by its name alone."""
     if ego not in EGO_MODES:
         raise SubsetError(f"ego is policy, seats or truth, not {ego!r}")
     root, spath = read(path)
@@ -496,7 +533,7 @@ def check(path, ego="policy"):
         name = pd.get("name") or ""
         where = f"/OpenSCENARIO/ParameterDeclarations/ParameterDeclaration[@name='{name}']"
         if name.startswith("world."):
-            cls, reason = WORLD_KNOBS.get(name[6:], UNKNOWN_KNOB)
+            cls, reason = _knob_class(name[6:], world_knobs, v.ego_truth)
             v.add(cls, where, f"world knob {name[6:]}={pd.get('value')}", reason,
                   ego_input=_knob_input(name[6:]))
         elif name.startswith("pilot.") and v.ego_truth:
@@ -519,7 +556,7 @@ def check(path, ego="policy"):
                       "a knob profile is applied by the bridge each frame, and a batch has no "
                       "per-slot renderer for it yet")
                 continue
-            cls, reason = WORLD_KNOBS.get(knob, UNKNOWN_KNOB)
+            cls, reason = _knob_class(knob, world_knobs, v.ego_truth)
             v.add(cls, where, f"world knob {knob} (bound to {prop.get('value')})", reason,
                   ego_input=_knob_input(knob))
         elif name == "scensim.pilot_map":
