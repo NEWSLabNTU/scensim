@@ -20,6 +20,56 @@ LAUNCHERS = ("play_launch", "ros2")
 # own process instead of taking its container down (roadmap 079, step 5 decides ros2's)
 ISOLATED_CONTAINERS = ("--container-mode", "isolated", "--composable-respawn", "on-crash")
 
+# a pilot's container mode (roadmap 096 B, issue 249): isolated (each composable in its own
+# process, a crashed one reloaded) or observable (play_launch's view of shared containers; a
+# crashed composable ends its container, and play_launch says the respawn has no effect there)
+CONTAINER_MODES = ("isolated", "observable")
+
+# a pilot's play_launch runtime config: the keys it may set, and those scensim owns (its flags
+# set them: diagnostics off for nested launches, the composable respawn with the container mode)
+CONFIG_KEYS = ("monitoring", "composable_node_loading", "container_readiness", "interception",
+               "processes")
+CONFIG_OWNED = {"diagnostics": "scensim turns diagnostics off for a nested launch (077 G59)"}
+CONFIG_OWNED_LOADING = ("composable_respawn",)
+
+
+def container_flags(mode=None, config=None) -> tuple:
+    """play_launch's flags for a pilot's containers: `mode` (None: isolated) and its runtime
+    `config` (a path, or None)."""
+    mode = mode or "isolated"
+    if mode not in CONTAINER_MODES:
+        raise ValueError(f"container_mode {mode!r}: one of {', '.join(CONTAINER_MODES)}")
+    flags = ISOLATED_CONTAINERS if mode == "isolated" else ("--container-mode", "observable")
+    return flags + (("--config", str(config)) if config else ())
+
+
+def config_problems(path) -> list:
+    """What a pilot's play_launch config may not set, each named; [] when it is fine."""
+    import yaml   # noqa: PLC0415
+    try:
+        doc = yaml.safe_load(open(path).read())
+    except (OSError, yaml.YAMLError) as e:
+        return [f"cannot be read ({e})"]
+    if doc is None:
+        return []
+    if not isinstance(doc, dict):
+        return ["is not a mapping of play_launch's runtime settings"]
+    out = []
+    for k in doc:
+        if k in CONFIG_OWNED:
+            out.append(f"sets {k}, which scensim owns: {CONFIG_OWNED[k]}")
+        elif k not in CONFIG_KEYS:
+            out.append(f"sets {k}, not one of play_launch's runtime settings "
+                       f"({', '.join(CONFIG_KEYS)}): the web address, the log directory and "
+                       "the like are scensim's flags")
+    loading = doc.get("composable_node_loading")
+    if isinstance(loading, dict):
+        for k in loading:
+            if any(k.startswith(o) for o in CONFIG_OWNED_LOADING):
+                out.append(f"sets composable_node_loading.{k}, which scensim owns: the "
+                           "container_mode key sets it (isolated: on-crash)")
+    return out
+
 
 def argv(launcher, target, args=None, log_dir=None, web_port=None, web_host="127.0.0.1",
          play_launch_flags=(), diagnostics=False):
