@@ -21,7 +21,8 @@ Compare like with like, component by component:
 
 - `outcome.storyboard`: the seats JUnit without the judges' testcases (`carla_contact`), read
   as scensim.results.verdict_from reads it (an error before a failure before a pass), against
-  the batch's storyboard outcome.
+  the batch's storyboard outcome; without the seats JUnit (a bundle that kept only result.json)
+  the component's agreement is unknown (None), not a disagreement.
 - `outcome.box_gap`, when the seats run was judged by it (`judges/box_gap.json`): the same
   function, `scensim.judges.box_gap_of`, on the batch's truth (the played-back run's own export,
   scensim_batch.truth), against the seats record: the verdict (gap <= 0), with both gaps, the
