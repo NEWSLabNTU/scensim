@@ -273,16 +273,29 @@ def batch_only(compiled) -> list:
 
 
 INIT_SPEED_TOL = 0.1      # m/s: a seats start at a model entity's Init speed (issue 175)
-INIT_SPEED_FRAMES = 5     # the frames after S it must hold for (a re-apply resetting it refuses)
+INIT_SPEED_FRAMES = 5     # the frames after S in which a reset would show
+RESET_FRACTION = 0.5      # below this share of the Init speed after S: a reset toward rest
 
 
 def init_speed_check(compiled, trace, start_frames, tol=INIT_SPEED_TOL,
                      frames=INIT_SPEED_FRAMES) -> dict:
     """Issue 175 since issue 204: the batch starts a model entity at its Init speed (batch_only),
     and a seats run does too where the world server offers INITIAL_SPEED. Judged on the run's
-    own truth, not the simulator's name: each such entity's speed at S and the `frames` after it
-    must stay within `tol` of its Init speed, else NoAgreement names the entity, both speeds and
-    the frame. Returns {entity: {init, seats: [speed at S + k]}} ({} without the exception)."""
+    own truth, not the simulator's name:
+
+    - at S, the seats speed is within `tol` of the Init speed's magnitude (the truth's speed is
+      a magnitude, so a reverse Init speed is compared by its size);
+    - for the `frames` after S it does not drop below RESET_FRACTION of it: a physics re-apply
+      that resets the velocity toward rest refuses. The model's own acceleration or braking in
+      those frames is taken (139's review); a hard brake from a low Init speed that falls below
+      the fraction within them (2 m/s at 6 m/s^2) is refused as a reset, out of scope by name
+      (133, 2026-12-02: a refusal leaves the run unmeasured, not wrong; the check tightens to a
+      step-by-step comparison with the batch once issue 246 lands).
+
+    `compiled.speed` and `speed_set` are per slot ([N, E]: an Init SpeedAction per slot), and
+    agreement runs one slot, so `speed[0, i]` is the entity's Init speed. NoAgreement names the
+    entity, both speeds and the frame. Returns {entity: {init, seats: [speed at S + k]}} ({}
+    without the exception)."""
     names = batch_only(compiled)
     if not names:
         return {}
@@ -293,6 +306,7 @@ def init_speed_check(compiled, trace, start_frames, tol=INIT_SPEED_TOL,
     for name in names:
         i = [e.name for e in compiled.entities].index(name)
         init = float(compiled.speed[0, i])
+        size = abs(init)
         seats = []
         for k in range(frames + 1):
             f = by.get(first + start_frames + k)
@@ -305,10 +319,14 @@ def init_speed_check(compiled, trace, start_frames, tol=INIT_SPEED_TOL,
                 raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s (issue 175), "
                                   f"not in the seats truth at {at}")
             v = math.hypot(st.velocity[0], st.velocity[1])
-            if abs(v - init) > tol:
+            if k == 0 and abs(v - size) > tol:
                 raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s, the seats "
-                                  f"run's {v:.3f} m/s at {at} (tolerance {tol}): seats did not start "
+                                  f"run's {v:.3f} m/s at S (tolerance {tol}): seats did not start "
                                   "it at its Init speed (issue 175), so no agreement")
+            if k > 0 and v < RESET_FRACTION * size:
+                raise NoAgreement(f"{compiled.scenario}: {name}: Init speed {init} m/s, the seats "
+                                  f"run's {v:.3f} m/s at {at}, below {RESET_FRACTION:g} of it: a "
+                                  "reset toward rest after its start (issue 175), so no agreement")
             seats.append(round(v, 4))
         out[name] = {"init": init, "seats": seats}
     return out

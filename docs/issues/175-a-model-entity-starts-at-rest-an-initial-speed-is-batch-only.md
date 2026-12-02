@@ -96,11 +96,13 @@ The two runs' truth says the same (read-only, 2026-12-02): the follower's Init t
 frames later, in both. The batch starts it at that speed too (item 1), so the divergence item 4
 guards against is gone for them.
 
-133 chose the evidence rule the same day, with the start held, not just reached: agreement takes
-a scenario with the exception when the seats truth shows each such model entity within 0.1 m/s
-of its Init speed at S and the 5 frames after (a start right at S that drops, a physics
-re-apply resetting the velocity, still refuses), and refuses by name otherwise, naming the
-entity, both speeds and the frame. Judged on the run, not the simulator's name; the row records
+133 chose the evidence rule the same day: agreement takes a scenario with the exception when
+the seats truth shows each such model entity within 0.1 m/s of its Init speed's magnitude at S,
+and not below half of it in the 5 frames after (a start right at S that drops toward rest, a
+physics re-apply resetting the velocity, still refuses; the model's own acceleration or braking
+there is taken, 139's review), and refuses by name otherwise, naming the entity, both speeds and
+the frame. A hard brake from a low Init speed below half within those frames is refused as a
+reset, out of scope by name (133): the run is left unmeasured, not judged wrong. Judged on the run, not the simulator's name; the row records
 `init_speed_checked`. Seats and the batch are otherwise unchanged.
 
 Tests: src/scensim_batch/test/test_agreement_init_speed.py (taken at the Init speed held; a rest
