@@ -1,7 +1,8 @@
 # 195: the ego starts with the align's random heading, up to 0.2 rad off
 
-**Status:** open; the user chose option 1 (through 133, 2026-11-27); its plan below, before any
-code. **Severity:** medium. On a featureless straight the ego starts 0.005 to 0.142 rad (0.3 to
+**Status:** open, with the start heading a known limit: the user chose A for the tie-break
+(through 133, 2026-12-03): the guess particle (i) stays on the fork's branch and nothing lands,
+so starts are as today (below, last). Before: the user chose option 1 (through 133, 2026-11-27). **Severity:** medium. On a featureless straight the ego starts 0.005 to 0.142 rad (0.3 to
 8.2 deg) off its true heading, the error differs run to run, and a large one steers the car
 across its lane (0.75 m in 6 s in run A) and leaves a lasting bias in the EKF. **Found:** 241's
 reading of 118's runs A and B for issue 182 (fixture_c6b, 2026-11-27), and 170 step 4's R1 to R3
@@ -1803,3 +1804,13 @@ tie-break (i) (118)/".
 The reader tiebreak195.py estimates the guess as the mean of the first 100 particles' starts.
 That estimate is off by a fixed 0.025 m on c170 and 0.007 m on c6b, which shows in its
 initial_to_guess field. It affects no verdict above and will be fixed in a later change.
+
+## The user's decision (2026-12-03, through 133): A
+
+The tie-break's three options (above) went to the user with the guess particle's live results
+(f0368fc8: every T start within 0.1 m against 0.16 to 0.31 m at tol 0, but four of its six
+fixed predictions missed, G5 with one start 0.065 rad off, about three times the worst Z). The
+user chose **A**: (i) stays on the fork's branch (autoware_core csb/ndt-step-reversal-1.5.0 at
+aada52de), and nothing lands; the overlay's pin and the profile do not change, so the ego starts
+as today. The issue stays open with the start heading as a known limit. Option C (a new fixed
+plan) may be raised later, by the user only.
