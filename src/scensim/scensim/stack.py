@@ -1009,6 +1009,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
         "ssv2_port": str(s.ssv2_port),
         "agent_port": str(s.relay_port),
         "world_port": str(s.world_port),
+        "world_bind": str((host.get("world") or {}).get("bind") or ""),
         "carla_host": str(carla.get("host") or ""),
         "carla_port": str(carla.get("port") or ""),
         "log_dir": str(proc),

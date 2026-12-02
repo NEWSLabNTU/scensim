@@ -59,6 +59,12 @@ DEFAULTS = {
     # and its runtime for every pilot on rmw: zenoh, e.g. {router: tcp/localhost:7447, runtime:
     # "(net: (worker_threads: 8))"} (roadmap 096 A); "" router: no zenoh pilot runs here
     "zenoh": {"router": "", "runtime": ""},
+    # world.bind: the host the CARLA world server's protocol (and its sensor-release channel)
+    # binds. 127.0.0.1: this host only. Another address (this host's LAN address, or 0.0.0.0)
+    # lets a client on another machine drive this CARLA, as from a simulator service. The
+    # protocol has no authentication: a trusted, isolated LAN only, never a routed or shared
+    # network (docs/reference/host-settings.md)
+    "world": {"bind": "127.0.0.1"},
     # the autoware pilot's environment, as `just ego-av` builds it (roadmap 077, G1); empty
     # paths: the workspace's own third_party/ builds, when there
     "autoware": {"setup": "/opt/autoware/1.5.0/setup.bash", "overlay": "",
