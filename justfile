@@ -369,10 +369,22 @@ check:
     cargo +nightly fmt --check
     cargo clippy --all-targets -- -D warnings
 
+# The wall-clock speed checks `just test` leaves out (tests marked perf; issue 237): run on an idle
+# host, after `just build`, and read their times; a gate does not run them
+perf:
+    #!/usr/bin/env bash
+    set -e
+    source "{{lib}}"; scensim_reject_env
+    source install/setup.bash
+    uptime
+    python3 -m pytest -q -m perf src/autoware_sim_vehicle/test src/sim_vehicle_ecu/test
+
 # Run tests
 test:
     #!/usr/bin/env bash
     set -e
+    # a retired setting (SCENSIM_SLOW_CI, ...) is refused by name, not silently unread (issue 237)
+    source "{{lib}}"; scensim_reject_env
     source install/setup.bash
     # torch's and BLAS's threads per test process: min(4, nproc), unless the caller set them (a
     # host setting). Their default, one per core, oversubscribed a shared host: scensim_batch's
@@ -463,7 +475,7 @@ test:
     trap 'rm -f "$isaac_status"' EXIT
     scripts/isaac_lane.sh "$isaac_status"
     # The Autoware profile's settings (autoware_sim_vehicle)
-    python3 -m pytest -q src/autoware_sim_vehicle/test
+    python3 -m pytest -q -m "not perf" src/autoware_sim_vehicle/test
     # Scenario cars come from sim_vehicle_spec's catalog (roadmap 051); every other vehicle
     # named by a CARLA blueprint declares that car's measured box and axles (roadmap 050)
     PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_scenario_vehicle.py scripts/test_catalog_scenarios.py

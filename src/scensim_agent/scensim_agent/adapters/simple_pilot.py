@@ -409,7 +409,8 @@ class RosWorld:
                                          "/control/command/hazard_lights_cmd", reliable),
         }
         rate = max(float(cfg["rate_hz"]), 20.0)
-        n.create_timer(1.0 / rate, self._timer)
+        self.period = 1.0 / rate   # s between control commands (at most 50 ms)
+        n.create_timer(self.period, self._timer)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(n)
         self.entity = entity
