@@ -177,19 +177,19 @@ rules:
 - **A search's records** keep `normaliser` null in version 1, conservatively: their own
   `search.normaliser` applies, and the one-proposal rule below already keeps a search's stages
   apart. The defensive mixture is the search's proposal when the plain path is wanted later.
-- **n counts every draw.** A run with an error has no f, and leaving it out biases p̂ when errors
-  depend on the outcome or the weight. n is every draw, and a run without an outcome is filled in at
-  its own cell's failure share, r = Σ w f / Σ w over the cell's judged runs (its cell is known, so
-  the error is not spread over the other cells; 139's review in issue 232): p̂ = (Σ_judged w f +
-  Σ_errors w r) / n. Beside it, the bracket over the same n (errors as passes, errors as failures),
-  which p̂ lies within by construction; with no such run in the cell, p̂ is Σ w f / n and needs no
-  bracket; with no judged run, only the bracket is given. The interval puts those runs at w r and
-  treats r as known, so it understates the spread somewhat when they carry a large share of the
-  cell's weight; the bracket is the honest bound there. The bracket's width says how much the errors
-  could matter. A sampled record the report is given no outcome for (never run, or its result lost)
-  is not in its rows, so not in n; an errored run is (it has an outcome, error: true). A lost run
-  can bias p̂ as an error can, and the report cannot see it, so a study checks its run count against
-  the batch's size.
+- **n counts every draw.** A run with an error (or set apart: an NPC pilot's seed not applied,
+  section 8) has no f, and leaving it out biases p̂ when errors depend on the outcome or the weight.
+  n is every draw, and a run without an outcome is filled in at its own cell's failure share, r = Σ
+  w f / Σ w over the cell's judged runs (its cell is known, so the error is not spread over the
+  other cells; 139's review in issue 232): p̂ = (Σ_judged w f + Σ_errors w r) / n. Beside it, the
+  bracket over the same n (errors as passes, errors as failures), which p̂ lies within by
+  construction; with no such run in the cell, p̂ is Σ w f / n and needs no bracket; with no judged
+  run, only the bracket is given. The interval puts those runs at w r and treats r as known, so it
+  understates the spread somewhat when they carry a large share of the cell's weight; the bracket is
+  the honest bound there. The bracket's width says how much the errors could matter. A sampled
+  record the report is given no outcome for (never run, or its result lost) is not in its rows, so
+  not in n; an errored run is (it has an outcome, error: true). A lost run can bias p̂ as an error
+  can, and the report cannot see it, so a study checks its run count against the batch's size.
 - **One proposal.** The plain path needs every run of a cell drawn from one proposal (one
   proposal hash), each with `normaliser` 1. Two proposals, each normalised, still need their own
   combination (a balance heuristic); pooled, the cell is mixed and gets no rate, as now.
@@ -393,12 +393,16 @@ Some runs are counted apart and listed, never pooled into the rates:
 - **Errors.**
 - **Replays:** each is the same sample again.
 
-**Runs with seeds not applied** (`result.json`'s `sample.unbound`: the pilot under test did not
-take the record's seed) enter the rates and the coverage, as they enter claims, and are marked:
-each cell counts them (`seeds_not_applied`) and lists them (`seeds_not_applied_runs`). The
-pilot's own randomness is part of the system under test (testing-framework.md sections 2.4 and
-2.8, decision 2); a run whose scenario or NPC pilots did not take their seeds is a harness
-error instead.
+**Runs with seeds not applied** (`result.json`'s `sample.unbound`, a "pilot <entity>:" note):
+each cell lists them (`seeds_not_applied`) and counts them (`seeds_not_applied_n`).
+
+- **The ego's only** (the pilot under test did not take the record's seed): the run enters the
+  rates and the coverage, as it enters claims, marked. The pilot's own randomness is part of the
+  system under test (testing-framework.md sections 2.4 and 2.8, decision 2).
+- **Any other pilot's** (an NPC's stack pilot ran on a fixed seed): the run is not the record's
+  sample. It is counted apart and listed (`seeds_not_applied_apart`), not judged, and on the
+  plain path filled in as an error is. A claim's error classing (testing-framework.md section
+  2.4) makes such a run a harness error; this report does not class errors.
 
 **The catalogue** is the study's own declaration of what it means to cover:
 
