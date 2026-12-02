@@ -1025,6 +1025,24 @@ def test_python_client_takes_the_servers_own_or_names_the_fix(tmp_path):
     assert d is None and "not installed" in problem and "for Python 3.12" in problem
 
 
+def test_client_for_root_takes_the_packages_own(tmp_path, capsys):
+    """Issue 253: carla_up.sh's check runs with the client of the CARLA at CARLA_DIR, looked up
+    as python_client does, from the package's version and wheels."""
+    root = tmp_path / "CARLA_0.9.16"
+    _wheels(root, "carla-0.9.16-cp310-cp310-manylinux_2_31_x86_64.whl")
+    (root / "VERSION").write_text("0.9.16\n")
+    cache = tmp_path / "cache"
+    d, problem = sim.client_for_root(root, cache, installed="", py=(3, 10))
+    assert problem is None and (d / "carla" / "__init__.py").is_file()
+    assert sim.client_for_root(root, cache, installed="0.9.16", py=(3, 10)) == (None, None)
+    d, problem = sim.client_for_root(tmp_path / "nowhere", cache, installed="", py=(3, 10))
+    assert d is None and "no CARLA package" in problem
+    # the command prints the directory alone (stdout), a problem on stderr, and exits 0
+    assert sim.main(["client", "--root", str(tmp_path / "nowhere"), "--cache", str(cache)]) == 0
+    out, err = capsys.readouterr()
+    assert out == "" and "no CARLA package" in err
+
+
 # --- the testbench's carla: {quality, args} (roadmap 077, item 54) ----------------------------
 def test_launch_settings_the_host_overrides_each_key_whole():
     tb = {"quality": "low", "args": ["-benchmark", "-fps=20"]}
