@@ -72,22 +72,31 @@ def test_the_lanes_with_the_user_site_are_the_named_ones():
     assert [c for c in found if any(c.endswith(w) for w in WITH_USER_SITE)] == found
 
 
+def heavy_imports(lane, heavy, cwd=ROOT, env=None):
+    """Collect `lane`'s tests in a fresh python3 and return (pytest's exit code, the `heavy`
+    modules then imported). The lane runs with the user site and pytest's plugins."""
+    paths = [w for w in lane.split()[4:] if not w.startswith("-")]
+    probe = ("import sys, pytest\n"
+             f"rc = pytest.main(['--collect-only', '-q', '-p', 'no:cacheprovider', *{paths!r}])\n"
+             "heavy = sorted({m.split('.')[0] for m in sys.modules} & set(sys.argv[1:]))\n"
+             "print('HEAVY', heavy)\n"
+             "sys.exit(int(rc))\n")
+    # as the lane runs: with the user site and pytest's plugins, whatever this lane sets
+    env = {k: v for k, v in (os.environ if env is None else env).items()
+           if k not in ("PYTHONNOUSERSITE", "PYTEST_DISABLE_PLUGIN_AUTOLOAD")}
+    r = subprocess.run(["python3", "-c", probe, *heavy], cwd=cwd, env=env,
+                       capture_output=True, text=True)
+    found = re.search(r"^HEAVY \[(.*)\]$", r.stdout, re.M)
+    names = [n.strip(" '") for n in found.group(1).split(",") if n.strip()] if found else []
+    return r.returncode, names, r.stdout[-1500:] + r.stderr[-1500:]
+
+
 def test_the_lanes_with_the_user_site_import_no_scipy_or_torch():
     """Collecting a lane that keeps the user site imports none of what a numpy 2 there breaks,
     so the exception cannot hide issue 260's failure again."""
     for lane in WITH_USER_SITE:
-        paths = [w for w in lane.split()[4:] if not w.startswith("-")]
-        probe = ("import sys, pytest\n"
-                 f"rc = pytest.main(['--collect-only', '-q', '-p', 'no:cacheprovider', *{paths!r}])\n"
-                 "heavy = sorted({m.split('.')[0] for m in sys.modules} & set(sys.argv[1:]))\n"
-                 "print('HEAVY', heavy)\n"
-                 "sys.exit(int(rc) or (3 if heavy else 0))\n")
-        # as the lane runs: with the user site and pytest's plugins, whatever this lane sets
-        env = {k: v for k, v in os.environ.items()
-               if k not in ("PYTHONNOUSERSITE", "PYTEST_DISABLE_PLUGIN_AUTOLOAD")}
-        r = subprocess.run(["python3", "-c", probe, *BROKEN_BY_A_USER_NUMPY], cwd=ROOT, env=env,
-                           capture_output=True, text=True)
-        assert r.returncode == 0, f"{lane}:\n{r.stdout[-1500:]}{r.stderr[-1500:]}"
+        rc, heavy, said = heavy_imports(lane, BROKEN_BY_A_USER_NUMPY)
+        assert (rc, heavy) == (0, []), f"{lane}:\n{said}"
 
 
 def test_the_check_reads_a_lane_split_over_lines():
