@@ -200,6 +200,10 @@ between runs within one stack** (section 7, item 7), and every claim passes an
   run again with a full stack restart per run;
 - it catches a stack that changes between the halves (a degrading process, a leak). It **misses
   slow drift** within the claim and any dependence between neighbouring runs;
+- it **does not see error bursts**: errored runs are left out of its scalar, so a stack
+  that degrades into errors (issue 235's 2026-11-16 windows, 11 of 15 runs errored) is
+  voided by the harness cap, not by the gate; the gate sees only a change in the passed
+  runs' margins;
 - **the level is a trade-off**: at 0.01 it voids about 1 valid claim in 100 (each a full rerun,
   about 10 hours at p₀ = 0.01), against 1 in 20 at 0.05, and it has less power against a stack
   that degrades between the halves: a smaller change goes undetected.
