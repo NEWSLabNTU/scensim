@@ -1,0 +1,83 @@
+"""The error reason table and its classifier (testing framework step 3, plan task 4;
+docs/design/testing-framework.md sections 2.4 and 3): an errored run is `pilot` (a failure of
+the pilot under test), `harness` (excluded and replaced) or `unattributed` (a failure)."""
+from pathlib import Path
+
+import pytest
+
+from scensim import error_classes as ec
+
+TABLE = Path(ec.__file__).with_name("error_classes.yaml")
+
+
+@pytest.fixture(scope="module")
+def table():
+    return ec.load_table(TABLE)
+
+
+def errored(reason, kind=None, message=None):
+    out = {"verdict": "error", "reason": reason}
+    out["error"] = None if kind is None else {"kind": kind, "message": message or reason}
+    return out
+
+
+def test_the_table_is_version_1(table):
+    assert table.version == 1 and table.rules
+
+
+def test_unknown_reason_unattributed(table):
+    assert ec.classify(errored("something new"), table, ego="ego") == "unattributed"
+
+
+def test_npc_pilot_error_is_harness(table):
+    """Review focus 1: results.py marks any "pilot <entity>" message kind pilot; only the pilot
+    under test, the ego, is charged."""
+    npc = errored("pilot lead is not coming up: its node /carla_basic_lead crashed 12 times",
+                  kind="pilot")
+    assert ec.classify(npc, table, ego="ego") == "harness"
+    ego = errored("pilot ego: its reset failed: localization stayed INITIALIZING 60 s",
+                  kind="pilot")
+    assert ec.classify(ego, table, ego="ego") == "pilot"
+
+
+def test_a_pilot_message_without_an_error_block_is_read_from_the_reason(table):
+    """Runs before the error block (error null) carry the message in `reason` alone."""
+    assert ec.classify(errored("pilot lead is not coming up: crashed"), table, ego="ego") \
+        == "harness"
+    assert ec.classify(errored("pilot ego: node x exited"), table, ego="ego") == "pilot"
+
+
+def test_the_ego_is_whichever_entity_is_under_test(table):
+    r = errored("pilot hero: its reset failed", kind="pilot")
+    assert ec.classify(r, table, ego="hero") == "pilot"
+    assert ec.classify(r, table, ego="ego") == "harness"
+
+
+def test_passed_run_none(table):
+    assert ec.classify({"verdict": "passed", "reason": "", "error": None}, table,
+                       ego="ego") is None
+    assert ec.classify({"verdict": "failed", "reason": "collision"}, table, ego="ego") is None
+
+
+def test_first_rule_wins_on_reason_then_message(tmp_path):
+    p = tmp_path / "t.yaml"
+    p.write_text("version: 1\nrules:\n"
+                 "  - {match: 'frame', class: harness}\n"
+                 "  - {match: 'failed', class: pilot}\n")
+    t = ec.load_table(p)
+    assert ec.classify(errored("a failed frame"), t, ego="ego") == "harness"
+    assert ec.classify(errored("x", kind="stack", message="it failed"), t, ego="ego") == "pilot"
+
+
+@pytest.mark.parametrize("text, why", [
+    ("rules: []\n", "version"),
+    ("version: 2\nrules: []\n", "version 2"),
+    ("version: 1\nrules:\n  - {match: 'x', class: ego}\n", "class 'ego'"),
+    ("version: 1\nrules:\n  - {match: '(', class: pilot}\n", "regex"),
+    ("version: 1\nrules:\n  - {class: pilot}\n", "match"),
+])
+def test_a_bad_table_is_refused_by_name(tmp_path, text, why):
+    p = tmp_path / "t.yaml"
+    p.write_text(text)
+    with pytest.raises(ec.TableError, match=why):
+        ec.load_table(p)
