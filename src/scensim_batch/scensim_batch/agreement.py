@@ -250,6 +250,21 @@ def element_paths(storyboard):
     return out
 
 
+class NoAgreement(ValueError):
+    """A scenario the batch cannot be compared with seats on, and why."""
+
+
+def the_ego(compiled) -> str:
+    """The compiled scenario's ego's name. A scenario without exactly one ego is refused by name
+    (issue 238): the batch runs one ego, one policy (core.BatchRun), so a scenario with none
+    (bench/'s npc scenarios) has nothing to replay."""
+    egos = compiled.of_role("ego")
+    if len(egos) != 1:
+        raise NoAgreement(f"{compiled.scenario}: {len(egos)} egos; the batch runs one ego, one "
+                          "policy (core.BatchRun), so no agreement with seats (issue 238)")
+    return compiled.entities[egos[0]].name
+
+
 def batch_only(compiled) -> list:
     """Issue 175: the model entities a compiled scenario starts at an Init speed, which seats
     refuse (a known divergence between the batch and seats): no agreement check may use it."""
