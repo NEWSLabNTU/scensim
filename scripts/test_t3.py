@@ -206,6 +206,40 @@ def test_a_dirty_checkout_is_recorded_with_a_note(tmp_path, monkeypatch, capsys)
     assert "warning: results' checkout was dirty" in capsys.readouterr().out
 
 
+
+def test_one_record_stamps_every_suite_with_the_tree_as_it_was_before_writing(
+        tmp_path, monkeypatch, capsys):
+    """Issue 227: `record` of two suites in one invocation stamped the second `+dirty`, because
+    git's status then lists the first suite's reference files. `commit` here is git's view of
+    the checkout: dirty once a reference file is written, or from the start for a dirty tree."""
+    import json
+    logs, m = _results(tmp_path, ["aaaaaaa", "aaaaaaa"])
+    src = logs / "zz_t3test" / "suites"
+    (src / "s2").mkdir()
+    (src / "s2" / "summary.csv").write_text((src / "s" / "summary.csv").read_text())
+    stamps = logs.parent / "work" / "stamps"
+    (stamps / "zz_t3test__s2.json").write_text(json.dumps(
+        {"key": "zz_t3test/s2", "started": "2026-11-17T00-00-00"}))
+    m.write_text(m.read_text() + "  - {project: scenarios/projects/zz_t3test, suite: s2, "
+                 "sim: carla}\n")
+    refs = tmp_path / "refs"
+    w = ["--manifest", str(m), "--logs", str(logs), "--work", str(logs.parent / "work")]
+    for dirty_tree, want in ((False, "bbbbbbb"), (True, "bbbbbbb+dirty")):
+        _quiet(monkeypatch)
+        monkeypatch.setattr(t3, "commit", lambda d=dirty_tree: "bbbbbbb" + (
+            "+dirty" if d or any(refs.rglob("*.json")) else ""))
+        for p in refs.rglob("*"):
+            if p.is_file():
+                p.unlink()
+        capsys.readouterr()
+        assert t3.main(["record", *w]) == 0
+        out = capsys.readouterr().out
+        for suite in ("s", "s2"):
+            meta = json.loads((refs / "zz_t3test" / f"{suite}.json").read_text())
+            assert meta["recorded_with"] == want, (suite, meta["recorded_with"])
+            assert f"zz_t3test/{suite}: reference of 2 runs at aaaaaaa (recorded with t3.py at " \
+                   f"{want})" in out, out
+
 def test_record_refuses_submodules_off_their_pins(tmp_path, monkeypatch, capsys):
     """243's must-fix: a stale submodule after a pull (provenance `sha+`) or one not
     initialised (`sha-`) means the binaries are not the commit's code."""

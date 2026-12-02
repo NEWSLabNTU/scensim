@@ -836,6 +836,9 @@ def _main(argv=None) -> int:
             return 143 if isinstance(e, Terminated) else 130
     logs = a.logs or logs_root()
     failed = 0
+    # t3.py's own checkout, read once before any reference is written: git's status lists the
+    # files a record writes, so a later read would stamp the next suite `+dirty` (issue 227)
+    recorded_with = commit() if a.action == "record" else None
     for e in entries:
         ref = refs / f"{e['key']}.csv"
         summ = summary_path(e, logs, a.work)
@@ -905,7 +908,7 @@ def _main(argv=None) -> int:
                 continue
             write_reference(rows, ref, {"commit": at, "submodules": prov["submodules"][at],
                                         "carla_launch": results_launch(prov),
-                                        "recorded_with": commit(),
+                                        "recorded_with": recorded_with,
                                         "host": socket.gethostname(),
                                         "summary": host_relative(summ, logs), "runs": len(rows),
                                         "gpu_at_record": gpus,
@@ -913,7 +916,7 @@ def _main(argv=None) -> int:
                                         "load_at_record": [round(hload, 1), cores],
                                         "notes": notes})
             print(f"{e['key']}: reference of {len(rows)} runs at {at} (recorded with "
-                  f"t3.py at {commit()})")
+                  f"t3.py at {recorded_with})")
             continue
         if not ref.is_file():
             print(f"{e['key']}: no reference ({ref})")
