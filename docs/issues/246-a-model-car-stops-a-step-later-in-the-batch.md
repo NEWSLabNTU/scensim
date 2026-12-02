@@ -183,6 +183,7 @@ from rest. At the stop the position term chases the 0.014 m residual.
 
 The conformance check (scensim_world_check, under TRACKS_TARGETS) gains the start-and-stop case:
 held, started at 8 m/s, a cruise, a 4 m/s2 stop and standing; the measured speed within
-0.01 m/s of SSv2's on every frame from the logic start, the pose within 0.05 m. The deadband is
-in scensim_core's law, so the bridge's own tracking (TRACKED_MOTION servers) takes it too; the
-logic-start snap is the CARLA world server's.
+0.01 m/s of SSv2's on every frame from the logic start, the pose within 0.05 m. Both fixes are
+the CARLA world server's (133): the deadband is `npc_tracking::stand_when_stopped`, which only it
+applies; the law (`command`) and the bridge's own tracking (TRACKED_MOTION servers) are
+unchanged.
