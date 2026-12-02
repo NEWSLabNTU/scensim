@@ -170,6 +170,20 @@ WORLD_KNOBS = {
 UNKNOWN_KNOB = (CONDITIONAL, "the world supports this knob per slot")
 PILOT_PARAM = "pilot.* parameters go to the batch's policy as observation inputs"
 
+# issue 244: the bindings that reach only the ego's inputs: its pilot's map, what its cameras
+# see, its pilot's own parameters. With the ego played back from the seats truth (ego="truth",
+# agreement_run --ego-from-truth only) they cannot change what the batch simulates, so they
+# are played back, listed by name, not refused. name -> (a regex a reader of it would contain,
+# why it is the ego's alone); scensim_batch's test_ego_truth_inputs checks that no batch model
+# or NPC reads one, so a future reader sends it back to refused.
+EGO_INPUTS = {
+    "scensim.pilot_map": (r"pilot_map", "the pilot's map variant: only the ego's stack loads it"),
+    "knob illumination": (r"illumination", "the light: what the ego's cameras see"),
+    "TimeOfDay": (r"TimeOfDay", "the time of day: what the ego's cameras see"),
+    "pilot.*": (r"[\"']pilot\.", "the ego pilot's own parameters"),
+}
+EGO_MODES = ("policy", "seats", "truth")
+
 EGO_POLICY = ("compiles with the ego replaced by the batch's policy; the scenario's own "
               "autopilot does not run in a batch")
 
@@ -388,8 +402,15 @@ class Verdict:
         self.path = str(path)
         self.refusals, self.conditions, self.notes, self.counts = [], [], [], {}
         self.static = set()
+        self.ego_truth = False       # the ego played back from the seats truth (issue 244)
+        self.played_back = []        # the ego's inputs, played back: [{binding, construct, at, why}]
 
-    def add(self, cls, where, what, reason, fix=None):
+    def add(self, cls, where, what, reason, fix=None, ego_input=None):
+        if ego_input is not None and self.ego_truth:
+            self.counts["played_back"] = self.counts.get("played_back", 0) + 1
+            self.played_back.append({"binding": ego_input, "construct": what, "at": where,
+                                     "why": EGO_INPUTS[ego_input][1]})
+            return
         self.counts[cls] = self.counts.get(cls, 0) + 1
         if cls in (SEATS, DERIVED, UNIMPLEMENTED, "unlisted"):
             self.refusals.append({"class": cls, "construct": what, "at": where,
@@ -439,13 +460,23 @@ def _is_ego(obj):
     return False
 
 
+def _knob_input(knob):
+    """The EGO_INPUTS name of a world knob that reaches only the ego's inputs, else None."""
+    name = f"knob {knob}"
+    return name if name in EGO_INPUTS else None
+
+
 def check(path, ego="policy"):
-    """The Verdict for one scenario file. `ego`: "policy" (the ego is the batch's policy) or
-    "seats" (an ego driven by an autopilot is refused)."""
-    if ego not in ("policy", "seats"):
-        raise SubsetError(f"ego is policy or seats, not {ego!r}")
+    """The Verdict for one scenario file. `ego`: "policy" (the ego is the batch's policy),
+    "seats" (an ego driven by an autopilot is refused) or "truth" (issue 244: the ego played
+    back from a seats run's truth, agreement_run --ego-from-truth only; checked as "policy",
+    except that the bindings reaching only the ego's inputs, EGO_INPUTS, are played back)."""
+    if ego not in EGO_MODES:
+        raise SubsetError(f"ego is policy, seats or truth, not {ego!r}")
     root, spath = read(path)
     v = Verdict(spath)
+    v.ego_truth = ego == "truth"
+    ego = "policy" if ego == "truth" else ego
     egos = {o.get("name") for o in root.findall("Entities/ScenarioObject") if _is_ego(o)}
     # an Init controller assignment (Autoware to an entity) makes it an ego too
     for pr in root.findall("Storyboard/Init/Actions/Private"):
@@ -466,7 +497,11 @@ def check(path, ego="policy"):
         where = f"/OpenSCENARIO/ParameterDeclarations/ParameterDeclaration[@name='{name}']"
         if name.startswith("world."):
             cls, reason = WORLD_KNOBS.get(name[6:], UNKNOWN_KNOB)
-            v.add(cls, where, f"world knob {name[6:]}={pd.get('value')}", reason)
+            v.add(cls, where, f"world knob {name[6:]}={pd.get('value')}", reason,
+                  ego_input=_knob_input(name[6:]))
+        elif name.startswith("pilot.") and v.ego_truth:
+            v.add(BATCH, where, name, "", ego_input="pilot.*")
+            v.played_back[-1]["binding"] = name
         elif name.startswith("pilot.") and PILOT_PARAM not in v.notes:
             v.notes.append(PILOT_PARAM)
     # a knob bound by property (scensim.knob.<knob> = param:<parameter>, scenario-description.md
@@ -485,14 +520,16 @@ def check(path, ego="policy"):
                       "per-slot renderer for it yet")
                 continue
             cls, reason = WORLD_KNOBS.get(knob, UNKNOWN_KNOB)
-            v.add(cls, where, f"world knob {knob} (bound to {prop.get('value')})", reason)
+            v.add(cls, where, f"world knob {knob} (bound to {prop.get('value')})", reason,
+                  ego_input=_knob_input(knob))
         elif name == "scensim.pilot_map":
             # 092 K9 (CS3): the map a pilot loads, apart from the world's; a batched policy that
-            # takes a map as an observation does not exist yet
+            # takes a map as an observation does not exist yet (played back with the ego from
+            # the seats truth, issue 244)
             v.add(SEATS, f"/OpenSCENARIO/FileHeader/Properties/Property[@name='{name}']",
                   f"the pilot's map variant (bound to {prop.get('value')})",
                   "a pilot's map variant is loaded by a seats pilot; no batched policy takes a "
-                  "map yet")
+                  "map yet", ego_input="scensim.pilot_map")
     types = {pd.get("name"): pd.get("parameterType")
              for pd in root.findall("ParameterDeclarations/ParameterDeclaration")}
     for obj in root.findall("Entities/ScenarioObject"):
@@ -681,7 +718,8 @@ def _walk(el, where, v, in_init, entity):
         if on_ego and tag in EGO_OVERRIDES:
             v.add(SEATS, here, f"{tag} on the ego", EGO_OVERRIDES[tag])
             return
-        v.add(cls, here, tag, reason, fix)
+        v.add(cls, here, tag, reason, fix,
+              ego_input=tag if tag in EGO_INPUTS else None)
         if cls == BATCH and tag in EXECUTOR_PENDING:
             v.add(CONDITIONAL, here, tag, EXECUTOR_PENDING_REASON)
         if cls in (SEATS, DERIVED, UNIMPLEMENTED):

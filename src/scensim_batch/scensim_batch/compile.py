@@ -365,14 +365,17 @@ def _model_spec(obj, name, where, P, records):
 
 
 def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None,
-                     surface_maps=None):
+                     surface_maps=None, ego="policy"):
     """The batch for `records` (N sample records, slot i = records[i]) of scenario `path`.
     `catalogs`: {catalog name: file or directory}, searched before the scenario's
     CatalogLocations. `surface_maps`: {name: file}, the surface maps a RoadCondition's
-    `scensim.surface_map` can name (the testbench's `ground.<map>.surface_maps`)."""
+    `scensim.surface_map` can name (the testbench's `ground.<map>.surface_maps`). `ego`:
+    "policy", or "truth" for an ego played back from a seats run's truth (agreement_run
+    --ego-from-truth only; issue 244): the bindings that reach only the ego's inputs are then
+    played back, in the result's verdict.played_back."""
     if not records:
         raise CompileError(f"{path}: no records (a batch of no slots)")
-    v = subset.check(path)
+    v = subset.check(path, ego=ego)
     if not v.compiles:
         raise CompileError(f"{path}: {v.line()}")
     met = set(PROVIDED) | set(provides) | set(_models_provided())

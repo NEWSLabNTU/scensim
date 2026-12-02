@@ -91,7 +91,9 @@ def from_truth(a, run_dir, trace, S, A):
     steps = len(trace.frames) - S
     world = LaneletWorld.load(a.world, map_dir=a.map or None)
     record = json.loads(Path(a.record).read_text()) if a.record else A.run_record(run_dir)
-    c = compile_scenario(a.scenario, [record], world)
+    # the ego is played back: the bindings that reach only its inputs are played back too,
+    # listed in the row (issue 244)
+    c = compile_scenario(a.scenario, [record], world, ego="truth")
     if A.batch_only(c):
         raise SystemExit(f"{a.scenario}: {', '.join(A.batch_only(c))}: an Init speed on a model "
                          "entity is the batch's only (issue 175), so no agreement with seats")
@@ -147,7 +149,7 @@ def from_truth(a, run_dir, trace, S, A):
         Path(a.dump).write_text(json.dumps({"seats": seats["poses"], "batch": batch["poses"]}))
     row = {"scenario": Path(a.scenario).name, "engine": "none (the seats ego played back)",
            "S": S, "steps": steps, "batch_end_step": end.get("step"), "models": models,
-           "record": record, **A.compare(seats, batch)}
+           "record": record, "played_back": c.verdict.played_back, **A.compare(seats, batch)}
     text = json.dumps(row, indent=1)
     if a.out:
         Path(a.out).write_text(text + "\n")
