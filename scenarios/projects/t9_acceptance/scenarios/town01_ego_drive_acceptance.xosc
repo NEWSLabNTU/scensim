@@ -6,8 +6,8 @@
 <OpenSCENARIO>
 	<FileHeader author="scenario-world-bridge" date="2026-04-03T00:00:00+00:00" description="Town01 ego drive, the ego's max speed a parameter: T9's claim acceptance" revMajor="1" revMinor="2">
 		<Properties>
-			<!-- the ego alone on a route: following the road, nothing else on it -->
-			<Property name="scensim.category" value="R3.route_following.ego_alone" />
+			<!-- the ego alone on a route: no risk family describes it (X, not a risk family) -->
+			<Property name="scensim.category" value="X.acceptance.ego_alone" />
 		</Properties>
 	</FileHeader>
 	<ParameterDeclarations>
