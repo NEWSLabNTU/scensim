@@ -22,7 +22,9 @@ The built-in quantities, measured on the ego's box (`truth.boxes`: the declared 
 simulator's pose):
 
 - `gap`: the minimum over the other entities of `gap_geometry.signed_distance`, box to box, m
-  (+inf with no other entity). `no_contact`'s robustness is `truth.closest`'s gap.
+  (+inf with no other entity: nothing to touch). `no_contact`'s robustness is `truth.closest`'s
+  gap. Robustness is not clipped here; the claim's gate clips robustness / scale to its own
+  bound (scensim_sampler.gates, GATE_CLIP).
 - `ttc`: per other entity, the gap over the closing speed, the closing speed from consecutive
   frames' box centres over sim_time; +inf where not closing (no previous frame, or the centres
   not getting closer), or where the other is not on the shared path: its centre ahead of the
