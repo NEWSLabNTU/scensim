@@ -137,3 +137,20 @@ def test_both_keys_are_refused_under_the_ros2_launcher(host):
         (Path(host["tmp"]) / "user" / "host.yaml").read_text() + "launcher: ros2\n")
     w = checks(host, ", container_mode: observable")
     assert any("container_mode" in x and "ros2" in x for x in w), w
+
+
+# --- a run's provenance -------------------------------------------------------------------------
+
+def test_a_runs_provenance_names_each_pilots_containers():
+    from scensim import run
+    cfg = {"path": "pl.yaml", "sha256": "a" * 64}
+    pilots = [{"entity": "ego", "kind": "autoware", "container_mode": "observable",
+               "play_launch_config": cfg},
+              {"entity": "npc", "kind": "simple", "container_mode": "isolated",
+               "play_launch_config": None},
+              {"entity": "lead", "kind": "carla_basic", "container_mode": None,
+               "play_launch_config": None},
+              {"entity": "old", "kind": "simple"}]   # a stack.json from before 096 B
+    assert run.containers_provenance(pilots) == {
+        "ego": {"container_mode": "observable", "play_launch_config": cfg},
+        "npc": {"container_mode": "isolated", "play_launch_config": None}}
