@@ -72,18 +72,29 @@ def test_the_lanes_with_the_user_site_are_the_named_ones():
     assert [c for c in found if any(c.endswith(w) for w in WITH_USER_SITE)] == found
 
 
+ASSIGN = re.compile(r"^([A-Z_][A-Z0-9_]*)=(\S*)$")
+
+
 def heavy_imports(lane, heavy, cwd=ROOT, env=None):
-    """Collect `lane`'s tests in a fresh python3 and return (pytest's exit code, the `heavy`
-    modules then imported). The lane runs with the user site and pytest's plugins."""
-    paths = [w for w in lane.split()[4:] if not w.startswith("-")]
+    """Collect `lane`'s tests in a fresh python3 exactly as the lane runs them, and return
+    (pytest's exit code, the `heavy` modules then imported, what it said). As the lane: its own
+    variables (`NAME=value` before the command) on top of the environment without the two the
+    other lanes set, and pytest's own arguments, so the probe cannot diverge from the lane."""
+    words = lane.split()
+    assigned = {}
+    while words and ASSIGN.match(words[0]):
+        name, value = ASSIGN.match(words.pop(0)).groups()
+        assigned[name] = value
+    assert words[:3] == ["python3", "-m", "pytest"], lane
+    args = ["--collect-only", "-p", "no:cacheprovider", *words[3:]]
     probe = ("import sys, pytest\n"
-             f"rc = pytest.main(['--collect-only', '-q', '-p', 'no:cacheprovider', *{paths!r}])\n"
+             f"rc = pytest.main({args!r})\n"
              "heavy = sorted({m.split('.')[0] for m in sys.modules} & set(sys.argv[1:]))\n"
              "print('HEAVY', heavy)\n"
              "sys.exit(int(rc))\n")
-    # as the lane runs: with the user site and pytest's plugins, whatever this lane sets
     env = {k: v for k, v in (os.environ if env is None else env).items()
            if k not in ("PYTHONNOUSERSITE", "PYTEST_DISABLE_PLUGIN_AUTOLOAD")}
+    env.update(assigned)
     r = subprocess.run(["python3", "-c", probe, *heavy], cwd=cwd, env=env,
                        capture_output=True, text=True)
     found = re.search(r"^HEAVY \[(.*)\]$", r.stdout, re.M)
@@ -93,8 +104,10 @@ def heavy_imports(lane, heavy, cwd=ROOT, env=None):
 
 def test_the_lanes_with_the_user_site_import_no_scipy_or_torch():
     """Collecting a lane that keeps the user site imports none of what a numpy 2 there breaks,
-    so the exception cannot hide issue 260's failure again."""
-    for lane in WITH_USER_SITE:
+    so the exception cannot hide issue 260's failure again. Each lane as `just test` writes it."""
+    found = [c for c in lanes(recipe("test")) if "PYTHONNOUSERSITE=1" not in c]
+    assert len(found) == len(WITH_USER_SITE), found
+    for lane in found:
         rc, heavy, said = heavy_imports(lane, BROKEN_BY_A_USER_NUMPY)
         assert (rc, heavy) == (0, []), f"{lane}:\n{said}"
 
