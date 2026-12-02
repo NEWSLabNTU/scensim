@@ -132,6 +132,19 @@ class Schema(unittest.TestCase):
         for p in (False, True):
             self.assertEqual(list(v.iter_errors(good(p))), [])
 
+    def test_the_schemas_search_block_is_the_checkers(self):
+        """139's review (S1, S3): stage and normaliser required, explore's id and cell
+        non-empty."""
+        v = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text()))
+        ok = {"id": "s", "generation": 0, "stage": "fresh", "normaliser": 1.0}
+        for blk in ({"id": "s", "generation": 0}, dict(ok, explore={"id": "e", "cell": ""}),
+                    dict(ok, explore={"id": "", "cell": "c"})):
+            x = dict(good(), search=blk)
+            self.assertTrue(list(v.iter_errors(x)), blk)
+            self.assertTrue(check(rehash(x)), blk)
+        x = dict(good(), search=dict(ok, explore={"id": "e", "cell": '{"road":"wet"}'}))
+        self.assertEqual([e.message for e in v.iter_errors(x)], [])
+
     def test_the_schema_refuses_what_the_checker_refuses_structurally(self):
         v = jsonschema.Draft202012Validator(json.loads(SCHEMA.read_text()))
         for f in (lambda x: x.update(record=2), lambda x: x.update(category="R9.a.b"),

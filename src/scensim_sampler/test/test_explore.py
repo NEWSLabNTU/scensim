@@ -143,6 +143,89 @@ class Loop(unittest.TestCase):
                 self.assertEqual(s["reward"], 0.5)
 
 
+class Review(unittest.TestCase):
+    """139's review of s8-explore, with 133's calls."""
+
+    def setUp(self):
+        self.d = write_dir()
+
+    def tearDown(self):
+        self.d.close()
+
+    def test_mass_zero_cells_close(self):
+        """E1: a cell of base mass 0 is never chosen, so it never finishes; when every other cell
+        is done the explore ends, not the bandit's "every cell has base mass 0"."""
+        self.d.write("explore.yaml", spec(steps=5))
+        out = self.d.path / "ex"
+        st = X.init(self.d.path / "explore.yaml", out)
+        spec_ = X.read_spec(self.d.path / "explore.yaml")
+        zero, *rest = st["cells"]
+        st["bandit"]["masses"][zero] = 0.0
+        st["done"] = list(rest)
+        X._choose(spec_, out, st)
+        self.assertEqual(st["phase"], "done")
+        self.assertIsNone(st["current"])
+
+    def test_a_kill_between_the_saves_takes_no_run_twice(self):
+        """E2: killed after the cell's K11 state is written and before the explore's, the step is
+        finished on the retry, and the archive takes the step's runs once."""
+        clean, st = explore(self.d, name="clean", steps=2, until=1)
+        self.d.write("explore.yaml", spec(steps=2))
+        out = self.d.path / "killed"
+        st = X.init(self.d.path / "explore.yaml", out)
+        o = outcomes(out, st)
+        real, killed = X._save, []
+
+        def dies(o_, s_):
+            # the step's last save, which the cell's K11 state already precedes
+            if s_.get("pending") is None and not killed:
+                killed.append(1)
+                raise KeyboardInterrupt("killed")
+            real(o_, s_)
+        X._save = dies
+        try:
+            with self.assertRaises(KeyboardInterrupt):
+                X.next_step(out, o)
+        finally:
+            X._save = real
+        st = X.next_step(out, o)
+        want = json.loads((clean / X.STATE).read_text())
+        self.assertEqual([s["cell"] for s in st["steps"]], [s["cell"] for s in want["steps"]])
+        self.assertEqual(st["bandit"], want["bandit"])
+        a, b = load_archive(out / X.ARCHIVE), load_archive(clean / X.ARCHIVE)
+        self.assertEqual((a.errors, len(a.outside), a.elites()),
+                         (b.errors, len(b.outside), b.elites()))
+        self.assertEqual(sum(e["runs"] for e in a.elites()) + len(a.outside), 200)
+
+    def test_an_outcome_without_score_or_error_is_refused(self):
+        """E3: refused by name, not a TypeError."""
+        self.d.write("explore.yaml", spec(steps=2))
+        out = self.d.path / "ex"
+        st = X.init(self.d.path / "explore.yaml", out)
+        p = outcomes(out, st)
+        rows = [json.loads(x) for x in p.read_text().splitlines()]
+        rows[3]["outcome"].pop("score")
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        with self.assertRaisesRegex(X.ExploreError, "score"):
+            X.next_step(out, p)
+
+    def test_a_failure_outside_the_grid_scores_one_and_says_so(self):
+        """133's call: a failure outside every bin is the most novel there is: the step's reward
+        is 1, and the report says the grid is too small."""
+        self.d.write("explore.yaml", spec(steps=6).replace("low: -3, high: 3, bins: 6",
+                                                            "low: -1, high: 1, bins: 2"))
+        out = self.d.path / "ex"
+        st = X.init(self.d.path / "explore.yaml", out)
+        while st["phase"] != "done":
+            st = X.next_step(out, outcomes(out, st))
+        wet = [s for s in st["steps"] if json.loads(s["cell"])["road"] == "wet" and s["failures"]]
+        self.assertTrue(wet)
+        self.assertTrue(all(s["reward"] == 1.0 and s["overflow"] for s in wet))
+        rep = X.report(out, mass_draws=500)
+        self.assertTrue(rep["archive"]["grid_too_small"])
+        self.assertGreater(rep["archive"]["overflow"], 0)
+
+
 class Acceptance(unittest.TestCase):
     def test_explore_acceptance(self):
         """Three cells, one holding the failure region, 20 steps of n = 200 (seed 0): the failing
