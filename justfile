@@ -985,8 +985,15 @@ run *args:
     # The ego's environment (`just ego-av`): Autoware, its fix overlay, cuda_ndt, overlay:=,
     # acb, this install, then TensorRT 10.8.0 first on LD_LIBRARY_PATH.
     source "{{autoware_setup}}"
-    source "{{project}}/scripts/autoware_overlay.bash"
-    scensim_autoware_overlay_source "{{autoware_overlay_dir}}" "$autoware_overlay"
+    # the overlay's guard only where an Autoware starts (issue 262): with ego_launch:=none the
+    # ego runs apart, under its own recipe's guard
+    if scensim_run_starts_autoware "$ego_launch"; then
+        source "{{project}}/scripts/autoware_overlay.bash"
+        scensim_autoware_overlay_source "{{autoware_overlay_dir}}" "$autoware_overlay"
+    else
+        echo "[just] ego_launch:=none: no Autoware in this stack, so no Autoware overlay" \
+             "(the ego's own recipe applies it; issue 262)" >&2
+    fi
     if [ -f "{{cuda_ndt_dir}}/install/setup.bash" ]; then source "{{cuda_ndt_dir}}/install/setup.bash"
         # its CUDA libraries first: cudarc dlopens libnvrtc.so by name (build-cuda-ndt)
         [ -s "{{cuda_ndt_dir}}/install/.scensim_cuda_path" ] && export LD_LIBRARY_PATH="$(cat "{{cuda_ndt_dir}}/install/.scensim_cuda_path")/lib64:${LD_LIBRARY_PATH:-}"; fi

@@ -1,6 +1,6 @@
 # 262: just run without an ego refuses for the Autoware overlay
 
-**Status:** open (241, number from 133, 2026-12-03). **Severity:** medium. `just run
+**Status:** fixed 2026-12-03 (241, number from 133): the guard where an Autoware starts. **Severity:** medium. `just run
 ego_launch:=none`, the stack for an ego started apart (`just ego-av`, another host), refuses to
 start on a host whose Autoware overlay is not built, though it starts no Autoware. **Found:**
 2026-12-03, by rtss laptop, bringing up the RTSS demo's two-host split; worked around with
