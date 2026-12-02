@@ -1,13 +1,14 @@
-# Testing framework (draft for review)
+# Testing framework
 
-Status: **draft for review**, 2026-12-02 (241, for 133's user). Nothing here is built. It turns
-the study [survey-testing-and-sampling.md](survey-testing-and-sampling.md) and the user's
-decisions (section 1) into one model (section 2). Section 4 walks six use cases through the
-model; what they found is fixed in section 2, and section 6 lists the changes. Section 5 lists
-the conflicts with existing docs, and section 7 the user's decisions on what the walk-through
-left open (decided 2026-12-02, folded into sections 2 to 5). Section 8 lists what still does
-not fit, section 9 133's proposals on what it listed before, and section 10 the decisions after
-the builder review, with the build order (section 11), all folded in.
+Status: **approved by the user 2026-12-02 (cfed67d4)**, 2026-12-02 (241, for 133's user).
+Nothing here is built. It turns the study
+[survey-testing-and-sampling.md](survey-testing-and-sampling.md) and the user's decisions
+(section 1) into one model (section 2). Section 4 walks six use cases through the model; what
+they found is fixed in section 2, and section 6 lists the changes. Section 5 lists the conflicts
+with existing docs, and section 7 the user's decisions on what the walk-through left open
+(decided 2026-12-02, folded into sections 2 to 5). Section 8 lists what still does not fit,
+section 9 133's proposals on what it listed before, and section 10 the decisions after the
+builder review, with the build order (section 11), all folded in.
 
 ## 1. The decisions this draft starts from
 
