@@ -57,14 +57,14 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "image: $image" >> "$GITHUB_STEP_SUMMARY"
 
-  # The PR lane, in three jobs side by side (its wall time is the slowest one's)
+  # The PR lane, in five jobs side by side (its wall time is the slowest one's)
   pr:
     needs: image
     if: github.event_name != 'merge_group'
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, clippy, python-a, python-b]
+        part: [checks, clippy, python-a, python-b, python-c]
     name: pr (${{ matrix.part }})
     runs-on: ubuntu-22.04
     timeout-minutes: 30
@@ -83,6 +83,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+          # the attestation diffs the PR from its merge-base with the base branch
+          fetch-depth: ${{ matrix.part == 'checks' && '0' || '1' }}
       - name: Image
         run: |
           cat /etc/scensim-ci-versions
@@ -92,14 +94,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.ref }}
           PR_API: ${{ github.event.pull_request.url }}
         run: |
           set -eu
-          git fetch -q --depth=1 origin "$HEAD"
+          git fetch -q origin "$HEAD" "refs/heads/$BASE:refs/remotes/origin/$BASE"
           # the PR as it is now, not the event's copy (a re-run reads a stale body)
           curl -sSf -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "$PR_API" | python3 -c 'import json,sys; print(json.dumps({"pull_request": json.load(sys.stdin)}))' > /tmp/pr.json
-          python3 scripts/check_gate_attestation.py --head "$HEAD" --event /tmp/pr.json \
+          python3 scripts/check_gate_attestation.py --head "$HEAD" --base "origin/$BASE" --fetch origin \
+            --event /tmp/pr.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Docs, pins, package.xml, lane rules, ruff, rustfmt
         if: matrix.part == 'checks'
@@ -148,8 +152,12 @@ jobs:
             python3 -m pytest -q -p no:cacheprovider src/czp/test scenarios/projects/roboracer/test \
               scenarios/projects/roboracer/component/roboracer_vesc/test
             python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
-          else
+          elif [ "$PART" = python-b ]; then
             python3 -m pytest -q -p no:cacheprovider src/scensim_sampler/test src/scensim_batch/test
+          else
+            # the Isaac world's pure modules, in the system Python (the Isaac-Python lane
+            # runs in the local gate)
+            python3 -m unittest discover -s src/scensim_isaac_world/test
           fi
 
   queue:
