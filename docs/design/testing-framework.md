@@ -115,7 +115,13 @@ headlines are reported side by side.
 |---|---|---|
 | **pilot** | the system under test did not do its part: Autoware never engages, its ADAPI does not answer, a node of the ego stack exits, its localization stays initializing, its reset fails | a failure |
 | **harness** | scensim, SSv2, the world server or a scenario's own NPC pilot failed: a failed frame, no response from the simulator, a spawn refused, the preprocessor refusing a draw, the lockstep check, an NPC pilot that does not come up | excluded, and replaced by a fresh draw; the claim is **void** when harness errors exceed a cap declared before the first run (default 2 % of the claim's runs) |
-| **unattributed** | the run timed out with no cause in its logs, or a run was lost | a pilot failure until someone attributes it (section 9, item 4) |
+| **unattributed** | the run timed out with no cause in its logs, or a run was lost | depends on the verdict (below, and section 9, item 4) |
+
+**Counting by verdict** (section 9, item 4, corrected). Each verdict takes the conservative
+side of the bracket. The test toward **holds** counts judged failures, pilot errors and
+unattributed errors as failures. The test toward **refuted** counts only judged failures and
+pilot errors; an unattributed run counts there as a pass. So an unattributed run can stop a
+claim from holding, and can never make it refuted.
 
 Excluding a harness error assumes it is independent of the outcome. The cap bounds what that
 assumption can cost; the claim reports, beside its verdict, the verdict it would have with
@@ -128,8 +134,8 @@ every excluded run counted as a failure (K7's bracket, sample-record.md section 
   base that keeps breaking the harness cannot hide behind a low overall rate.
 - **Classing is automatic** (section 10, item g). At a run's end its error reason is matched
   against a table of reason strings (section 3's mapping, versioned, named in the claim spec),
-  so the e-process steps after every run. An unmatched reason is unattributed and counts as a
-  failure.
+  so the e-process steps after every run. An unmatched reason is unattributed, counted as the
+  verdict's conservative side (above).
 - **Attribution by hand** (section 9, item 4) changes the table, not a claim's runs: a reason is
   reclassed only before a claim is opened, never after any of its results. Whoever triages
   records `error_class` and the evidence (the log lines, the process that failed) on the run,
@@ -542,9 +548,10 @@ gate's false voids). What remains:
 3. **Harness errors per cell.** They are reported per cell, and a claim is also void when any
    one cell's one-sided 95 % Clopper-Pearson lower bound on its harness rate exceeds the cap
    (corrected: no 5-draw minimum, which voided on a single error in a small cell) (section 2.4).
-4. **Unattributed errors** count as pilot failures until someone attributes them; the
-   attribution is recorded per run as `error_class` and evidence, by whoever triages it
-   (section 2.4).
+4. **Unattributed errors** take each verdict's conservative side (corrected, from 139's review
+   of T6, accepted by 133): toward **holds** they count as failures, toward **refuted** they do
+   not (only judged failures and pilot errors count there). The attribution is recorded per run
+   as `error_class` and evidence, by whoever triages it (section 2.4).
 5. **Bandit-driven search runs** give per-cell conditional rates only, which need `cell_mass`;
    the headline rate comes from the claim stream only (section 2.5).
 6. **The error rates** are issue 235, assigned separately, not a design item (sections 2.4, 3).

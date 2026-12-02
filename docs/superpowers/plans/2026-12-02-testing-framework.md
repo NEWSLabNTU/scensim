@@ -275,7 +275,10 @@ Owner 118. Depends on nothing.
   - `log_refute_e(n: int, k: int, p0: float) -> float`: the same with the prior uniform over
     [p₀, 1];
   - `Test(kind: str, p0: float, alpha_prime: float, budget: int | None)` with
-    `step(failed: bool) -> str`, returning `open`, `holds`, `not_shown` or `refuted`.
+    `step(outcome: str) -> str`, `outcome` one of `passed`, `failed` (judged), `pilot`,
+    `unattributed`; returning `open`, `holds`, `not_shown` or `refuted`. Counting by verdict
+    (spec section 2.4): toward `holds`, `failed`, `pilot` and `unattributed` are failures;
+    toward `refuted`, only `failed` and `pilot` are, and `unattributed` is a pass.
 
 **Steps.**
 1. Failing tests:
@@ -285,6 +288,9 @@ Owner 118. Depends on nothing.
      failure and `not_shown` at the first failure, and never `open` after a terminal state.
    - `test_mixture_log_space_large_n` (review focus 4): `log_mixture_e(100000, 0, 0.01)` is
      finite and above log 20.
+   - `test_unattributed_by_verdict`: a mixture Test fed only `unattributed` outcomes never
+     returns `holds` and never returns `refuted`; fed only `pilot` outcomes at p₀ 0.05 it
+     returns `refuted`.
 2. Run: expect FAIL.
 3. Code: the functions above in `claimtest.py`.
 4. Run: expect PASS.
@@ -346,7 +352,8 @@ Owner 241. Depends on tasks 2, 3, 5, 6, 7.
 - Produces: `scensim claim open <spec.yaml>`, `scensim claim run <claim id> [--seat N]`;
   `run_claim(claim_dir: Path, ctx, runner=run_suite) -> str` (the terminal state);
   `claims/<id>/runs.jsonl`, one line per draw: `{index, record_id, run_dir, stream: "claim",
-  host, seat, unbound, error_class, robustness, failed, scalar, state}`.
+  host, seat, unbound, error_class, robustness, outcome, scalar, state}`, `outcome` as task 6's
+  `Test.step` takes it.
 - Draws: the sampler's run seed is the spec's; a critical cell's shortfall is drawn from the
   base and kept only when its cell matches, the rejected count recorded; a harness error's
   draw is replaced by the next index.
@@ -355,7 +362,7 @@ Owner 241. Depends on tasks 2, 3, 5, 6, 7.
 1. Failing tests, with a fake `runner` writing canned results:
    - `test_stream_recorded`: every line has `stream == "claim"`, `host`, `seat`, `unbound`.
    - `test_lost_draw_counts_as_failure` (review focus 2): a draw whose run directory is absent
-     is `error_class == "unattributed"`, `failed == True`, and n counts it.
+     is `error_class == "unattributed"`, `outcome == "unattributed"`, and n counts it.
    - `test_harness_replaced`: a harness error is excluded and the next index is drawn; n of
      judged-or-failed runs still reaches 59 at p₀ 0.05.
    - `test_other_system_refused`: a result with another `spec_hash` is refused and not counted.
