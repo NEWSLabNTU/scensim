@@ -2203,6 +2203,9 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     if rec.get("simulator") == "isaac":
         # the lidar's lag its physics rate implies, lived with (issue 196)
         prov["isaac"] = worldmod.isaac_lidar_lag(rec, settings.get("frame_rate", ssv2mod.DEFAULTS["frame_rate"]))
+        # its version: a claim's system under test names it (testing framework step 2)
+        from scensim import isaac as isaacmod   # noqa: PLC0415
+        prov["isaac"]["version"] = isaacmod.version(isaacmod.root(ctx.host))
     if ctx.testbench:
         prov["testbench"] = dict(ctx.testbench)   # its name and workspace (081 step 3)
     sample_block = replay_block = None

@@ -58,6 +58,23 @@ def root(host: dict) -> str:
     return os.path.expanduser(r)
 
 
+def version(isaac_root):
+    """Isaac's version, from the isaacsim package in the install's venv (its METADATA, else
+    the dist-info's name), or None when the install has none: a claim names it, since two
+    Isaac builds are two systems under test (testing-framework.md section 2.2)."""
+    if not isaac_root:
+        return None
+    for d in sorted(Path(os.path.expanduser(str(isaac_root))).glob(
+            "venv/lib/python*/site-packages/isaacsim-*.dist-info")):
+        meta = d / "METADATA"
+        if meta.is_file():
+            for line in meta.read_text(errors="replace").splitlines():
+                if line.startswith("Version:"):
+                    return line.split(":", 1)[1].strip()
+        return d.name[len("isaacsim-"):-len(".dist-info")]
+    return None
+
+
 def autoware_prefix(host: dict) -> Path:
     """The Autoware install the bindings are built from: its setup.bash's directory."""
     setup = str((host.get("autoware") or {}).get("setup") or "")
