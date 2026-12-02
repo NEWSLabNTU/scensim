@@ -17,7 +17,7 @@ sys.path.insert(0, str(HERE.parents[1] / "scensim_launch" / "scripts"))
 
 from scensim import judges  # noqa: E402
 from scensim_batch import agreement as A  # noqa: E402
-from test_truth import END, EP, entity, frame, write  # noqa: E402
+from truth_files import END, EP, entity, frame, write  # noqa: E402
 
 PASS_CASE = '<testcase name="k11c" />'
 FAIL_CASE = ('<testcase name="k11c"><failure type="SimulationFailure" message="exitFailure"/>'
