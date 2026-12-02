@@ -89,7 +89,10 @@ most likely first. Each has its test in the owning task.
    step to step, so pooling the cells' fresh-stage estimates into one "P(failure)" is
    meaningless. `explore report` must give per-cell conditionals and joints through `cell_mass`
    only, and refuse the pooled number by name. Test in task 3:
-   `test_no_pooled_rate_over_cells`.
+   `test_no_pooled_rate_over_cells`. Issue 256 (2026-12-03): a cell whose scenario fixes its
+   attributes has mass 1 within that scenario, not a share of the population, so its joint and
+   any summed joint need declared exposure weights (`exposure:` in the explore spec); tests in
+   test_explore.py's `Exposure`.
 2. **Ranking by a behaviour descriptor, or by pointwise density.** Both depend on things the
    base does not fix (the pilot's behaviour, the parameterisation). Test in task 1:
    `test_behaviour_only_archive_not_ranked` and `test_mass_invariant_under_reparameterisation`
