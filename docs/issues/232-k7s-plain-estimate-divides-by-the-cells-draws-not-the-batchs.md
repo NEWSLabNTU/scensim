@@ -1,7 +1,9 @@
 # 232: K7's plain estimate divides by the cell's draws, not the batch's
 
-**Status:** open. The fix (divide by the batch's draws from the proposal; red test first) is
-118's, and 139 confirms as K7's design owner (118, number from 133, 2026-12-02).
+**Status:** fixed 2026-12-02 (scensim 2f20cb02; 118, number from 133, 139 confirmed as K7's
+design owner). A cell's joint divides by the batch's draws from the proposal, per category; a
+run without an outcome is filled in at its own cell's failure share, inside its bracket. The
+conditional P(failure | cell) followed with the exact P(cell) (f24f30e1).
 **Severity:** high for a multi-cell batch on the plain path: its rates are wrong, by more than 3x
 in one case below, with an interval that looks tight. **Found:** 2026-12-02, starting the design of
 an exact P(cell) for the conditional (sample-record.md section 9), a few hours after K7 landed
