@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 #   the user site they skip (14 tests).
 WITH_USER_SITE = ("PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q "
                   "src/scensim_sampler/test/test_record.py",
-                  "python3 -m pytest -q src/scensim_launch/test",
+                  "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test",
                   "python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py")
 # What a numpy 2 in ~/.local breaks: compiled modules built against the system's numpy 1.x.
 # numpy itself is fine either way (scensim_launch's svl_to_carla imports it).
