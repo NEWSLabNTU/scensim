@@ -216,6 +216,11 @@ def _finite(v):
         else None
 
 
+def descriptor_value(v):
+    """A behaviour's value as a descriptor records it: a finite number, NEVER, or None."""
+    return v if v == NEVER else _finite(v)
+
+
 def score_of(result: dict, scales: dict) -> tuple:
     """(score, why): the gate scalar over `scales`' requirements, or (None, why) when one of
     them has no robustness in the result's block."""
@@ -345,7 +350,7 @@ def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=No
                 traces = []
         try:
             v = behaviour(traces, d["source"], map_dir)
-            out[d["name"]] = v if v == NEVER else _finite(v)
+            out[d["name"]] = descriptor_value(v)
         except reqmod.RequirementError:
             out[d["name"]] = None
     return out
