@@ -1,7 +1,7 @@
 # 257: a run that never brakes has no brake_onset_delay
 
-**Status:** open (number from 133, 2026-12-03; written by 241). Doc only; code after the
-testing framework's step 8 task 6 (133). **Severity:** medium. The likely most important failure
+**Status:** fixed on branch issue-257 (243, 2026-12-03): the named extra bin below. Task 6
+runs on its own pinned tree (bece5311), so it is not disturbed (133). **Severity:** medium. The likely most important failure
 class, a pilot that never brakes for the hazard, cannot become an archive elite when
 `brake_onset_delay` is a descriptor: its runs land in the archive's `outside` list. **Found:**
 2026-12-03, by 241 and 133, on issue 254's batch output.
@@ -39,3 +39,22 @@ failures apart, by cause (133).
   outcome files write non-finite values as null), or a censored value (the time left in the run),
   which mixes "late" with "never".
 - The seats executor and the batch runner write the same value (one definition, issue 254).
+
+## Fix (243, 2026-12-03, branch issue-257)
+
+The named extra bin, as above:
+
+- `archive.Descriptor` takes `extra`, a behaviour descriptor's names (each once, non-empty; a
+  parameter descriptor is refused one). A value that is one of them goes in its own bin, after
+  the numeric ones in the order declared (`[0, 2]` in 4 bins with `extra: [never]`: "never" is
+  bin 4). Any other name, and null, stay `outside`. `save` and `load` keep `extra`; a bin's mass
+  stays over the parameter descriptors, so `Archive.ranked` ranks an extra bin as any other.
+- Overflow: a declared name counts as a value in the grid's terms, so a failure that never
+  braked at a parameter value off the grid is `overflow`, counted, not only `outside`.
+- `search_seats.behaviour("brake_onset_delay")` is `"never"` for an onset with no braking after
+  it, null for no onset; the batch's `search_run` writes the same through `descriptors_of`.
+- explore's spec takes `extra: [never]` on a descriptor.
+
+Red first (a0a90291, 9 failures), then the fix. confirm reads an archive's bins through
+`archive.load` once issue 263 lands, and so takes the extra bin with no change of its own; a
+confirm test for it follows that landing.
