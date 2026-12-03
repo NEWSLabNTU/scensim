@@ -7,8 +7,10 @@
 # Steps: `just build`, `just test`, `just check`, each under `env -i` (HOME, USER, TERM, a fixed
 # PATH) plus the host's settings: the calling checkout's `.env` copied into the worktree (just's
 # dotenv-load reads it), and those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
-# CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE and CUDA_VISIBLE_DEVICES the caller sets; the line
-# names what it carried.
+# CARGO_BUILD_JOBS and COLCON_DEFAULTS_FILE the caller sets; the line names what it carried.
+# A gate runs on the CPU (issue 269): every step gets CUDA_VISIBLE_DEVICES=-1, whatever the
+# caller's, and the line says "cpu-only". GATE_GPU=<ordinal>[,<ordinal>...] is the only way
+# to a GPU (the line then says "GPU <n>"); one that names no GPU is refused.
 # GATE_WRAP=<command> runs every step under that command (a memory guard, say). After each, `git status --porcelain
 # --untracked-files=no` (no --ignore-submodules) must be empty. With ISAAC_ROOT set, `just
 # test` must end saying the Isaac-Python lane ran (issue 186). The worktree is
@@ -16,7 +18,7 @@
 # output goes to <dir>/gate.log, and the summary line to stdout and <dir>/gate.txt:
 #
 #     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; <Isaac lane>;
-#         colcon-cargo-ros2 <v>; rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
+#         cpu-only|GPU <n>; colcon-cargo-ros2 <v>; rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
 #     gate FAILED <sha> at <step>: <reason>
 #
 # A failed step's reason quotes its last line and, when there is one, its first rustfmt `Diff
@@ -28,7 +30,21 @@ set -euo pipefail
 commit=${1:?usage: scripts/gate.sh <commit> [<dir>]}
 JUST=${GATE_JUST:-just}
 STEPS=${GATE_STEPS:-build test check}
-CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE CUDA_VISIBLE_DEVICES"
+CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE"
+# issue 269: no GPU unless GATE_GPU names one. -1 is no device; an empty value is not carried
+# through env -i's door below (139), so the gate sets -1 itself.
+if [ -n "${GATE_GPU+set}" ]; then
+    [[ "$GATE_GPU" =~ ^[0-9]+(,[0-9]+)*$ ]] || {
+        echo "gate FAILED $commit at gpu: GATE_GPU='$GATE_GPU' names no GPU" \
+             "(an ordinal, or unset for the CPU)" >&2
+        exit 2
+    }
+    gpu=$GATE_GPU
+    device="GPU $GATE_GPU"
+else
+    gpu=-1
+    device=cpu-only
+fi
 top=$(git rev-parse --show-toplevel)
 sha=$(git -C "$top" rev-parse --verify --quiet "$commit^{commit}") \
     || { echo "gate FAILED $commit at commit: not a commit here" >&2; exit 2; }
@@ -70,9 +86,10 @@ for k in $CARRY; do
         carried+=("$k")
     fi
 done
+clean+=("CUDA_VISIBLE_DEVICES=$gpu")
 # GATE_WRAP: a command every step runs under (a memory guard, say), word-split
 read -r -a wrap <<< "${GATE_WRAP:-}"
-echo "gate: carried ${carried[*]:-nothing}${wrap[*]:+; each step under: ${wrap[*]}}" | tee -a "$log"
+echo "gate: $device; carried ${carried[*]:-nothing}${wrap[*]:+; each step under: ${wrap[*]}}" | tee -a "$log"
 
 status_clean() {
     local s
@@ -110,6 +127,6 @@ done
 
 ccr=$("${clean[@]}" python3 -c 'from importlib.metadata import version; print(version("colcon-cargo-ros2"))' 2>/dev/null || echo "?")
 fmt=$("${clean[@]}" rustfmt +nightly --version 2>/dev/null | sed 's/^rustfmt //' || echo "?")
-line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $lane; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
+line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $lane; $device; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
 echo "$line" | tee "$summary"
 echo "$line" >> "$log"
