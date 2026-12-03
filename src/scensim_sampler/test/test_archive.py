@@ -95,9 +95,9 @@ class ANamedExtraBin(unittest.TestCase):
     def test_round_trip_keeps_the_extra_bin(self):
         a = Archive(delay(), SYSTEM, "under_test")
         a.insert(run("n", {"speed": 0.1, "delay": "never"}, -1.0))
-        with Dir() as d:
-            save(a, d / "a.json")
-            b = load(d / "a.json")
+        with tempfile.TemporaryDirectory() as d:
+            save(a, Path(d) / "a.json")
+            b = load(Path(d) / "a.json")
         self.assertEqual(b.descriptors, a.descriptors)
         self.assertEqual(b.elites(), a.elites())
 

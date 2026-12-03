@@ -94,8 +94,8 @@ def read_spec(path):
         desc = tuple(Descriptor(**{**d, "low": float(d["low"]), "high": float(d["high"])})
                      for d in ds)
     except (TypeError, KeyError) as e:
-        raise ExploreError(f"{where}: a descriptor is {{name, kind, low, high, bins, source}} "
-                           f"({e})") from None
+        raise ExploreError(f"{where}: a descriptor is {{name, kind, low, high, bins, source}}, "
+                           f"and a behaviour's optional extra (named bins: [never]) ({e})") from None
     exposure = doc.get("exposure") or {}
     if not isinstance(exposure, dict):
         raise ExploreError(f"{where}: exposure is {{<cell index>: <weight>}}")
