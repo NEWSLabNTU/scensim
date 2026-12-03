@@ -74,8 +74,9 @@ jobs:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
       # an init as PID 1 reaps what a test kills: without one a killed grandchild stays a
-      # zombie and reads as alive (scensim_world_server's StopTest)
-      options: --init
+      # zombie and reads as alive (scensim_world_server's StopTest). As the image's `ci` user
+      # (the runner's uid 1001), not root, as on a lab host: root passes every permission check
+      options: --init --user 1001
     env:
       PYTHONNOUSERSITE: "1"
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
