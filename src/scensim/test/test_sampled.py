@@ -48,7 +48,7 @@ DIST = """<?xml version="1.0"?>
 """
 
 
-def sampled_project(where, outcome="passed", testbench=None):
+def sampled_project(where, outcome="passed", testbench=None):  # noqa: F811  imported pytest fixture
     d = make(where, testbench)
     src = (d / "scenarios" / "three_pilots.xosc").read_text()
     src = src.replace(
@@ -80,7 +80,7 @@ def suite(d, **sample):
 
 # --- expansion ------------------------------------------------------------------------------
 
-def test_a_sample_key_expands_to_one_run_per_record(where, maps_hub):
+def test_a_sample_key_expands_to_one_run_per_record(where, maps_hub):  # noqa: F811  imported pytest fixture
     d = sampled_project(where)
     specs, _ = run.expand(suite(d, n=4, seed=7), d)
     assert [s.key for s in specs] == [f"sampled_s{i}_r0" for i in range(4)]
@@ -95,7 +95,7 @@ def test_a_sample_key_expands_to_one_run_per_record(where, maps_hub):
     assert [s.sample["id"] for s in again] == [s.sample["id"] for s in specs]
 
 
-def test_sample_sits_beside_the_old_keys_and_they_are_unchanged(where, maps_hub):
+def test_sample_sits_beside_the_old_keys_and_they_are_unchanged(where, maps_hub):  # noqa: F811  imported pytest fixture
     d = sampled_project(where)
     (d / "suites" / "both.yaml").write_text(yaml.safe_dump({
         "scenarios": ["../scenarios/three_pilots.xosc"],
@@ -118,14 +118,14 @@ def test_sample_sits_beside_the_old_keys_and_they_are_unchanged(where, maps_hub)
     ({"distribution": "../scenarios/nope.xosc"}, "distribution ../scenarios/nope.xosc: no such"),
     ("x.xosc", "a mapping {distribution, n, seed"),
 ])
-def test_a_bad_sample_is_refused_by_name(where, maps_hub, sample, words):
+def test_a_bad_sample_is_refused_by_name(where, maps_hub, sample, words):  # noqa: F811  imported pytest fixture
     d = sampled_project(where)
     (d / "suites" / "s.yaml").write_text(yaml.safe_dump({"sample": sample}))
     with pytest.raises(run.Refused, match=words):
         run.expand(d / "suites" / "s.yaml", d)
 
 
-def test_a_scenario_without_a_category_is_refused_by_the_sampler(where, maps_hub):
+def test_a_scenario_without_a_category_is_refused_by_the_sampler(where, maps_hub):  # noqa: F811  imported pytest fixture
     d = sampled_project(where)
     p = d / "scenarios" / "sampled.xosc"
     p.write_text(p.read_text().replace("scensim.category", "other.category"))
@@ -180,7 +180,7 @@ FAKE_PILOT = [sys.executable, "-c",
 
 
 @pytest.fixture
-def stack_up(where, maps_hub, monkeypatch):
+def stack_up(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     d = sampled_project(where, testbench=SEEDED)
     monkeypatch.setattr(run, "scenario_argv", fake(where))
     seen = where["tmp"] / "seeds.jsonl"
@@ -202,11 +202,11 @@ def stack_up(where, maps_hub, monkeypatch):
     proc.wait(timeout=STOP_WAIT())
 
 
-def runs_dir(where):
+def runs_dir(where):  # noqa: F811  imported pytest fixture
     return where["tmp"] / "logs" / "proj" / "runs"
 
 
-def test_sampled_runs_carry_their_bound_record_and_replay_exactly(stack_up, where):
+def test_sampled_runs_carry_their_bound_record_and_replay_exactly(stack_up, where):  # noqa: F811  imported pytest fixture
     d, seen = stack_up
     out = io.StringIO()
     assert run.main([str(suite(d, n=2, seed=7)), "--project", str(d)], out=out) == 0, \
@@ -256,7 +256,7 @@ def test_sampled_runs_carry_their_bound_record_and_replay_exactly(stack_up, wher
     assert rep["pairs"][0]["differs"] == []
 
 
-def test_the_fake_pilot_outlives_a_late_first_poll(stack_up, where, monkeypatch):
+def test_the_fake_pilot_outlives_a_late_first_poll(stack_up, where, monkeypatch):  # noqa: F811  imported pytest fixture
     """Issue 112: the run's first poll of its pilot made late, as load makes it, on purpose. A
     fake pilot that exits at once has ended by then and the run is an infra error; one that
     stays up until the run stops it, as a real pilot does, passes."""
@@ -277,7 +277,7 @@ def test_the_fake_pilot_outlives_a_late_first_poll(stack_up, where, monkeypatch)
         out.getvalue()
 
 
-def test_a_replay_of_a_changed_scenario_is_refused(stack_up, where, capsys):
+def test_a_replay_of_a_changed_scenario_is_refused(stack_up, where, capsys):  # noqa: F811  imported pytest fixture
     d, _ = stack_up
     assert run.main([str(suite(d, n=1, seed=3)), "--project", str(d)], out=io.StringIO()) == 0
     first = next(runs_dir(where).iterdir())
@@ -287,7 +287,7 @@ def test_a_replay_of_a_changed_scenario_is_refused(stack_up, where, capsys):
     assert "has changed since the record was drawn" in capsys.readouterr().err
 
 
-def test_replay_takes_a_record_file_and_refuses_extra_arguments(where, maps_hub, capsys):
+def test_replay_takes_a_record_file_and_refuses_extra_arguments(where, maps_hub, capsys):  # noqa: F811  imported pytest fixture
     d = sampled_project(where)
     b = scensim_sampler.Sampler.from_file(d / "scenarios" / "sampled_dist.xosc").draw(n=3)
     f = where["tmp"] / "r.jsonl"

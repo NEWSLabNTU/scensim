@@ -173,7 +173,7 @@ LIGHTS = """
       </StochasticDistribution>"""
 
 
-def knobbed_project(where):
+def knobbed_project(where):  # noqa: F811  imported pytest fixture
     d = sampled_project(where, testbench=KNOBBED)
     s = (d / "scenarios" / "sampled.xosc").read_text()
     s = s.replace('<Property name="scensim.cell_attributes" value="surface"/>'
@@ -226,7 +226,7 @@ class Bridge:
 
 
 @pytest.fixture
-def knob_stack(where, maps_hub, monkeypatch):
+def knob_stack(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     d = knobbed_project(where)
     monkeypatch.setattr(run, "scenario_argv", fake(where))
     # a run pilot that stays up until the run stops it, as a real one does: one that exited at
@@ -258,7 +258,7 @@ def _suite(d, n):
     return d / "suites" / "k.yaml"
 
 
-def test_sampled_night_and_wet_reach_the_world_and_the_record(knob_stack, where):
+def test_sampled_night_and_wet_reach_the_world_and_the_record(knob_stack, where):  # noqa: F811  imported pytest fixture
     d, mp = knob_stack
     bridge = Bridge()
     _use(mp, bridge)
@@ -293,7 +293,7 @@ def test_sampled_night_and_wet_reach_the_world_and_the_record(knob_stack, where)
     assert cells == {(("illumination", l), ("surface", r)) for l, r in seen}
 
 
-def _one_run(d, where, mp, bridge):
+def _one_run(d, where, mp, bridge):  # noqa: F811  imported pytest fixture
     _use(mp, bridge)
     run.main([str(_suite(d, 1)), "--project", str(d)], out=io.StringIO())
     rd = sorted(runs_dir(where).iterdir())[-1]
@@ -301,7 +301,7 @@ def _one_run(d, where, mp, bridge):
 
 
 def test_issue_161_a_stale_carla_read_back_then_a_right_one_after_the_run_is_ok(knob_stack,
-                                                                                where):
+                                                                                where):  # noqa: F811  imported pytest fixture
     # issue 171: CARLA's get_weather right after set_weather may show the weather before it, and
     # nothing ticks between them: recorded, not judged. Issue 161: judged from the read after
     # the run, which is right here
@@ -316,7 +316,7 @@ def test_issue_161_a_stale_carla_read_back_then_a_right_one_after_the_run_is_ok(
     assert r.knobs["weather_after_run"]["off"] == []
 
 
-def test_issue_161_a_wrong_carla_weather_after_the_run_is_a_knob_mismatch(knob_stack, where):
+def test_issue_161_a_wrong_carla_weather_after_the_run_is_a_knob_mismatch(knob_stack, where):  # noqa: F811  imported pytest fixture
     d, mp = knob_stack
     r = _one_run(d, where, mp, Bridge(drop="sun_altitude_angle"))
     assert r.verdict == "error", (r.verdict, r.reason)
@@ -327,7 +327,7 @@ def test_issue_161_a_wrong_carla_weather_after_the_run_is_a_knob_mismatch(knob_s
     assert r.error["kind"] == "knob_mismatch", r.error
 
 
-def test_issue_161_an_end_read_that_fails_leaves_the_knob_unverified(knob_stack, where):
+def test_issue_161_an_end_read_that_fails_leaves_the_knob_unverified(knob_stack, where):  # noqa: F811  imported pytest fixture
     d, mp = knob_stack
     r = _one_run(d, where, mp, Bridge(drop="sun_altitude_angle", gone=True))
     assert r.verdict != "error", (r.verdict, r.reason)
@@ -338,7 +338,7 @@ def test_issue_161_an_end_read_that_fails_leaves_the_knob_unverified(knob_stack,
     assert r.knobs["knobs"]["illumination"]["weather_read"] == "unverified"
 
 
-def test_a_world_that_did_not_apply_a_knob_gives_an_error_run(knob_stack, where, monkeypatch):
+def test_a_world_that_did_not_apply_a_knob_gives_an_error_run(knob_stack, where, monkeypatch):  # noqa: F811  imported pytest fixture
     # a world server whose read-back follows its apply (not CARLA's, issue 171) is judged
     d, mp = knob_stack
     real = run.apply_knobs

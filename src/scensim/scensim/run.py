@@ -2689,7 +2689,7 @@ def check_scenarios(project: Path, specs, testbench: str = None) -> None:
         if testbench is None:
             raise Refused("project check found problems in the scenario:\n" +
                           "\n".join(str(f) for f in found))
-        raise Refused(f"testbench check found problems in the scenario:\n" + "\n".join(
+        raise Refused("testbench check found problems in the scenario:\n" + "\n".join(
             testbenches.shown_finding(str(f), testbench, project) for f in found))
 
 

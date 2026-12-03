@@ -6,7 +6,6 @@ autoware, so G34 holds and the system is still declared. Readiness is the agent'
 plus ego_ready. `describe:` is optional (the user's decision, 2026-12-02): a run without it is
 recorded as undescribed, and a claim refuses it. The stack never starts an outside part, at an
 episode change either: it only waits for readiness."""
-import json
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path

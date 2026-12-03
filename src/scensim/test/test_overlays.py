@@ -119,7 +119,7 @@ def test_the_overlays_are_sourced_in_order_after_the_installs_before_tensorrt(tm
     assert out == ["c", "b", "file:///stack.xml"]
 
 
-def test_the_stack_records_each_overlay_and_wraps_the_pilot(where, maps_hub, tmp_path):
+def test_the_stack_records_each_overlay_and_wraps_the_pilot(where, maps_hub, tmp_path):  # noqa: F811  imported pytest fixture
     ws = workspace(where["tmp"], git=True)
     host_file(where, workspaces={"drift": str(ws)})
     d = make_stack(where, maps_hub=maps_hub)
