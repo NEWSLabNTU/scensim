@@ -455,13 +455,22 @@ class BatchRun:
         c, d = self.c, self.defaults
         x, y, yaw = c.x[:, d], c.y[:, d], c.yaw[:, d]
         chains = None
+        # a vehicle off every lanelet has no route: SSv2 holds it where it stands (issue 51)
+        held = torch.tensor([[hasattr(self.world, "lanelet_pose") and
+                              self.world.lanelet_pose(float(x[k, j]), float(y[k, j]),
+                                                      float(yaw[k, j])) is None
+                              for j in range(x.shape[1])] for k in range(x.shape[0])],
+                            dtype=torch.bool).reshape(x.shape)
         if hasattr(self.world, "route_chain"):      # each route's lanelets too (npc's re-plan)
-            out = [[self.world.route_chain(float(x[k, j]), float(y[k, j]), float(yaw[k, j]),
+            out = [[self._held_route(x[k, j], y[k, j], yaw[k, j]) if held[k, j] else
+                    self.world.route_chain(float(x[k, j]), float(y[k, j]), float(yaw[k, j]),
                                            self.route_length, self.points)
                     for j in range(x.shape[1])] for k in range(x.shape[0])]
             pts = torch.tensor([[r for r, _ in row] for row in out], dtype=torch.float64)
             pts = pts.reshape(*x.shape, self.points, 2)
             chains = [[ids for _, ids in row] for row in out]
+        elif bool(held.any()):
+            raise ValueError("a vehicle off every lanelet needs a world with route_chain")
         else:
             pts = self.world.route(x, y, yaw, self.route_length, self.points)   # [N, D, P, 2]
         # world.route samples SSv2's spline at equal arc length: a smooth route on that length
@@ -497,13 +506,14 @@ class BatchRun:
         fresh.performance = npc.Constraints(**{
             k: torch.tensor([p.get(k, math.inf) for p in perf], dtype=torch.float64)
             .expand(c.n, len(d)).clone() for k in npc.DEFAULT_CONSTRAINTS})
+        fresh.held = held
         if self.vehicles is None:
             self.vehicles = fresh
             return
         m = mask[:, None].expand_as(x)
         old = self.vehicles
         for name in ("s", "v", "a", "jerk", "target", "length", "width", "speed_limit", "mode",
-                     "offset"):
+                     "offset", "held"):
             setattr(old, name, torch.where(m, getattr(fresh, name), getattr(old, name)))
         self._reset_constraints(m)
         old.routes.points = torch.where(m[..., None, None], fresh.routes.points, old.routes.points)
@@ -511,6 +521,15 @@ class BatchRun:
         old.lc = old.lc & ~m         # a reset slot's lane changes end with it
         for k in torch.nonzero(mask).flatten().tolist():
             old.lc_to_lane[k] = [None] * len(old.lc_to_lane[k])
+
+    def _held_route(self, x, y, yaw):
+        """A held vehicle's route (issue 51): a straight line from its pose along its heading,
+        the same samples as world.route's, and no lanelets. It is never driven: the pose it
+        gives at s = 0 is the vehicle's own."""
+        step = self.route_length / max(self.points - 1, 1)
+        x, y, yaw = float(x), float(y), float(yaw)
+        return ([[x + math.cos(yaw) * step * p, y + math.sin(yaw) * step * p]
+                 for p in range(self.points)], [])
 
     # --- step -----------------------------------------------------------------------------
 

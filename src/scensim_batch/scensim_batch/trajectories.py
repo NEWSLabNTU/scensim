@@ -22,7 +22,10 @@ ending only the slot it happens in (outcome "error", Storyboard.errors naming it
   the simulation time: startNpcLogic stamps it (0.0, BatchRun's reset), a held pedestrian
   (stopEntity) keeps it, and an action moves it a step per update and leaves it where it
   ended. A default vehicle's lane following writes the current time each step
-  (action_node.cpp 432), so its action starts from the start time.
+  (action_node.cpp 432), so its action starts from the start time; one off every lanelet is
+  held by stopEntity from startNpcLogic on (npc.DefaultVehicles.held, scensim issue 51), so its
+  action starts from 0.0, as a held pedestrian's. Not covered: a vehicle whose trajectory ended
+  and which starts another (SSv2 keeps the last action's time off every lanelet).
 
 Scalar Python per slot and actor: correct first; a torch form is its own item. A run with a
 pedestrian or a FollowTrajectoryAction therefore reads its slots on the host each step (a
@@ -159,7 +162,10 @@ class Trajectories:
             speed = float(run.vehicles.v[k, d])
             target = float(run.vehicles.target[k, d])
             constraints = _clamped_constraints(ent.performance)
-            status_time = None          # its lane following wrote the current time
+            # its lane following wrote the current time; held off every lanelet, nothing
+            # wrote it since startNpcLogic (issue 51)
+            held = bool(run.vehicles.held[k, d]) and (k, i) not in self.finished
+            status_time = 0.0 if held else None
         else:
             j = self.peds.index(i)
             speed, target = float(self.pv[k, j]), float(self.ptarget[k, j])
