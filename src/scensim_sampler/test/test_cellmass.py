@@ -4,9 +4,7 @@ with `normaliser` 1, or null with the first failing rule named; the coverage rep
 the conditional P(failure | cell) = the plain joint / the mass beside the joint.
 
 Expectations are worked by hand from the distributions (Phi the standard normal CDF)."""
-import json
 import math
-import shutil
 import sys
 import unittest
 from pathlib import Path
