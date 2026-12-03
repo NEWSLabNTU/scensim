@@ -8,7 +8,6 @@ Needs ROS 2 (the sourced distro's, else /opt/ros/humble), colcon with colcon-ros
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
