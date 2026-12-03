@@ -5,13 +5,17 @@ A **descriptor** is a parameter (a base variable of the record, or a derived val
 or a behaviour (a quantity measured from the run's truth trace, such as the ego's brake onset
 delay). Its range [low, high] is cut into `bins` equal bins, fixed before the search; the top edge
 belongs to the last bin. A value outside the range, NaN or missing puts the run in the archive's
-`outside` list, never into an edge bin.
+`outside` list, never into an edge bin. A behaviour descriptor may also declare **named extra
+bins** (`extra: [never]`, issue 257): a value that is one of those names goes in its own bin,
+indexed after the numeric ones in the order declared, so a run that never brakes is a value of
+its own and not lost in `outside`; any other name stays outside. A bin's base mass is over the
+parameter descriptors only, so an extra bin needs none of its own.
 
 **A bin keeps its most critical run**: the lowest score (task 7's gate scalar, so a run fails at a
 score at most 0); a tie keeps the earlier run. The first failure in a bin that held none is
 `new_failing_bin`, which the bandit's reward reads (task 2). An errored run has no score: it is
-counted, not inserted. A failure whose values are numbers but outside the bins is a mode the grid
-did not foresee: `overflow`, kept in the `overflow` list as well as `outside` (133's call on
+counted, not inserted. A failure whose values are numbers (or declared names) but outside the
+bins is a mode the grid did not foresee: `overflow`, kept in the `overflow` list as well as `outside` (133's call on
 139's review); the explore's reward counts it as a new bin and its report says the grid is too
 small.
 
@@ -47,8 +51,10 @@ class Descriptor:
     high: float
     bins: int
     source: str
+    extra: tuple = ()
 
     def __post_init__(self):
+        object.__setattr__(self, "extra", tuple(self.extra or ()))
         if self.kind not in KINDS:
             raise ArchiveError(f"descriptor {self.name}: kind {self.kind!r}, not one of "
                                f"{', '.join(KINDS)}")
@@ -57,9 +63,23 @@ class Descriptor:
                                f"is empty or not finite")
         if isinstance(self.bins, bool) or not isinstance(self.bins, int) or self.bins < 1:
             raise ArchiveError(f"descriptor {self.name}: bins {self.bins!r}, an integer >= 1")
+        if self.extra and self.kind != "behaviour":
+            raise ArchiveError(f"descriptor {self.name}: named extra bins are for a behaviour "
+                               "descriptor (a value the run measures, issue 257), not a parameter")
+        if not all(isinstance(x, str) and x for x in self.extra) or \
+                len(set(self.extra)) < len(self.extra):
+            raise ArchiveError(f"descriptor {self.name}: extra {list(self.extra)!r}, names "
+                               "(non-empty strings), each once")
+
+    def named(self, v):
+        """Whether v is one of the declared extra names."""
+        return isinstance(v, str) and v in self.extra
 
     def index(self, v):
-        """The bin of value v, or None (outside the range, NaN, missing or not a number)."""
+        """The bin of value v, or None (outside the range, NaN, missing, not a number and not a
+        declared name). A declared name's bin follows the numeric ones."""
+        if self.named(v):
+            return self.bins + self.extra.index(v)
         if isinstance(v, bool) or not isinstance(v, (int, float)):
             return None
         v = float(v)
@@ -106,9 +126,9 @@ class Archive:
         b = self.bin_of(run.get("values"))
         if b is None:
             self.outside.append(run)
-            vals = [(run.get("values") or {}).get(d.name) for d in self.descriptors]
-            numbers = all(not isinstance(v, bool) and isinstance(v, (int, float))
-                          and math.isfinite(v) for v in vals)
+            vals = [(d, (run.get("values") or {}).get(d.name)) for d in self.descriptors]
+            numbers = all(d.named(v) or (not isinstance(v, bool) and isinstance(v, (int, float))
+                                         and math.isfinite(v)) for d, v in vals)
             if numbers and score <= 0:
                 self.overflow.append(run)
                 return "overflow"
