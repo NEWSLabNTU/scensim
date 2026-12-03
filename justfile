@@ -491,7 +491,14 @@ test *args:
     # the user commands (project, assets, seat, stack, run, runs), roadmap 076; shard:=<i>/<n>
     # runs every n-th of its tests (CI's queue lane, in n jobs; scripts/pytest_shard.py)
     if want scensim; then
-        PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test ${shard:+-p scripts.pytest_shard --shard=$shard}
+        # the plugin by its own name from scripts/: ROS Humble's regular `scripts` package
+        # (newslab-server-118) hides this repository's, so not scripts.pytest_shard (issue 270)
+        if [ -n "$shard" ]; then
+            PYTHONNOUSERSITE=1 PYTHONPATH="$PWD/scripts${PYTHONPATH:+:$PYTHONPATH}" \
+                python3 -m pytest -q src/scensim/test -p pytest_shard --shard="$shard"
+        else
+            PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test
+        fi
     fi
     # The RoboRacer example's pure parts: the stand-in component, the protocol, the harness's
     # quantities and bands, the fit's stages, the recovery check (roadmap 091 W23, W10)

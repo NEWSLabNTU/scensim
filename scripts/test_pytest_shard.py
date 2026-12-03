@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from scripts.pytest_shard import parse, pick  # noqa: E402
+# the plugin by its own name from scripts/, not as scripts.pytest_shard: a regular package named
+# `scripts` (ROS Humble's on newslab-server-118) hides this repository's scripts/ (issue 270)
+sys.path.insert(0, str(ROOT / "scripts"))
+from pytest_shard import parse, pick  # noqa: E402
 
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 7])
@@ -36,10 +38,11 @@ def run(tmp_path, *args):
     shadow.mkdir(parents=True)
     (shadow / "__init__.py").write_text("")
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                           "-p", "scripts.pytest_shard", str(tmp_path / "test_some.py"), *args],
+                           "-p", "pytest_shard", str(tmp_path / "test_some.py"), *args],
                           cwd=ROOT, env={"PATH": "/usr/bin:/bin", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
                                          "PYTHONNOUSERSITE": "1",
-                                         "PYTHONPATH": str(shadow.parent)},
+                                         # as `just test shard:=` runs it
+                                         "PYTHONPATH": f"{ROOT / 'scripts'}:{shadow.parent}"},
                           capture_output=True, text=True)
 
 
