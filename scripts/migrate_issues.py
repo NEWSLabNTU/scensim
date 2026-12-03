@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """The issue and phase migration planner (docs/design/pr-workflow-and-github-issues.md, rollout
-step 4), dry run only.
+step 4), and its creating run.
 
     python3 scripts/migrate_issues.py [--root DIR] [--json]
+    python3 scripts/migrate_issues.py --create --repo OWNER/NAME --log FILE.jsonl
 
 Reads docs/issues/README.md and the open issue docs, docs/roadmap/README.md and the active phases'
 docs, and scripts/gh_labels.yaml, and prints every label and issue it would create on GitHub,
 then the counts. It creates nothing and opens no connection: the user reviews the count first
 (each creation notifies watchers), and the creating step comes after that review.
+
+`--create` is that step, run once (through `gh`): labels, then issues, then phases. It writes
+one JSON line per creation to the log right after the API call succeeds (kind, old id: the label,
+doc-NNN or phase-NNN, GitHub number, URL, time), so a run that dies leaves an exact record. A
+rerun skips what the log holds and, by title, what GitHub already has (logged as `found`).
 
 - An issue is open unless its status starts with fixed, closed, not a defect, diagnosed or
   explained; those stay files only. Each open one becomes `doc-NNN: <its doc's title>`, its body
@@ -23,8 +29,12 @@ then the counts. It creates nothing and opens no connection: the user reviews th
 """
 import argparse
 import json
+import os
 import re
+import subprocess
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -186,12 +196,104 @@ def plan(root):
             "phases": plan_phases(root)}
 
 
+def number_of(url):
+    """The issue number at the end of an issue's URL, as `gh issue create` prints it."""
+    return int(url.strip().rstrip("/").rsplit("/", 1)[1])
+
+
+class GhClient:
+    """GitHub through the `gh` CLI, for one repository. A creation waits a second first:
+    GitHub's secondary rate limit asks for that between requests that notify."""
+
+    def __init__(self, repo):
+        self.repo = repo
+
+    def _gh(self, *args):
+        return subprocess.run(["gh", *args, "--repo", self.repo], check=True,
+                              capture_output=True, text=True).stdout
+
+    def labels(self):
+        out = self._gh("label", "list", "--limit", "1000", "--json", "name")
+        return {lab["name"] for lab in json.loads(out)}
+
+    def issues(self):
+        out = self._gh("issue", "list", "--state", "all", "--limit", "5000",
+                       "--json", "number,title,url")
+        return {i["title"]: (i["number"], i["url"]) for i in json.loads(out)}
+
+    def create_label(self, label):
+        time.sleep(1)
+        self._gh("label", "create", label["name"], "--color", label["color"],
+                 "--description", label["description"])
+        return f"https://github.com/{self.repo}/labels/{label['name']}"
+
+    def create_issue(self, title, body, labels):
+        time.sleep(1)
+        args = ["issue", "create", "--title", title, "--body", body]
+        for name in labels:
+            args += ["--label", name]
+        url = self._gh(*args).strip()
+        return number_of(url), url
+
+
+def create(p, gh, log_path):
+    """Create the plan's labels, issues and phases on GitHub, logging each as it is made."""
+    log_path = Path(log_path)
+    done = set()
+    if log_path.is_file():
+        for line in log_path.read_text().splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                done.add((rec["kind"], rec["old"]))
+    have_labels = gh.labels()
+    have_issues = gh.issues()
+    with log_path.open("a") as log:
+        def record(kind, old, number, url, found):
+            rec = {"kind": kind, "old": old, "number": number, "url": url,
+                   "time": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            if found:
+                rec["found"] = True
+            log.write(json.dumps(rec) + "\n")
+            log.flush()
+            os.fsync(log.fileno())
+
+        for lab in p["labels"]:
+            if ("label", lab["name"]) in done:
+                continue
+            if lab["name"] in have_labels:
+                record("label", lab["name"], None, None, True)
+                continue
+            url = gh.create_label(lab)
+            record("label", lab["name"], None, url, False)
+        for kind, key in (("issue", "issues"), ("phase", "phases")):
+            for i in p[key]:
+                old = i["doc"].replace("roadmap-", "phase-")
+                if (kind, old) in done:
+                    continue
+                if i["title"] in have_issues:
+                    n, url = have_issues[i["title"]]
+                    record(kind, old, n, url, True)
+                    continue
+                n, url = gh.create_issue(i["title"], i["body"], i["labels"])
+                record(kind, old, n, url, False)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     ap.add_argument("--json", action="store_true", help="the plan as JSON instead of text")
+    ap.add_argument("--create", action="store_true",
+                    help="create everything on GitHub (once, after the user's review)")
+    ap.add_argument("--repo", help="OWNER/NAME, with --create")
+    ap.add_argument("--log", help="the JSON lines record of each creation, with --create")
     args = ap.parse_args(argv)
+    if args.create and not (args.repo and args.log):
+        ap.error("--create needs --repo and --log")
     p = plan(args.root)
+    if args.create:
+        create(p, GhClient(args.repo), args.log)
+        print(f"created; record: {args.log}")
+        return 0
     if args.json:
         json.dump(p, sys.stdout, indent=1)
         print()
