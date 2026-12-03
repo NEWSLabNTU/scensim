@@ -26,7 +26,7 @@ def gated_groups():
 def jobs():
     wf = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
     out = {}
-    for name in ("queue-build", "queue-pure", "queue-test"):
+    for name in ("queue-build", "queue-rust", "queue-pure", "queue-test"):
         job = wf[name]
         if "strategy" in job:
             m = job["strategy"]["matrix"]
@@ -63,6 +63,11 @@ def test_only_scensim_is_sharded():
     for cells in jobs().values():
         for groups, shard in cells:
             assert shard is None or groups == ["scensim"], (groups, shard)
+
+
+def test_the_build_job_runs_no_tests():
+    """The test jobs wait for the whole build job: a lane in it would delay them all."""
+    assert jobs()["queue-build"] == []
 
 
 def test_the_jobs_beside_the_build_need_no_install():
