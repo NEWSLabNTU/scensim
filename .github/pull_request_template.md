@@ -16,8 +16,9 @@ scoring belong in the issue's comments, not here. -->
 
 ## Local gate
 
-<!-- Run `just gate <head sha>` on a lab host (CARLA, Isaac and the GPU lanes run there, not in
-CI) and replace the placeholder line below with the gate's summary line, exactly as printed
+<!-- Run `just gate <head sha>` on a lab host (the CARLA and Isaac lanes run there, not in CI;
+the gate is CPU-only, and `just gpu-test <gpu>` runs the CUDA tests, issue 269) and replace
+the placeholder line below with the gate's summary line, exactly as printed
 (also in <gate dir>/gate.txt). CI checks that the gated commit's change outside docs/ is this
 PR's change (the patch-id of its diff from the merge-base): a rebase that applies cleanly keeps
 the attestation, a rebase that resolves a conflict in code needs a new gate and a new line, and

@@ -237,16 +237,21 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   (`$SCENSIM_GATE_ROOT/gate-<sha8>`, a host setting, default `/var/tmp/$USER`) and runs
   `just build`, `just test` and `just check` there from a clean environment. It carries the
   host's settings: the calling checkout's `.env` is copied into the worktree, and of
-  `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS`,
-  `COLCON_DEFAULTS_FILE` and `CUDA_VISIBLE_DEVICES`, those the caller sets are passed. Nothing else is. `GATE_WRAP=<command>`
-  runs every step under that command, a memory guard for example. After each step `git status --porcelain --untracked-files=no`
-  must be empty. Where `ISAAC_ROOT` is set, the Isaac-Python lane must run. It ends with one
-  line to quote when asking to land, for example:
+  `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS` and
+  `COLCON_DEFAULTS_FILE`, those the caller sets are passed. Nothing else is.
+  `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
+  After each step `git status --porcelain --untracked-files=no` must be empty. Where
+  `ISAAC_ROOT` is set, the Isaac-Python lane must run.
+  A gate runs on the CPU (issue 269): every step gets `CUDA_VISIBLE_DEVICES=-1`, so the gate
+  command no longer takes `CUDA_VISIBLE_DEVICES` (the caller's is ignored). `GATE_GPU=<n>`
+  is the only way to give a gate a GPU, and only beside no other user's process; the tests
+  that need CUDA run with `just gpu-test <gpu>` instead, never inside a gate. It ends with
+  one line to quote when asking to land, for example:
 
   ```
   gate ok <sha> tree <tree8> on <host> <time>: build test check clean;
-      Isaac lane ran (942 tests); colcon-cargo-ros2 0.5.5; rustfmt <nightly>;
-      carried .env MAKEFLAGS
+      Isaac lane ran (942 tests); cpu-only; colcon-cargo-ros2 0.5.5;
+      rustfmt <nightly>; carried .env MAKEFLAGS
   ```
 
   The full log is `<worktree>/gate.log`. `just gate-clean <commit>` removes the worktree once

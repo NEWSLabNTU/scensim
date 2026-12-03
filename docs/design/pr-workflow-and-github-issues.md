@@ -22,8 +22,9 @@ workflows measured.
 
 1. An agent branches from `main` and opens a **draft PR** naming its issue (`part of #N`, or
    `closes #N` only when the merge completes it).
-2. Before marking it ready, the agent runs `just gate` on its own lab host (CARLA, Isaac, GPU
-   lanes included) and pastes the `gate ok <sha> tree <tree8> ...` line into the PR body.
+2. Before marking it ready, the agent runs `just gate` on its own lab host (CARLA and Isaac
+   lanes included; CPU-only, the CUDA tests run with `just gpu-test`, issue 269) and pastes
+   the `gate ok <sha> tree <tree8> ...` line into the PR body.
 3. **Marking ready is the trust signal.** A workflow (`automerge.yml`) then arms auto-merge
    (rebase) and the PR enters the **merge queue**. It acts with a GitHub App token: actions
    taken with the default token start no workflows.
