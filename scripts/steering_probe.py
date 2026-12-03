@@ -1,4 +1,4 @@
-import carla, csv, math, sys
+import carla, csv, math
 c = carla.Client('localhost', 2000); c.set_timeout(20)
 w = c.get_world()
 orig = w.get_settings()

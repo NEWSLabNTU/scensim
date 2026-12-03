@@ -6,7 +6,6 @@ three new commits, whose deepest is only local while the next is made: autoware_
 scensim_isaac_world), and the superproject pinning all five under src/ with copies of check_pins.py and
 land_pin.py.
 """
-import os
 import shutil
 import subprocess
 import sys

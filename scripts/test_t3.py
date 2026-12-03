@@ -411,7 +411,6 @@ def test_a_second_sigint_hurries_the_stop_and_never_abandons_it(tmp_path):
 
 def test_a_sigterm_with_t3s_stdout_and_stderr_gone_still_stops_the_stack(tmp_path):
     import signal
-    import subprocess
     r, w = os.pipe()
     p = _t3_child(tmp_path, stdout=w, stderr=w)    # `t3.py run ... 2>&1 | head -1`
     os.close(w)
