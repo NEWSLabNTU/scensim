@@ -63,3 +63,14 @@ def test_the_workspace_has_no_pip_key():
     r = subprocess.run([sys.executable, str(SCRIPT), "--no-colcon"], capture_output=True,
                        text=True, check=False)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_just_setup_pip_installs_no_huggingface_hub():
+    """Issue 264's other road: `just setup` put huggingface_hub (and anyio) in ~/.local. It is
+    optional; `scensim assets fetch` falls back to plain HTTPS without it."""
+    import re
+    text = (ROOT / "justfile").read_text()
+    installs = [ln for ln in text.splitlines() if re.search(r"\bpip3? install\b", ln)
+                and not ln.strip().startswith("#")]
+    assert installs, "no pip install line found in the justfile"
+    assert [ln for ln in installs if "huggingface" in ln] == []

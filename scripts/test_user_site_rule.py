@@ -103,6 +103,16 @@ def heavy_imports(lane, heavy, cwd=ROOT, env=None):
     return r.returncode, names, r.stdout[-1500:] + r.stderr[-1500:]
 
 
+def test_the_lanes_with_the_user_site_load_no_pytest_plugins():
+    """Issue 264: ~/.local can hold a pytest plugin (huggingface_hub's anyio, from `just setup`
+    on older checkouts) that jammy's pytest 6.2.5 cannot load, and every run that autoloads
+    plugins then dies before collecting. A lane that keeps the user site turns autoload off; a
+    plugin it needs it loads by name (`-p <module>`)."""
+    found = [c for c in lanes(recipe("test")) if "PYTHONNOUSERSITE=1" not in c]
+    assert found, "no user-site lane found"
+    assert [c for c in found if "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1" not in c] == []
+
+
 def test_the_lanes_with_the_user_site_import_no_scipy_or_torch():
     """Collecting a lane that keeps the user site imports none of what a numpy 2 there breaks,
     so the exception cannot hide issue 260's failure again. Each lane as `just test` writes it."""
