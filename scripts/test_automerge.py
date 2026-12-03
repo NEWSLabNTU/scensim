@@ -3,7 +3,6 @@ a PR marked ready gets auto-merge armed, with rebase, by the GitHub App's token;
 nor a PR labelled S-needs-ruling, and labelling an armed PR so disarms it. Its steps' scripts run
 here as the runner runs them, against a stub `gh`."""
 import json
-import os
 import stat
 import subprocess
 from pathlib import Path
