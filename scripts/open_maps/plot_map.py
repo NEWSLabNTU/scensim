@@ -93,9 +93,9 @@ def main():
     fig, ax = plt.subplots(figsize=(22, 16), dpi=110)
     colours = {"left": "tab:blue", "right": "tab:orange", "straight": "tab:green"}
     for k, (t, l, r) in road.items():
-        cx = [(xy[p][0] + xy[q][0]) / 2 for p, q in zip(l, r)] if len(l) == len(r) else \
+        _cx = [(xy[p][0] + xy[q][0]) / 2 for p, q in zip(l, r)] if len(l) == len(r) else \
             [xy[p][0] for p in l]
-        cy = [(xy[p][1] + xy[q][1]) / 2 for p, q in zip(l, r)] if len(l) == len(r) else \
+        _cy = [(xy[p][1] + xy[q][1]) / 2 for p, q in zip(l, r)] if len(l) == len(r) else \
             [xy[p][1] for p in l]
         td = t.get("turn_direction")
         col = colours.get(td, "0.25" if k in big else "tab:red")

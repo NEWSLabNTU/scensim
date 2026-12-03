@@ -1265,7 +1265,6 @@ def generate(site, out):
 def connector(osm, a, b, turn, src, j, lanelet_of):
     la, ra = a.left[1], a.right[1]
     lb, rb = b.left[1], b.right[1]
-    pts = {}
 
     def bound(n0, n1, prev0, next1):
         p0, p1 = osm_xy(osm, n0), osm_xy(osm, n1)
