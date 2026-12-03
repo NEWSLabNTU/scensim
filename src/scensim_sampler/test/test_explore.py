@@ -227,6 +227,34 @@ class Review(unittest.TestCase):
         self.assertGreater(rep["archive"]["overflow"], 0)
 
 
+    def test_a_never_braking_failure_is_ranked_in_the_never_bin(self):
+        """Issue 257: with `extra: [never]` on brake_onset_delay, a failing run that never braked
+        is an elite of the never bin (index 4, after the 4 numeric ones), ranked with the rest."""
+        self.d.write("explore.yaml", spec(steps=6).replace(
+            "source: brake_onset_delay}", "source: brake_onset_delay, extra: [never]}"))
+        out = self.d.path / "ex"
+        st = X.init(self.d.path / "explore.yaml", out)
+        while st["phase"] != "done":
+            rows = []
+            for line in (out / st["current"]["records"]).read_text().splitlines():
+                r = json.loads(line)
+                sc = score(r)
+                rows.append(json.dumps({"record": r["id"], "outcome": {
+                    "score": sc, "system": SYSTEM,
+                    "descriptors": {"delay": "never" if sc <= 0 else 0.3}}}))
+            p = out / f"step{st['step']}.out.jsonl"
+            p.write_text("\n".join(rows) + "\n")
+            st = X.next_step(out, p)
+        arch = load_archive(out / "archive.json")
+        never = [e for e in arch.elites() if e["bin"][1] == 4]
+        self.assertTrue(never)
+        self.assertTrue(all(e["elite"]["score"] <= 0 for e in never))
+        self.assertEqual(arch.overflow, [])
+        rep = X.report(out, mass_draws=500)
+        self.assertIn([e["bin"] for e in never][0],
+                      [tuple(e["bin"]) for e in rep["archive"]["ranked"]])
+
+
 # fails in every cell: speed beyond 1.0 on dry, 1.5 on wet, 2.0 on icy
 LIMIT = {"dry": 1.0, "wet": 1.5, "icy": 2.0}
 
