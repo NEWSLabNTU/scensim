@@ -1,5 +1,7 @@
 # 203: a wheel that rolls over a rock leaves no contact record, so physical_verdict can pass the run
 
+> **On GitHub:** [#47](https://github.com/NEWSLabNTU/scensim/issues/47) since the cutover (2026-12-03). This file is history (doc-203); findings go there as comments.
+
 **Status:** open; route A on branches, its live runs held for a GPU (139, 2026-12-03); plan 241, 2026-11-28. **Severity:** medium: a judge gap. A run
 can be judged physically clean while a wheel crossed a rock on the carriageway. **Found:**
 2026-11-28, 241, reading issue 180's R180_D1.

@@ -1,5 +1,7 @@
 # 195: the ego starts with the align's random heading, up to 0.2 rad off
 
+> **On GitHub:** [#45](https://github.com/NEWSLabNTU/scensim/issues/45) since the cutover (2026-12-03). This file is history (doc-195); findings go there as comments.
+
 **Status:** open, with the start heading a known limit: the user chose A for the tie-break
 (through 133, 2026-12-03): the guess particle (i) stays on the fork's branch and nothing lands,
 so starts are as today (below, last). Before: the user chose option 1 (through 133, 2026-11-27). **Severity:** medium. On a featureless straight the ego starts 0.005 to 0.142 rad (0.3 to

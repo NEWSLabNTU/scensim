@@ -2,7 +2,7 @@
 
 One race planner and one car (the Mustang) on the race courses: drifting on Town05's ring, grip or drift chosen live, the style layer, whether the planner generalises to any route, a mountain pass from open data, and localization by camera at those speeds.
 
-**Status**: consolidated 2026-11-18 from 057, 061, 065, 071, 058, 063.
+**Status:** tracked in [#58](https://github.com/NEWSLabNTU/scensim/issues/58). At the cutover (2026-12-03): consolidated 2026-11-18 from 057, 061, 065, 071, 058, 063.
 
 **Research rule** (user, 2026-11-18): a research track does not wait for scensim releases.
 Its work runs on current scensim main, and it moves to each new scensim release when that

@@ -1,5 +1,7 @@
 # 169: with motion BVH on, Isaac's lidar cloud may carry the sensor's motion with no point times to undo it
 
+> **On GitHub:** [#39](https://github.com/NEWSLabNTU/scensim/issues/39) since the cutover (2026-12-03). This file is history (doc-169); findings go there as comments.
+
 *Retitled before any valid run (118, 2026-11-25, from the code and C6e2's logs; 133's OK).* The
 first title was "aib's lidar de-skew runs on top of motion BVH's own sensor motion". Its premise
 FAILED, as the next section says. The file keeps its first name, so links stay valid.

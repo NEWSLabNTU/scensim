@@ -5,7 +5,7 @@ Train real policies end to end on phase 092's components, and measure two things
 evaluate the trained policies on seats, where an autopilot is evaluated today. The pipeline
 is built from a working reference project, not invented.
 
-**Status**: planned 2026-11-21 (user: "After you finish the infra, build and run a real RL
+**Status:** tracked in [#68](https://github.com/NEWSLabNTU/scensim/issues/68). At the cutover (2026-12-03): planned 2026-11-21 (user: "After you finish the infra, build and run a real RL
 pipeline for evaluation to measure the throughput and the RL learning efficiency. I suggest
 to find a working project or take it for ref."); revised the same day to run stock
 WheeledLab and ours side by side (user: "run both stock WheelLab and ours for comparison.

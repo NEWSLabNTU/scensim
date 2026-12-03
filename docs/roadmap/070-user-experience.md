@@ -20,7 +20,7 @@ review on 2026-11-01 walked that path and found four frictions:
    `agent-interface.md`, and it works on CARLA only. The map pack every run needs has no
    public download (README, Prerequisites).
 
-**Status**: phase doc, 2026-11-02; the three decisions taken the same day. No code yet.
+**Status:** tracked in [#62](https://github.com/NEWSLabNTU/scensim/issues/62). At the cutover (2026-12-03): phase doc, 2026-11-02; the three decisions taken the same day. No code yet.
 
 **Source**: user, 2026-11-02: "Check the user experience using our swb stack. ... prepare
 prebuilt binary ... turn [the CARLA version] to a runtime choice but still uses

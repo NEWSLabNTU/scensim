@@ -7,7 +7,7 @@ workspace. No step but one rosdep line needs root. A source build stays document
 workflow that publishes to GitHub Releases and PyPI behind the user's approval, and makes
 the tag last.
 
-**Status**: 0.1.0 released 2026-11-18 (PyPI `scensim`, `scensim-ros-humble`, `colcon-scensim`; GitHub release v0.1.0 on d90ac38; run 44267937009), plus a placeholder `scensim-ros-jazzy` 0.1.0 that refuses clearly on 24.04. Next: 0.2.0 with Jazzy (step 7; the sim set builds on Jazzy, 118's `jazzy-0.2.0`).
+**Status:** tracked in [#64](https://github.com/NEWSLabNTU/scensim/issues/64). At the cutover (2026-12-03): 0.1.0 released 2026-11-18 (PyPI `scensim`, `scensim-ros-humble`, `colcon-scensim`; GitHub release v0.1.0 on d90ac38; run 44267937009), plus a placeholder `scensim-ros-jazzy` 0.1.0 that refuses clearly on 24.04. Next: 0.2.0 with Jazzy (step 7; the sim set builds on Jazzy, 118's `jazzy-0.2.0`).
 
 **Source**: user, 2026-11-17, in one design conversation:
 

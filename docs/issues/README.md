@@ -8,6 +8,8 @@ means GitHub issue or pull request N, and a doc issue here is written `doc-NNN` 
 New issues go on GitHub, not into a file here. Each open doc issue was recreated on GitHub, and
 its file's first lines name the new issue. These files and this table are kept as history and
 no longer change.
+The creating run's record, one line per label and issue created (old id, GitHub number, URL,
+time), is [cutover-2026-12-03.jsonl](cutover-2026-12-03.jsonl).
 
 | # | Issue | Severity | Status |
 |---|---|---|---|

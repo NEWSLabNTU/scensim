@@ -1,5 +1,7 @@
 # 017: NDT loses the Isaac ego at 30 m/s on Town05's south straight and does not recover
 
+> **On GitHub:** [#22](https://github.com/NEWSLabNTU/scensim/issues/22) since the cutover (2026-12-03). This file is history (doc-017); findings go there as comments.
+
 **Severity**: medium (ends a run above ~29 m/s; nothing in town traffic goes that fast).
 **Status**: cause found (issue 002's cycle, in cuda_ndt_matcher); fix staged; laps held to 28 m/s until it is verified. **Found**: 2026-10-27,
 roadmap 057, Town05 lap 24 (cuda_ndt_matcher, lockstep, issue 015's stamp fix in).

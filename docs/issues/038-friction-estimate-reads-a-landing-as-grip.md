@@ -1,5 +1,7 @@
 # 038: The brake module's friction estimate reads a landing as grip
 
+> **On GitHub:** [#25](https://github.com/NEWSLabNTU/scensim/issues/25) since the cutover (2026-12-03). This file is history (doc-038); findings go there as comments.
+
 **Severity**: medium (the estimate feeds the ESC's yaw-rate cap and the slip targets; a
 wrong one lasts about a second). **Status**: partly fixed: sim_vehicle_ecu `15827bf` (steps 1
 and 2 below; rough-road detection open). **Found**: 2026-11-07, in the 066

@@ -1,5 +1,7 @@
 # 225: the batch's FollowTrajectory on a pedestrian reaches speed faster than SSv2's
 
+> **On GitHub:** [#51](https://github.com/NEWSLabNTU/scensim/issues/51) since the cutover (2026-12-03). This file is history (doc-225); findings go there as comments.
+
 **Status:** the start fixed in 1f44b239 (243, 2026-12-01): SSv2 starts the action from the
 walker's stale status time, not a faster speed-up, and the batch now does the same. The slow
 legs' lag: SSv2's controller casts a negative step count to `std::size_t`, undefined behaviour

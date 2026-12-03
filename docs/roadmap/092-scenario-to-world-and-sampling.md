@@ -5,7 +5,7 @@ Isaac Sim or CARLA on seats for evaluation), and sample scenarios with an identi
 replays across targets. Published as adaptable components and specifications, not a
 framework; Isaac Lab keeps training throughput.
 
-**Status**: design accepted for now (user, 2026-11-20: "The shape is better ... Accept the
+**Status:** tracked in [#67](https://github.com/NEWSLabNTU/scensim/issues/67). At the cutover (2026-12-03): design accepted for now (user, 2026-11-20: "The shape is better ... Accept the
 decision for now"); the scenario-to-world compiler is being studied further before any work
 item starts.
 

@@ -1,5 +1,7 @@
 # 196: a lidar scan on Isaac is stamped about 30 ms after the pose it was rendered from
 
+> **On GitHub:** [#46](https://github.com/NEWSLabNTU/scensim/issues/46) since the cutover (2026-12-03). This file is history (doc-196); findings go there as comments.
+
 **Where it ends (2026-12-01): open, measured, not fixed.** The default stays 60 Hz with 8 PhysX vehicle substeps (7ce607b8); 40 Hz with 12 substeps failed V1b and D1. The lidar's lag behind its pose, about 34 ms at 60 Hz, is lived with, as the user chose: measured, not corrected. `frame_end_pose` was **removed, unproven** (aib a692c3f0, pinned here with scensim_isaac_world 75eab14b): one run of five removed the lag and it did not repeat (the reproduction, below); a lidar naming the key is refused. The history below is kept as it was written.
 
 **Status:** open, in diagnosis (2026-11-28): the stamp and the reported sensor pose are right and the lag is in the points; it is (n - 1) substeps at c170's targets and depends on azimuth on full scans (the diagnosis section, last). L2 (aib dda18ad, the stamp back-dated (n - 1) substeps) made NDT drift +1.7 % of the distance and was reverted (L2r, aib 757fb53); L2b failed B1 and stays off main. **Severity:** medium. Localization sits behind the car by

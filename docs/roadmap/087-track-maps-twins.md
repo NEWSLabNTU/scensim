@@ -2,7 +2,7 @@
 
 The places scenarios run in: the NTU campus (scan, Isaac, CARLA), its roads from public data and its off-road field, SVL's Shalun map, maps for any scenario, and the CARLA 1.0 towns' Autoware maps.
 
-**Status**: consolidated 2026-11-18 from 019, 059, 072, 062, 040, 064, 031, 083.
+**Status:** tracked in [#60](https://github.com/NEWSLabNTU/scensim/issues/60). At the cutover (2026-12-03): consolidated 2026-11-18 from 019, 059, 072, 062, 040, 064, 031, 083.
 
 **Research rule** (user, 2026-11-18): a research track does not wait for scensim releases.
 Its work runs on current scensim main, and it moves to each new scensim release when that

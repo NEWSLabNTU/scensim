@@ -1,5 +1,7 @@
 # 063: An Isaac lidar with `rayType GAUSSIAN_BEAM` crashes the RTX sensor plugin
 
+> **On GitHub:** [#26](https://github.com/NEWSLabNTU/scensim/issues/26) since the cutover (2026-12-03). This file is history (doc-063); findings go there as comments.
+
 **Severity**: low. Nothing ships with it: aib's lidars run `IDEALIZED`. But a lidar that traces
 its beam footprint is not available on Isaac 6.1 at the spec lidar's resolution. **Status**:
 known limitation of Isaac 6.1, no workaround. **Found**: 2026-11-19, roadmap 084d, giving

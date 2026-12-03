@@ -1,5 +1,7 @@
 # 180: an obstacle taller than the ground clearance is passed as ground and stops the Isaac car
 
+> **On GitHub:** [#42](https://github.com/NEWSLabNTU/scensim/issues/42) since the cutover (2026-12-03). This file is history (doc-180); findings go there as comments.
+
 (a 15 cm rock under the plate; the geometry is correct)
 
 **Status:** reopened 2026-11-29: the replay overstated the margin. On 118's live lap at 80000e03 with (e1) and (b2), one of three runs struck the rock and two stopped past its near face ("The live lap", at the end); the delay was the check's own compute (0.3 s) and obstacle_stop's velocity gate (0.5 s), and min_on_duration is inert ("The live lap's latency, diagnosed"); the fix (a1, a2, b) and a3 are built, with predictions from a real-time replay, for 118's next lap. Before that: open; the user chose the low-rock remedies (e1) and (b2) together on 2026-11-29 ("The user's choice"), to confirm on 118's live lap. Before that: open, for option 3 (a lane-only height-above-map check), after the map's low road layer is fixed (its own issue). Option 1 was taken on 2026-11-27 (the user, through 133): the limit is documented in `docs/reference/limits.md`. Before that: plan later, after 086 C6e3 (133, 2026-11-25). **Severity:** to be judged in

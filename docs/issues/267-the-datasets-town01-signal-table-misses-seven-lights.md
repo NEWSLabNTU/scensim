@@ -1,5 +1,7 @@
 # 267: The dataset's Town01 signal table misses seven of CARLA's lights
 
+> **On GitHub:** [#55](https://github.com/NEWSLabNTU/scensim/issues/55) since the cutover (2026-12-03). This file is history (doc-267); findings go there as comments.
+
 **Status:** open (243, 2026-12-03): cause found; a candidate dataset revision is built and
 not published. It goes to the user through 133 first, and so does the pin bump. **Severity:** medium. A CARLA
 world server started without a `state_dir` refuses Town01 from the pinned map dataset, so a

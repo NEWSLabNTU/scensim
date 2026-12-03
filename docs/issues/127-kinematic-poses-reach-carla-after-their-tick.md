@@ -1,5 +1,7 @@
 # 127: a kinematically posed body's CARLA pose can lag its tick by a frame
 
+> **On GitHub:** [#33](https://github.com/NEWSLabNTU/scensim/issues/33) since the cutover (2026-12-03). This file is history (doc-127); findings go there as comments.
+
 **Status:** open, a record: the fix's prediction failed (no stall in the "before" runs, below); the fix is parked, not landed (2026-11-24, 133). Filed 2026-11-23 (243, by 133). **Severity:** low.
 
 ## What is wrong
