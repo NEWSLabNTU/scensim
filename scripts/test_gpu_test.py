@@ -39,8 +39,8 @@ def test_a_free_gpu_runs_both_cuda_suites_on_it(tmp_path):
 
 
 def test_a_gpu_another_user_holds_is_refused(tmp_path):
-    # this process, seen by a gpu-test running as someone else: works as root too (CI's
-    # container, where pid 1 is the caller's own)
+    # this process, seen by a gpu-test running as someone else; not pid 1, which in CI's
+    # containers (--init --user 1001) is docker-init, owned by the test's own uid
     me = subprocess.run(["ps", "-o", "user=", "-p", str(os.getpid())], capture_output=True,
                         text=True).stdout.strip()
     p, seen = gpu_test(tmp_path, "1", apps=f"{os.getpid()}, GPU-bbbb\n", user="gpu-test-other")
