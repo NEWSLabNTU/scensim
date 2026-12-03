@@ -224,6 +224,9 @@ jobs:
           just build
           echo "just build: $(( ($(date +%s) - start) / 60 )) min on $(nproc) cores" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
+          # here, not at the end: the sccache server exits after 10 idle minutes (the tests),
+          # and a later --show-stats starts a new one with nothing counted
+          sccache --show-stats | grep -E "Compile requests|Cache (hits|misses)  " | tee -a "$GITHUB_STEP_SUMMARY"
       - name: just test (no Isaac lane)
         run: |
           set -e
@@ -237,9 +240,6 @@ jobs:
           start=$(date +%s)
           just check
           echo "just check: $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: sccache
-        if: always()
-        run: sccache --show-stats | tail -20
 
   # The one required check. A lane that was skipped for this event passes; one that failed or
   # was cancelled fails it.
