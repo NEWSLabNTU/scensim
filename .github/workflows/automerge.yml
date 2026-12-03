@@ -1,7 +1,10 @@
 # Arms auto-merge on a PR marked ready (docs/design/pr-workflow-and-github-issues.md, the flow,
 # step 3): marking ready is the trust signal, and the PR then enters the merge queue (rebase).
 # Drafts never auto-merge; nor does a PR labelled S-needs-ruling (it waits for the user), and
-# labelling an armed PR so disarms it.
+# labelling an armed PR so disarms it. Only a branch of this repository, opened by its owner, a
+# member or a collaborator, is armed: a fork's PR never is, an outside contributor's or a
+# member's own fork's (this run holds the App's token, and a fork's branch is outside this
+# repository's rules), so outside code cannot merge by passing CI.
 #
 # It acts with the GitHub App's token (the org variable SCENSIM_APP_ID, the secret
 # SCENSIM_APP_PRIVATE_KEY): what the default token does starts no workflows, so a queue entry it
@@ -32,11 +35,19 @@ jobs:
           STATE: ${{ github.event.pull_request.state }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           LABEL: ${{ github.event.label.name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.event.pull_request.base.repo.full_name }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
         run: |
           set -eu
-          # arm: a ready PR without the hold; disarm: the hold just put on; otherwise nothing
+          # arm: a ready PR of this repository's own people, without the hold; disarm: the hold
+          # just put on; otherwise nothing
           held=$(printf '%s' "$LABELS" | python3 -c 'import json, sys; print("yes" if "S-needs-ruling" in json.load(sys.stdin) else "no")')
-          if [ "$STATE" != open ] || [ "$DRAFT" = true ]; then
+          if [ -z "$HEAD_REPO" ] || [ "$HEAD_REPO" != "$BASE_REPO" ]; then
+            do=skip; why="a fork's PR (${HEAD_REPO:-deleted fork}): never armed"
+          elif ! case "$ASSOCIATION" in OWNER|MEMBER|COLLABORATOR) true ;; *) false ;; esac; then
+            do=skip; why="author is $ASSOCIATION, not OWNER, MEMBER or COLLABORATOR"
+          elif [ "$STATE" != open ] || [ "$DRAFT" = true ]; then
             do=skip; why="draft or not open"
           elif [ "$held" = yes ]; then
             if [ "$ACTION" = labeled ] && [ "$LABEL" = S-needs-ruling ]; then
