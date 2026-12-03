@@ -33,6 +33,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog_scenarios  # noqa: E402  scripts/, beside this file
+import check_scenario_vehicles  # noqa: E402,F401  test_gap_genome reaches it through gg
 import gen_demo_incidents as gen  # noqa: E402
 import yaml  # noqa: E402
 
