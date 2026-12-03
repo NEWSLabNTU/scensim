@@ -42,6 +42,11 @@ A value may instead set the scenario environment by field, `environment: {sun_el
 read back. The run sends it as a profile held constant from time 0 (`<knob>.<field>`), which the
 bridge sends twice (frames 1 and 2), judged from the second send's read-back on (issue 171). One value sets a quantity in one form (SAME_QUANTITY).
 
+A value may set the road condition, `road: {wetness, friction_scale?}` (scensim #53;
+scensim.roads): the run writes it as the Init RoadCondition of its own copy of the scenario,
+which seats run and the batch compiles. CARLA's wetness is visual only: a road value is refused
+there unless it says `physics: none`.
+
 A value may name a prop layout, `layout: <name>` (092 K9f-b; scensim.layouts): the run adds its
 props to its own copy of the scenario.
 
@@ -58,7 +63,7 @@ names a surface map or a friction (`mu`) is refused there by name, unless it say
 import math
 from pathlib import Path
 
-KINDS = ("weather", "environment", "surface_map", "mu", "physics", "layout", "zones")
+KINDS = ("weather", "environment", "surface_map", "mu", "physics", "layout", "zones", "road")
 TOLERANCE = 1e-3   # a read-back may round (the world server stores floats)
 
 
@@ -441,6 +446,12 @@ def problems(world_knobs: dict, where="world.knobs", simulator: str = None) -> l
                     out.append((f"{w}.values.{v}", "names a surface map and sets zones: zones "
                                 "are the scenario's surface map's, set one or the other"))
                     continue
+            if m.get("road") is not None:
+                from scensim import roads as roadsmod  # noqa: PLC0415
+                rp = roadsmod.value_problems(m["road"], f"{w}.values.{v}.road")
+                if rp:
+                    out += rp
+                    continue
             if m.get("environment") is not None:
                 env = environment_problems(m["environment"], f"{w}.values.{v}.environment")
                 if env:
@@ -498,6 +509,10 @@ def simulator_problem(knob, value, m: dict, simulator: str):
         if m.get("surface_map"):
             return (f"knob {knob}={value}: a surface map, which CARLA cannot apply per run; "
                     "declare a visual-only value (physics: none) for CARLA")
+        if m.get("road") is not None and m.get("physics") != "none":
+            return (f"knob {knob}={value}: a road condition, which CARLA 0.9.16 cannot apply: "
+                    "CARLA's wetness is visual only (its friction does not change); declare it "
+                    "physics: none to run it as a look only")
         if m.get("mu") is not None and m.get("physics") != "none":
             return (f"knob {knob}={value}: a friction (mu {m['mu']}), which CARLA's weather does "
                     "not change (wetness is visual); declare it physics: none to run it as a "
@@ -547,7 +562,7 @@ def plan(world_knobs: dict, knobs: dict, simulator: str, baseline: dict = None) 
     name}, notes: {knob: text}}. KnobError names a knob the world lacks, a value it does not
     declare, or one this simulator cannot honour."""
     weather = dict(baseline or {})
-    maps, notes, environment, layouts, zones = {}, {}, {}, {}, {}
+    maps, notes, environment, layouts, zones, roads = {}, {}, {}, {}, {}, {}
     for knob, value in knobs.items():
         decl = (world_knobs or {}).get(knob)
         if decl is None:
@@ -570,19 +585,22 @@ def plan(world_knobs: dict, knobs: dict, simulator: str, baseline: dict = None) 
             layouts[knob] = str(m["layout"])
         if m.get("zones"):
             zones[knob] = m["zones"]
+        if m.get("road") is not None and not visual:
+            from scensim import roads as roadsmod  # noqa: PLC0415
+            roads[knob] = roadsmod.resolved(m["road"])
         if m.get("environment"):
             for f, x in m["environment"].items():
                 off = field_range_problem(f, x)
                 if off:
                     raise KnobError(f"knob {knob}={value}: environment.{f}: {off}")
             environment[knob] = {f: float(x) for f, x in m["environment"].items()}
-        if visual and m.get("mu") is None:
+        if visual and m.get("mu") is None:   # a look only (a road value's too)
             notes[knob] = "visual only: the friction was not applied"
         weather.update({p: float(x) for p, x in (m.get("weather") or {}).items()})
         if m.get("surface_map"):
             maps[knob] = str(m["surface_map"])
     return {"weather": weather, "surface_maps": maps, "notes": notes,
-            "environment": environment, "layouts": layouts, "zones": zones}
+            "environment": environment, "layouts": layouts, "zones": zones, "roads": roads}
 
 
 # issue 171: CARLA 0.9.16's get_weather right after set_weather can show the weather before it

@@ -396,6 +396,35 @@ These go to the bridge and the world server beside scensim's own settings, never
 place. What scensim sets itself is refused here by name, with what to give instead: the state
 directory, the gap trace directory (`logging.gap_trace`), the world server and its ports.
 
+### A knob that sets the road
+
+A knob bound in a scenario (`scensim.knob.<knob>` in its FileHeader) takes its run's value from
+`world.knobs`. A value with `road:` sets the run's road condition: the run writes it into its
+own copy of the scenario as the Init `RoadCondition`, and seats and the batch read that copy.
+
+```yaml
+world:
+  knobs:
+    surface:
+      values:
+        dry: {road: {wetness: dry}}
+        wet: {road: {wetness: moist}}    # a damp film, no standing water
+      default: dry
+```
+
+| Key | |
+|---|---|
+| `wetness` | OpenSCENARIO's: `dry`, `moist`, `wetWithPuddles`, `lowFlooded`, `highFlooded`; any other word is refused by name |
+| `friction_scale` | the RoadCondition's `frictionScaleFactor`, above 0; default 1.0 |
+
+It sets no water depth and no ground class: those are a zones value's. A scenario that sets its
+own `RoadCondition` cannot bind a road knob too, and only one bound knob may set the road.
+
+CARLA's wetness is visual only, so its friction does not change: on CARLA a `road:` value is
+refused unless the value also says `physics: none`, and then the record says the friction was
+not applied. Isaac and the batch apply the friction the surface class table gives for the
+wetness, times the scale.
+
 ### `simulator: none`
 
 For a simulator scensim does not ship, set `simulator: none` and give `world.server`. The

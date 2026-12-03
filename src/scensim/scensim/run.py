@@ -287,6 +287,22 @@ def run_zones(spec, project: Path) -> list:
     return zs
 
 
+def run_roads(spec, project: Path) -> list:
+    """The road condition a spec's knobs set (scensim #53; scensim.roads.for_run): [] or one
+    {knob, value, road}. RoadError, by name, for what that refuses. The simulator's own refusal
+    (CARLA without physics: none) is the knob plan's."""
+    from scensim import roads as roadsmod   # noqa: PLC0415
+    if Path(spec.scenario).suffix != ".xosc" or "scensim.knob." not in \
+            Path(spec.scenario).read_text(errors="replace"):
+        return []
+    try:
+        settings = config.project_settings(project)
+    except config.ConfigError:
+        return []
+    return roadsmod.for_run(Path(spec.scenario), spec.parameters,
+                            (settings.get("world") or {}).get("knobs") or {})
+
+
 def check_layouts(spec, project: Path, out=None):
     """Refuse, before any run, a spec whose knobs name a layout that cannot be added, or set
     zones that cannot be (092 K9f-a): the copy is written once, with both, as the run does.
@@ -296,9 +312,10 @@ def check_layouts(spec, project: Path, out=None):
     try:
         lays = run_layouts(spec, project)
         zs = run_zones(spec, project)
-        if lays or zs:
+        rs = run_roads(spec, project)
+        if lays or zs or rs:
             layoutsmod.inject(Path(spec.scenario), [p for x in lays for p in x["props"]],
-                              zonesmod.properties(zs))
+                              zonesmod.properties(zs), rs)
     except (layoutsmod.LayoutError, zonesmod.ZoneError, ValueError) as e:
         raise Refused(f"{Path(spec.scenario).name}: {e}") from None
     warn_layout_stretches(spec, project, lays, out)
@@ -1868,14 +1885,15 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     lays = run_layouts(spec, project)
     try:
         zone_runs = run_zones(spec, project)
-    except ValueError as e:   # zones.ZoneError; expand refused it already, unless it changed
+        road_runs = run_roads(spec, project)   # scensim #53: a road knob's Init RoadCondition
+    except ValueError as e:   # zones.ZoneError, roads.RoadError; expand refused it already
         shutil.rmtree(run_dir, ignore_errors=True)
         raise Refused(f"{Path(spec.scenario).name}: {e}") from None
     from scensim import layouts as layoutsmod   # noqa: PLC0415
-    if spec.pre_roll and (lays or zone_runs):
+    if spec.pre_roll and (lays or zone_runs or road_runs):
         shutil.rmtree(run_dir, ignore_errors=True)
-        raise Refused(f"{Path(spec.scenario).name}: --pre-roll with a prop layout or zones is "
-                      f"not supported: both write the run's copy")
+        raise Refused(f"{Path(spec.scenario).name}: --pre-roll with a prop layout, zones or a "
+                      f"road knob is not supported: both write the run's copy")
     if spec.pre_roll:
         # 092 E1b row 2: the replay's scenario with the ego's start (back) or the scene (shift)
         # moved for the pre-roll, its SimulationTimes shifted; the record is unchanged
@@ -1891,8 +1909,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         copy = {"path": str(out_copy), "sha256": results.file_sha256(out_copy), "layouts": [],
                 "pre_roll": spec.pre_roll["info"]}
         scenario_file = out_copy
-    elif lays or zone_runs:
-        copy = layoutsmod.write_copy(Path(spec.scenario), lays, run_dir, zone_runs)
+    elif lays or zone_runs or road_runs:
+        copy = layoutsmod.write_copy(Path(spec.scenario), lays, run_dir, zone_runs, road_runs)
         scenario_file = Path(copy["path"])
     else:
         # issue 189: every run keeps its scenario beside contacts/, for the contact judge and

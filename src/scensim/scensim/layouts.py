@@ -187,10 +187,11 @@ def _absolute(root, source_dir: Path):
                 el.set(attr, os.path.normpath(str(Path(source_dir).resolve() / v)))
 
 
-def inject(source: Path, placements: list, zone_properties=()) -> bytes:
+def inject(source: Path, placements: list, zone_properties=(), roads=()) -> bytes:
     """The scenario at `source` with `placements` (place's) added as MiscObject entities and Init
-    TeleportActions, and `zone_properties` ([(name, value)], scensim.zones.properties) in its
-    Init road condition: the run's copy, the same bytes for the same inputs. LayoutError: a prop
+    TeleportActions, a road knob's Init road condition (`roads`, scensim.roads.for_run's; scensim
+    #53), and `zone_properties` ([(name, value)], scensim.zones.properties) in its Init road
+    condition: the run's copy, the same bytes for the same inputs. LayoutError: a prop
     whose name is already an entity of the source (two writers), or no Entities/Init."""
     root = ET.parse(source).getroot()
     ents = root.find("Entities")
@@ -204,6 +205,12 @@ def inject(source: Path, placements: list, zone_properties=()) -> bytes:
                           "scenario's entity: two writers, rename one")
     _absolute(root, Path(source).parent)
     add(root, placements)
+    if roads:
+        from scensim import roads as roadsmod  # noqa: PLC0415
+        try:
+            roadsmod.write(root, list(roads))
+        except roadsmod.RoadError as e:
+            raise LayoutError(f"{source}: {e}") from None
     if zone_properties:
         from scensim import zones as zonesmod  # noqa: PLC0415
         try:
@@ -304,18 +311,22 @@ def keep_source(source: Path, run_dir: Path) -> dict:
     return {"path": str(out), "sha256": sha256(data), "layouts": []}
 
 
-def write_copy(source: Path, layouts: list, run_dir: Path, zones=()) -> dict:
-    """The run's copy of `source` with every layout's props and every knob's zones
-    (scensim.zones.for_run's), at <run_dir>/scenario.xosc: resolved.yaml's `copy` ({path,
-    sha256, layouts[, zones]})."""
+def write_copy(source: Path, layouts: list, run_dir: Path, zones=(), roads=()) -> dict:
+    """The run's copy of `source` with every layout's props, a road knob's road condition
+    (scensim.roads.for_run's) and every knob's zones (scensim.zones.for_run's), at
+    <run_dir>/scenario.xosc: resolved.yaml's `copy` ({path, sha256, layouts[, roads][,
+    zones]})."""
     from scensim import zones as zonesmod  # noqa: PLC0415
     data = inject(source, [p for lay in layouts for p in lay["props"]],
-                  zonesmod.properties(list(zones)))
+                  zonesmod.properties(list(zones)), list(roads))
     out = Path(run_dir) / COPY
     out.write_bytes(data)
     copy = {"path": str(out), "sha256": sha256(data),
             "layouts": [{"knob": x["knob"], "layout": x["layout"], "sha256": x["sha256"]}
                         for x in layouts]}
+    if roads:
+        copy["roads"] = [{"knob": r["knob"], "value": r["value"], "road": r["road"]}
+                         for r in roads]
     if zones:
         copy["zones"] = [{"knob": z["knob"], "value": z["value"],
                           "surface_map": z["surface_map"], "properties": z["properties"]}
