@@ -702,7 +702,7 @@ def parity(args):
         settle()
         for step in D.plan():
             samples, t0 = [], ar.t
-            x0, y_hold = actor.get_transform().location.x, y0
+            _x0, y_hold = actor.get_transform().location.x, y0
             for _ in range(int(25 / DT)):
                 ts = ar.t - t0
                 v = car.measure()

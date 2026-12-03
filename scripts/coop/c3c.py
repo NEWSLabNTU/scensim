@@ -40,7 +40,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import c2b  # noqa: E402
 import c3  # noqa: E402
-import cutin_game as C1  # noqa: E402
 import double_oracle as DO  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]

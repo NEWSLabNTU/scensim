@@ -33,7 +33,6 @@ Usage:
 import argparse
 import itertools
 import json
-import math
 import multiprocessing as mp
 import os
 import random
@@ -331,7 +330,7 @@ def main():
         expl = {}
         for side, rule in (("B", A_AW_CONS), ("B", A_AW_PERM), ("A", B_AW), ("A", B_AW_REACT)):
             br, val = search_br(pool, side, [rule], [1.0], rng, f"X_{rule['name']}")
-            opp_key = {"A": "uA", "B": "uB"}[side]
+            _opp_key = {"A": "uA", "B": "uB"}[side]
             res = pool.evaluate([(br, rule) if side == "A" else (rule, br)])
             r = next(iter(res.values()))
             expl[rule["name"]] = {"counter_rule": br, "counter_value": round(val, 4),

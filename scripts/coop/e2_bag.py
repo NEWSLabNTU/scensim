@@ -33,7 +33,7 @@ def stamp(h):
 
 def main():
     bag = sys.argv[1]
-    trace = sys.argv[sys.argv.index("--trace") + 1] if "--trace" in sys.argv else None
+    _trace = sys.argv[sys.argv.index("--trace") + 1] if "--trace" in sys.argv else None
     clock = []  # (wall, sim)
     ego, ctrl, lat = [], [], defaultdict(list)
     tracked, lc = [], []

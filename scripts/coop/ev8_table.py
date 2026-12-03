@@ -46,7 +46,7 @@ def main():
         per.setdefault((r["bp"], r["surface"], bool(r.get("lags"))), []).append(r)
     out = {"q": a.q, "classes": {}, "blueprints": {}}
     surfaces = sorted({k[1] for k in per})
-    print(f"# EV8 per blueprint (min over speeds of a_eff; mean decel a_mean; peak; dead time)\n")
+    print("# EV8 per blueprint (min over speeds of a_eff; mean decel a_mean; peak; dead time)\n")
     print("| blueprint | class | surface | v0 | a_eff | a_mean | a_peak | dead s | d_stop 6/10/14 m |")
     print("|---|---|---|---|---|---|---|---|---|")
     for (bp, s, lag), rs in sorted(per.items()):

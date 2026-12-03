@@ -35,7 +35,6 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crossing_game as X  # noqa: E402
-import measures as M  # noqa: E402
 import tiebreak as TB  # noqa: E402
 
 VARIANTS = (("none", ""), ("bind", ""), ("coin", "A"), ("coin", "B"), ("coin_stop", "A"), ("coin_stop", "B"),
