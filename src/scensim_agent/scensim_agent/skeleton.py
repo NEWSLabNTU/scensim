@@ -100,7 +100,7 @@ def create(name, parent="."):
     values = {"name": name, "module": module, "cls": cls, "title": name}
     (pkg / "agent.py").write_text(AGENT.format(**values))
     (pkg / "__init__.py").write_text(MAIN.format(**values))
-    (pkg / "__main__.py").write_text(f"from . import main\n\nmain()\n")
+    (pkg / "__main__.py").write_text("from . import main\n\nmain()\n")
     (root / "pyproject.toml").write_text(PYPROJECT.format(**values))
     (root / "agent.yaml").write_text(CONFIG.format(**values))
     (root / "README.md").write_text(README.format(**values))
