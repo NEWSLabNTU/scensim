@@ -52,7 +52,7 @@ jobs:
           if [ "${{ github.event_name }}" != merge_group ] && docker manifest inspect "$repo:$tag" >/dev/null 2>&1; then
             image=$repo:$tag
           else
-            image=$repo:latest
+            image=$repo:branch-ci-pr-lane-r1   # TEST ONLY: the branch image of the CI branch
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "image: $image" >> "$GITHUB_STEP_SUMMARY"
@@ -188,7 +188,6 @@ jobs:
   # together run every group of the recipe but isaac-python (the local gate's), each once.
   queue-build:
     needs: image
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
     # a cold build (an evicted cache) is ~95 min on 4 cores, a warm one ~19-25
     timeout-minutes: 150
@@ -270,7 +269,6 @@ jobs:
 
   queue-pure:
     needs: image
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
@@ -300,7 +298,6 @@ jobs:
 
   queue-test:
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request'
     strategy:
       fail-fast: false
       matrix:
