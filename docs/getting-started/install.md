@@ -135,9 +135,11 @@ has not been initialized yet`), and drops `ROS_DISTRO` (`Cannot locate rosdep de
 On Ubuntu 24.04 the printed line also carries `PIP_BREAK_SYSTEM_PACKAGES=1
 PIP_IGNORE_INSTALLED=1`; keep it as printed (see [Ubuntu 24.04](#ubuntu-2404)).
 
-On Ubuntu 22.04 and 24.04 this installs a brotli older than 1.2, with which huggingface_hub
-cannot download the assets, so `scensim assets fetch` takes them over plain HTTPS instead.
-`python3 -m pip install --user 'brotli>=1.2'` lets huggingface_hub download them itself.
+This does not install huggingface_hub (issue 264: its anyio breaks Ubuntu 22.04's pytest), and
+`scensim assets fetch` takes the assets over plain HTTPS without it. To have huggingface_hub
+download them instead, install it with a brotli of 1.2 or later (Ubuntu's is older, and the
+Hub's downloads then fail to decode): `python3 -m pip install --user huggingface_hub
+'brotli>=1.2'`.
 
 The kernel's socket buffers must also be enlarged, so that DDS can deliver point clouds;
 at the default 208 kB a point cloud never arrives:

@@ -201,7 +201,8 @@ It runs in Docker on 118:
   2. sudo drops `ROS_DISTRO`, so rosdep resolved no ROS key: `--rosdistro`;
   3. a host with ROS and Autoware from apt has no git, which the import needs: installed;
   4. Ubuntu's brotli 1.0.9 with huggingface_hub 2 made `testbench check` refuse the host:
-     setup installs `brotli>=1.2` for the user;
+     setup installs `brotli>=1.2` for the user (since issue 264 rosdep no longer installs
+     huggingface_hub; setup fixes brotli only where the user has the hub);
   5. Autoware without its ML models failed the first run at the pilot's start: the check
      names them and the downloader.
   Run 6 passed: one sudo prompt, a second setup with nothing to do, and Tutorial 1's

@@ -46,7 +46,8 @@ cat > "$OUT/inside.sh" <<'EOF'
 #!/bin/bash
 set -o pipefail
 export DEBIAN_FRONTEND=noninteractive
-# python3-pip as Install has it first: rosdep's pip keys (huggingface-hub, yamale) need it
+# python3-pip as Install has it first: rosdep's pip key (SSv2's yamale; issue 264 dropped
+# huggingface-hub) needs it
 apt-get update -qq && apt-get install -y -qq zstd file binutils python3-rosdep python3-pip >/dev/null 2>&1
 # Python 3.11+ (PEP 668; Jazzy's 3.12) is externally managed: rosdep's pip keys need pip
 # allowed next to apt's packages, installing over the Debian-owned dependencies they want

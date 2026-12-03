@@ -15,7 +15,10 @@ No package depends on a rosdep pip key (`*-pip`), in any dependency type (issue 
 resolves one with `pip install`, unpinned, into the system Python the apt stack runs on, where
 any new release can break it. scensim's python3-huggingface-hub-pip brought anyio 4, whose
 pytest plugin needs pytest 7, and every pytest that loaded plugins failed under jammy's 6.2.5.
-A Python dependency is an apt key, or optional (imported when present).
+A Python dependency is an apt key, or optional (imported when present). The one exception,
+by package and key, is ALLOWED_PIP's: SSv2's scenario_test_runner (our fork, not this
+repository's code) depends on yamale, pure Python with no pytest plugin, which `just setup`
+installs as the user.
 
     check_package_xml.py [--root <repo>] [--no-colcon]
 """
@@ -29,6 +32,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DEP_TAG = re.compile(r"^(depend|(build|buildtool|build_export|buildtool_export|exec|test|doc)_depend)$")
+
+
+ALLOWED_PIP = {("scenario_test_runner", "python3-yamale-pip")}
 
 
 def pip_keys(xml_text):
@@ -97,6 +103,8 @@ def main(argv=None) -> int:
         declared[p.parent.relative_to(top).as_posix()] = (
             root.findtext("name"), root.findtext("export/build_type"))
         for key in pip_keys(p.read_text()):
+            if (root.findtext("name"), key) in ALLOWED_PIP:
+                continue
             bad.append(f"{rel}: {root.findtext('name')} depends on the rosdep pip key {key}: "
                        "rosdep pip-installs it unpinned into the system Python (issue 264); "
                        "use an apt key, or make it optional")

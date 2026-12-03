@@ -1,6 +1,6 @@
 # 264: a rosdep pip key breaks the system pytest
 
-**Status:** fixed in code and tests (118, 2026-12-03; red 010d52f9); open items below. **Severity:** medium: on any host that rosdep-installs
+**Status:** fixed in code and tests (118, 2026-12-03; red 010d52f9 and 0f3f4cee). **Severity:** medium: on any host that rosdep-installs
 scensim, every pytest run that loads plugins fails before collecting a test; the lab hosts were
 spared only because none had run that install. **Found:** 2026-12-03, by 118, in the queue lane
 of the PR workflow's CI (rollout step 2, run 46967349677), whose image installs the workspace's
@@ -51,13 +51,23 @@ in any dependency type, naming the package, the key and this issue. scensim's pa
 longer depends on `python3-huggingface-hub-pip`; its comment says why. No other package.xml
 under src/ names a pip key.
 
-## Open (for 133)
+## The user site (133's call, 2026-12-03)
 
-The same anyio reaches the user site by another road: `just setup` runs `pip install --user
-huggingface_hub yamale` (justfile, "rosdep's pip keys, as this user"). On a host that ran it, two
-of the three lanes `just test` keeps with the user site load pytest's plugins (`scensim_launch`,
-and the coop/crossing scripts), and `test_user_site_rule`'s probe runs all three with plugins
-on: each fails as above. Not changed here. Choices: drop huggingface_hub from `just setup` (it is
-optional), or install it with `brotli` but disable plugin autoload in those lanes. Text that
-still speaks of rosdep's pip keys: `scripts/release/check_links.sh` (comment), the PyPI front
-end's rosdep line on Python 3.11+ (`PIP_BREAK_SYSTEM_PACKAGES`), roadmap 089.
+The same anyio reached the user site by another road: `just setup` ran `pip install --user
+huggingface_hub yamale`. Hosts that ran it keep anyio in ~/.local whatever setup does now, so:
+
+1. Every lane `just test` keeps with the user site turns pytest's plugin autoload off
+   (`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`); scensim_launch's was the one that did not. A plugin a
+   lane needs it would load by name (`-p <module>`); scensim_launch's tests use none: 434
+   passed, 2 skipped, 1 failed with plugins on and off alike (gate-c5c's install; the failure
+   is that tree's acb overlay ordering). `test_user_site_rule` checks it statically; its probe
+   already runs each lane with the variables the lane sets (issue 260's fix).
+2. `just setup` no longer installs huggingface_hub (nor brotli, which only the hub needs); it
+   says that `scensim assets fetch` downloads over plain HTTPS without it, and how to add it.
+   `test_check_package_xml` checks that no pip install in the justfile names it.
+
+On a full checkout `check_package_xml` also met SSv2's `python3-yamale-pip`
+(`scenario_test_runner`, our fork's): the one exception, by package and key (`ALLOWED_PIP`);
+yamale is pure Python with no pytest plugin. The texts that spoke of rosdep's pip keys
+(`scripts/release/check_links.sh`, the PyPI front end's rosdep comment, roadmap 089, the
+install guide) now say what is left.

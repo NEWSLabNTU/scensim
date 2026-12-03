@@ -275,7 +275,8 @@ def system_step(release: Release, force: bool) -> SystemStep:
         step.lines.append("rosdep init")
     if missing or not initialised or not rosdep_satisfied(share, release.distro):
         step.lines.append('sudo -u "$SUDO_USER" -H rosdep update')
-        # Python 3.11 and later is externally managed (PEP 668): see `scensim install`
+        # Python 3.11 and later is externally managed (PEP 668): see `scensim install`; the
+        # pip key it is for is SSv2's yamale (scensim's huggingface-hub went, issue 264)
         pep668 = ("PIP_BREAK_SYSTEM_PACKAGES=1 PIP_IGNORE_INSTALLED=1 "
                   if sys.version_info >= (3, 11) else "")
         # root's rosdep reads the cache the user's update wrote (sudo resets HOME)

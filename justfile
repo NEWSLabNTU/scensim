@@ -138,11 +138,12 @@ setup:
         vcs import --shallow --force --input sim.repos "{{sim_vendor_dir}}/src" >/dev/null
         paths="$(colcon list --base-paths src -p --packages-up-to "${SCENSIM_SIM_PACKAGES[@]}" \
             --packages-ignore "${SCENSIM_VEHICLE_SIDE[@]}") {{sim_vendor_dir}}/src"
-        # rosdep's pip keys, as this user: rosdep runs pip under sudo, which drops what PEP 668
-        # needs here, and Debian owns typing_extensions (082 step 7, 118's notes); brotli >= 1.2
-        # for huggingface_hub 2.x (24.04 has 1.1.0)
-        pip install --quiet --user huggingface_hub yamale
-        pip install --quiet --user --upgrade brotli
+        # the vendored packages' rosdep pip key (yamale), as this user: rosdep runs pip under
+        # sudo, which drops what PEP 668 needs here (082 step 7, 118's notes). Not
+        # huggingface_hub (issue 264): it is optional, and its anyio's pytest plugin breaks
+        # jammy's pytest
+        pip install --quiet --user yamale
+        echo "setup: huggingface_hub is not installed; \`scensim assets fetch\` downloads over plain HTTPS without it (optional: huggingface_hub with brotli >= 1.2, from pip --user)"
     fi
     # rosdep's database: initialised once per host (`rosdep init`, root) and fetched once per
     # user (`rosdep update`); a fresh host or account has neither (092 K6)
@@ -436,7 +437,9 @@ test:
     # run_suite's discovery and JUnit aggregation (stdlib only, no ROS graph needed)
     # with the user site (issue 260): play_launch is installed with pip --user, and the launcher
     # tests spawn it; scripts/test_user_site_rule.py checks this lane imports no scipy or torch
-    python3 -m pytest -q src/scensim_launch/test
+    # pytest's plugins off as every user-site lane (issue 264: ~/.local can hold one jammy's
+    # pytest cannot load); these tests use none (the same pass and skip counts either way)
+    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test
     # the user commands (project, assets, seat, stack, run, runs), roadmap 076
     PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test
     # The RoboRacer example's pure parts: the stand-in component, the protocol, the harness's

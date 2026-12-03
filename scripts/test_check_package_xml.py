@@ -46,6 +46,14 @@ def test_a_pip_key_is_refused_naming_the_package_the_key_and_the_issue(tmp_path)
     assert "264" in r.stdout and "src/a/" not in r.stdout
 
 
+def test_ssv2s_yamale_is_the_one_exception_and_only_for_its_package(tmp_path):
+    root = tree(tmp_path, scenario_test_runner="<depend>python3-yamale-pip</depend>")
+    assert run(root).returncode == 0
+    root = tree(tmp_path / "other", b="<depend>python3-yamale-pip</depend>")
+    r = run(root)
+    assert r.returncode == 1 and "python3-yamale-pip" in r.stdout
+
+
 def test_every_dependency_type_counts(tmp_path):
     for tag in ("depend", "exec_depend", "test_depend", "build_depend"):
         assert cpx.pip_keys(f"<package><name>x</name><{tag}>python3-x-pip</{tag}></package>") \
@@ -60,6 +68,7 @@ def test_apt_keys_and_workspace_packages_pass(tmp_path):
 
 
 def test_the_workspace_has_no_pip_key():
+    """With the submodules checked out (SSv2's package.xml files are under src/)."""
     r = subprocess.run([sys.executable, str(SCRIPT), "--no-colcon"], capture_output=True,
                        text=True, check=False)
     assert r.returncode == 0, r.stdout + r.stderr
