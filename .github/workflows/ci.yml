@@ -7,6 +7,9 @@
 #   merge_group    the queue lane (`queue`): `just build`, `just test` without the Isaac lane,
 #                  `just check`; for an entry that changes only documents (scripts/
 #                  ci_docs_only.py, issue 272), check_docs alone, in the image job
+#   push to main   main's build cache alone (#83): queue-build, no tests, no `CI` check; a
+#                  merge_group run reads sccache only (its entries would be scoped to its
+#                  one-off queue ref and evict main's), so each merge refreshes main's here
 #   schedule, workflow_dispatch   both lanes on the branch, not required
 #
 # Both lanes run in ghcr.io/newslabntu/scensim-ci (.github/ci/Dockerfile): the branch's own
@@ -17,6 +20,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
   merge_group:
+  push:
+    branches: [main]
   schedule:
     - cron: "41 18 * * *"   # nightly, 02:41 in Taipei
   workflow_dispatch:
@@ -27,8 +32,9 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # a push's build is superseded by the next push's: a burst of merges builds the newest main
+  group: ci-${{ github.event_name == 'push' && 'main-cache' || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 defaults:
   run:
@@ -61,13 +67,14 @@ jobs:
           echo "image: $image" >> "$GITHUB_STEP_SUMMARY"
       # the queue entry against its base: documents alone (none a test reads) build nothing and
       # no test can see them, so only check_docs runs
-      - if: github.event_name == 'merge_group'
+      - if: github.event_name == 'merge_group' || github.event_name == 'push'
         uses: actions/checkout@v4
       - id: docs
-        if: github.event_name == 'merge_group'
+        if: github.event_name == 'merge_group' || github.event_name == 'push'
         env:
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          # a queue entry against its base; a push to main against what main was (#83)
+          BASE: ${{ github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha || github.sha }}
         run: |
           set -uo pipefail
           # docs-only only when all of it worked: an entry that cannot be diffed or classified
@@ -89,7 +96,7 @@ jobs:
   # The PR lane, in five jobs side by side (its wall time is the slowest one's)
   pr:
     needs: image
-    if: github.event_name != 'merge_group'
+    if: github.event_name != 'merge_group' && github.event_name != 'push'
     strategy:
       fail-fast: false
       matrix:
@@ -223,6 +230,7 @@ jobs:
   # Each job runs `just test only:=<groups>`; scripts/test_ci_groups.py checks that the jobs
   # together run every group of the recipe but isaac-python (the local gate's), each once.
   queue-build:
+    name: ${{ github.event_name == 'push' && 'main cache build' || 'queue-build' }}
     needs: image
     if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     runs-on: ubuntu-22.04
@@ -242,6 +250,8 @@ jobs:
       options: --init --user 1001
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # read-only in the queue (#83): its entries would be scoped to a one-off ref
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'merge_group' && 'READ_ONLY' || 'READ_WRITE' }}
       RUSTC_WRAPPER: sccache
       CMAKE_C_COMPILER_LAUNCHER: sccache
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
@@ -262,6 +272,7 @@ jobs:
           # --show-stats starts a new one with nothing counted
           sccache --show-stats | grep -E "Compile requests|Cache (hits|misses)  " | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Pack the install
+        if: github.event_name != 'push'   # a push builds main's cache; nothing unpacks it
         run: |
           set -e
           start=$(date +%s)
@@ -276,6 +287,7 @@ jobs:
       # in the cache would evict sccache's entries from the repository's 10 GB, and a cold build
       # is 80-95 min against ~20
       - name: Hand off
+        if: github.event_name != 'push'   # a push builds main's cache; nothing unpacks it
         uses: actions/upload-artifact@v4
         with:
           name: workspace-${{ github.run_id }}-${{ github.run_attempt }}
@@ -285,7 +297,7 @@ jobs:
 
   queue-rust:
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && needs.image.outputs.docs_only != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     container:
@@ -296,6 +308,8 @@ jobs:
       options: --init --user 1001
     env:
       SCCACHE_GHA_ENABLED: "true"
+      # read-only in the queue (#83): its entries would be scoped to a one-off ref
+      SCCACHE_GHA_RW_MODE: ${{ github.event_name == 'merge_group' && 'READ_ONLY' || 'READ_WRITE' }}
       RUSTC_WRAPPER: sccache
     steps:
       - uses: actions/checkout@v4
@@ -328,7 +342,7 @@ jobs:
 
   queue-pure:
     needs: image
-    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && needs.image.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -358,7 +372,7 @@ jobs:
 
   queue-test:
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
+    if: github.event_name != 'pull_request' && github.event_name != 'push' && needs.image.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -410,7 +424,8 @@ jobs:
   # was cancelled fails it.
   CI:
     needs: [image, pr, queue-build, queue-rust, queue-pure, queue-test]
-    if: always()
+    # not on a push to main: that run builds main's cache and is no verdict on anything
+    if: always() && github.event_name != 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
