@@ -223,23 +223,98 @@ def test_confirm_acceptance(tmp_path):
     assert rep["stable"] == sum(v == 3 for v in hand.values())
 
 
+SYSTEM = {"car": "c1"}
+
+
+def explore_archive(tmp, runs, masses=None, system=SYSTEM):
+    """An archive as explore writes it (scensim_sampler.archive.save, issue 263: never by hand),
+    one parameter descriptor `ttc` in 4 bins over [0, 4); `runs` [(record id, ttc, score)]. With
+    `masses` {bin index: mass}, also explore's report (scensim.explore/1) ranking its elites by
+    them, as `explore report` does (Archive.ranked)."""
+    from scensim_sampler import archive as A
+    a = A.Archive((A.Descriptor("ttc", "parameter", 0.0, 4.0, 4, "ttc"),), system, "surrogate")
+    for rid, ttc, score in runs:
+        a.insert({"record_id": rid, "values": {"ttc": ttc}, "score": score, "error": False,
+                  "system": dict(system)})
+    tmp.mkdir(parents=True, exist_ok=True)
+    arch = tmp / "archive.json"
+    A.save(a, arch)
+    if masses is None:
+        return arch, None
+    ranked = a.ranked({(b,): {"mass": m, "se": 0.0} for b, m in masses.items()})
+    rep = tmp / "report.json"
+    rep.write_text(json.dumps({"schema": "scensim.explore/1", "id": "x", "archive": {
+        "system": a.system, "pilot": a.pilot, "ranked": ranked}}))
+    return arch, rep
+
+
+# bins 0..3; f0 fails in bin 0, f2 in bin 2, f3 in bin 3; bin 1's elite passes
+RUNS = [("f0", 0.5, -0.2), ("f2", 2.5, -0.1), ("f3", 3.5, 0.0), ("q1", 1.5, 0.7),
+        ("w2", 2.6, 0.4)]
+MASSES = {0: 0.05, 1: 0.5, 2: 0.3, 3: 0.15}       # by mass: q1 (passes), f2, f3, f0
+
+
 def test_an_archive_flags_its_elites_at_a_score_at_most_zero(tmp_path):
-    """Task 1's archive (scensim.archive/1): its elites at a score at most 0 are flagged, an
-    errored or passing elite is not; the pass sample comes from the batch's outcomes."""
-    arch = tmp_path / "archive.json"
-    arch.write_text(json.dumps({"schema": "scensim.archive/1", "system": {"car": "c1"},
-                                "pilot": "surrogate", "elites": [
-        {"bin": [0, 0], "elite": {"record_id": "f1", "score": -0.4, "error": False}},
-        {"bin": [0, 1], "elite": {"record_id": "f2", "score": 0.0, "error": False}},
-        {"bin": [1, 1], "elite": {"record_id": "e1", "score": None, "error": True}},
-        {"bin": [1, 0], "elite": {"record_id": "q1", "score": 0.7, "error": False}}]}))
-    recs = records_file(tmp_path, ["f1", "f2", "e1", "q1", "p1", "p2"])
+    """Issue 263: an archive written by explore (its `bins`): the elites at a score at most 0
+    are flagged, a passing elite or a beaten run is not; the pass sample comes from the batch's
+    outcomes."""
+    arch, _ = explore_archive(tmp_path, RUNS)
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1", "p2"])
     out = outcomes_file(tmp_path, [], ["p1", "p2"])
     d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="a",
                        outcomes=out)
     plan = json.loads((d / C.PLAN).read_text())
-    assert plan["flagged"] == ["f1", "f2"] and plan["source"]["kind"] == "archive"
-    assert plan["pass_sample"]["ids"][0] in ("p1", "p2") and plan["system"] == {"car": "c1"}
+    assert sorted(plan["flagged"]) == ["f0", "f2", "f3"] and plan["source"]["kind"] == "archive"
+    assert plan["pass_sample"]["ids"][0] in ("p1", "p2") and plan["system"] == SYSTEM
+
+
+def test_the_flagged_set_is_at_most_n_by_bin_mass(tmp_path):
+    """Issue 263: with explore's report, the flagged set is its ranked failing elites, largest
+    bin mass first, cut at --max-flagged; the plan names the report and each one's mass."""
+    arch, rep = explore_archive(tmp_path, RUNS, MASSES)
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1", "p2"])
+    out = outcomes_file(tmp_path, [], ["p1", "p2"])
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="a",
+                       outcomes=out, ranking=rep)
+    plan = json.loads((d / C.PLAN).read_text())
+    assert plan["flagged"] == ["f2", "f3", "f0"]
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="b",
+                       outcomes=out, ranking=rep, max_flagged=2)
+    plan = json.loads((d / C.PLAN).read_text())
+    assert plan["flagged"] == ["f2", "f3"]
+    assert plan["ranking"]["path"] == str(rep) and len(plan["ranking"]["sha256"]) == 64
+    assert plan["ranking"]["mass"] == {"f2": 0.3, "f3": 0.15}
+
+
+def test_max_flagged_needs_a_ranking(tmp_path):
+    """Issue 263: at most N by bin mass needs explore's ranking; without one, refused (it once
+    took the first N in the file's order)."""
+    arch, _ = explore_archive(tmp_path, RUNS)
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    with pytest.raises(C.ConfirmRefused, match="ranking"):
+        C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, cid="a",
+                       outcomes=out, max_flagged=2)
+    with pytest.raises(C.ConfirmRefused, match="ranking"):
+        C.open_confirm(outcomes_file(tmp_path, ["f0"], ["p1"]), [recs], tmp_path / "confirms",
+                       pass_sample=1, cid="b", max_flagged=1)
+
+
+def test_a_stale_ranking_is_refused(tmp_path):
+    """Issue 263: a report whose ranked elite is not its bin's elite in the archive, or whose
+    system is not the archive's, is another archive's ranking: refused."""
+    _, rep = explore_archive(tmp_path / "old", RUNS, MASSES)
+    arch, _ = explore_archive(tmp_path, RUNS + [("f2b", 2.1, -0.9)])     # bin 2's elite moved
+    recs = records_file(tmp_path, ["f0", "f2", "f2b", "f3", "q1", "w2", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    with pytest.raises(C.ConfirmRefused, match="f2"):
+        C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, cid="a",
+                       outcomes=out, ranking=rep)
+    _, rep2 = explore_archive(tmp_path / "other", RUNS, MASSES, system={"car": "c2"})
+    arch2, _ = explore_archive(tmp_path / "c1", RUNS)
+    with pytest.raises(C.ConfirmRefused, match="system"):
+        C.open_confirm(arch2, [recs], tmp_path / "confirms", pass_sample=1, cid="b",
+                       outcomes=out, ranking=rep2)
 
 
 def test_the_command(tmp_path, capsys):
@@ -255,3 +330,15 @@ def test_the_command(tmp_path, capsys):
     assert C.main(["--confirms", str(tmp_path / "c"), "report", "nope"]) == 2
     from scensim import cli
     assert cli.COMMANDS["confirm"][0] == "scensim.confirm"
+
+
+def test_the_command_takes_a_ranking(tmp_path, capsys):
+    """Issue 263: `confirm open <archive> --ranking <explore report> --max-flagged N`."""
+    arch, rep = explore_archive(tmp_path, RUNS, MASSES)
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    rc = C.main(["--confirms", str(tmp_path / "c"), "open", str(arch), "--records", str(recs),
+                 "--outcomes", str(out), "--ranking", str(rep), "--max-flagged", "1",
+                 "--pass-sample", "1", "--id", "cli"])
+    assert rc == 0 and "1 flagged, a pass sample of 1" in capsys.readouterr().out
+    assert C.load_plan(tmp_path / "c" / "cli")["flagged"] == ["f2"]
