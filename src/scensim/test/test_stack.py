@@ -1237,6 +1237,16 @@ def test_a_pilot_stuck_on_a_lost_load_reply_is_restarted(where, maps_hub, monkey
                 f"can be found below /y', flush=True); pathlib.Path({str(marker)!r}).touch(); "
                 "time.sleep(60)"]
 
+    # issue 270: on a loaded host the keeper can be descheduled between the spawn and noting the
+    # start's time while the pilot already prints (stamps) its lines: what a loaded host adds to
+    # a short call, after every spawn
+    spawn = stack.start_process
+
+    def slow_spawn(*a, **kw):
+        proc = spawn(*a, **kw)
+        time.sleep(LOAD_SLACK)
+        return proc
+    monkeypatch.setattr(stack, "start_process", slow_spawn)
     monkeypatch.setattr(stack, "STOP_GRACE", 1.0)
     assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
                       once_timeout=30) == 0
