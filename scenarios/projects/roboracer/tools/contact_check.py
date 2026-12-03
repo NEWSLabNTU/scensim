@@ -53,7 +53,7 @@ def main():
     import omni.physx
     import omni.usd
     from isaacsim.core.api import World
-    from pxr import Gf, PhysxSchema, Sdf, UsdGeom, UsdPhysics, UsdShade
+    from pxr import Gf, PhysxSchema, UsdGeom, UsdPhysics, UsdShade
 
     dt = 1.0 / args.hz
     world = World(stage_units_in_meters=1.0, physics_dt=dt, rendering_dt=dt)
