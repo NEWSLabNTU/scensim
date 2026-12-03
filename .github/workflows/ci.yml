@@ -5,7 +5,8 @@
 #                  clippy, the Python unit tests that need no Autoware, CARLA or Isaac, and the
 #                  gate attestation (the PR body's `gate ok` line names the head's tree)
 #   merge_group    the queue lane (`queue`): `just build`, `just test` without the Isaac lane,
-#                  `just check`
+#                  `just check`; for an entry that changes only documents (scripts/
+#                  ci_docs_only.py, issue 272), check_docs alone, in the image job
 #   schedule, workflow_dispatch   both lanes on the branch, not required
 #
 # Both lanes run in ghcr.io/newslabntu/scensim-ci (.github/ci/Dockerfile): the branch's own
@@ -39,6 +40,8 @@ jobs:
     timeout-minutes: 5
     outputs:
       image: ${{ steps.pick.outputs.image }}
+      # a merge_group entry that changes only documents: the queue jobs are skipped (issue 272)
+      docs_only: ${{ steps.docs.outputs.docs_only || 'false' }}
     steps:
       - id: pick
         env:
@@ -56,6 +59,24 @@ jobs:
           fi
           echo "image=$image" >> "$GITHUB_OUTPUT"
           echo "image: $image" >> "$GITHUB_STEP_SUMMARY"
+      # the queue entry against its base: documents alone (none a test reads) build nothing and
+      # no test can see them, so only check_docs runs
+      - if: github.event_name == 'merge_group'
+        uses: actions/checkout@v4
+      - id: docs
+        if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth=1 origin "$BASE"
+          git diff --name-only "$BASE" "$HEAD_SHA" > /tmp/changed
+          python3 scripts/ci_docs_only.py < /tmp/changed >> "$GITHUB_OUTPUT" 2> /tmp/why
+          tee -a "$GITHUB_STEP_SUMMARY" < /tmp/why
+          if grep -qx 'docs_only=true' "$GITHUB_OUTPUT"; then
+            python3 scripts/check_docs.py | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
 
   # The PR lane, in five jobs side by side (its wall time is the slowest one's)
   pr:
@@ -195,7 +216,7 @@ jobs:
   # together run every group of the recipe but isaac-python (the local gate's), each once.
   queue-build:
     needs: image
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     runs-on: ubuntu-22.04
     # a cold build (an evicted cache) is ~95 min on 4 cores, a warm one ~19-25
     timeout-minutes: 150
@@ -256,7 +277,7 @@ jobs:
 
   queue-rust:
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     container:
@@ -299,7 +320,7 @@ jobs:
 
   queue-pure:
     needs: image
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -329,7 +350,7 @@ jobs:
 
   queue-test:
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     strategy:
       fail-fast: false
       matrix:
