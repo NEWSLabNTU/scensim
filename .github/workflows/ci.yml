@@ -183,15 +183,18 @@ jobs:
     # TEST PR ONLY (ci-queue-test): the queue lane on pull_request, to measure it before the
     # merge queue exists
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    # a cold build (an evicted cache) is ~95 min on 4 cores, a warm one ~18; test ~21
+    timeout-minutes: 180
     container:
       image: ${{ needs.image.outputs.image }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
       # an init as PID 1 reaps what a test kills: without one a killed grandchild stays a
-      # zombie and reads as alive (scensim_world_server's StopTest)
-      options: --init
+      # zombie and reads as alive (scensim_world_server's StopTest). As the image's `ci` user
+      # (the runner's uid 1001), not root: root passes every permission check, and `just test`
+      # asserts a fetched asset is read-only, as on a lab host
+      options: --init --user 1001
       # the runner's own toolchains, mounted to be deleted: the build needs the disk
       volumes:
         - /usr/share/dotnet:/host/dotnet
@@ -205,7 +208,8 @@ jobs:
     steps:
       - name: Free disk
         run: |
-          rm -rf /host/dotnet/* /host/android/* /host/ghc/* || true
+          # best effort: as uid 1001 most of these are not ours to delete (98 GB free without)
+          rm -rf /host/dotnet/* /host/android/* /host/ghc/* 2>/dev/null || true
           df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:

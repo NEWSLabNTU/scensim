@@ -73,6 +73,11 @@ RUN python3 -m pip install -q --no-cache-dir "colcon-cargo-ros2==$COLCON_CARGO_R
 RUN cd /tmp && printf 'def test_ok():\n    pass\n' > test_plugins.py \
     && python3 -m pytest -q -p no:cacheprovider test_plugins.py && rm test_plugins.py
 
+# the queue lane runs as this user, not root (`options: --user 1001`, the hosted runner's uid,
+# which owns the workspace): root passes every permission check, and scensim's tests assert
+# that a fetched asset is read-only (os.access), as on a lab host
+RUN useradd -m -u 1001 -s /bin/bash ci
+
 # what the image holds, for a job's log
 RUN { echo "scensim-ci: $(lsb_release -ds), ROS $ROS_DISTRO"; rustc --version; rustfmt +nightly --version; \
       just --version; cargo nextest --version | head -1; sccache --version; ruff --version; \
