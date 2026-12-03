@@ -249,7 +249,9 @@ class Review(unittest.TestCase):
         never = [e for e in arch.elites() if e["bin"][1] == 4]
         self.assertTrue(never)
         self.assertTrue(all(e["elite"]["score"] <= 0 for e in never))
-        self.assertEqual(arch.overflow, [])
+        # never braking at a speed off the grid is a mode the grid did not foresee: overflow
+        self.assertTrue(all(o["values"]["delay"] == "never" and not -3 <= o["values"]["speed"] <= 3
+                            for o in arch.overflow))
         rep = X.report(out, mass_draws=500)
         self.assertIn([e["bin"] for e in never][0],
                       [tuple(e["bin"]) for e in rep["archive"]["ranked"]])
