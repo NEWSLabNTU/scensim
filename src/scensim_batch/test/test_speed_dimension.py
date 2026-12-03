@@ -25,6 +25,10 @@ from test_follow_trajectory_executor import cmds  # noqa: E402
 FIXTURE = HERE / "data" / "seats_k219_speed_dimension.json"
 XOSC = (REPO / "scenarios" / "projects" / "k219_speed_dimension" / "scenarios"
         / "k219_speed_dimension.xosc")
+DISTANCE = XOSC.with_name("k219_speed_distance.xosc")
+REFUSAL = ("SpeedAction with dynamicsShape linear and dynamicsDimension distance is not "
+           "supported: traffic_simulator has no speed change over a distance. Use "
+           "dynamicsDimension rate or time.")
 NAMES = ("rat",)          # the fixture's tim and dis ran on the old reading
 STEPS = int(round(19.95 / DT))
 
@@ -76,6 +80,15 @@ class K219SpeedDimensionInTheBatch(unittest.TestCase):
         for n in NAMES:
             self.assertIn(n, seen)
             self.assertAlmostEqual(seen[n], self.fx["done"][n] - DT, delta=DT / 2, msg=n)
+
+
+    def test_a_linear_change_over_a_distance_is_refused_when_compiled(self):
+        """k219_speed_distance, an expected refusal: SSv2's SyntaxError text, naming the action."""
+        from scensim_batch.compile import CompileError
+        with self.assertRaises(CompileError) as e:
+            run_sp(self.world, xosc=DISTANCE, steps=1)
+        self.assertIn(REFUSAL, str(e.exception))
+        self.assertIn("dis_speed", str(e.exception))
 
 
 if __name__ == "__main__":
