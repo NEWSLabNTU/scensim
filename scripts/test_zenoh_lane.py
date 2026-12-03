@@ -95,10 +95,35 @@ def lane(tmp_path):
         _stop(zenohd)
 
 
+KILL_AFTER = 2  # s after the timeout's SIGTERM: an echo may ignore it (issue 268)
+BACKSTOP = 20   # s more before the test gives up on the command as a whole
+
+
 def _echo(shell_prefix: str, topic: str, env: dict, timeout: int):
-    return subprocess.run(["bash", "-c", f"{shell_prefix}; exec timeout {timeout} ros2 topic "
-                           f"echo --once {topic} std_msgs/msg/String"],
-                          env=env, capture_output=True, text=True)
+    """One `ros2 topic echo --once`, which ends in `timeout + KILL_AFTER` s at the latest
+    (returncode 124 when SIGTERM ended it; -9 when it took SIGKILL, which timeout sends to
+    its whole process group, itself too). If the output is still open
+    `BACKSTOP` s after that (a child holding the pipe), its whole process group is killed and
+    the test fails by name; `subprocess.run(timeout=)` would kill only `timeout` and leave the
+    echo and its children running."""
+    cmd = (f"{shell_prefix}; exec timeout -k {KILL_AFTER} {timeout} ros2 topic echo --once "
+           f"{topic} std_msgs/msg/String")
+    p = subprocess.Popen(["bash", "-c", cmd], env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, start_new_session=True)
+    bound = timeout + KILL_AFTER + BACKSTOP
+    try:
+        out, err = p.communicate(timeout=bound)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        out, err = p.communicate(timeout=10)
+        pytest.fail(f"`ros2 topic echo --once {topic}` still running after {bound} s "
+                    f"(`timeout -k {KILL_AFTER} {timeout}` did not end it, or a child held its "
+                    f"output); killed its process group. stdout: {out[-400:]!r} stderr: "
+                    f"{err[-400:]!r}")
+    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
 
 
 def test_the_pilots_exports_reach_its_process_over_the_router(lane):
