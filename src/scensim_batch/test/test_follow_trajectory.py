@@ -187,6 +187,61 @@ class StaleStatusTimeAgainstSSv2(unittest.TestCase):
         self.assertEqual(fx["start_frames"], 249)
 
 
+PARKED_FIXTURE = Path(__file__).resolve().parent / "data" / "ssv2_51_parked_stale_start.json"
+
+
+class TheParkedCarsStaleStatusTime(unittest.TestCase):
+    """scensim issue 51, doc-225's known gap: a default vehicle off every lanelet is held by
+    FollowLane's stopEntity (vehicle follow_lane_action.cpp 90-95), which writes no status time,
+    so its FollowTrajectoryAction starts from startNpcLogic's 0.0, as the walker's. A source
+    reading, not yet observed in a seats run. The reference is SSv2's own makeUpdatedStatus over
+    issue51_idle_vehicle's `parked` from that time (data/ssv2_51_parked_stale_start.json,
+    scripts/ssv2_harness/traj_vehicle.cpp): it stands 1.0 s on its first vertex, then drives
+    12 m in 8 s. Euclidean distances: it is on no lanelet."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.fx = json.loads(PARKED_FIXTURE.read_text())
+
+    def replay(self, status_time):
+        from scensim_batch import follow_trajectory as fta
+        fx, e = self.fx, self.fx["parked"]
+        dt = fx["step_time"]
+        action = fta.FollowTrajectory(
+            kind=e["kind"], pose=e["start"], speed=e["speed"], vertices=e["vertices"],
+            timing=e["timing"], constraints=e["constraints"], target_speed=e["target_speed"],
+            start_time=fx["action_start"] - dt, step_time=dt, status_time=status_time)
+        out = []
+        for k, (t, want) in enumerate(zip(fx["t"], e["poses"])):
+            x, y, _, yaw = action.step()
+            out.append((t, math.dist((x, y), want[:2]), yaw_error(yaw, want[3]),
+                        action.finished, (x, y)))
+        return out
+
+    def first_move(self, frames):
+        start = self.fx["parked"]["start"]
+        return next(t for t, _, _, _, p in frames if math.dist(p, start[:2]) > 1e-3)
+
+    def test_the_port_from_status_time_zero_holds_ssv2s_car(self):
+        """Every frame within 1 mm and 0.01 rad of SSv2's, its first move on SSv2's frame
+        (2.15 s) and makeUpdatedStatus's nullopt on SSv2's step (180)."""
+        frames = self.replay(0.0)
+        worst = max(frames, key=lambda f: f[1])
+        self.assertLessEqual(worst[1], 1e-3, f"{worst[1]:.6f} m off at t={worst[0]}")
+        self.assertLessEqual(max(f[2] for f in frames), YAW_TOL)
+        self.assertEqual(self.first_move(frames), self.fx["parked"]["first_move"])
+        self.assertEqual(next(k for k, f in enumerate(frames) if f[3]),
+                         self.fx["parked"]["nullopt_step"])
+
+    def test_from_the_start_time_it_leads_by_a_second(self):
+        """The batch's start today, the action's base time: SSv2's own harness from that time
+        first moves at 1.15 s and ends at step 160, both 1.0 s early; the port agrees."""
+        frames = self.replay(self.fx["action_start"] - self.fx["step_time"])
+        self.assertEqual(self.first_move(frames), self.fx["fresh"]["first_move"])
+        self.assertEqual(next(k for k, f in enumerate(frames) if f[3]),
+                         self.fx["fresh"]["nullopt_step"])
+
+
 class TheControllerAtRestOnItsWaypoint(unittest.TestCase):
     """scensim issue 225. SSv2's FollowWaypointController::getAcceleration on the Town01
     pedestrian's stale-start wait: at rest, within 1.88e-4 m of its timed waypoint. Every

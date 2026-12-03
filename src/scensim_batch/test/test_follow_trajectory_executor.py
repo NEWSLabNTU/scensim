@@ -291,6 +291,64 @@ class Issue225TheWalkersStaleStart(unittest.TestCase):
         self.assertEqual(run.storyboard.errors, {})
 
 
+ISSUE51_XOSC = HERE / "data" / "issue51_idle_vehicle.xosc"
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+class Issue51TheParkedCarsStaleStart(unittest.TestCase):
+    """scensim issue 51: issue51_idle_vehicle's `parked`, a default car at rest off every
+    lanelet, then a FollowTrajectoryAction from t = 1 s, against SSv2's own makeUpdatedStatus
+    from the stale status time 0.0 (data/ssv2_51_parked_stale_start.json; the premise is a source
+    reading, follow_lane_action.cpp 90-95, until a seats run shows it). The ego is held at its
+    Init pose, as k23's."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_follow_trajectory import PARKED_FIXTURE
+        cls.fx = json.loads(PARKED_FIXTURE.read_text())
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def test_the_parked_car_holds_ssv2s_every_frame(self):
+        """It holds its pose until the action, then every frame within 1 mm and 0.01 rad of
+        SSv2's car, its first move on SSv2's frame (2.15 s), the action complete
+        COMPLETION_STEPS after SSv2's nullopt, and no slot error."""
+        from scensim_batch import follow_trajectory as fta
+        from scensim_batch.storyboard import COMPLETE
+        fx, e = self.fx, self.fx["parked"]
+        from scensim_batch import compile as C, core, playback
+        c = C.compile_scenario(ISSUE51_XOSC, [{}], self.world, catalogs=CATALOGS)
+        comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1])
+        run = core.BatchRun(c, self.world, playback.TruthPlayback([EGO], n=1), comp,
+                            start_frames=START_FRAMES, step_time=DT)
+        run.reset()
+        i = c.index("parked")
+        node = run.storyboard.by_name("action", "parked_path")
+        at, done = {}, None
+        for _ in range(int(round((fx["t"][-1] + DT) / DT))):
+            obs = run.step(cmds(1), DT)
+            k = round(float(run.ctx.t[0]) / DT)
+            at[k] = tuple(float(obs[q][0, i]) for q in ("x", "y", "yaw"))
+            if done is None and bool(run.storyboard.state[id(node)][0] == COMPLETE):
+                done = k
+        for k in range(1, round(fx["action_start"] / DT)):
+            self.assertLessEqual(math.dist(at[k][:2], e["start"][:2]), 1e-9, f"moved at step {k}")
+        moved = None
+        for t, want in zip(fx["t"], e["poses"]):
+            x, y, yaw = at[round(t / DT)]
+            d = math.dist((x, y), want[:2])
+            self.assertLessEqual(d, 1e-3, f"parked at t={t}: {d:.6f} m off")
+            self.assertLessEqual(yaw_error(yaw, want[3]), YAW_TOL, f"parked yaw at t={t}")
+            if moved is None and math.dist((x, y), e["start"][:2]) > 1e-3:
+                moved = t
+        self.assertEqual(moved, e["first_move"])
+        self.assertEqual(run.storyboard.errors, {})
+        self.assertEqual(done, round(fx["t"][e["nullopt_step"]] / DT) + fta.COMPLETION_STEPS)
+
+
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class BatchRunTakesEachVehiclesPerformance(unittest.TestCase):
     def test_the_trackers_limits_are_its_performance_clamp(self):
