@@ -1,6 +1,6 @@
 # 264: a rosdep pip key breaks the system pytest
 
-**Status:** red tests (118, 2026-12-03). **Severity:** medium: on any host that rosdep-installs
+**Status:** fixed in code and tests (118, 2026-12-03; red 010d52f9); open items below. **Severity:** medium: on any host that rosdep-installs
 scensim, every pytest run that loads plugins fails before collecting a test; the lab hosts were
 spared only because none had run that install. **Found:** 2026-12-03, by 118, in the queue lane
 of the PR workflow's CI (rollout step 2, run 46967349677), whose image installs the workspace's
@@ -43,3 +43,21 @@ standard library" (docs/design/projects-and-pilots.md).
 Red first: `scripts/test_check_package_xml.py`, a pip key refused with the package, the key and
 264 named; every dependency type counted; apt keys and workspace packages passing; the
 workspace having none.
+
+## Built (118, 2026-12-03)
+
+`check_package_xml.py` takes `--root` and `--no-colcon` (for its tests) and refuses a `-pip` key
+in any dependency type, naming the package, the key and this issue. scensim's package.xml no
+longer depends on `python3-huggingface-hub-pip`; its comment says why. No other package.xml
+under src/ names a pip key.
+
+## Open (for 133)
+
+The same anyio reaches the user site by another road: `just setup` runs `pip install --user
+huggingface_hub yamale` (justfile, "rosdep's pip keys, as this user"). On a host that ran it, two
+of the three lanes `just test` keeps with the user site load pytest's plugins (`scensim_launch`,
+and the coop/crossing scripts), and `test_user_site_rule`'s probe runs all three with plugins
+on: each fails as above. Not changed here. Choices: drop huggingface_hub from `just setup` (it is
+optional), or install it with `brotli` but disable plugin autoload in those lanes. Text that
+still speaks of rosdep's pip keys: `scripts/release/check_links.sh` (comment), the PyPI front
+end's rosdep line on Python 3.11+ (`PIP_BREAK_SYSTEM_PACKAGES`), roadmap 089.
