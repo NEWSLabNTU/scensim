@@ -3,6 +3,11 @@
 Files are named `NNN-name.md`. Numbers are identifiers, not a strict execution order —
 dependencies are stated in each document.
 
+**Since the cutover to GitHub issues** (docs/design/pr-workflow-and-github-issues.md), each
+active phase and each research track is tracked by a GitHub issue (`C-tracking`), named in its
+document's first lines; the document stays its design record. `#N` means GitHub, an old doc
+issue is `doc-NNN`.
+
 ## Research tracks (consolidated 2026-11-18)
 
 Research runs on current scensim main and moves to each published release; it does not wait
