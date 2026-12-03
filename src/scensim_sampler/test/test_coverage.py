@@ -1,5 +1,4 @@
 """The coverage report: three layers, the self-normalised rate, exposure, seeds not applied."""
-import copy
 import json
 import math
 import sys
