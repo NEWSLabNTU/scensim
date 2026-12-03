@@ -1,6 +1,6 @@
 <!--
-Open this as a draft. Mark it ready only when the local gate below has passed: marking ready arms
-auto-merge and the merge queue (docs/design/pr-workflow-and-github-issues.md).
+Open this as a draft. Mark it ready only when the local gate below has passed: marking ready puts
+it in the merge queue once CI has passed (docs/design/pr-workflow-and-github-issues.md).
 -->
 
 ## Issue

@@ -24,15 +24,18 @@ workflows measured.
    `closes #N` only when the merge completes it).
 2. Before marking it ready, the agent runs `just gate` on its own lab host (CARLA, Isaac, GPU
    lanes included) and pastes the `gate ok <sha> tree <tree8> ...` line into the PR body.
-3. **Marking ready is the trust signal.** A workflow (`automerge.yml`) then arms auto-merge
-   (rebase) and the PR enters the **merge queue**. It acts with a GitHub App token: actions
-   taken with the default token start no workflows.
+3. **Marking ready is the trust signal.** A workflow (`automerge.yml`) then puts the PR in the
+   **merge queue** once its `CI` has passed: when CI completes on the PR's current head, or at
+   once when it is already green. It acts with a GitHub App token: actions taken with the
+   default token start no workflows. Not an auto-merge arm: under a required queue an armed,
+   green PR stayed out of it, and the queue refuses a PR whose `CI` has not passed (issue 273).
+   By hand: `gh pr merge <n> --rebase` on a green PR enqueues it; never `--auto`.
 4. The queue tests batches of up to 4 PRs on top of `main` and merges a green batch by rebase,
    so history stays linear. A red PR is ejected and the rest retried.
 5. Rebasing an open PR re-runs only the cheap lane; the heavy lane runs once per batch.
 
-No slot, no central re-gate. Drafts never auto-merge, so a change waiting for a decision stays a
-draft (label `S-needs-ruling`).
+No slot, no central re-gate. Drafts never enter the queue, so a change waiting for a decision
+stays a draft (label `S-needs-ruling`; put on a queued PR, it takes it out).
 
 ## One required check, `CI`
 
