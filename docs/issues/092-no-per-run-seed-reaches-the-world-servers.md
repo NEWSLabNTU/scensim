@@ -1,5 +1,7 @@
 # 092: no per-run seed reaches the world servers, and SSv2's IMU noise seed is fixed at 0
 
+> **On GitHub:** [#29](https://github.com/NEWSLabNTU/scensim/issues/29) since the cutover (2026-12-03). This file is history (doc-092); findings go there as comments.
+
 **Severity**: low. A sample record names a world seed, and a replay records it, but nothing
 applies it. The run is not less repeatable than before: a seed for randomness the world does not
 have changes nothing. **Status**: open, recorded only. **Found**: 2026-11-21, swb 139, roadmap

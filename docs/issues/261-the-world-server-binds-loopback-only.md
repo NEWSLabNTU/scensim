@@ -1,5 +1,7 @@
 # 261: the world server binds loopback only; a LAN bind setting
 
+> **On GitHub:** [#54](https://github.com/NEWSLabNTU/scensim/issues/54) since the cutover (2026-12-03). This file is history (doc-261); findings go there as comments.
+
 **Status:** open (fix on branch `world-bind-lan`: scensim and scensim_carla_world).
 **Severity:** medium. A scenario side on one machine cannot drive CARLA on another through the
 world protocol, so a host with the GPU cannot serve CARLA "as a service" to the stacks of other

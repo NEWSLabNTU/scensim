@@ -1,5 +1,7 @@
 # 157: Autoware's Model 3 crawls at 0.05 m/s downhill on a sand zone on Haruna
 
+> **On GitHub:** [#38](https://github.com/NEWSLabNTU/scensim/issues/38) since the cutover (2026-12-03). This file is history (doc-157); findings go there as comments.
+
 **Status:** open, low priority: its cause was issue 158 (fixed) plus the soil's low-speed ramp, a known limit (below). **Severity:** to judge: a sand
 model that holds a car still downhill would be a physics bug; the record cannot yet tell that
 from the controller's braking. **Found:** 2026-11-25, scensim 118, 086 C4's acceptance runs

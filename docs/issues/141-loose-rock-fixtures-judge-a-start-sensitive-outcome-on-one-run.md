@@ -1,5 +1,7 @@
 # 141: the loose-rock fixtures judge a start-sensitive outcome on a single run
 
+> **On GitHub:** [#36](https://github.com/NEWSLabNTU/scensim/issues/36) since the cutover (2026-12-03). This file is history (doc-141); findings go there as comments.
+
 **Status:** open, a record; no work now (133). **Severity:** medium: a verdict that flips on an
 unrelated change says nothing about the change. **Found:** 2026-11-24, scensim 118, issue 140's
 proof runs.

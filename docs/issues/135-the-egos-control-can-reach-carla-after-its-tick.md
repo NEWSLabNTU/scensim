@@ -1,5 +1,7 @@
 # 135: the ego's control can reach CARLA after its tick
 
+> **On GitHub:** [#34](https://github.com/NEWSLabNTU/scensim/issues/34) since the cutover (2026-12-03). This file is history (doc-135); findings go there as comments.
+
 **Status:** open, a record (2026-11-24, 243; filed by 133). **Severity:** to judge.
 **Found:** 2026-11-24, while planning issue 127.
 

@@ -1,5 +1,7 @@
 # 071: The towns' crosswalks have no regulatory elements
 
+> **On GitHub:** [#27](https://github.com/NEWSLabNTU/scensim/issues/27) since the cutover (2026-12-03). This file is history (doc-071); findings go there as comments.
+
 **Severity**: low. `autoware_lanelet2_map_validator` reports every crosswalk lanelet (its
 `mapping.crosswalk.missing_regulatory_elements` check); driving does not need the elements. **Status**:
 open, unassigned (swb 133, 2026-11-20), for the next revision of `jerry73204/carla-town-autoware-maps`.

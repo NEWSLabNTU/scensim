@@ -1,5 +1,7 @@
 # 237: wall-clock bounds in gate tests fail on a loaded host
 
+> **On GitHub:** [#52](https://github.com/NEWSLabNTU/scensim/issues/52) since the cutover (2026-12-03). This file is history (doc-237); findings go there as comments.
+
 **Status:** open (118, number from 133, 2026-12-02): the rule below approved by 133; round 1
 (test_soil, the conventions in docs/development.md) landed in 2a418f9b; round 2 (class A) landed;
 round 3 (class B, 243, 2026-12-03) landed with stack 9 (050146f5); round 4 (class C, 118) on

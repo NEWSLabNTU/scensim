@@ -1,5 +1,7 @@
 # 005: Isaac Sim loses the GPU rendering a SimReady CARLA town on driver 615.71.09
 
+> **On GitHub:** [#21](https://github.com/NEWSLabNTU/scensim/issues/21) since the cutover (2026-12-03). This file is history (doc-005); findings go there as comments.
+
 **Severity**: high on the host it hits (the Isaac SimReady world cannot run there). **Status**:
 open; the fix is the host's NVIDIA driver, which needs root. **Found**: 2026-10-23 on
 newslab-118-server (roadmap 051 K5).

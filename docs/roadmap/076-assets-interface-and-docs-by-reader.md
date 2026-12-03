@@ -5,7 +5,7 @@ the data, finds it and runs it. No absolute paths to edit, no symlinks to make, 
 scripts, no internal knowledge. The docs are organised by what the reader is doing, each fact
 lives in one place, and every command in them has run.
 
-**Status**: in progress, 2026-11-14: design settled (A, and the design doc); building steps 3-7.
+**Status:** tracked in [#63](https://github.com/NEWSLabNTU/scensim/issues/63). At the cutover (2026-12-03): in progress, 2026-11-14: design settled (A, and the design doc); building steps 3-7.
 Old paths retire in the last step (user, 2026-11-14).
 
 **Source**: user, 2026-11-14: "I would fix the gaps on swb and assets sides for the best of user

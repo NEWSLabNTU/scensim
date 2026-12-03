@@ -1,5 +1,7 @@
 # 185: aib's lidar point times are the read frame's, not the rendered frame's (0.1 s late)
 
+> **On GitHub:** [#43](https://github.com/NEWSLabNTU/scensim/issues/43) since the cutover (2026-12-03). This file is history (doc-185); findings go there as comments.
+
 **Status:** open; to be fixed as part 1 of issue 169's step 2 (133, 2026-11-25; plan first).
 **Severity:** latent. No run publishes `point_format: xyzircaedt`, the only format that uses
 these times. It must be fixed before that format is switched on (issue 169's step 2).

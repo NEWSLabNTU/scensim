@@ -1,5 +1,7 @@
 # 172: on Isaac's haruna_down, localization runs either level with the car or 0.086 m behind it, per run
 
+> **On GitHub:** [#41](https://github.com/NEWSLabNTU/scensim/issues/41) since the cutover (2026-12-03). This file is history (doc-172); findings go there as comments.
+
 **Status:** open; parked 2026-11-26 after step 10 (see "Parked" at the end: what is excluded, what holds, the open leads). Plan written 2026-11-25, after 169's step 1 and 185, for 133. **Severity:** to be shown. It is the cause
 of Haruna's bimodal pose error p95 (about 0.12 or about 0.18 m), which has widened every A/B's
 noise on Haruna since 086 C5. **Found:** 2026-11-25, scensim 118, issue 168's A/B, round 1

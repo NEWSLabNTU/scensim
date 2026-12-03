@@ -1,6 +1,6 @@
 # 088: Parallel Testing
 
-**Status**: opened 2026-11-18 (user). Step 1 done 2026-11-19 on host 133: 2 ego seats (1.8x), 3 no-ego seats. Steps 2 (the dispatcher) and 3 (rollouts, admission by pilots) done 2026-11-20: live check on 133 passed, 22 of 22, on main. Step 4 (determinism) done 2026-11-20 on 133: no verdict differs between one seat and two; durations repeat pass to pass. All four steps done. Follow-up closed 2026-11-20: no start-up gate; durations are compared only at one seat count, and the reports flag a group that mixes counts. Model revised 2026-11-19 (user): one host, rollouts and many scenarios; several hosts dropped.
+**Status:** tracked in [#65](https://github.com/NEWSLabNTU/scensim/issues/65). At the cutover (2026-12-03): opened 2026-11-18 (user). Step 1 done 2026-11-19 on host 133: 2 ego seats (1.8x), 3 no-ego seats. Steps 2 (the dispatcher) and 3 (rollouts, admission by pilots) done 2026-11-20: live check on 133 passed, 22 of 22, on main. Step 4 (determinism) done 2026-11-20 on 133: no verdict differs between one seat and two; durations repeat pass to pass. All four steps done. Follow-up closed 2026-11-20: no start-up gate; durations are compared only at one seat count, and the reports flag a group that mixes counts. Model revised 2026-11-19 (user): one host, rollouts and many scenarios; several hosts dropped.
 
 ## Goal
 

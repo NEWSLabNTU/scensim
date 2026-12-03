@@ -1,5 +1,7 @@
 # 029: PhysX's wheel query misses short obstacles (raycast) or throws the car off them (sweep)
 
+> **On GitHub:** [#24](https://github.com/NEWSLabNTU/scensim/issues/24) since the cutover (2026-12-03). This file is history (doc-029); findings go there as comments.
+
 **Severity**: high for roadmap 066 (no PhysX setting gives a real car's response to a rock or a
 step at the live rate); none today, since no world has such obstacles yet. **Status**: fixed for worlds with a `road_detail.yaml` (roadmap 066 R5 and R3:
 `swb_isaac_world.road_contact` in the world server through `road_layer`); 055's suite on such a

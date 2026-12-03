@@ -2,7 +2,7 @@
 
 How automated vehicles share conflict zones: the cases as games whose payoffs scensim measures (074), the strategy turned into a node beside Autoware and tested (078), several Autoware egos on one world for the multi-car runs (039).
 
-**Status**: consolidated 2026-11-18 from 074, 078, 039. 2026-11-19: 078 P2g is done on its
+**Status:** tracked in [#57](https://github.com/NEWSLabNTU/scensim/issues/57). At the cutover (2026-12-03): consolidated 2026-11-18 from 074, 078, 039. 2026-11-19: 078 P2g is done on its
 branch; its rerun on a quiet host is the open item (Next 1).
 
 **Research rule** (user, 2026-11-18): a research track does not wait for scensim releases.
