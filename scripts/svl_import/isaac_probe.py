@@ -34,7 +34,7 @@ def main():
     import omni.replicator.core as rep
     import omni.usd
     from PIL import Image
-    from pxr import Gf, Sdf, UsdGeom, UsdLux
+    from pxr import Gf, UsdGeom, UsdLux
 
     t_boot = time.time() - t0
     ctx = omni.usd.get_context()
