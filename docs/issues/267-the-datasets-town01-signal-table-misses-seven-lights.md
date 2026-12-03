@@ -1,7 +1,7 @@
 # 267: The dataset's Town01 signal table misses seven of CARLA's lights
 
-**Status:** open (243, 2026-12-03): documented; fix proposed below, not started. The dataset
-change and its pin bump go to 133 before anything is published. **Severity:** medium. A CARLA
+**Status:** open (243, 2026-12-03): cause found; a candidate dataset revision is built and
+not published. It goes to the user through 133 first, and so does the pin bump. **Severity:** medium. A CARLA
 world server started without a `state_dir` refuses Town01 from the pinned map dataset, so a
 bare launch and the conformance check cannot load it. Project stacks pass a `state_dir` and
 rewrite the table there, which hides the problem. **Found:** 2026-12-03, by 243, when issue
@@ -42,9 +42,16 @@ referenced by the Lanelet2 map".
   (2026-11-19, issue 060). Nothing in scensim_carla_world between the 246 "before" tree
   (1b262cc) and main (9526534) touches signals.
 
-What is not known: how the dataset's table came to list no unmapped CARLA lights. It may
-have been generated against a lanelet map or a CARLA that differed, or written by hand. The
-dataset's history may say.
+**The cause is a map repair that left the table behind.** Dataset v2026.11c (Hub commit
+3814a747, 2026-11-20) ran carla_map_gen's `far_traffic_lights` repair (9cb0241). The repair
+removes a light element whose lights are all more than 60 m from its stop line. On Town01 it
+removed seven, taking the lanelet map from 36 light elements to 29 (lanelet2_map.osm sha256
+`3806627a...` to `a85836f5...`). The table lost those seven signals, but their CARLA ids were
+not added to `unmapped`. carla_map_gen's repairs do not touch the table, so it was changed
+outside them. The ids that v2026.11b's table (6b1bd8b9) maps and v2026.11c's does not are
+exactly 360, 367, 371, 372, 378, 384 and 392. v2026.11b's table maps all 36, 360 to 395. The
+generator itself is not at fault: `ResolvedTable` lists every CARLA light that no entry maps
+(`unmapped_lights_are_listed_on_both_sides`).
 
 ## How project stacks hide it
 
@@ -97,10 +104,18 @@ unmapped:
 
 Steps:
 
-1. Regenerate the table with `scensim_carla_world --generate-signal-table` against a stock
-   CARLA 0.9.16, on a copy of the dataset's Town01. Confirm that it differs from the
-   published table only in those seven ids.
-2. Do the same check for Town05, the dataset's other town.
+1. Build the corrected table and check it against every CARLA light. Done 2026-12-03 as a
+   candidate, not published. It is on the NAS under
+   `autoveh/logs/267-signal-table/243/candidate-2026-12-03/`, with `SUMMARY.md`, the checks
+   and the sha256s:
+   - `Town01/carla/traffic_lights.yaml` changes only in `unmapped.carla_opendrive_ids`, which
+     now lists the seven ids. Its sha256 goes from `e3a6f678...` to `2097b1f5...`.
+   - `Town01_west_street_closed/carla/traffic_lights.yaml` is the same file, with the same fix.
+   - The check that every one of Town01's 36 CARLA lights is mapped or unmapped, never both,
+     fails on the published table (7 missing) and passes on the candidate.
+2. Confirm it live: a world server without a `state_dir` loads Town01 from the candidate and
+   reports the table matches. This needs CARLA on the GPU and waits for it. Town02's table,
+   the dataset's only other one, is checked the same way then. Town05 has no table.
 3. Publish a new revision of carla-town-autoware-maps and bump the pin in each project's
    `scensim.lock`. The dataset change and the pin bump go to 133 before anything is
    published.
