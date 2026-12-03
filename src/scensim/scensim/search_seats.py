@@ -43,14 +43,16 @@ one line a record in the stage's order:
     -1 m/s^2 (R1's lead); the ego brakes at its first frame at or after the onset with a
     longitudinal acceleration below -1 m/s^2. Each change must hold 3 frames in a row, so a
     one-frame dip (a controller's wobble, a bump) is none. The entity is not checked to be in
-    the ego's path (no map): the earliest event of any entity is the onset;
+    the ego's path (no map): the earliest event of any entity is the onset. An onset with no
+    braking after it is `"never"`, a value of its own (issue 257: the archive's named extra bin,
+    `extra: [never]`); no onset stays undefined;
   - `min_ttc`: the minimum over frames of the requirements' `ttc` quantity, uncapped. It
     needs `--map-dir` and is refused without it: ttc's shared-path test needs the map only
     when something closes ahead, so without one the value would be null exactly then;
   - `max_decel`: the largest deceleration (-ax, m/s^2) held 3 frames in a row (the largest
     over 3-frame windows of the window's least), 0 when the ego never slows.
-  A value undefined (no onset, no braking after it, an errored run, no trace) or not finite is
-  null, never an edge value: the archive puts it outside.
+  A value undefined (no onset, an errored run, no trace) or not finite is null, never an edge
+  value: the archive puts it outside.
 """
 import argparse
 import json
@@ -69,6 +71,7 @@ EGO = "ego"
 KINDS = ("parameter", "behaviour")
 BEHAVIOURS = ("brake_onset_delay", "min_ttc", "max_decel")
 AT_REST = 0.2            # m/s: an entity at most this fast is at rest (brake_onset_delay)
+NEVER = "never"          # brake_onset_delay with an onset and no braking after it (issue 257)
 BRAKING = -1.0           # m/s^2: an entity brakes below this longitudinal acceleration
 BRAKE_FRAMES = 3         # ... held this many frames in a row (0.15 s at 20 Hz): not one dip
 TRUTH_MISSING = "truth unreadable"   # run.requirements_block's words for a missing trace
@@ -314,7 +317,7 @@ def behaviour(traces, source, map_dir=None):
             return None
         t1 = _first_held([(t, a) for t, a in _ax_series(traces) if t >= t0 - 1e-9],
                          lambda a: a < BRAKING)
-        return None if t1 is None else t1 - t0
+        return NEVER if t1 is None else t1 - t0
     if source == "min_ttc":
         ttc = reqmod.Predicate("ttc", ">", 0.0, {"cap_s": math.inf})
         lanelets = reqmod._lanelets(map_dir)   # noqa: SLF001
@@ -341,7 +344,8 @@ def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=No
             except Exception:   # noqa: BLE001  (no trace: undefined, not an error of the search)
                 traces = []
         try:
-            out[d["name"]] = _finite(behaviour(traces, d["source"], map_dir))
+            v = behaviour(traces, d["source"], map_dir)
+            out[d["name"]] = v if v == NEVER else _finite(v)
         except reqmod.RequirementError:
             out[d["name"]] = None
     return out
