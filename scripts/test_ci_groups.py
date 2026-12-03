@@ -134,3 +134,39 @@ def test_an_entry_that_cannot_be_diffed_runs_the_whole_lane(tmp_path, git):
     assert r.returncode == 0, r.stdout + r.stderr
     assert said == ["docs_only=false"], said
     assert "could not diff" in summary, summary
+
+
+def workflow():
+    return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+
+
+def test_a_queue_run_reads_sccache_and_writes_nothing():
+    """#83: a merge_group run's cache entries are scoped to its gh-readonly-queue ref, which no
+    later run reads; they only evict main's from the repository's 10 GB. Every job that uses
+    sccache is read-only on merge_group and read-write otherwise."""
+    jobs = workflow()["jobs"]
+    users = [n for n, j in jobs.items()
+             if any("sccache-action" in s.get("uses", "") for s in j.get("steps", []))]
+    assert users, "no job uses sccache"
+    for n in users:
+        mode = jobs[n].get("env", {}).get("SCCACHE_GHA_RW_MODE", "")
+        assert mode == ("${{ github.event_name == 'merge_group' && 'READ_ONLY' || 'READ_WRITE' }}"), n
+
+
+def test_a_push_to_main_builds_main_cache_and_nothing_else():
+    """#83: the queue's merges start no CI on main, so main's cache, the one queue runs read,
+    went stale between nights. A push to main runs the image job (docs-only: nothing to build)
+    and queue-build, in a group of its own that a newer push cancels; no test job, and no `CI`
+    check that could be taken for the queue's."""
+    wf = workflow()
+    on = wf.get("on", wf.get(True))
+    assert on["push"] == {"branches": ["main"]}
+    jobs = wf["jobs"]
+    assert "push" in yaml.safe_dump(jobs["image"]) and "github.event.before" in yaml.safe_dump(jobs["image"])
+    assert "github.event_name != 'pull_request'" in jobs["queue-build"]["if"]
+    for name in ("pr", "queue-rust", "queue-pure", "queue-test", "CI"):
+        assert "github.event_name != 'push'" in jobs[name]["if"], name
+    group = wf["concurrency"]["group"]
+    assert "push" in group and "main-cache" in group
+    assert "push" in wf["concurrency"]["cancel-in-progress"]
+    assert "push" in wf.get("run-name", "")
