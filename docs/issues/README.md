@@ -3,6 +3,12 @@
 One file per defect: what is wrong, why it matters, how it was confirmed, and the fix or
 what is still open.
 
+**Since the cutover to GitHub issues** (docs/design/pr-workflow-and-github-issues.md), `#N`
+means GitHub issue or pull request N, and a doc issue here is written `doc-NNN` (`doc-241`).
+New issues go on GitHub, not into a file here. Each open doc issue was recreated on GitHub, and
+its file's first lines name the new issue. These files and this table are kept as history and
+no longer change.
+
 | # | Issue | Severity | Status |
 |---|---|---|---|
 | [001](001-soil-tile-rebuild-memory.md) | Each soil tile rebuild left cooked collision in the Isaac world server (~0.4 MB, then 64 KB); now no mesh is cooked after load | low | fixed |
