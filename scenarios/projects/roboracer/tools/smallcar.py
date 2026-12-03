@@ -33,7 +33,6 @@ import json
 import math
 import os
 import statistics as st
-import sys
 import time
 from pathlib import Path
 
