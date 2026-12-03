@@ -69,12 +69,20 @@ jobs:
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         run: |
-          set -euo pipefail
-          git fetch -q --depth=1 origin "$BASE"
-          git diff --name-only "$BASE" "$HEAD_SHA" > /tmp/changed
-          python3 scripts/ci_docs_only.py < /tmp/changed >> "$GITHUB_OUTPUT" 2> /tmp/why
+          set -uo pipefail
+          # docs-only only when all of it worked: an entry that cannot be diffed or classified
+          # runs the whole lane (never skipped on a failure)
+          out=false
+          if git fetch -q --depth=1 origin "$BASE" && git diff --name-only "$BASE" "$HEAD_SHA" > /tmp/changed; then
+            if said=$(python3 scripts/ci_docs_only.py < /tmp/changed 2> /tmp/why) && [ "$said" = docs_only=true ]; then
+              out=true
+            fi
+          else
+            echo "docs-only: no (could not diff the entry against its base $BASE)" > /tmp/why
+          fi
+          echo "docs_only=$out" >> "$GITHUB_OUTPUT"
           tee -a "$GITHUB_STEP_SUMMARY" < /tmp/why
-          if grep -qx 'docs_only=true' "$GITHUB_OUTPUT"; then
+          if [ "$out" = true ]; then
             python3 scripts/check_docs.py | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
