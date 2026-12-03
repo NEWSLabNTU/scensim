@@ -1,19 +1,13 @@
 <?xml version="1.0"?>
 <!--
-	Issue 219 (roadmap 092): does SSv2 read a SpeedAction's dynamicsDimension time or distance as
-	an acceleration? Three default vehicles, held at rest in Init, each given at t = 1 s a linear
-	SpeedAction to 5 m/s (absolute), on Town01's two long straight lanes by follow_to_goal's start
-	(the westbound 6583, y about -129.5; the eastbound 5230, y about -133.5):
-	- `tim` on 6583 at x = 300: dynamicsDimension="time" value="4" (over 4 s, or 4 m/s^2);
-	- `dis` on 6583 at x = 200: dynamicsDimension="distance" value="1" (over 1 m, or 1 m/s^2);
-	- `rat` on 5230 at x = 150: dynamicsDimension="rate" value="1", the control (1 m/s^2 on every
-	  reading).
-	Each has Performance maxAcceleration 3, which SSv2 clamps any acceleration limit to.
-	The ego (CARLA's BasicAgent) drives 15 m on 5230 at x = 305, 155 m ahead of `rat`.
-	Success: 20 s pass. Failure: the ego touches any of them.
+	Issue 220's forcing set (roadmap 092): k219_speed_dimension with one change, `tim`'s
+	Performance maxSpeed is 4 and its SpeedAction a step to 5 m/s, so the acceleration check fails
+	it at 1 s. Seats ran it before issue 219's fix
+	(scensim_batch/test/data/seats_k220_forcing.json). Since that fix `dis` is gone: SSv2 now
+	refuses its linear SpeedAction over a distance.
 -->
 <OpenSCENARIO>
-	<FileHeader author="scenario-world-bridge" date="2026-11-30T00:00:00+00:00" description="Issue 219: SpeedAction dynamicsDimension time, distance, rate" revMajor="1" revMinor="2" />
+	<FileHeader author="scenario-world-bridge" date="2026-11-30T00:00:00+00:00" description="Issue 220: out-of-range forcing on k219_speed_dimension" revMajor="1" revMinor="2" />
 	<ParameterDeclarations />
 	<CatalogLocations>
 		<VehicleCatalog>
@@ -44,21 +38,6 @@
 					<Dimensions width="2.1" height="1.8" length="4.5" />
 				</BoundingBox>
 				<Performance maxSpeed="4" maxAcceleration="3.0" maxDeceleration="8.0" />
-				<Axles>
-					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
-					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
-				</Axles>
-				<Properties />
-			</Vehicle>
-			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
-		</ScenarioObject>
-		<ScenarioObject name="dis">
-			<Vehicle name="dis" vehicleCategory="car">
-				<BoundingBox>
-					<Center x="1.5" y="0.0" z="0.9" />
-					<Dimensions width="2.1" height="1.8" length="4.5" />
-				</BoundingBox>
-				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
 				<Axles>
 					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
 					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
@@ -103,15 +82,6 @@
 						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
 					</SpeedAction></LongitudinalAction></PrivateAction>
 				</Private>
-				<Private entityRef="dis">
-					<PrivateAction><TeleportAction><Position>
-						<WorldPosition x="200.00" y="-129.46" z="0.30" h="3.14115" p="0" r="0" />
-					</Position></TeleportAction></PrivateAction>
-					<PrivateAction><LongitudinalAction><SpeedAction>
-						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
-						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
-					</SpeedAction></LongitudinalAction></PrivateAction>
-				</Private>
 				<Private entityRef="rat">
 					<PrivateAction><TeleportAction><Position>
 						<WorldPosition x="150.00" y="-133.43" z="0.30" h="0.0" p="0" r="0" />
@@ -136,22 +106,6 @@
 								</SpeedAction></LongitudinalAction></PrivateAction>
 							</Action>
 							<StartTrigger><ConditionGroup><Condition name="tim_t" delay="0" conditionEdge="none"><ByValueCondition>
-								<SimulationTimeCondition value="1" rule="greaterThan" />
-							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
-						</Event>
-					</Maneuver>
-				</ManeuverGroup>
-				<ManeuverGroup maximumExecutionCount="1" name="dis_group">
-					<Actors selectTriggeringEntities="false"><EntityRef entityRef="dis" /></Actors>
-					<Maneuver name="dis_maneuver">
-						<Event name="dis_event" priority="parallel">
-							<Action name="dis_speed">
-								<PrivateAction><LongitudinalAction><SpeedAction>
-									<SpeedActionDynamics dynamicsShape="linear" value="1" dynamicsDimension="distance" />
-									<SpeedActionTarget><AbsoluteTargetSpeed value="5" /></SpeedActionTarget>
-								</SpeedAction></LongitudinalAction></PrivateAction>
-							</Action>
-							<StartTrigger><ConditionGroup><Condition name="dis_t" delay="0" conditionEdge="none"><ByValueCondition>
 								<SimulationTimeCondition value="1" rule="greaterThan" />
 							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
 						</Event>
@@ -188,10 +142,6 @@
 								<ConditionGroup><Condition name="c_tim" delay="0" conditionEdge="none"><ByEntityCondition>
 									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
 									<EntityCondition><CollisionCondition><EntityRef entityRef="tim" /></CollisionCondition></EntityCondition>
-								</ByEntityCondition></Condition></ConditionGroup>
-								<ConditionGroup><Condition name="c_dis" delay="0" conditionEdge="none"><ByEntityCondition>
-									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
-									<EntityCondition><CollisionCondition><EntityRef entityRef="dis" /></CollisionCondition></EntityCondition>
 								</ByEntityCondition></Condition></ConditionGroup>
 								<ConditionGroup><Condition name="c_rat" delay="0" conditionEdge="none"><ByEntityCondition>
 									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>

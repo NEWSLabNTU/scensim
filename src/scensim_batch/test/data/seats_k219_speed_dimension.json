@@ -1,5 +1,5 @@
 {
-"source": "seats k219_speed_dimension, 2026-11-30T21-52-48_k219_speed_dimension_r0 (scensim 139, CARLA 0.9.16, SSv2 bacd9865), gap trace 20261130T135258.944Z_1.jsonl",
+"source": "seats k219_speed_dimension, 2026-11-30T21-52-48_k219_speed_dimension_r0 (scensim 139, CARLA 0.9.16, SSv2 bacd9865), gap trace 20261130T135258.944Z_1.jsonl. Ran before issue 219's fix (our SSv2 fork f8f3a1a4): tim's and dis's poses are the old reading (every dimension an acceleration) and no reference for the fork; rat, the rate control, still is",
 "note": "t is SSv2's simulation time less its time at npc_logic_started; pose k = [x, y, z, yaw], SSv2's (ROS) frame, after its update at t[k]; t[0] = the frame the three SpeedActions entered runningState. Each is linear to 5 m/s: tim time 4, dis distance 1, rat rate 1; SSv2 takes each value as an acceleration (issue 219). done = completeState's time in the context log.",
 "step_time": 0.05,
 "t": [

@@ -1,5 +1,5 @@
 {
- "source": "issue 220's forcing set on seats: host 118, scensim 0f8650e2, CARLA 0.9.16, SSv2 bacd9865; each run's junit message (entity_base.cpp's SpecificationViolation) and the frame it ended in, as the batch's tick (the frame tim_speed starts: the passing runs' context stamp 1.05 less one step, K2.3; the first update after the Init's add: 0.00)",
+ "source": "issue 220's forcing set on seats: host 118, scensim 0f8650e2, CARLA 0.9.16, SSv2 bacd9865; each run's junit message (entity_base.cpp's SpecificationViolation) and the frame it ended in, as the batch's tick (the frame tim_speed starts: the passing runs' context stamp 1.05 less one step, K2.3; the first update after the Init's add: 0.00). Issue 219 (2026-12-03): the scenarios ran with tim's linear SpeedAction as dynamicsDimension time value 4, which this SSv2 read as acceleration 4; the k220 xosc files now say rate 4, the same constraint on this SSv2 and on the fixed fork (f8f3a1a4), and drop `dis`, so these records stay the reference and their xosc_sha256 is of the files as run",
  "runs": {
   "k220_tim_minjerk_m1p5": {
    "run": "2026-12-01T17-13-37_k220_tim_minjerk_m1p5_r0",
