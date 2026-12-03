@@ -380,13 +380,45 @@ perf:
     uptime
     python3 -m pytest -q -m perf src/autoware_sim_vehicle/test src/sim_vehicle_ecu/test
 
-# Run tests
-test:
+# Run tests: every lane, or some of them. only:=<group>,... runs those groups (the names in the
+# recipe; CI's queue lane runs them in parallel jobs, .github/workflows/ci.yml); shard:=<i>/<n>
+# runs every n-th test of src/scensim/test, from the i-th (scripts/pytest_shard.py). A gate
+# runs them all: `just test`, no arguments.
+[positional-arguments]
+test *args:
     #!/usr/bin/env bash
     set -e
     # a retired setting (SCENSIM_SLOW_CI, ...) is refused by name, not silently unread (issue 237)
     source "{{lib}}"; scensim_reject_env
-    source install/setup.bash
+    groups=(rust static scripts launch scensim roboracer agent sampler batch czp world-server isaac-world isaac-python profile vehicles)
+    # the groups that need no colcon install: CI runs them beside the build, with the
+    # workspace's Python packages from the source tree (as its PR lane)
+    pure=(roboracer sampler batch czp world-server isaac-world)
+    only="" shard=""
+    for a in "$@"; do
+        case "$a" in
+            only:=?*) only="${a#*:=}" ;;
+            shard:=?*) shard="${a#*:=}" ;;
+            *) echo "test: unknown argument '$a' (only:=<group>,...; shard:=<i>/<n>; groups: ${groups[*]})" >&2; exit 2 ;;
+        esac
+    done
+    for g in ${only//,/ }; do
+        [[ " ${groups[*]} " == *" $g "* ]] || { echo "test: no group '$g' (groups: ${groups[*]})" >&2; exit 2; }
+    done
+    if [ -n "$shard" ] && ! [[ "$shard" =~ ^([0-9]+)/([0-9]+)$ && ${BASH_REMATCH[1]} -ge 1 && ${BASH_REMATCH[1]} -le ${BASH_REMATCH[2]} ]]; then
+        echo "test: shard:=$shard is not <i>/<n> with 1 <= i <= n" >&2; exit 2
+    fi
+    want() { [ -z "$only" ] || [[ ",$only," == *",$1,"* ]]; }
+    all_pure=${only:+yes}
+    for g in ${only//,/ }; do [[ " ${pure[*]} " == *" $g "* ]] || all_pure=""; done
+    if [ -f install/setup.bash ] || [ -z "$all_pure" ]; then
+        source install/setup.bash
+    else
+        source /opt/ros/"${ROS_DISTRO:-humble}"/setup.bash
+        export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
+            -printf "$PWD/%h\n" | sort | paste -sd:)${PYTHONPATH:+:$PYTHONPATH}
+        echo "test: no colcon install; only:=$only needs none (the source tree's Python packages)"
+    fi
     # torch's and BLAS's threads per test process: min(4, nproc), unless the caller set them (a
     # host setting). Their default, one per core, oversubscribed a shared host: scensim_batch's
     # suite took 974 s at 24 threads and 61 s at 4 (issue 188). Every Python lane inherits it.
@@ -402,55 +434,73 @@ test:
         import torch; t = torch.get_num_threads()
     except Exception: t = "no torch"
     print("numpy (python3" + (", no user site" if sys.flags.no_user_site else "") + "):", v + f"; torch threads {t}")'; done
+    isaac_status=$(mktemp)
+    trap 'rm -f "$isaac_status"' EXIT
+    echo "NOT RUN: not in only:=$only" > "$isaac_status"
     # carla-sys compiles against libclang 14 on Jazzy, as in `just build` (092 K6)
-    if [ "${ROS_DISTRO:-humble}" != humble ]; then source scripts/sim_side.bash; export LIBCLANG_PATH=$(scensim_libclang_path); fi
-    # CARLA_DIR (a host setting, .env) is CARLA's install; carla-sys would take it for a
-    # CARLA source tree to build from, and the build fails.
-    unset CARLA_DIR
-    cargo nextest run --no-tests pass --no-fail-fast
-    # The world protocol's crates, in their own workspace; its gap trace test reads the trace
-    # back with this repository's reader
-    (cd src/scensim_world_protocol && SCENSIM_GAP_TRACE_READER_DIR="$OLDPWD/src/scensim_launch/scripts" \
-        cargo nextest run --no-tests pass --no-fail-fast)
-    # The CARLA world server's crate, in its workspace; its wet-road test compares with Isaac's
-    # surface classes (one table since 086 C2: scensim_world_server's)
-    (cd src/scensim_carla_world && SCENSIM_ISAAC_SURFACE_CLASSES="$OLDPWD/src/scensim_world_protocol/scensim_world_server/scensim_world_server/surface_classes.yaml" \
-        cargo nextest run --no-tests pass --no-fail-fast)
+    if want rust; then
+        if [ "${ROS_DISTRO:-humble}" != humble ]; then source scripts/sim_side.bash; export LIBCLANG_PATH=$(scensim_libclang_path); fi
+        # CARLA_DIR (a host setting, .env) is CARLA's install; carla-sys would take it for a
+        # CARLA source tree to build from, and the build fails.
+        unset CARLA_DIR
+        cargo nextest run --no-tests pass --no-fail-fast
+        # The world protocol's crates, in their own workspace; its gap trace test reads the trace
+        # back with this repository's reader
+        (cd src/scensim_world_protocol && SCENSIM_GAP_TRACE_READER_DIR="$OLDPWD/src/scensim_launch/scripts" \
+            cargo nextest run --no-tests pass --no-fail-fast)
+        # The CARLA world server's crate, in its workspace; its wet-road test compares with Isaac's
+        # surface classes (one table since 086 C2: scensim_world_server's)
+        (cd src/scensim_carla_world && SCENSIM_ISAAC_SURFACE_CLASSES="$OLDPWD/src/scensim_world_protocol/scensim_world_server/scensim_world_server/surface_classes.yaml" \
+            cargo nextest run --no-tests pass --no-fail-fast)
+    fi
     # Every component's deps/ pins are this workspace's pins (roadmap 051)
-    python3 scripts/check_pins.py
-    # The user docs keep their rules: links resolve, no `just`, no banned punctuation, every
-    # tutorial in the tutorial format (roadmap 076 B6)
-    python3 scripts/check_docs.py
-    python3 scripts/check_package_xml.py
-    # release.yml's rosdep step reads every workspace package its packages depend on (issue 146)
-    python3 scripts/check_release_rosdep.py
+    if want static; then
+        python3 scripts/check_pins.py
+        # The user docs keep their rules: links resolve, no `just`, no banned punctuation, every
+        # tutorial in the tutorial format (roadmap 076 B6)
+        python3 scripts/check_docs.py
+        python3 scripts/check_package_xml.py
+        # release.yml's rosdep step reads every workspace package its packages depend on (issue 146)
+        python3 scripts/check_release_rosdep.py
+    fi
     # SSv2's protos in scensim_world_protocol are the fork's (roadmap 051)
     # no pytest plugins: ROS's launch_testing hook would import scripts/test_phase1.py, a
     # live ZMQ client (pyzmq, the runtime's protobuf), and fail where those differ (swb 139)
-    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_ssv2_protos.py scripts/test_sim_time.py scripts/test_t3.py scripts/test_ego_used.py scripts/test_stack_up.py scripts/test_overlay_guard.py scripts/test_land_pin.py scripts/test_pre_push.py scripts/test_czp_rows_check.py scripts/test_world_keys.py scripts/test_build_jobs.py scripts/test_check_release_rosdep.py scripts/test_isaac_lane.py scripts/test_gate.py scripts/test_check_gate_attestation.py scripts/test_check_package_xml.py scripts/test_check_docs.py scripts/test_audit_pending.py scripts/test_perf_rule.py scripts/test_pr_template.py scripts/test_user_site_rule.py scripts/test_migrate_issues.py scripts/test_pytest_shard.py scripts/test_ci_groups.py scripts/test_carla_up.py scripts/test_zenoh_lane.py scripts/sim_compare/test_scene.py
-    # with the user site (issue 260): these import the CARLA client, installed with pip --user;
-    # scripts/test_user_site_rule.py checks this lane imports no scipy or torch
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py
-    # T1, world-server conformance (077 item 56): skipped unless SCENSIM_WORLD_CHECK=carla|isaac
-    # names a running world server (SCENSIM_WORLD_ENDPOINT, SCENSIM_WORLD_MAP; scripts/test_world_conformance.py)
-    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs scripts/test_world_conformance.py
+    if want scripts; then
+        PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_ssv2_protos.py scripts/test_sim_time.py scripts/test_t3.py scripts/test_ego_used.py scripts/test_stack_up.py scripts/test_overlay_guard.py scripts/test_land_pin.py scripts/test_pre_push.py scripts/test_czp_rows_check.py scripts/test_world_keys.py scripts/test_build_jobs.py scripts/test_check_release_rosdep.py scripts/test_isaac_lane.py scripts/test_gate.py scripts/test_check_gate_attestation.py scripts/test_check_package_xml.py scripts/test_check_docs.py scripts/test_audit_pending.py scripts/test_perf_rule.py scripts/test_pr_template.py scripts/test_user_site_rule.py scripts/test_migrate_issues.py scripts/test_pytest_shard.py scripts/test_ci_groups.py scripts/test_carla_up.py scripts/test_zenoh_lane.py scripts/sim_compare/test_scene.py
+        # with the user site (issue 260): these import the CARLA client, installed with pip --user;
+        # scripts/test_user_site_rule.py checks this lane imports no scipy or torch
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py
+        # T1, world-server conformance (077 item 56): skipped unless SCENSIM_WORLD_CHECK=carla|isaac
+        # names a running world server (SCENSIM_WORLD_ENDPOINT, SCENSIM_WORLD_MAP; scripts/test_world_conformance.py)
+        PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs scripts/test_world_conformance.py
+    fi
     # run_suite's discovery and JUnit aggregation (stdlib only, no ROS graph needed)
     # with the user site (issue 260): play_launch is installed with pip --user, and the launcher
     # tests spawn it; scripts/test_user_site_rule.py checks this lane imports no scipy or torch
     # pytest's plugins off as every user-site lane (issue 264: ~/.local can hold one jammy's
     # pytest cannot load); these tests use none (the same pass and skip counts either way)
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test
-    # the user commands (project, assets, seat, stack, run, runs), roadmap 076
-    PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test
+    if want launch; then
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test
+    fi
+    # the user commands (project, assets, seat, stack, run, runs), roadmap 076; shard:=<i>/<n>
+    # runs every n-th of its tests (CI's queue lane, in n jobs; scripts/pytest_shard.py)
+    if want scensim; then
+        PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test ${shard:+-p scripts.pytest_shard --shard=$shard}
+    fi
     # The RoboRacer example's pure parts: the stand-in component, the protocol, the harness's
     # quantities and bands, the fit's stages, the recovery check (roadmap 091 W23, W10)
     # Without the user site, as scensim_isaac_world's step: their scipy and torch are the system's,
     # which a numpy 2 in ~/.local breaks at import ("cannot import name 'Inf'", "_ARRAY_API")
-    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scenarios/projects/roboracer/test scenarios/projects/roboracer/component/roboracer_vesc/test
+    if want roboracer; then
+        PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scenarios/projects/roboracer/test scenarios/projects/roboracer/component/roboracer_vesc/test
+    fi
     # The agent SDK and protocol, and the relay against it (roadmap 030); without the user site,
     # as the lanes above: its aeb_ttc test imports scensim_batch's torch, which a numpy 2 in
     # ~/.local breaks at import ("_ARRAY_API not found")
-    PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_agent/test src/scenario_agent_relay/test
+    if want agent; then
+        PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_agent/test src/scenario_agent_relay/test
+    fi
     # The sampler (scensim_sampler): pure Python, no ROS. Without the user site, as the lanes
     # above: its claim tests import the system's scipy, which a numpy 2 in ~/.local breaks at
     # import ("numpy.dtype size changed"; since T6's claimtest, every host with one failed here).
@@ -458,41 +508,56 @@ test:
     # schema (the system's 3.2 skips those two tests); no pytest plugins, as the other lanes with
     # the user site: ROS's launch_testing hook imports each test module of the directory it
     # collects in, test_claimtest's scipy among them (issue 260, 139's gate)
-    PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_sampler/test
-    PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_sampler/test/test_record.py
+    if want sampler; then
+        PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_sampler/test
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_sampler/test/test_record.py
+    fi
     # The batch executor (scensim_batch, 092 K2): SSv2's default vehicle behaviour in torch,
     # against SSv2's logic transcribed; skipped where torch is absent
     # (its modules import torch at load, so without torch the suite is not collected at all:
     # run only where torch imports, and say so where it does not; 092 K6, on Jazzy's image)
-    if PYTHONNOUSERSITE=1 python3 -c "import torch" 2>/dev/null; then
-        PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_batch/test
-    else
-        echo "scensim_batch: skipped, torch does not import (PYTHONNOUSERSITE=1 python3 -c 'import torch')"
+    if want batch; then
+        if PYTHONNOUSERSITE=1 python3 -c "import torch" 2>/dev/null; then
+            PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim_batch/test
+        else
+            echo "scensim_batch: skipped, torch does not import (PYTHONNOUSERSITE=1 python3 -c 'import torch')"
+        fi
     fi
     # The conflict-zone protocol's library: unit and property tests (roadmap 078 I2)
-    PYTHONNOUSERSITE=1 python3 -m pytest -q src/czp/test
+    if want czp; then
+        PYTHONNOUSERSITE=1 python3 -m pytest -q src/czp/test
+    fi
     # The world server shell, on a fake world (roadmaps 037, 046; protobuf only), and the Isaac
     # world's pure modules
-    PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
+    if want world-server; then
+        PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
+    fi
     # system and workspace packages only: a user-site numpy 2.x (pip --user) breaks the system
     # scipy 1.8 these tests import (numpy.core.multiarray failed to import; swb 243)
-    PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_isaac_world/test
+    if want isaac-world; then
+        PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_isaac_world/test
+    fi
     # The same suite in Isaac's own Python, where the world server runs (issue 090), and the
     # sampler's (numpy 2 there; a seed gives the same bits in both), when ISAAC_ROOT (a host
     # setting, passed through a gate's env -i) names an install; otherwise NOT RUN, loudly, and
     # repeated as this recipe's last line (scripts/isaac_lane.sh; issue 186)
-    isaac_status=$(mktemp)
-    trap 'rm -f "$isaac_status"' EXIT
-    scripts/isaac_lane.sh "$isaac_status"
+    if want isaac-python; then
+        scripts/isaac_lane.sh "$isaac_status"
+    fi
     # The Autoware profile's settings (autoware_sim_vehicle)
-    PYTHONNOUSERSITE=1 python3 -m pytest -q -m "not perf" src/autoware_sim_vehicle/test
+    if want profile; then
+        PYTHONNOUSERSITE=1 python3 -m pytest -q -m "not perf" src/autoware_sim_vehicle/test
+    fi
     # Scenario cars come from sim_vehicle_spec's catalog (roadmap 051); every other vehicle
     # named by a CARLA blueprint declares that car's measured box and axles (roadmap 050)
-    PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_scenario_vehicle.py scripts/test_catalog_scenarios.py
-    python3 scripts/check_scenario_vehicles.py
+    if want vehicles; then
+        PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_scenario_vehicle.py scripts/test_catalog_scenarios.py
+        python3 scripts/check_scenario_vehicles.py
+    fi
     # last, so a lane that did not run cannot scroll away (issue 186)
     echo "just test: done; $(cat "$isaac_status")"
     case "$(cat "$isaac_status")" in NOT\ RUN*) echo "just test: $(cat "$isaac_status")" >&2 ;; esac
+
 
 # Run CI checks: build, check (format + clippy), and tests
 ci: build check test
