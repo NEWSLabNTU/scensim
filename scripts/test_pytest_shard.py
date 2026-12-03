@@ -29,10 +29,17 @@ def test_a_shard_that_is_not_i_of_n_is_refused(bad):
 def run(tmp_path, *args):
     (tmp_path / "test_some.py").write_text(
         "import pytest\n@pytest.mark.parametrize('k', range(10))\ndef test_k(k):\n    pass\n")
+    # a regular package named `scripts` ahead on the path, as ROS Humble's on newslab-server-118
+    # (/opt/ros/humble/local/lib/python3.10/dist-packages/scripts, issue 270's gate): it hides
+    # this repository's scripts/, a namespace package
+    shadow = tmp_path / "shadow" / "scripts"
+    shadow.mkdir(parents=True)
+    (shadow / "__init__.py").write_text("")
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
                            "-p", "scripts.pytest_shard", str(tmp_path / "test_some.py"), *args],
                           cwd=ROOT, env={"PATH": "/usr/bin:/bin", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
-                                         "PYTHONNOUSERSITE": "1"},
+                                         "PYTHONNOUSERSITE": "1",
+                                         "PYTHONPATH": str(shadow.parent)},
                           capture_output=True, text=True)
 
 
