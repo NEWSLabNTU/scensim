@@ -246,15 +246,15 @@ def test_brake_onset_delay(tmp_path):
     assert d["max_decel"] == pytest.approx(2.0, abs=1e-9)
 
 
-def test_brake_onset_delay_undefined(tmp_path):
-    """No braking after the onset, or no onset at all, is undefined: null, never an edge
-    value."""
+def test_brake_onset_delay_never_and_undefined(tmp_path):
+    """Issue 257: an onset with no braking after it is "never", a value of its own (the archive's
+    named extra bin); no onset at all stays undefined, null, never an edge value."""
     traces = {"rec00": walker_trace(brake_at=None), "rec01": walker_trace(walk_from=99)}
     _, _, lines, _ = run_stage(tmp_path, [record(0), record(1)],
                                {"rec00": passed(no_contact=1, ttc_min=1),
                                 "rec01": passed(no_contact=1, ttc_min=1)},
                                traces=traces, descriptors=BEHAVIOUR[:1])
-    assert [ln["outcome"]["descriptors"]["brake_onset_delay"] for ln in lines] == [None, None]
+    assert [ln["outcome"]["descriptors"]["brake_onset_delay"] for ln in lines] == ["never", None]
 
 
 def test_errored_run_has_no_behaviour(tmp_path):
