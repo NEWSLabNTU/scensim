@@ -2,7 +2,6 @@
 an entity at it, so a model entity's Init speed (issue 175) is no longer the batch's only there;
 Isaac's does not yet, and keeps the refusal. An Autoware ego cannot start moving (localization,
 engage), so its Init speed is refused by name whatever the simulator."""
-from pathlib import Path
 
 from scensim import attachments as at
 from scensim import project as P

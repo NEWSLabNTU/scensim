@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scensim import config, dispatch, results, run, runs as runsmod
+from scensim import config, dispatch, results, run
 
 SEATS = {"domains": {"base": 1, "stride": 3}, "ports": {"base": 5555, "stride": 100},
          "web": {"base": 8080, "stride": 10}, "count": 4, "carla": {"base": 3000, "stride": 10}}

@@ -1,6 +1,5 @@
 """Issue 055: `scensim testbench new --from` makes a testbench that checks clean, or says what
 is left: paths that left the source as pkg://, the default suite, the maintainer and license."""
-from pathlib import Path
 
 import pytest
 

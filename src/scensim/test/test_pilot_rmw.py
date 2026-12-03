@@ -189,7 +189,7 @@ ZENOH_TB = ("ego: {kind: autoware, vehicle: tesla_model3}",
             "ego: {kind: autoware, vehicle: tesla_model3, rmw: zenoh, domain: 10}")
 
 
-def _zenoh_project(where, maps_hub):
+def _zenoh_project(where, maps_hub):  # noqa: F811  imported pytest fixture
     d = make_stack(where, maps_hub=maps_hub)
     text = (d / "testbench.yaml").read_text()
     assert ZENOH_TB[0] in text
@@ -197,7 +197,7 @@ def _zenoh_project(where, maps_hub):
     return d
 
 
-def test_stack_json_records_each_pilots_rmw_domain_and_router(where, maps_hub, monkeypatch):
+def test_stack_json_records_each_pilots_rmw_domain_and_router(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     from scensim import tools
     monkeypatch.setattr(tools, "zenoh_installed", lambda: True)
     host_file(where, zenoh={"router": ROUTER, "runtime": RUNTIME})
@@ -213,7 +213,7 @@ def test_stack_json_records_each_pilots_rmw_domain_and_router(where, maps_hub, m
     assert p.env["RMW_IMPLEMENTATION"] == "rmw_cyclonedds_cpp"
 
 
-def test_a_zenoh_pilot_without_the_hosts_router_is_refused(where, maps_hub, monkeypatch):
+def test_a_zenoh_pilot_without_the_hosts_router_is_refused(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     from scensim import tools
     monkeypatch.setattr(tools, "zenoh_installed", lambda: True)
     d = _zenoh_project(where, maps_hub)
@@ -233,7 +233,7 @@ def test_the_router_lock_refuses_a_second_stack_on_its_domain(tmp_path):
     b.release()
 
 
-def test_the_keeper_holds_the_router_lock(where, maps_hub, monkeypatch):
+def test_the_keeper_holds_the_router_lock(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     """A stack whose zenoh pilot's router and domain another stack holds stops, naming it."""
     from scensim import tools
     monkeypatch.setattr(tools, "zenoh_installed", lambda: True)
@@ -252,7 +252,7 @@ def test_the_keeper_holds_the_router_lock(where, maps_hub, monkeypatch):
 
 # --- what reads it: `scensim seat env <entity>`, the run's record ----------------------------------
 
-def _running(where, maps_hub, monkeypatch):
+def _running(where, maps_hub, monkeypatch):  # noqa: F811  imported pytest fixture
     """A planned zenoh stack, linked as its seat's current one (the keeper's link)."""
     from scensim import tools
     monkeypatch.setattr(tools, "zenoh_installed", lambda: True)
@@ -263,7 +263,7 @@ def _running(where, maps_hub, monkeypatch):
     return d, p
 
 
-def test_seat_env_of_an_entity_is_its_pilots_middleware(where, maps_hub, monkeypatch, capsys):
+def test_seat_env_of_an_entity_is_its_pilots_middleware(where, maps_hub, monkeypatch, capsys):  # noqa: F811  imported pytest fixture
     d, p = _running(where, maps_hub, monkeypatch)
     assert seat.main(["--project", str(d), "env", "ego"]) == 0
     line = capsys.readouterr().out.strip()
@@ -277,13 +277,13 @@ def test_seat_env_of_an_entity_is_its_pilots_middleware(where, maps_hub, monkeyp
     assert "CYCLONEDDS_URI=file://" in line and "unset ZENOH_CONFIG_OVERRIDE ZENOH_RUNTIME" in line
 
 
-def test_seat_env_of_an_entity_without_a_stack_is_refused(where, maps_hub, capsys):
+def test_seat_env_of_an_entity_without_a_stack_is_refused(where, maps_hub, capsys):  # noqa: F811  imported pytest fixture
     d = make_stack(where, maps_hub=maps_hub)
     assert seat.main(["--project", str(d), "env", "ego"]) != 0
     assert "no stack of this project on seat 2" in capsys.readouterr().err
 
 
-def test_seat_env_of_an_unknown_entity_is_refused(where, maps_hub, monkeypatch, capsys):
+def test_seat_env_of_an_unknown_entity_is_refused(where, maps_hub, monkeypatch, capsys):  # noqa: F811  imported pytest fixture
     d, _ = _running(where, maps_hub, monkeypatch)
     assert seat.main(["--project", str(d), "env", "nobody"]) != 0
     err = capsys.readouterr().err

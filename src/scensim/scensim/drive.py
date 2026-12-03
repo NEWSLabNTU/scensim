@@ -31,7 +31,7 @@ from pathlib import Path
 import yaml
 
 from scensim import launcher as launchermod, simulator as simmod
-from scensim import config, results, run as runmod, signals as signalsmod, stack as stackmod
+from scensim import results, run as runmod, signals as signalsmod, stack as stackmod
 
 DEFAULT_TIMEOUT = 600.0
 UP_TIMEOUT = 300.0     # s for the entity's pilot to be on the episode after the spawn
