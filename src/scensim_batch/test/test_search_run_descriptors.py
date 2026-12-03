@@ -67,7 +67,7 @@ class Descriptors(unittest.TestCase):
                 traces = [T._module("gap_trace").load_trace(Path(d, "truth", o["run"],
                                                                  "truth.jsonl"))]
                 for name, source in (("delay", "brake_onset_delay"), ("decel", "max_decel")):
-                    want = search_seats._finite(search_seats.behaviour(traces, source))
+                    want = search_seats.descriptor_value(search_seats.behaviour(traces, source))
                     self.assertEqual(got[name], want, (o["run"], name))
             by_id = {x["id"]: x["values"]["ttc_entry"] for x in RECS}
             self.assertEqual([r["outcome"]["descriptors"]["ttc_entry"] for r in rows],
