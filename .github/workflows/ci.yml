@@ -193,9 +193,9 @@ jobs:
           export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
             -printf "$PWD/%h\n" | sort | paste -sd:)${PYTHONPATH:+:$PYTHONPATH}
           if [ "$PART" = python-a ]; then
-            # `just test`'s scripts lane, its list read from the justfile
-            python3 -m pytest -q -p no:cacheprovider \
-              $(grep -m1 'pytest -q scripts/test_ssv2_protos.py' justfile | grep -oE 'scripts/[A-Za-z0-9_/]+\.py') \
+            # `just test`'s scripts lane: the files scripts/scripts_lane.py prints (#81)
+            lane=$(python3 scripts/scripts_lane.py)
+            python3 -m pytest -q -p no:cacheprovider $lane \
               --deselect scripts/test_user_site_rule.py::test_the_lanes_with_the_user_site_import_no_scipy_or_torch
             python3 -m pytest -q -p no:cacheprovider src/czp/test scenarios/projects/roboracer/test \
               scenarios/projects/roboracer/component/roboracer_vesc/test
