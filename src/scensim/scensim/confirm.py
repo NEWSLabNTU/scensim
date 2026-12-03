@@ -5,6 +5,7 @@ outcomes) and a sample of the records the batch passed rerun k = 3 times each on
 replay::
 
     scensim confirm open <archive.json | outcomes.jsonl> --records R.jsonl [--outcomes O.jsonl] \\
+        [--ranking explore-report.json --max-flagged N] \\
         --k 3 --pass-sample 20 --seed 0 [--id ID]     # confirms/<id>/plan.json and its sha256
     scensim confirm run <id> [--seat N]               # every slot (record, repeat) on seats
     scensim confirm until-fixed <id> <record>          # 8 passes in a row, or a failure (UC4)
@@ -15,7 +16,10 @@ A record's result is x/k: x of its k slots failed. A mode is **reproduced** at x
 test (`pilot`) counts; an unattributed error does not reproduce a mode. A harness error is rerun
 (`harness_retries`, 2), and a slot still harness after that is `void`, not judged. A mode is
 **fixed** after 8 passes in a row ((2/3)^8 = 0.039 < 0.05 for a mode still failing a third of
-the time); any outcome but `passed` breaks the run of passes. **Agreement both ways**: the
+the time); any outcome but `passed` breaks the run of passes. With explore's report
+(`--ranking`), an archive's flagged records are its ranked elites at a score at most 0, by the
+base's mass of their bin, largest first, and `--max-flagged N` keeps the first N; without one,
+the archive's bins' order, and `--max-flagged` is refused (issue 263). **Agreement both ways**: the
 flagged records that reproduce, and the sampled passed records that fail on seats, each a count
 of how many, its share and its one-sided 95 % upper bound (Clopper-Pearson): none of 20 sampled
 passes failing bounds the miss rate below 0.139.
@@ -37,10 +41,12 @@ from pathlib import Path
 
 from scensim import claim as claimmod
 from scensim import error_classes as ecmod
+from scensim_sampler import archive as archmod
 
 SCHEMA = "scensim.confirm/1"
 PLAN_SCHEMA = "scensim.confirm-plan/1"
-ARCHIVE_SCHEMA = "scensim.archive/1"
+ARCHIVE_SCHEMA = archmod.SCHEMA
+RANKING_SCHEMA = "scensim.explore/1"
 PLAN = "plan.json"
 PLAN_SHA = "plan.sha256"
 RUNS = "runs.jsonl"
@@ -84,15 +90,49 @@ def _outcome_rows(path):
     return flagged, passed
 
 
-def _archive_elites(doc):
-    """An archive's (scensim.archive/1) elites at a score at most 0, in its order: record ids."""
-    out = []
-    for e in doc.get("elites") or []:
-        run = e.get("elite") or e
-        score = run.get("score")
-        if score is not None and not run.get("error") and float(score) <= 0:
-            out.append(run.get("record_id") or run.get("record"))
-    return out
+def _failing(run):
+    score = run.get("score")
+    return score is not None and not run.get("error") and float(score) <= 0
+
+
+def _archive_elites(arch):
+    """An archive's (scensim_sampler.archive, its `bins`) elites at a score at most 0, in its
+    bins' order: record ids."""
+    return [e["elite"]["record_id"] for e in arch.elites() if _failing(e["elite"])]
+
+
+def _ranked_elites(ranking, arch):
+    """(record ids, {record id: mass}): explore's report's (scensim.explore/1) ranked elites at a
+    score at most 0, by the base's mass of their bin, largest first, as `explore report` ranks
+    them (Archive.ranked over bin_masses). Refused when the report is not this archive's: its
+    system differs, or a ranked elite is not the archive's elite of its bin (issue 263)."""
+    doc = json.loads(Path(ranking).read_text())
+    if doc.get("schema") != RANKING_SCHEMA:
+        raise ConfirmRefused(f"--ranking {ranking}: schema {doc.get('schema')!r}, not "
+                             f"{RANKING_SCHEMA} (explore's report)")
+    ra = doc.get("archive") or {}
+    ranked = ra.get("ranked")
+    if not ranked:
+        raise ConfirmRefused(f"--ranking {ranking}: no ranked archive (none, or behaviour "
+                             "descriptors only: not ranked by the base, section 2.5)")
+    if ra.get("system") != arch.system:
+        raise ConfirmRefused(f"--ranking {ranking}: its archive's system is not this archive's; "
+                             "another archive's ranking")
+    if len(ranked) != len(arch.bins):
+        raise ConfirmRefused(f"--ranking {ranking}: {len(ranked)} ranked bins, the archive has "
+                             f"{len(arch.bins)}; another archive's ranking")
+    ids, mass = [], {}
+    for e in ranked:
+        b, rid = tuple(e["bin"]), e["elite"].get("record_id")
+        cur = arch.bins.get(b)
+        have = cur["elite"].get("record_id") if cur else None
+        if have != rid:
+            raise ConfirmRefused(f"--ranking {ranking}: its elite of bin {list(b)} is {rid}, the "
+                                 f"archive's {have or 'none'}; another archive's ranking")
+        if _failing(cur["elite"]):
+            ids.append(rid)
+            mass[rid] = e["mass"]
+    return ids, mass
 
 
 def _records(paths):
@@ -111,7 +151,7 @@ def _canonical(doc) -> bytes:
 
 
 def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid=None,
-                 outcomes=None, max_flagged=None, ego="ego") -> Path:
+                 outcomes=None, max_flagged=None, ego="ego", ranking=None) -> Path:
     """`confirms_dir/<id>/` with the plan frozen in it: the flagged records, the pass sample
     drawn now from (seed, its size), k, the records themselves, and the plan's sha256."""
     source = Path(source)
@@ -123,15 +163,32 @@ def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid
     doc = None
     if source.suffix == ".json":
         doc = json.loads(text)
+    mass = None
+    if max_flagged is not None and ranking is None:
+        raise ConfirmRefused(f"--max-flagged {max_flagged}: at most N by bin mass needs explore's "
+                             "ranking (--ranking <explore report>); none given (issue 263)")
     if doc is not None and doc.get("schema") == ARCHIVE_SCHEMA:
-        kind, flagged, system = "archive", _archive_elites(doc), doc.get("system")
+        try:
+            kind, arch = "archive", archmod.load(source)
+        except (archmod.ArchiveError, KeyError, TypeError) as e:
+            raise ConfirmRefused(f"{source}: not a readable archive ({e})") from None
+        system = arch.system
+        if ranking is not None:
+            flagged, mass = _ranked_elites(ranking, arch)
+        else:
+            flagged = _archive_elites(arch)
         passed = _outcome_rows(outcomes)[1] if outcomes else []
     else:
+        if ranking is not None:
+            raise ConfirmRefused(f"--ranking: ranks an archive's elites; {source} is not an "
+                                 f"archive ({ARCHIVE_SCHEMA})")
         kind, system = "outcomes", None
         flagged, passed = _outcome_rows(source)
         if outcomes:
             passed = passed + [p for p in _outcome_rows(outcomes)[1] if p not in passed]
     if max_flagged is not None:
+        if max_flagged < 1:
+            raise ConfirmRefused(f"--max-flagged {max_flagged}: at least 1")
         flagged = flagged[:max_flagged]
     passed = [p for p in dict.fromkeys(passed) if p not in flagged]
     if pass_sample > len(passed):
@@ -157,6 +214,9 @@ def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid
             "harness_retries": HARNESS_RETRIES, "fixed_after": FIXED_AFTER,
             "source": {"path": str(source), "kind": kind, "sha256": _sha(source)},
             "outcomes": ({"path": str(outcomes), "sha256": _sha(outcomes)} if outcomes else None),
+            "ranking": (None if ranking is None else
+                        {"path": str(ranking), "sha256": _sha(ranking),
+                         "mass": {r: mass[r] for r in flagged}}),
             "system": system, "flagged": flagged,
             "pass_sample": {"size": pass_sample, "seed": seed, "of": len(passed), "ids": sample},
             "records": {r: recs[r] for r in flagged + sample}}
@@ -428,7 +488,10 @@ def main(argv=None) -> int:
     o.add_argument("--pass-sample", type=int, default=20)
     o.add_argument("--seed", type=int, default=0)
     o.add_argument("--id")
-    o.add_argument("--max-flagged", type=int)
+    o.add_argument("--ranking", help="with an archive: explore's report (scensim.explore/1), "
+                   "whose ranking by bin mass orders the flagged records")
+    o.add_argument("--max-flagged", type=int,
+                   help="at most N flagged records by bin mass; needs --ranking")
     o.add_argument("--ego", default="ego", help="the entity whose pilot is under test")
     r = sub.add_parser("run", help="run every slot left on seats")
     r.add_argument("id")
@@ -448,7 +511,7 @@ def main(argv=None) -> int:
         if a.cmd == "open":
             d = open_confirm(a.source, a.records, a.confirms, k=a.k, pass_sample=a.pass_sample,
                              seed=a.seed, cid=a.id, outcomes=a.outcomes,
-                             max_flagged=a.max_flagged, ego=a.ego)
+                             max_flagged=a.max_flagged, ego=a.ego, ranking=a.ranking)
             plan = load_plan(d)
             print(f"{d}: {len(plan['flagged'])} flagged, a pass sample of "
                   f"{plan['pass_sample']['size']} (seed {plan['seed']}), k = {plan['k']}; "
