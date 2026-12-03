@@ -166,7 +166,12 @@ def test_a_push_to_main_builds_main_cache_and_nothing_else():
     assert "github.event_name != 'pull_request'" in jobs["queue-build"]["if"]
     for name in ("pr", "queue-rust", "queue-pure", "queue-test", "CI"):
         assert "github.event_name != 'push'" in jobs[name]["if"], name
+    # and hands nothing on: no test job would unpack it
+    for step in jobs["queue-build"]["steps"]:
+        if step.get("name") in ("Pack the install", "Hand off"):
+            assert step["if"].startswith("github.event_name != 'push'"), step["name"]
     group = wf["concurrency"]["group"]
     assert "push" in group and "main-cache" in group
     assert "push" in wf["concurrency"]["cancel-in-progress"]
-    assert "push" in wf.get("run-name", "")
+    # its build job says what it is; on merge_group it is queue-build, as before
+    assert jobs["queue-build"]["name"] == "${{ github.event_name == 'push' && 'main cache build' || 'queue-build' }}"
