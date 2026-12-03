@@ -1,7 +1,7 @@
 # 266: aib finds a rig's spec only in its own checkout
 
-**Status:** open (139, 2026-12-03): fix on the autoware_isaac_bridge branch `issue-266`, the
-scensim pin at landing. **Severity:** medium. Any install that is not a symlink to a checkout
+**Status:** fixed on the autoware_isaac_bridge branch `issue-266` (0a2c350b; 139, 2026-12-03),
+the scensim pin with it. **Severity:** medium. Any install that is not a symlink to a checkout
 breaks Isaac rig loading: a plain `colcon build` (the user path) and the release tarball. The
 lab hosts build with `--symlink-install` (`just build`), so the gate never sees it.
 **Found:** 2026-12-03, by 139, setting up scensim_isaac_world's `CI` (its queue lane's colcon
@@ -27,15 +27,22 @@ into `install/aib/lib/python3.10/site-packages/`, three levels up has no `deps/`
 is not found. The spec is installed (sim_vehicle_spec installs `vehicles/`, `generated/` and
 `catalogs/` to its share); aib never looks there.
 
-## Fix (planned, aib `issue-266`)
+## Fix (aib `issue-266`)
 
-`spec_path` resolves a spec the rig names by package (`<package>/<path>`) through the installed
-package first: the `<prefix>/share/<package>` of the first prefix on `AMENT_PREFIX_PATH` whose
-ament index lists the package, as `ament_index_python` finds it, without importing it (Isaac's
-Python may not have it). The checkout's `deps/` stays the fallback for a host with nothing
-sourced (Isaac's Python on a checkout, `aib.gen`). Absolute and rig-relative paths are
-unchanged.
+- 4814eb7, red: `test_installed_spec` lays out an install as colcon does (a prefix with the
+  package's ament index marker and its share), the rig outside the checkout and `DEPS` pointing
+  nowhere. 3 of its tests failed; the checkout fallback and a spec beside the rig already held.
+- 0a2c350b: `spec_path` resolves `<package>/<path>` under the checkout's `deps/` first, as before,
+  then in the installed package's share: `<prefix>/share/<package>` of the first prefix on
+  `AMENT_PREFIX_PATH` whose ament index lists the package, as `ament_index_python` finds it,
+  without importing it (Isaac's Python may not have it). Absolute and rig-relative paths are
+  unchanged.
 
-Red first: an aib test with an installed layout (a prefix with the package's ament index
-marker and its share), the rig outside the checkout and `DEPS` pointing nowhere; it fails
-today. Then scensim_isaac_world's 5 EgoTests under a plain `colcon build` pass.
+The planned order was the installed package first. On newslab-server139, with another
+workspace sourced on a checkout, that handed the rig the sourced workspace's older spec
+(spec_hash 01b4d3f5 against the rig's 4087f140), and 24 aib tests failed on the spec_hash
+check. So the checkout comes first; a test covers that order.
+
+Results on 139: aib's tests 246 passed, with and without a workspace sourced. scensim_isaac_world
+built with a plain `colcon build` and this aib: 575 tests OK (40 skipped), where 5
+`test_catalogue.EgoTest` failed before.
