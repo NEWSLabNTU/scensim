@@ -314,7 +314,6 @@ class ScensimEnv(DirectRLEnv):
             return
         a = actions.detach().to("cpu", torch.float64).numpy()
         n = a.shape[0]
-        import numpy as np
         fields = ACTIONS[self.kind]
         c = {f: a[:, i].copy() for i, f in enumerate(fields)}
         c["valid"] = np.ones(n, bool)
