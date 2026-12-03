@@ -44,6 +44,70 @@ def two(kinds=("parameter", "parameter")):
             Descriptor("gap", kinds[1], -2.0, 2.0, 4, "gap"))
 
 
+def delay(extra=("never",)):
+    """speed (parameter) x delay (behaviour, 4 numeric bins on [0, 2] and named extra ones)."""
+    return (Descriptor("speed", "parameter", -2.0, 2.0, 4, "speed"),
+            Descriptor("delay", "behaviour", 0.0, 2.0, 4, "brake_onset_delay", extra=extra))
+
+
+class ANamedExtraBin(unittest.TestCase):
+    """Issue 257: a behaviour descriptor may declare named extra bins beyond its range
+    (`extra: [never]`), indexed after the numeric ones. A run that never brakes is a value of
+    its own, "never", so a failure that never brakes is an elite, not lost in `outside`."""
+
+    def test_a_never_braking_failure_is_an_elite_in_the_never_bin(self):
+        a = Archive(delay(), SYSTEM, "under_test")
+        self.assertEqual(a.insert(run("n", {"speed": 0.1, "delay": "never"}, -1.0)),
+                         "new_failing_bin")
+        (e,) = a.elites()
+        self.assertEqual((e["bin"], e["elite"]["record_id"]), ((2, 4), "n"))
+        self.assertEqual((a.outside, a.overflow), ([], []))
+
+    def test_the_extra_bins_come_after_the_numeric_ones_in_their_order(self):
+        d = Descriptor("delay", "behaviour", 0.0, 2.0, 4, "brake_onset_delay",
+                       extra=("never", "late"))
+        self.assertEqual([d.index(v) for v in (0.0, 2.0, "never", "late")], [0, 3, 4, 5])
+
+    def test_a_name_not_declared_and_null_stay_outside(self):
+        a = Archive(delay(), SYSTEM, "under_test")
+        self.assertEqual(a.insert(run("x", {"speed": 0.1, "delay": "late"}, -1.0)), "outside")
+        self.assertEqual(a.insert(run("u", {"speed": 0.1, "delay": None}, -1.0)), "outside")
+        self.assertEqual(Archive(delay(extra=()), SYSTEM, "under_test").insert(
+            run("n", {"speed": 0.1, "delay": "never"}, -1.0)), "outside")
+
+    def test_a_failure_never_braking_and_off_the_grid_elsewhere_overflows(self):
+        """The overflow counting: a declared name is a value in the grid's terms, so a failure
+        at speed 5 (outside the range) that never braked is a mode the grid did not foresee."""
+        a = Archive(delay(), SYSTEM, "under_test")
+        self.assertEqual(a.insert(run("o", {"speed": 5.0, "delay": "never"}, -1.0)), "overflow")
+        self.assertEqual(a.insert(run("p", {"speed": 5.0, "delay": "late"}, -1.0)), "outside")
+        self.assertEqual([o["record_id"] for o in a.overflow], ["o"])
+
+    def test_extra_bins_are_for_behaviour_descriptors_and_named_once(self):
+        for bad in (dict(kind="parameter"), dict(extra=("never", "never")), dict(extra=("",)),
+                    dict(extra=(1,))):
+            kw = dict(name="delay", kind="behaviour", low=0.0, high=2.0, bins=4,
+                      source="brake_onset_delay", extra=("never",))
+            kw.update(bad)
+            with self.assertRaises(ArchiveError, msg=bad):
+                Descriptor(**kw)
+
+    def test_round_trip_keeps_the_extra_bin(self):
+        a = Archive(delay(), SYSTEM, "under_test")
+        a.insert(run("n", {"speed": 0.1, "delay": "never"}, -1.0))
+        with Dir() as d:
+            save(a, d / "a.json")
+            b = load(d / "a.json")
+        self.assertEqual(b.descriptors, a.descriptors)
+        self.assertEqual(b.elites(), a.elites())
+
+    def test_ranked_over_the_parameter_part(self):
+        a = Archive(delay(), SYSTEM, "under_test")
+        a.insert(run("n", {"speed": 0.1, "delay": "never"}, -1.0))
+        (r,) = a.ranked({(2,): {"mass": 0.25, "se": 0.01}})
+        self.assertEqual((r["bin"], r["mass"]), ((2, 4), 0.25))
+
+
 class Bins(unittest.TestCase):
     def test_lowest_score_kept(self):
         a = Archive(two(), SYSTEM, "under_test")
