@@ -187,8 +187,8 @@ jobs:
             | tail -8 | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The queue lane, in parallel jobs (wall time: the build, the hand-off, the slowest test job):
-  #   queue-build   `just build`, then hands install/ and build/ to queue-test (an artifact); then the Rust
-  #                 tests, the static checks and `just check`, beside queue-test
+  #   queue-build   `just build`, and hands install/, build/ and .cargo/ on (an artifact)
+  #   queue-rust    after it, beside queue-test: the Rust tests, the static checks, `just check`
   #   queue-pure    the groups that need no colcon install, from the start, beside the build
   #   queue-test    the groups that need the install, src/scensim/test in shards
   # Each job runs `just test only:=<groups>`; scripts/test_ci_groups.py checks that the jobs
@@ -208,23 +208,15 @@ jobs:
       # zombie and reads as alive (scensim_world_server's StopTest). As the image's `ci` user
       # (the runner's uid 1001), not root: root passes every permission check, and `just test`
       # asserts a fetched asset is read-only, as on a lab host
+      # no disk to free: a runner has ~98 GB on /, and the build takes ~17 (run 47062975873); as
+      # uid 1001 the runner's toolchains were not ours to delete anyway (90 s for nothing)
       options: --init --user 1001
-      # the runner's own toolchains, mounted to be deleted: the build needs the disk
-      volumes:
-        - /usr/share/dotnet:/host/dotnet
-        - /usr/local/lib/android:/host/android
-        - /opt/ghc:/host/ghc
     env:
       SCCACHE_GHA_ENABLED: "true"
       RUSTC_WRAPPER: sccache
       CMAKE_C_COMPILER_LAUNCHER: sccache
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
-      - name: Free disk
-        run: |
-          # best effort: as uid 1001 most of these are not ours to delete (98 GB free without)
-          rm -rf /host/dotnet/* /host/android/* /host/ghc/* 2>/dev/null || true
-          df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -245,9 +237,11 @@ jobs:
           set -e
           start=$(date +%s)
           # install/ links into build/ and src/ by absolute path, the same in every job of the
-          # run; the Rust target dir, objects and CMake's files are left out (no test reads them)
+          # run; the Rust target dir, objects and CMake's files are left out (no test reads them;
+          # queue-rust compiles again from sccache). .cargo/ holds colcon's generated Cargo
+          # config and the ROS message bindings the bridge's crate compiles against
           tar --zstd -cf /tmp/workspace.tar.zst --exclude=build/.cargo_target --exclude='*.o' \
-            --exclude=CMakeFiles install build
+            --exclude=CMakeFiles install build .cargo
           echo "pack: $(( $(date +%s) - start )) s, $(du -h /tmp/workspace.tar.zst | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
       # an artifact, not the cache: the two took 10-25 s against 7-8 s (PR #7), but 1.1 GB a run
       # in the cache would evict sccache's entries from the repository's 10 GB, and a cold build
@@ -259,6 +253,35 @@ jobs:
           path: /tmp/workspace.tar.zst
           compression-level: 0
           retention-days: 1
+
+  queue-rust:
+    needs: [image, queue-build]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --user 1001
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      RUSTC_WRAPPER: sccache
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - uses: actions/download-artifact@v4
+        with:
+          name: workspace-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp
+      - name: Unpack the install
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          tar --zstd -xf /tmp/workspace.tar.zst && rm /tmp/workspace.tar.zst
       - name: just test (Rust, static checks)
         run: |
           set -e
@@ -271,6 +294,8 @@ jobs:
           start=$(date +%s)
           just check
           echo "just check: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: sccache
+        run: sccache --show-stats | grep -E "Compile requests|Cache (hits|misses)  " | tee -a "$GITHUB_STEP_SUMMARY"
 
   queue-pure:
     needs: image
@@ -355,7 +380,7 @@ jobs:
   # The one required check. A lane that was skipped for this event passes; one that failed or
   # was cancelled fails it.
   CI:
-    needs: [image, pr, queue-build, queue-pure, queue-test]
+    needs: [image, pr, queue-build, queue-rust, queue-pure, queue-test]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
@@ -364,6 +389,6 @@ jobs:
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          echo "image, pr, queue-build, queue-pure, queue-test: $RESULTS"
+          echo "image, pr, queue-build, queue-rust, queue-pure, queue-test: $RESULTS"
           # every job ran and passed, or was skipped for this event
-          python3 -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); sys.exit(len(r) != 5 or any(x not in ("success", "skipped") for x in r))'
+          python3 -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); sys.exit(len(r) != 6 or any(x not in ("success", "skipped") for x in r))'
