@@ -11,6 +11,7 @@ STUB = """#!/bin/bash
 # STUB_LANE=ran|skipped picks `just test`'s last line
 step=$1
 echo "stub env: MAKEFLAGS=${MAKEFLAGS:-} CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-} COLCON_DEFAULTS_FILE=${COLCON_DEFAULTS_FILE:-} PWD=$PWD"
+echo "stub gpu: CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset}"
 [ "${STUB_FAIL:-}" = "$step" ] && { [ -n "${STUB_FIRST:-}" ] && echo "$STUB_FIRST"; echo "$step broke"; exit 3; }
 [ "${STUB_DIRTY:-}" = "$step" ] && echo dirt >> tracked.txt
 if [ "$step" = test ]; then
@@ -46,7 +47,7 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, **stub_env):
     wrapper.write_text(f"#!/bin/bash\n{exports}exec {stub} \"$@\"\n")
     wrapper.chmod(0o755)
     carry = ("ISAAC_ROOT", "SCENSIM_BUILD_JOBS", "MAKEFLAGS", "CARGO_BUILD_JOBS",
-             "COLCON_DEFAULTS_FILE", "CUDA_VISIBLE_DEVICES", "GATE_WRAP")
+             "COLCON_DEFAULTS_FILE", "CUDA_VISIBLE_DEVICES", "GATE_WRAP", "GATE_GPU")
     env = {k: v for k, v in os.environ.items() if k not in carry}
     env.update(host or {})
     env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"))
@@ -153,6 +154,58 @@ def test_gate_wrap_runs_every_step_under_it(tmp_path):
     assert p.returncode == 0, p.stderr
     assert [ln.split()[-1] for ln in marks.read_text().splitlines()] == ["build", "test", "check"]
     assert p.stdout.strip().splitlines()[-1].endswith(f"; carried nothing; under {wrap}")
+
+
+# --- issue 269: a gate runs on the CPU unless GATE_GPU names a GPU ---------------------------
+
+def gpu_seen(d):
+    """The CUDA_VISIBLE_DEVICES each step saw, from the stub's own report."""
+    return {ln.split("=", 1)[1] for ln in (d / "gate.log").read_text().splitlines()
+            if ln.startswith("stub gpu: CUDA_VISIBLE_DEVICES=")}
+
+
+def test_a_gate_hides_every_gpu_by_default(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, isaac="/somewhere")
+    assert p.returncode == 0, p.stderr
+    assert gpu_seen(d) == {"-1"}
+    assert "; Isaac lane ran (937 tests); cpu-only; " in p.stdout.strip().splitlines()[-1]
+
+
+def test_an_empty_cuda_visible_devices_still_hides_every_gpu(tmp_path):
+    """139's case: an empty value was not carried, and env -i left every GPU visible."""
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"CUDA_VISIBLE_DEVICES": ""})
+    assert p.returncode == 0, p.stderr
+    assert gpu_seen(d) == {"-1"}
+    assert "; cpu-only; " in p.stdout.strip().splitlines()[-1]
+
+
+def test_the_callers_cuda_visible_devices_gives_the_gate_no_gpu(tmp_path):
+    """The gate command every peer ran carried CUDA_VISIBLE_DEVICES=1: that is not a request."""
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"CUDA_VISIBLE_DEVICES": "1"})
+    assert p.returncode == 0, p.stderr
+    assert gpu_seen(d) == {"-1"}
+    line = p.stdout.strip().splitlines()[-1]
+    assert "; cpu-only; " in line and "CUDA_VISIBLE_DEVICES" not in line.split("; carried ")[1]
+
+
+def test_gate_gpu_names_the_gpu_the_steps_see(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"GATE_GPU": "1", "CUDA_VISIBLE_DEVICES": "0"})
+    assert p.returncode == 0, p.stderr
+    assert gpu_seen(d) == {"1"}
+    assert "; GPU 1; " in p.stdout.strip().splitlines()[-1]
+
+
+def test_a_gate_gpu_that_names_no_gpu_is_refused(tmp_path):
+    r, stub = repo(tmp_path)
+    for bad in ("", "-1", "x", "1;2"):
+        p, d = gate(r, stub, tmp_path, dirname=f"g{len(bad)}{bad.isdigit()}",
+                    host={"GATE_GPU": bad})
+        assert p.returncode == 2, (bad, p.stdout, p.stderr)
+        assert "GATE_GPU" in p.stderr and not d.exists(), (bad, p.stderr)
 
 
 # --- scripts/gate_clean.sh: a landed gate's worktree goes, a rebased one's SHA is tagged ----
