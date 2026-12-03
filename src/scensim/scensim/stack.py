@@ -1805,6 +1805,10 @@ class Pilots:
             self.offset[p["entity"]] = (log_dir / "console.log").stat().st_size
         except OSError:
             self.offset[p["entity"]] = 0
+        # noted before the spawn (issue 270): the pilot stamps its lines from its first moment,
+        # and a keeper descheduled after the fork noted a time after them, so stalled_loads read
+        # this instance's lost reply as a previous launch's and never restarted it
+        t0 = time.time()
         try:
             proc = start_process(argv, ros_env(rec, p["domain"], p), log_dir / "console.log",
                                  cwd=rec.get("project"), die_with_parent=True)
@@ -1815,7 +1819,7 @@ class Pilots:
             self.due[p["entity"]] = time.time() + self.respawn_delay
             return
         self.procs[p["entity"]] = proc
-        self.started[p["entity"]] = time.time()
+        self.started[p["entity"]] = t0
         p["pid"] = proc.pid
         p["started_at"] = iso_now()
         p["map"] = rec.get("map")

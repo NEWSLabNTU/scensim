@@ -186,7 +186,11 @@ FAKE_WORKER = textwrap.dedent('''\
     print(f"seat {seat} worker up", file=sys.stderr, flush=True)
     time.sleep(plan.get("up_delay", 0))
     if plan.get("retire_at_start"):
-        emit(event="retired", why="its stack did not become ready: no readiness"); sys.exit(0)
+        emit(event="retired", why="its stack did not become ready: no readiness")
+        # reported, as a ready seat's up-<seat>: after the event, so a seat waiting on it knows
+        # the dispatcher has it to read
+        open(os.path.join(os.path.dirname(root), f"up-{seat}"), "w").close()
+        sys.exit(0)
     time.sleep(plan.get("start_delay", 0))
     emit(event="ready", stack=f"stack-{seat}", proc=f"/proc-{seat}")
     # beside the runs directory, not in it (tests count its entries)
@@ -198,8 +202,9 @@ FAKE_WORKER = textwrap.dedent('''\
             break
         n += 1
         if n == 1 and plan.get("barrier"):
-            # hold the first run until every named seat is up, so a seat that starts late
-            # still finds the others busy (at most 120 s, then go on: the test then says so)
+            # hold the first run until every named seat is up (ready or retired), so a seat that
+            # starts late still finds the others busy (at most 120 s, then go on: the test then
+            # says so)
             end = time.time() + 120
             while time.time() < end and not all(
                     os.path.exists(os.path.join(os.path.dirname(root), f"up-{s}"))
@@ -322,8 +327,9 @@ def test_a_failed_run_sets_the_exit_and_an_error_is_retried(tmp_path, fake):
 
 def test_a_seat_that_never_becomes_ready_is_retired_and_the_others_run(tmp_path, fake):
     # issue 270: seat 1's worker comes up late on a loaded host (what such a host adds to a short
-    # call), after seat 0 could have run all four
-    plan = {"1": {"retire_at_start": True, "up_delay": LOAD_SLACK}}
+    # call); seat 0 holds its first run until seat 1 has reported, or it runs all four and the
+    # dispatcher ends before it reads seat 1's retirement (the test is about the retirement)
+    plan = {"0": {"barrier": ["1"]}, "1": {"retire_at_start": True, "up_delay": LOAD_SLACK}}
     d, suite, out = dispatcher(tmp_path, fake, n=4, plan=plan)
     assert d.run() == 0
     assert "dispatch seat 1: retired: its stack did not become ready" in out.getvalue()
