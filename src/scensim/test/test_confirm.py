@@ -286,6 +286,39 @@ def test_the_flagged_set_is_at_most_n_by_bin_mass(tmp_path):
     assert plan["ranking"]["mass"] == {"f2": 0.3, "f3": 0.15}
 
 
+
+def test_a_never_braking_elite_is_flagged_in_its_named_bin(tmp_path):
+    """Issue 257: an archive whose behaviour descriptor names an extra bin (`extra: [never]`):
+    a failing run that never braked is the elite of that bin (index 4, after the 4 numeric
+    ones), and confirm flags it, with and without explore's ranking (by the mass of its bin's
+    parameter part)."""
+    from scensim_sampler import archive as A
+    a = A.Archive((A.Descriptor("ttc", "parameter", 0.0, 4.0, 4, "ttc"),
+                   A.Descriptor("delay", "behaviour", 0.0, 2.0, 4, "brake_onset_delay",
+                                extra=("never",))), SYSTEM, "surrogate")
+    for rid, ttc, delay, score in (("nv", 0.5, "never", -0.3), ("late", 2.5, 1.9, -0.1),
+                                   ("ok", 1.5, 0.2, 0.6)):
+        a.insert({"record_id": rid, "values": {"ttc": ttc, "delay": delay}, "score": score,
+                  "error": False, "system": dict(SYSTEM)})
+    assert [(e["bin"], e["elite"]["record_id"]) for e in a.elites()] == [
+        ((0, 4), "nv"), ((1, 0), "ok"), ((2, 3), "late")]
+    arch = tmp_path / "archive.json"
+    A.save(a, arch)
+    ranked = a.ranked({(0,): {"mass": 0.6, "se": 0.0}, (1,): {"mass": 0.3, "se": 0.0},
+                       (2,): {"mass": 0.1, "se": 0.0}})
+    rep = tmp_path / "report.json"
+    rep.write_text(json.dumps({"schema": "scensim.explore/1", "id": "x", "archive": {
+        "system": a.system, "pilot": a.pilot, "ranked": ranked}}))
+    recs = records_file(tmp_path, ["nv", "late", "ok", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="a",
+                       outcomes=out)
+    assert sorted(json.loads((d / C.PLAN).read_text())["flagged"]) == ["late", "nv"]
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="b",
+                       outcomes=out, ranking=rep, max_flagged=1)
+    plan = json.loads((d / C.PLAN).read_text())
+    assert plan["flagged"] == ["nv"] and plan["ranking"]["mass"] == {"nv": 0.6}
+
 def test_max_flagged_needs_a_ranking(tmp_path):
     """Issue 263: at most N by bin mass needs explore's ranking; without one, refused (it once
     took the first N in the file's order)."""
