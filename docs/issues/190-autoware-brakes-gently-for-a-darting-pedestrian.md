@@ -1,5 +1,7 @@
 # 190: Autoware brakes only about 1 to 1.5 m/s^2 for a pedestrian darting into its lane
 
+> **On GitHub:** [#44](https://github.com/NEWSLabNTU/scensim/issues/44) since the cutover (2026-12-03). This file is history (doc-190); findings go there as comments.
+
 **Status:** open (243; numbered by 133, 2026-11-26). Steps (a) to (d) done and compared; the -2.50 m/s^2 is the MRM emergency stop, raised by the planning validator's deceleration check (stock), and the user's fix (b), a -6 m/s^2 emergency stop with the gate's limits raised to let it through, is on main (5cad4e9b, 2026-11-27). On the fix, (c) (CenterPoint, PEDESTRIAN) passes; (b) and (d) (the walker UNKNOWN) still strike, at about 2.3 m/s. An upstream report is drafted, not posted.
 **Severity:** to be judged. With room to stop, the Autoware ego kept a gentle deceleration
 until it struck the pedestrian (issue 189's contact).

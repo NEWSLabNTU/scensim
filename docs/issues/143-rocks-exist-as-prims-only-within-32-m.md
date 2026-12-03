@@ -1,5 +1,7 @@
 # 143: the road's rocks exist as prims only within 32 m of a car, short of a stopping distance
 
+> **On GitHub:** [#37](https://github.com/NEWSLabNTU/scensim/issues/37) since the cutover (2026-12-03). This file is history (doc-143); findings go there as comments.
+
 **Status:** open, a record; the decision (prims further out, or rock data only) comes with 086
 C6d's spec (133). **Severity:** medium: it caps what a sensor can see of rocks and biases any
 study that avoids one. **Found:** 2026-11-24, scensim 118, issue 142's bar.

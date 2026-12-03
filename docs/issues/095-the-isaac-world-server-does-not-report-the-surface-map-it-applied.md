@@ -1,5 +1,7 @@
 # 095: the Isaac world server does not report the surface map it applied
 
+> **On GitHub:** [#30](https://github.com/NEWSLabNTU/scensim/issues/30) since the cutover (2026-12-03). This file is history (doc-095); findings go there as comments.
+
 **Severity**: low. A run's surface knob is applied, but not confirmed. **Status**: open.
 **Found**: 2026-11-21, by 139, building 093 D7 gap 1 (knobs reach the world).
 

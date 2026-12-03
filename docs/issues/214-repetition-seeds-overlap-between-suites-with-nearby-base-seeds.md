@@ -1,5 +1,7 @@
 # 214: scensim run's repetition seeds (seed + k) overlap between suites with nearby base seeds
 
+> **On GitHub:** [#48](https://github.com/NEWSLabNTU/scensim/issues/48) since the cutover (2026-12-03). This file is history (doc-214); findings go there as comments.
+
 **Status:** open, unowned (filed by 139; number from 133, 2026-11-29). No fix yet: the fix
 changes existing records' run seeds, which is the user's call. **Severity:** low today (no study
 found affected), medium as a trap.

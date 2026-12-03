@@ -2,7 +2,7 @@
 
 One tyre-and-ground model: surfaces and soil (wet, gravel, mud, sand, snow), calibration against measurements, the scenario choosing its ground, small obstacles and roughness, and the road section itself (bank, crown, edges).
 
-**Status**: consolidated 2026-11-18 from 047, 052, 053, 056, 066, 069. Owner swb 118 from
+**Status:** tracked in [#59](https://github.com/NEWSLabNTU/scensim/issues/59). At the cutover (2026-12-03): consolidated 2026-11-18 from 047, 052, 053, 056, 066, 069. Owner swb 118 from
 2026-11-20 (user, through 133). 2026-11-20: re-planned as one model ("The plan" below),
 approved by 133 the same day with its three decisions. C1 done 2026-11-20 (scensim_isaac_world
 87e0ea1, pins f00f02a2). C2 done 2026-11-20 (scensim_world_protocol 2519aca, scensim_isaac_world

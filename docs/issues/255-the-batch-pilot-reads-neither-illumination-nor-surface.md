@@ -1,5 +1,7 @@
 # 255: the batch pilot reads neither illumination nor surface
 
+> **On GitHub:** [#53](https://github.com/NEWSLabNTU/scensim/issues/53) since the cutover (2026-12-03). This file is history (doc-255); findings go there as comments.
+
 **Status:** open, unassigned (number from 133, 2026-12-03; written by 241). It needs measured
 effects, not invented ones. **Severity:** medium. A search over cells that differ only in
 illumination or surface runs the same system in every cell on the batch, so the explore loop's

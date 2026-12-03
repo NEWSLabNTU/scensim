@@ -1,5 +1,7 @@
 # 223: vehicle_check's step command reaches the car 0.05 to 0.45 s after t0
 
+> **On GitHub:** [#50](https://github.com/NEWSLabNTU/scensim/issues/50) since the cutover (2026-12-03). This file is history (doc-223); findings go there as comments.
+
 **Status:** open; 118's three recorded runs show no late arrival (P1-P3 hold, P4 untested;
 scored by 133, see the end), so M1's a2 (0.45 s) is the one late arrival on record and its cause
 is not found (241, number from 133, 2026-12-01). **Severity:** low. Each vehicle_check step is judged on a window timed

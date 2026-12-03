@@ -4,7 +4,7 @@ Let a testbench hold an ego whose Autoware runs on another RMW (rmw_zenoh_cpp), 
 domain, with its own play_launch settings, started outside the stack, and split across two
 machines: acb_bridge and the vehicle agent beside CARLA, Autoware on an AGX Orin over zenoh.
 
-**Status**: approved 2026-12-02 (the user, through 133), in the order E, A, B, C, D, with the
+**Status:** tracked in [#69](https://github.com/NEWSLabNTU/scensim/issues/69). At the cutover (2026-12-03): approved 2026-12-02 (the user, through 133), in the order E, A, B, C, D, with the
 decisions below. E is 241's; 133 assigns A to D once E is in. It answers issues 248, 249 and 250 (NXP 175, on its branch
 `fix/247-ego-av-spec-physics`, 222a4b50) and the ego detection rtss laptop's two-host run hit
 (item E).

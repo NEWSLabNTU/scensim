@@ -1,5 +1,7 @@
 # 138: motion BVH is off in the Isaac world server
 
+> **On GitHub:** [#35](https://github.com/NEWSLabNTU/scensim/issues/35) since the cutover (2026-12-03). This file is history (doc-138); findings go there as comments.
+
 **Status:** a record; no work on it yet (133). **Severity:** low today: C6d measures the ego's
 own pitch and roll, which the lidar's following of the body covers. **Found:** 2026-11-24,
 scensim 118, 086 C6d's sensor check.

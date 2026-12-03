@@ -1,5 +1,7 @@
 # 081: Town05's and Town10's maps hold stop lines and light elements nothing refers to
 
+> **On GitHub:** [#28](https://github.com/NEWSLabNTU/scensim/issues/28) since the cutover (2026-12-03). This file is history (doc-081); findings go there as comments.
+
 **Severity**: low. `autoware_lanelet2_map_validator` reports them; no lanelet uses them, so driving does
 not see them. **Status**: open, unassigned (swb 133, 2026-11-20), for the next revision of
 `jerry73204/carla-town-autoware-maps`. **Found**: 2026-11-20, swb 241, validating v2026.11c (issue 073).

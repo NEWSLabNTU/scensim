@@ -1,5 +1,7 @@
 # 125: the sweep wheel query moves a loose rock far less than raycast
 
+> **On GitHub:** [#32](https://github.com/NEWSLabNTU/scensim/issues/32) since the cutover (2026-12-03). This file is history (doc-125); findings go there as comments.
+
 **Status:** open, a record; no work on it yet (133). **Severity:** to be judged when the work
 starts. A study config uses sweep: scensim's `scenarios/projects/isaac_verge/testbench.yaml`
 sets `isaac.wheel_query: sweep` for the curb onto the walkway (issue 077). aib's rigs default to

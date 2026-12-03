@@ -1,5 +1,7 @@
 # 221: the Isaac world server crashes on a GPU error loading Town01 and Town02 on host 118
 
+> **On GitHub:** [#49](https://github.com/NEWSLabNTU/scensim/issues/49) since the cutover (2026-12-03). This file is history (doc-221); findings go there as comments.
+
 **Status:** open, diagnosed (118, 2026-12-01): Town01 hangs host 118's GPU 0 under RTX on driver
 615.71.09; the next step, a driver change, is the host owner's. Until then Isaac on the towns runs on 241.
 **Severity:** medium. On host 118 the isaac_basic testbench cannot start: its Isaac world server

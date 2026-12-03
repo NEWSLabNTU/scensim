@@ -1,5 +1,7 @@
 # 170: on Isaac, localization sits 0.066 m across the track from the truth, and 11 to 14 mm above it beyond issue 167
 
+> **On GitHub:** [#40](https://github.com/NEWSLabNTU/scensim/issues/40) since the cutover (2026-12-03). This file is history (doc-170); findings go there as comments.
+
 **Status:** open; plan written (2026-11-25, after 169's step 1), for 133. **Severity:** to be shown. The across bias is
 about half of smooth haruna_down's pose error p95 (0.12 m). **Found:** 2026-11-25, scensim
 118, 086 C6e2 and issue 167 (numbered by 133).

@@ -1,5 +1,7 @@
 # 028: Autoware's behavior planning container runs away on SVL's Shalun map
 
+> **On GitHub:** [#23](https://github.com/NEWSLabNTU/scensim/issues/23) since the cutover (2026-12-03). This file is history (doc-028); findings go there as comments.
+
 **Severity**: high for roadmap 064 (Autoware cannot drive Shalun), and dangerous to the host:
 the container grows until the kernel kills it. **Status**: open. **Found**: 2026-10-31 on
 newslab-241, Autoware 1.5.0's planning simulator on `svl_to_autoware.py`'s Shalun map dir

@@ -1,5 +1,7 @@
 # 110: under Fabric, engine A's reset never reached PhysX
 
+> **On GitHub:** [#31](https://github.com/NEWSLabNTU/scensim/issues/31) since the cutover (2026-12-03). This file is history (doc-110); findings go there as comments.
+
 **Status:** guarded (ScensimEnv refuses engine A with Fabric on, and defaults it off); open for
 the real fix, a teleport through PhysX itself so Fabric works. **Severity:** high for any engine A
 run with a reset after the sim started (RL: every episode after the first); none for one
