@@ -22,8 +22,9 @@ differ, since a batch episode must replay on seats:
 - a SpeedAction: step sets the target and the speed at once and ends; linear (and cubic and
   sinusoidal, which SSv2 maps to linear) at a rate sets the acceleration to the rate and the
   acceleration or deceleration limit to its magnitude until the speed passes the target, then
-  resets the limits; a time or distance dimension's value is that rate too, as SSv2 casts it
-  (issue 219); it ends when the speed equals the target (to machine epsilon);
+  resets the limits; over a time it is that change at (target - speed) / time from the start
+  speed, a step over no time, and a non-step change over a distance is refused (our SSv2 fork,
+  issue 219); it ends when the speed equals the target (to machine epsilon);
 - exitSuccess and exitFailure end the slot with that outcome. Nothing else ends it: SSv2 keeps
   evaluating a storyboard that completed or was stopped, and only the test runner's timeout
   (a Failure, "Timeout") ends such a run; `complete` and `stopped` say which slots are there.
@@ -915,21 +916,30 @@ class SpeedAction(Action):
         goal = self.target(sb.ctx)
         self.goal = torch.where(go, goal, self.goal)
         self.reached = self.reached & ~go[:, None]
-        transition = "step" if self.shape == "step" else "linear"
+        # a step, or a change over a time of at most machine epsilon (EntityBase::
+        # requestSpeedChangeWithTimeConstraint turns that into a step); per slot
+        stepping = torch.full_like(go, self.shape == "step")
+        if self.dimension == "time":
+            stepping = stepping | (self.value.abs() <= EPS)
         for a in self.actors:
             m = go[:, None] & (torch.arange(veh.v.shape[1]) == a)[None, :]
             if not sb._some(m):
                 continue
             tgt = goal[:, None].expand_as(veh.v)
             v = veh.v
-            # every dimension's value is an acceleration: SSv2 casts DynamicsDimension to
-            # speed_change::Constraint::Type, `rate` to LONGITUDINAL_ACCELERATION and `time` and
-            # `distance` to `default: return {};`, the enum's first member,
-            # LONGITUDINAL_ACCELERATION (dynamics_dimension.hpp 61-69, speed_change.hpp 36-41;
-            # issue 219, held to seats by k219_speed_dimension)
-            step = m & (transition == "step")
+            # SSv2 (our fork, issue 219) hands `rate` to the entity as LONGITUDINAL_ACCELERATION
+            # and `time` as TIME; a non-step `distance` is refused when compiled, and a step
+            # does not read its value. An absolute target is continuous, so a linear change over
+            # a time is the constant-acceleration change at (target - speed) / time, the speed
+            # taken when the action starts (requestSpeedChangeWithTimeConstraint's LINEAR);
+            # cubic is LINEAR too (DynamicsShape's `default: return {};`)
+            step = m & stepping[:, None]
             lin = m & ~step
-            rate = self.value[:, None].expand_as(v)
+            if self.dimension == "time":
+                time = torch.where(stepping, torch.ones_like(self.value), self.value)
+                rate = (tgt - v) / time[:, None]
+            else:
+                rate = self.value[:, None].expand_as(v)
             if sb._some(step):
                 veh.set_target_speed(tgt, step)
                 veh.v = torch.where(step, tgt, veh.v)
@@ -1509,6 +1519,13 @@ class _Compiler:
             raise StoryboardError(f"{here}: dynamicsShape {shape!r}")
         if dim not in ("rate", "time", "distance"):
             raise StoryboardError(f"{here}: dynamicsDimension {dim!r}")
+        if dim == "distance" and shape != "step":
+            # SSv2's SyntaxError when the scenario is read (our fork, issue 219:
+            # TransitionDynamics' speed_change::Constraint); a step over a distance is a step
+            raise StoryboardError(
+                f"{here}: SpeedAction with dynamicsShape {shape} and dynamicsDimension distance "
+                "is not supported: traffic_simulator has no speed change over a distance. Use "
+                "dynamicsDimension rate or time.")
         value = P.floats(d.get("value"), here + "/SpeedActionDynamics@value")
         tgt = el.find("SpeedActionTarget")
         ab = tgt.find("AbsoluteTargetSpeed") if tgt is not None else None
