@@ -386,7 +386,6 @@ class Episodes(unittest.TestCase):
 
     def test_a_state_condition_on_a_repeating_groups_maneuver_is_refused(self):
         # SSv2 restarts a ManeuverGroup's maneuvers on each execution; the port does not (243)
-        from scensim_batch import storyboard as sbmod
         trig = ('<StartTrigger><ConditionGroup><Condition name="s" delay="0" '
                 'conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition '
                 'storyboardElementType="maneuver" storyboardElementRef="m" '

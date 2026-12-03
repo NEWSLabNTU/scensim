@@ -14,7 +14,7 @@ sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE))
 
 try:
-    import numpy as np
+    import numpy as np  # noqa: F401  availability check: the tests skip without numpy
     import torch
     from sim_vehicle_ecu import batch as ecu_batch
     from test_core import DT, Accel, PointMass, StraightWorld, cmds
