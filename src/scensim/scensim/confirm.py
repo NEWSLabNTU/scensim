@@ -118,11 +118,14 @@ def _ranked_elites(ranking, arch):
     if ra.get("system") != arch.system:
         raise ConfirmRefused(f"--ranking {ranking}: its archive's system is not this archive's; "
                              "another archive's ranking")
-    if len(ranked) != len(arch.bins):
-        raise ConfirmRefused(f"--ranking {ranking}: {len(ranked)} ranked bins, the archive has "
-                             f"{len(arch.bins)}; another archive's ranking")
+    got = [tuple(e["bin"]) for e in ranked]
+    if len(got) != len(set(got)) or set(got) != set(arch.bins):
+        raise ConfirmRefused(f"--ranking {ranking}: its ranked bins ({len(got)}, "
+                             f"{len(set(got))} distinct) are not the archive's {len(arch.bins)} "
+                             "bins; another archive's ranking")
     ids, mass = [], {}
-    for e in ranked:
+    # explore's order (Archive.ranked: -mass, then bin), not the file's
+    for e in sorted(ranked, key=lambda e: (-e["mass"], tuple(e["bin"]))):
         b, rid = tuple(e["bin"]), e["elite"].get("record_id")
         cur = arch.bins.get(b)
         have = cur["elite"].get("record_id") if cur else None
