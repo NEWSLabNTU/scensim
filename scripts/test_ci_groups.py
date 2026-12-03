@@ -3,9 +3,12 @@
 jobs and the recipe's groups from diverging: every group runs in exactly one job, a sharded
 group in every shard of its count, and the jobs beside the build only groups that need no
 colcon install."""
+import os
 import re
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -87,3 +90,47 @@ def test_a_docs_only_queue_entry_skips_the_build_and_test_jobs():
     for name in ("queue-build", "queue-rust", "queue-pure", "queue-test"):
         assert "image" in wf[name]["needs"], name
         assert "needs.image.outputs.docs_only != 'true'" in wf[name]["if"], name
+
+
+def run_docs_step(tmp_path, git_script):
+    """The image job's classify step, run as CI runs it, against a stub git."""
+    wf = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    step = next(s for s in wf["image"]["steps"] if s.get("id") == "docs")
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (bin_ / "git").write_text("#!/bin/bash\n" + git_script)
+    (bin_ / "git").chmod(0o755)
+    out, summary = tmp_path / "output", tmp_path / "summary"
+    out.write_text("image=x\n")
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "BASE": "b" * 40, "HEAD_SHA": "h" * 40,
+           "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(summary)}
+    r = subprocess.run(["bash", "-c", step["run"]], cwd=ROOT, env=env, capture_output=True,
+                       text=True)
+    said = [x for x in out.read_text().splitlines() if x.startswith("docs_only=")]
+    return r, said, summary.read_text() if summary.exists() else ""
+
+
+DIFF = 'if [ "$1" = diff ]; then printf "%s\\n" {}; fi\nexit 0\n'
+
+
+@pytest.mark.parametrize("paths, want", [
+    ("docs/design/architecture.md README.md", "true"),
+    ("docs/design/architecture.md justfile", "false"),
+])
+def test_the_classify_step_says_what_the_entry_changed(tmp_path, paths, want):
+    r, said, summary = run_docs_step(tmp_path, DIFF.format(paths))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert said == [f"docs_only={want}"], said
+    assert ("docs: ok" in summary) == (want == "true"), summary
+
+
+@pytest.mark.parametrize("git", [
+    'if [ "$1" = fetch ]; then echo "fatal: no such commit" >&2; exit 128; fi\nexit 0\n',
+    'if [ "$1" = diff ]; then exit 128; fi\nexit 0\n',
+])
+def test_an_entry_that_cannot_be_diffed_runs_the_whole_lane(tmp_path, git):
+    """133: a failed fetch of base_sha (or diff) is never docs-only; the queue jobs run."""
+    r, said, summary = run_docs_step(tmp_path, git)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert said == ["docs_only=false"], said
+    assert "could not diff" in summary, summary
