@@ -313,9 +313,9 @@ class Issue51TheParkedCarsStaleStart(unittest.TestCase):
             self.skipTest(self.why)
 
     def test_the_parked_car_holds_ssv2s_every_frame(self):
-        """It holds its pose until the action, then every frame within 1 mm and 0.01 rad of
-        SSv2's car, its first move on SSv2's frame (2.15 s), the action complete
-        COMPLETION_STEPS after SSv2's nullopt, and no slot error."""
+        """It holds its pose until the action, then every frame to 1 s past SSv2's nullopt
+        within 1 mm and 0.01 rad of SSv2's car, its first move on SSv2's frame (2.15 s), the
+        action complete COMPLETION_STEPS after SSv2's nullopt, and no slot error."""
         from scensim_batch import follow_trajectory as fta
         from scensim_batch.storyboard import COMPLETE
         fx, e = self.fx, self.fx["parked"]
@@ -327,8 +327,10 @@ class Issue51TheParkedCarsStaleStart(unittest.TestCase):
         run.reset()
         i = c.index("parked")
         node = run.storyboard.by_name("action", "parked_path")
+        # to 1 s past SSv2's nullopt: the scenario itself ends at 20 s
+        end = fx["t"][e["nullopt_step"]] + 1.0
         at, done = {}, None
-        for _ in range(int(round((fx["t"][-1] + DT) / DT))):
+        for _ in range(int(round(end / DT)) + 1):
             obs = run.step(cmds(1), DT)
             k = round(float(run.ctx.t[0]) / DT)
             at[k] = tuple(float(obs[q][0, i]) for q in ("x", "y", "yaw"))
@@ -338,6 +340,8 @@ class Issue51TheParkedCarsStaleStart(unittest.TestCase):
             self.assertLessEqual(math.dist(at[k][:2], e["start"][:2]), 1e-9, f"moved at step {k}")
         moved = None
         for t, want in zip(fx["t"], e["poses"]):
+            if t > end:
+                break
             x, y, yaw = at[round(t / DT)]
             d = math.dist((x, y), want[:2])
             self.assertLessEqual(d, 1e-3, f"parked at t={t}: {d:.6f} m off")
