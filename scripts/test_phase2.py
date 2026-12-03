@@ -103,7 +103,7 @@ def ros2_topic_available(topic, timeout=3):
         result = subprocess.run(
             ['bash', '-c', f'source /opt/ros/humble/setup.bash && '
              f'source ~/repos/autoware_carla_bridge/install/setup.bash 2>/dev/null; '
-             f'timeout {timeout} ros2 topic hz {topic} --window 2 2>&1 | head -3'],
+             f'timeout -k 2 {timeout} ros2 topic hz {topic} --window 2 2>&1 | head -3'],
             capture_output=True, text=True, timeout=timeout + 5,
         )
         return 'average rate' in result.stdout
@@ -117,7 +117,7 @@ def ros2_topic_echo_once(topic, msg_type, timeout=5):
         result = subprocess.run(
             ['bash', '-c', f'source /opt/ros/humble/setup.bash && '
              f'source ~/repos/autoware_carla_bridge/install/setup.bash 2>/dev/null; '
-             f'timeout {timeout} ros2 topic echo {topic} {msg_type} --once 2>&1'],
+             f'timeout -k 2 {timeout} ros2 topic echo {topic} {msg_type} --once 2>&1'],
             capture_output=True, text=True, timeout=timeout + 5,
         )
         return result.stdout if result.returncode == 0 else None
