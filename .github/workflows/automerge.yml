@@ -1,0 +1,80 @@
+# Arms auto-merge on a PR marked ready (docs/design/pr-workflow-and-github-issues.md, the flow,
+# step 3): marking ready is the trust signal, and the PR then enters the merge queue (rebase).
+# Drafts never auto-merge; nor does a PR labelled S-needs-ruling (it waits for the user), and
+# labelling an armed PR so disarms it.
+#
+# It acts with the GitHub App's token (the org variable SCENSIM_APP_ID, the secret
+# SCENSIM_APP_PRIVATE_KEY): what the default token does starts no workflows, so a queue entry it
+# made would never run CI. pull_request_target, so the token is there for every PR of the repo;
+# it checks out nothing and runs none of the PR's code.
+name: automerge
+
+on:
+  pull_request_target:
+    types: [ready_for_review, synchronize, reopened, labeled, unlabeled]
+
+permissions: {}
+
+concurrency:
+  group: automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  automerge:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Decide
+        id: decide
+        env:
+          ACTION: ${{ github.event.action }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          STATE: ${{ github.event.pull_request.state }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          LABEL: ${{ github.event.label.name }}
+        run: |
+          set -eu
+          # arm: a ready PR without the hold; disarm: the hold just put on; otherwise nothing
+          held=$(printf '%s' "$LABELS" | python3 -c 'import json, sys; print("yes" if "S-needs-ruling" in json.load(sys.stdin) else "no")')
+          if [ "$STATE" != open ] || [ "$DRAFT" = true ]; then
+            do=skip; why="draft or not open"
+          elif [ "$held" = yes ]; then
+            if [ "$ACTION" = labeled ] && [ "$LABEL" = S-needs-ruling ]; then
+              do=disarm; why="labelled S-needs-ruling"
+            else
+              do=skip; why="labelled S-needs-ruling"
+            fi
+          elif [ "$ACTION" = labeled ]; then
+            do=skip; why="another label"
+          else
+            do=arm; why="ready, $ACTION"
+          fi
+          echo "do=$do" >> "$GITHUB_OUTPUT"
+          echo "automerge: $do ($why)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: App token
+        if: steps.decide.outputs.do != 'skip'
+        id: token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.SCENSIM_APP_ID }}
+          private-key: ${{ secrets.SCENSIM_APP_PRIVATE_KEY }}
+      - name: Arm or disarm
+        if: steps.decide.outputs.do != 'skip'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          DO: ${{ steps.decide.outputs.do }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: |
+          set -eu
+          # armed already (a push to an armed PR) or not armed (a hold on a PR never armed): the
+          # PR's state says so, and that is not a failure
+          armed() { [ "$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')" = true ]; }
+          if [ "$DO" = arm ]; then
+            # rebase: history stays linear; with the merge queue required this enqueues the PR
+            # once CI passes
+            gh pr merge --auto --rebase "$PR" || armed
+          else
+            # (`|| ! armed` would not fail the step: set -e ignores a negated command)
+            if ! gh pr merge --disable-auto "$PR" && armed; then exit 1; fi
+          fi
+          echo "auto-merge armed: $(armed && echo yes || echo no)" | tee -a "$GITHUB_STEP_SUMMARY"
