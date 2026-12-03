@@ -108,5 +108,18 @@ def test_a_seats_copy_compiles_to_the_same_road(tmp_path):
 
 
 def test_the_testbench_reference_documents_the_road_knob():
-    doc = (Path(__file__).resolve().parents[3] / "docs" / "reference" / "testbench.md").read_text()
+    doc = (Path(__file__).resolve().parents[3] / "docs" / "reference" /
+           "project-file.md").read_text()   # "The testbench file"
     assert "road:" in doc and "wetness" in doc and "physics: none" in doc
+
+
+def test_the_runs_copy_holds_the_knobs_road(tmp_path):
+    """Seats: the run's copy (scensim.layouts.write_copy) holds the road, and says so."""
+    from scensim import layouts as L
+    src = tmp_path / "s.xosc"
+    src.write_text(SCEN)
+    runs = R.for_run(src, {"surface": "wet"}, WORLD)
+    copy = L.write_copy(src, [], tmp_path, roads=runs)
+    assert R.init_road(Path(copy["path"])) == ("moist", 1.0)
+    assert copy["roads"] == [{"knob": "surface", "value": "wet",
+                              "road": {"wetness": "moist", "friction_scale": 1.0}}]
