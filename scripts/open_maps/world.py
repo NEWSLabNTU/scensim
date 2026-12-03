@@ -360,7 +360,6 @@ def props_of(out, site, frame, ox, oy, W, ways, L):
 def pcd(site, out):
     """The point cloud, in the map frame."""
     from shapely.geometry import LineString
-    from shapely.strtree import STRtree
     ox, oy, _ = site["frame"]["map_origin"]
     work = out / "map" / "world"
     m = np.load(work / "meshes.npz")
@@ -384,7 +383,7 @@ def pcd(site, out):
     road = quads(m["road_points"], m["road_faces"], 0.25)
     # ground near the roads only
     g = quads(m["terrain_points"], m["terrain_faces"], 0.5)
-    lanes = [LineString(p) for p in np.split(m["road_points"][:, :2], 1)]
+    _lanes = [LineString(p) for p in np.split(m["road_points"][:, :2], 1)]
     from scipy.spatial import cKDTree
     tree = cKDTree(m["road_points"][:, :2])
     dg, _ = tree.query(g[:, :2])

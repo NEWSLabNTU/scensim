@@ -20,7 +20,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString
 from shapely.strtree import STRtree
 
 VENDOR_SHIFT = (-0.54, 0.20)

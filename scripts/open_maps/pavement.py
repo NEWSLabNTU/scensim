@@ -25,7 +25,7 @@ import json
 import math
 from statistics import median
 
-from shapely.geometry import LineString, Point, shape
+from shapely.geometry import LineString, shape
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
