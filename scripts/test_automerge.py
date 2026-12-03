@@ -165,3 +165,20 @@ def test_a_refused_dequeue_of_a_pr_not_queued_is_not_a_failure_but_otherwise_is(
 def test_it_says_why_it_did_nothing(tmp_path):
     _, _, summary = act(tmp_path, **dict(RUN, run_sha="b" * 40))
     assert "head moved" in summary
+
+
+@pytest.mark.parametrize("number, run_prs, want", [
+    ("9", "[]", "9"),            # a pull_request_target event: its PR
+    ("", "[16, 17]", "16 17"),   # a CI run: the PRs of its branch in this repository
+    ("", "[]", ""),              # a fork's run lists none
+    ("", "null", ""),
+])
+def test_it_finds_the_prs_of_the_event(tmp_path, number, run_prs, want):
+    out = tmp_path / "out"
+    out.write_text("")
+    env = {"PATH": "/usr/bin:/bin", "NUMBER": number, "RUN_PRS": run_prs,
+           "GITHUB_OUTPUT": str(out), "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")}
+    r = subprocess.run(["bash", "-c", STEPS["Which PR"]["run"]], env=env, capture_output=True,
+                       text=True)
+    assert r.returncode == 0, r.stderr
+    assert out.read_text() == f"prs={want}\n"
