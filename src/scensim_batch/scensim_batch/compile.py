@@ -616,6 +616,9 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
                                 [m for _, m in road_init] if road_init else None)
         if states is not None:
             road_init, road_used = states, True
+    knob_roads = _knob_roads(spath, records, world_knobs, surface_maps)
+    if knob_roads is not None:
+        road_init, road_used = knob_roads, True
     from . import storyboard as sbmod
     info = _StoryInfo(n, P, entities, world, names, x, y, yaw, placed)
     # 092 K8 gap 3: an optional entity (scensim.present = $<boolean>), absent where its
@@ -676,6 +679,40 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
                     road_used=road_used or info.road_used,
                     present0=None if present0 is None else present0.to(device),
                     layouts=slot_layouts)
+
+
+def _knob_roads(spath, records, world_knobs, surface_maps):
+    """Scensim #53: each slot's Init road condition from its record's road knob value (a knob
+    value's `road: {wetness, friction_scale}`), as seats write it into their run's copy
+    (scensim.roads): N `(surfaces.RoadCondition, the map)`, or None when no bound knob sets
+    the road in any slot (a seats copy that holds it already compiles from its own
+    RoadCondition). Two writers, by name, as on seats."""
+    if not world_knobs or not any(isinstance(d, dict) and any(
+            isinstance(m, dict) and m.get("road") is not None
+            for m in (d.get("values") or {}).values()) for d in world_knobs.values()):
+        return None
+    from scensim import roads as roadsmod   # noqa: PLC0415
+    runs = []
+    for k, r in enumerate(records):
+        try:
+            runs.append(roadsmod.for_run(spath, r.get("values") or {}, world_knobs))
+        except roadsmod.RoadError as e:
+            raise CompileError(f"{spath}: slot {k}: {e}") from None
+    if not any(runs):
+        return None
+    from . import road as roadmod
+    out = []
+    for k, rr in enumerate(runs):
+        if not rr:
+            out.append(roadmod.default())
+            continue
+        road = rr[0]["road"]
+        try:
+            out.append(roadmod.check(road["friction_scale"], road["wetness"], {}, surface_maps,
+                                     where=f"slot {k}: knob {rr[0]['knob']}"))
+        except roadmod.RoadError as e:
+            raise CompileError(f"{spath}: {e}") from None
+    return out
 
 
 def road_condition(env, where, P, surface_maps, bases):
