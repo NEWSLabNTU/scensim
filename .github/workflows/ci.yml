@@ -162,9 +162,21 @@ jobs:
             python3 -m pytest -q -p no:cacheprovider src/scensim_batch/test
           else
             # the Isaac world's pure modules, in the system Python (the Isaac-Python lane
-            # runs in the local gate)
-            python3 -m unittest discover -s src/scensim_isaac_world/test
+            # runs in the local gate); the quarantined tests run in the next step
+            python3 scripts/ci_unittest.py src/scensim_isaac_world/test
           fi
+      - name: Quarantined (.github/quarantine.txt; reported, not required)
+        if: matrix.part == 'python-c'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          source /opt/ros/humble/setup.bash
+          echo "Quarantined (.github/quarantine.txt, each with its issue); they stay required in the local gate:" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
+            -printf "$PWD/%h\n" | sort | paste -sd:)
+          python3 scripts/ci_unittest.py src/scensim_isaac_world/test --only-quarantined 2>&1 \
+            | tail -8 | tee -a "$GITHUB_STEP_SUMMARY"
 
   queue:
     needs: image
