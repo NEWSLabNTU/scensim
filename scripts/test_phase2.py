@@ -362,7 +362,7 @@ def main():
 
     has_bridge = not args.no_bridge
 
-    print(f"Phase 2 Integration Test")
+    print("Phase 2 Integration Test")
     print(f"  Adapter:    tcp://localhost:{args.port}")
     print(f"  Bridge:     {'enabled' if has_bridge else 'SKIPPED (--no-bridge)'}")
 

@@ -7,7 +7,6 @@ links, the four label families, one C-tracking issue per active phase) and from 
 import importlib.util
 import socket
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest

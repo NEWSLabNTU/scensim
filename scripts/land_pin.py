@@ -370,7 +370,7 @@ def main(argv):
                   "new name", file=sys.stderr)
             return 2
         if not gated and not os.environ.get("LAND_PIN_GATE"):
-            print(f"--onto lands code: give --gated <sha> (a commit the full gate passed on, with the tip's "
+            print("--onto lands code: give --gated <sha> (a commit the full gate passed on, with the tip's "
                   "tree) or set LAND_PIN_GATE to the gate's command", file=sys.stderr)
             return 2
     # A commit here that is not on origin/main would be left out of the landing, silently (the pins go on

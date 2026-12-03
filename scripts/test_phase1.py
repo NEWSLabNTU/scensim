@@ -22,7 +22,6 @@ Usage:
 import argparse
 import sys
 import os
-import time
 import math
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'tmp', 'proto_py'))

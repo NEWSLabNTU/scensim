@@ -1,7 +1,6 @@
 """scripts/carla_up.sh's CARLA check (issue 253), with stubs and no CARLA: the real script in a
 scratch tree whose carla_health.py, stack_up.bash, `just`, `systemctl` and `python3` are stubs
 that record what they were asked."""
-import os
 import shutil
 import subprocess
 import time
