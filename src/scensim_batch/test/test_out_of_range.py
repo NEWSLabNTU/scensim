@@ -34,11 +34,16 @@ class OutOfRange(unittest.TestCase):
             self.skipTest(self.why)
 
     def test_a_jerk_past_max_jerk_ends_the_slot_as_an_error(self):
-        """k219's tim with maxJerk 1.5: its linear SpeedAction at 1 s sets the acceleration to
-        4 and the planner clamps it to its Performance's 3 in the same update, a jerk of -20
-        m/s^3 in the status (dynamic_states): SSv2's out-of-range job throws at that
+        """k219's tim with maxJerk 1.5 and its linear SpeedAction at rate 4: at 1 s it sets the
+        acceleration to 4 and the planner clamps it to its Performance's 3 in the same update, a
+        jerk of -20 m/s^3 in the status (dynamic_states): SSv2's out-of-range job throws at that
         POST_UPDATE, an InternalError; the batch ends the slot as an error naming it."""
+        # tim's linear SpeedAction at rate 4: the constraint seats read its time 4 as before
+        # issue 219's fix (k220's variants carry the same rewrite)
+        lt = '<SpeedActionDynamics dynamicsShape="linear" value="4" dynamicsDimension="time" />'
         text = K219.read_text()
+        self.assertEqual(text.count(lt), 1)
+        text = text.replace(lt, lt.replace('"time"', '"rate"'))
         old = ('<ScenarioObject name="tim">', '<ObjectController><Controller name=""><Properties /></Controller></ObjectController>')
         head, rest = text.split(old[0], 1)
         rest = rest.replace(old[1], '<ObjectController><Controller name=""><Properties>'
