@@ -22,10 +22,12 @@ def stubs(tmp_path, apps):
     return smi, run, seen
 
 
-def gpu_test(tmp_path, *args, apps=""):
+def gpu_test(tmp_path, *args, apps="", user=None):
     smi, run, seen = stubs(tmp_path, apps)
     env = dict(os.environ, GPU_TEST_SMI=str(smi), GPU_TEST_RUN=str(run))
     env.pop("CUDA_VISIBLE_DEVICES", None)
+    if user:
+        env["USER"] = user
     p = subprocess.run(["bash", str(GPU_TEST), *args], env=env, capture_output=True, text=True)
     return p, (seen.read_text().splitlines() if seen.exists() else [])
 
@@ -37,13 +39,17 @@ def test_a_free_gpu_runs_both_cuda_suites_on_it(tmp_path):
 
 
 def test_a_gpu_another_user_holds_is_refused(tmp_path):
-    p, seen = gpu_test(tmp_path, "1", apps="1, GPU-bbbb\n")     # pid 1 is root's
+    # this process, seen by a gpu-test running as someone else: works as root too (CI's
+    # container, where pid 1 is the caller's own)
+    me = subprocess.run(["ps", "-o", "user=", "-p", str(os.getpid())], capture_output=True,
+                        text=True).stdout.strip()
+    p, seen = gpu_test(tmp_path, "1", apps=f"{os.getpid()}, GPU-bbbb\n", user="gpu-test-other")
     assert p.returncode == 3, p.stderr
-    assert "GPU 1 holds pid 1 of root" in p.stderr and seen == []
+    assert f"GPU 1 holds pid {os.getpid()} of {me}" in p.stderr and seen == []
 
 
 def test_another_users_process_on_another_gpu_does_not_matter(tmp_path):
-    p, seen = gpu_test(tmp_path, "0", apps="1, GPU-bbbb\n")
+    p, seen = gpu_test(tmp_path, "0", apps=f"{os.getpid()}, GPU-bbbb\n", user="gpu-test-other")
     assert p.returncode == 0, p.stderr
     assert len(seen) == 2
 
