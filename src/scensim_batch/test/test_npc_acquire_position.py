@@ -360,10 +360,11 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
 
     def test_t8_off_a_lanelet_at_the_start_no_waypoint(self):
         """Off every lanelet when the action starts, no waypoint is queued (vehicle_entity.cpp
-        184-186), so a goal whose route turns at a junction changes nothing. The batch cannot
-        place a default vehicle off every lanelet (its route refuses one, by name), so the rule
-        is checked on the action's own decision, a pose off and a pose on a lanelet; SSv2's
-        second half, the defaults after the vehicle reaches a lanelet, needs that placement."""
+        184-186), so a goal whose route turns at a junction changes nothing: checked on the
+        action's own decision, a pose off and a pose on a lanelet. Run, the vehicle off every
+        lanelet stands at its pose at speed 0 whatever its target speed: FollowLane's
+        stopEntity (follow_lane_action.cpp 90-95; issue 51). It never reaches a lanelet, so
+        SSv2's second half, the defaults after it does, stays unexercised."""
         import torch as T
         from scensim_batch.storyboard import ROUTE_PLAN_NOT_PORTED, NpcRouteAction
         start, goal = demo_use(DEMO / "incidents" / "town01_i1_lead_brake.xosc", "i1_start",
@@ -381,8 +382,12 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
         self.assertIsNone(off)
         on = NpcRouteAction._turns_off(Run(start), self.world, 0, 0, 0, g_lane)
         self.assertTrue(on.startswith(ROUTE_PLAN_NOT_PORTED), on)
-        with self.assertRaisesRegex(ValueError, "is on no lanelet: no route"):
-            self.run_npc(scenario(OFF_LANE, goal), 1.0)
+        run, frames = self.run_npc(scenario(OFF_LANE, goal), 1.0)
+        self.assertEqual(run.storyboard.errors, {})
+        for f in frames:
+            t, x, y, _, v = f[0]
+            self.assertLessEqual(math.dist((x, y), OFF_LANE[:2]), 1e-9, f"moved at t={t}")
+            self.assertEqual(v, 0.0, f"speed at t={t}")
 
     def test_t10_the_demos_uses_turn_where_lanelet2_turns(self):
         """Every AcquirePositionAction on an added NPC in the demo's incidents and tour: the

@@ -280,6 +280,10 @@ class DefaultVehicles:
         # each route's lanelets [N][E] (a world with route_chain), else None: a re-plan
         # matches the vehicle's pose on them only
         self.chains = None
+        # off every lanelet: SSv2's FollowLane calls stopEntity and runs on (vehicle
+        # follow_lane_action.cpp 90-95), so the vehicle stands at its pose at speed 0; its route
+        # here is a straight line from that pose, never driven (scensim issue 51)
+        self.held = torch.zeros_like(self.active)
 
     def limits(self):
         """The constraints the planner uses: `c` clamped to [0, performance], as SSv2 stores
@@ -481,6 +485,11 @@ class DefaultVehicles:
         v1, a1, j1 = (torch.where(enter, v2, v1), torch.where(enter, a2, a1),
                       torch.where(enter, j2, j1))
         on = self.active & ~self.lc      # a lane-changing vehicle runs LaneChange instead
+        z = torch.zeros_like(self.v)
+        self.v, self.a, self.jerk = (torch.where(self.held, z, self.v),
+                                     torch.where(self.held, z, self.a),
+                                     torch.where(self.held, z, self.jerk))
+        on = on & ~self.held             # stopEntity: no step, no time written
         self._lane_change_step(dt)
         self.s = torch.where(on, self.s + ds, self.s)
         self._extend_routes()
