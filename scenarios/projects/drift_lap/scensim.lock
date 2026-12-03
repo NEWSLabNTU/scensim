@@ -3,7 +3,7 @@ version: 1
 datasets:
   carla-town-autoware-maps:
     repo: jerry73204/carla-town-autoware-maps
-    commit: df499322639f279f588ff5f6fd661169027eb7a8
+    commit: 3cd05248d9116e329c5c7d0bb2655d72c0652607
     take:
     - Town05
     files:
