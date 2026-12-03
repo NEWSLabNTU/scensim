@@ -4,7 +4,3 @@
 # them. Each group names its issue; remove its lines when the issue's fix lands. Only python-c's
 # suite (unittest) reads it today.
 
-# 265: two uv paths compared bit for bit differ by 1 ulp (about 1e-15) on some hosted CPUs
-src/scensim_isaac_world/test/test_issue_128.py::Exact::test_tiles_along_and_off_the_road_are_unchanged
-src/scensim_isaac_world/test/test_issue_142.py::Blocks::test_a_hairpin_and_its_ties
-src/scensim_isaac_world/test/test_issue_142.py::Blocks::test_tiles_are_the_per_tile_culls_bit_for_bit
