@@ -342,3 +342,33 @@ def test_the_command_takes_a_ranking(tmp_path, capsys):
                  "--pass-sample", "1", "--id", "cli"])
     assert rc == 0 and "1 flagged, a pass sample of 1" in capsys.readouterr().out
     assert C.load_plan(tmp_path / "c" / "cli")["flagged"] == ["f2"]
+
+
+def test_a_ranking_that_repeats_a_bin_is_refused(tmp_path):
+    """Issue 263 (243's review): a report that names one bin twice and omits another has the
+    archive's number of bins but not its bins: another archive's ranking."""
+    arch, rep = explore_archive(tmp_path, RUNS, MASSES)
+    doc = json.loads(rep.read_text())
+    ranked = doc["archive"]["ranked"]
+    doc["archive"]["ranked"] = [r for r in ranked if r["bin"] != [0]] + [
+        next(r for r in ranked if r["bin"] == [2])]
+    rep.write_text(json.dumps(doc))
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    with pytest.raises(C.ConfirmRefused, match="bins"):
+        C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, cid="a",
+                       outcomes=out, ranking=rep)
+
+
+def test_the_flagged_order_is_by_mass_whatever_the_report_order(tmp_path):
+    """Issue 263 (243's review): confirm orders the ranked elites by (-mass, bin) itself, as
+    Archive.ranked does, so an older or edited report's order cannot reorder the flagged set."""
+    arch, rep = explore_archive(tmp_path, RUNS, MASSES)
+    doc = json.loads(rep.read_text())
+    doc["archive"]["ranked"] = list(reversed(doc["archive"]["ranked"]))
+    rep.write_text(json.dumps(doc))
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1"])
+    out = outcomes_file(tmp_path, [], ["p1"])
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, cid="a",
+                       outcomes=out, ranking=rep, max_flagged=2)
+    assert C.load_plan(d)["flagged"] == ["f2", "f3"]
