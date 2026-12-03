@@ -24,9 +24,7 @@ The frame is svl_to_usd.py's (`unity_to_map`, `mgrs_local`); the Isaac world's
 """
 import argparse
 import json
-import math
 import os
-import re
 import sys
 import xml.etree.ElementTree as ET
 

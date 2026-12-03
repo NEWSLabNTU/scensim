@@ -144,7 +144,7 @@ def main():
         if pptr is None or pptr.path_id == 0:
             return None
         try:
-            obj = pptr.deref() if hasattr(pptr, "deref") else None
+            _obj = pptr.deref() if hasattr(pptr, "deref") else None
             tex = pptr.read()
         except Exception:
             return None
