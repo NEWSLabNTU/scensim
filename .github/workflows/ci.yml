@@ -179,12 +179,19 @@ jobs:
           python3 scripts/ci_unittest.py src/scensim_isaac_world/test --only-quarantined 2>&1 \
             | tail -8 | tee -a "$GITHUB_STEP_SUMMARY"
 
-  queue:
+  # The queue lane, in parallel jobs (wall time: the build, the hand-off, the slowest test job):
+  #   queue-build   `just build`, then hands install/ and build/ to queue-test; then the Rust
+  #                 tests, the static checks and `just check`, beside queue-test
+  #   queue-pure    the groups that need no colcon install, from the start, beside the build
+  #   queue-test    the groups that need the install, src/scensim/test in shards
+  # Each job runs `just test only:=<groups>`; scripts/test_ci_groups.py checks that the jobs
+  # together run every group of the recipe but isaac-python (the local gate's), each once.
+  queue-build:
     needs: image
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-22.04
-    # a cold build (an evicted cache) is ~95 min on 4 cores, a warm one ~18; test ~21
-    timeout-minutes: 180
+    # a cold build (an evicted cache) is ~95 min on 4 cores, a warm one ~19-25
+    timeout-minutes: 150
     container:
       image: ${{ needs.image.outputs.image }}
       credentials:
@@ -223,34 +230,144 @@ jobs:
           just build
           echo "just build: $(( ($(date +%s) - start) / 60 )) min on $(nproc) cores" | tee -a "$GITHUB_STEP_SUMMARY"
           df -h / | tail -1 | tee -a "$GITHUB_STEP_SUMMARY"
-          # here, not at the end: the sccache server exits after 10 idle minutes (the tests),
-          # and a later --show-stats starts a new one with nothing counted
+          # here, not at the end: the sccache server exits after 10 idle minutes, and a later
+          # --show-stats starts a new one with nothing counted
           sccache --show-stats | grep -E "Compile requests|Cache (hits|misses)  " | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: just test (no Isaac lane)
+      - name: Pack the install
         run: |
           set -e
-          unset ISAAC_ROOT   # the Isaac-Python lane runs in the local gate, not here
           start=$(date +%s)
-          just test
-          echo "just test: $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+          # install/ links into build/ and src/ by absolute path, the same in every job of the
+          # run; the Rust target dir, objects and CMake's files are left out (no test reads them)
+          tar --zstd -cf /tmp/workspace.tar.zst --exclude=build/.cargo_target --exclude='*.o' \
+            --exclude=CMakeFiles install build
+          echo "pack: $(( $(date +%s) - start )) s, $(du -h /tmp/workspace.tar.zst | cut -f1)" | tee -a "$GITHUB_STEP_SUMMARY"
+      # the hand-off two ways, to measure which is faster (queue-test's `via`); keep the faster
+      - name: Hand off (artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: workspace-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp/workspace.tar.zst
+          compression-level: 0
+          retention-days: 1
+      - name: Hand off (cache)
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/workspace.tar.zst
+          key: workspace-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: just test (Rust, static checks)
+        run: |
+          set -e
+          start=$(date +%s)
+          just test only:=rust,static
+          echo "just test only:=rust,static: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: just check
         run: |
           set -e
           start=$(date +%s)
           just check
-          echo "just check: $(( ($(date +%s) - start) / 60 )) min" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "just check: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  queue-pure:
+    needs: image
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        only: ["roboracer,sampler,czp", "batch,world-server,isaac-world"]
+    name: queue-pure (${{ matrix.only }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --user 1001
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: just test
+        env:
+          ONLY: ${{ matrix.only }}
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          start=$(date +%s)
+          just test "only:=$ONLY"
+          echo "just test only:=$ONLY: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  queue-test:
+    needs: [image, queue-build]
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {only: scensim, shard: 1/3, via: artifact}
+          - {only: scensim, shard: 2/3, via: cache}
+          - {only: scensim, shard: 3/3, via: artifact}
+          - {only: "scripts,launch,agent,profile,vehicles,isaac-python", via: cache}
+    name: queue-test (${{ matrix.only }} ${{ matrix.shard }})
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    container:
+      image: ${{ needs.image.outputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --user 1001
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - id: t0
+        run: echo "t=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - if: matrix.via == 'artifact'
+        uses: actions/download-artifact@v4
+        with:
+          name: workspace-${{ github.run_id }}-${{ github.run_attempt }}
+          path: /tmp
+      - if: matrix.via == 'cache'
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/workspace.tar.zst
+          key: workspace-${{ github.run_id }}-${{ github.run_attempt }}
+          fail-on-cache-miss: true
+      - name: Unpack the install
+        env:
+          VIA: ${{ matrix.via }}
+          T0: ${{ steps.t0.outputs.t }}
+        run: |
+          set -e
+          fetched=$(( $(date +%s) - T0 ))
+          tar --zstd -xf /tmp/workspace.tar.zst && rm /tmp/workspace.tar.zst
+          echo "hand-off via $VIA: fetch $fetched s, unpack $(( $(date +%s) - T0 - fetched )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: just test
+        env:
+          ONLY: ${{ matrix.only }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -e
+          git config --global --add safe.directory '*'
+          unset ISAAC_ROOT   # the Isaac-Python lane runs in the local gate, not here
+          start=$(date +%s)
+          just test "only:=$ONLY" ${SHARD:+"shard:=$SHARD"}
+          echo "just test only:=$ONLY ${SHARD}: $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The one required check. A lane that was skipped for this event passes; one that failed or
   # was cancelled fails it.
   CI:
-    needs: [image, pr, queue]
+    needs: [image, pr, queue-build, queue-pure, queue-test]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - name: Verdict
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
         run: |
-          echo "image ${{ needs.image.result }}, pr ${{ needs.pr.result }}, queue ${{ needs.queue.result }}"
-          for r in "${{ needs.image.result }}" "${{ needs.pr.result }}" "${{ needs.queue.result }}"; do
-            case "$r" in success|skipped) ;; *) exit 1;; esac
-          done
+          echo "image, pr, queue-build, queue-pure, queue-test: $RESULTS"
+          # every job ran and passed, or was skipped for this event
+          python3 -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); sys.exit(len(r) != 5 or any(x not in ("success", "skipped") for x in r))'
