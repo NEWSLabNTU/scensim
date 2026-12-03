@@ -55,6 +55,7 @@ The named extra bin, as above:
   it, null for no onset; the batch's `search_run` writes the same through `descriptors_of`.
 - explore's spec takes `extra: [never]` on a descriptor.
 
-Red first (a0a90291, 9 failures), then the fix. confirm reads an archive's bins through
-`archive.load` once issue 263 lands, and so takes the extra bin with no change of its own; a
-confirm test for it follows that landing.
+Red first (9 failures), then the fix. confirm reads an archive's bins through `archive.load`
+(issue 263) and takes the extra bin with no change of its own;
+`test_a_never_braking_elite_is_flagged_in_its_named_bin` pins it, with and without explore's
+ranking.
