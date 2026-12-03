@@ -151,5 +151,120 @@ class Runner(unittest.TestCase):
         self.assertTrue(any(r["outcome"]["decision_margin"] is not None for r in rows))
 
 
+def _road_case(tmp, scale, wetness):
+    """CS1 with an Init RoadCondition (frictionScaleFactor `scale`, `wetness`), in `tmp`."""
+    text = CASE.read_text()
+    env = ('<GlobalAction><EnvironmentAction><Environment name="road">'
+           f'<RoadCondition frictionScaleFactor="{scale}" wetness="{wetness}"/>'
+           '</Environment></EnvironmentAction></GlobalAction>')
+    text = text.replace("<Init><Actions>", "<Init><Actions>" + env, 1)
+    path = Path(tmp) / "cs1_road.xosc"
+    path.write_text(text)
+    return path
+
+
+def _isaac_rule_on_path():
+    """The friction rule's package (scensim_isaac_world.surfaces) and its dependency, as
+    test_road_condition finds them."""
+    repo = HERE.parents[2]
+    iw = repo / "src" / "scensim_isaac_world"
+    for p in (iw / "deps" / "scensim_world_protocol" / "scensim_world_server", iw):
+        if p.is_dir() and str(p) not in sys.path:
+            sys.path.append(str(p))
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class Grip(unittest.TestCase):
+    """Scensim #53 (doc-255), the surface half: the road's friction caps what the point mass
+    does, never what the pilot asks. The pilot finds out only through its own observations."""
+
+    def test_the_road_caps_the_braking_force(self):
+        pm = P.PointMass(1)
+        pm.reset(torch.ones(1, dtype=torch.bool), *(torch.tensor([v], dtype=torch.float64)
+                                                    for v in (0.0, 0.0, 0.0, 10.0)))
+        pm.road_friction(torch.tensor([0.4], dtype=torch.float64))
+        act = P.AccelBatch(None, None, [0]).step_batch(P.commands([-6.0]), None, DT)
+        pm.apply(act)
+        pm.advance(DT)
+        self.assertAlmostEqual(float(pm.ax[0]), -0.4 * P.G, places=12)
+
+    def test_the_drive_is_capped_by_the_driven_axles_share(self):
+        pm = P.PointMass(1)
+        pm.reset(torch.ones(1, dtype=torch.bool), *(torch.tensor([v], dtype=torch.float64)
+                                                    for v in (0.0, 0.0, 0.0, 5.0)))
+        pm.road_friction(torch.tensor([0.4], dtype=torch.float64))
+        act = P.AccelBatch(None, None, [0]).step_batch(P.commands([4.0]), None, DT)
+        pm.apply(act)
+        pm.advance(DT)
+        self.assertAlmostEqual(float(pm.ax[0]), 0.4 * P.G * P.REAR_SHARE, places=12)
+        self.assertEqual(P.REAR_SHARE, 1.0 - 0.47)   # the Model 3 spec's com_front_fraction
+
+    def test_without_a_road_it_does_what_is_asked(self):
+        pm = P.PointMass(1)
+        pm.reset(torch.ones(1, dtype=torch.bool), *(torch.tensor([v], dtype=torch.float64)
+                                                    for v in (0.0, 0.0, 0.0, 10.0)))
+        act = P.AccelBatch(None, None, [0]).step_batch(P.commands([-20.0]), None, DT)
+        pm.apply(act)
+        pm.advance(DT)
+        self.assertEqual(float(pm.ax[0]), -20.0)
+
+    def test_a_slippery_road_lengthens_the_stop_and_the_pilot_asks_the_same(self):
+        """A batch run on CS1 with an Init RoadCondition: the ego's friction is the Isaac
+        world server's rule (asphalt's measured 1.12 x the condition's peak), so at scale 0.4,
+        moist (0.4 x 0.9 = 0.36), a 6 m/s^2 request decelerates the mass at 1.12 x 0.36 g."""
+        import tempfile
+        from scensim_batch import core
+        from scensim_batch.compile import compile_scenario
+        _isaac_rule_on_path()
+        try:
+            from scensim_isaac_world import surfaces  # noqa: F401
+        except ImportError as e:
+            self.skipTest(f"the friction rule is not importable: {e}")
+        recs = [{"values": {}, "seeds": {"scenario": 1, "pilots": {"walker": 2}}}]
+        with tempfile.TemporaryDirectory() as tmp:
+            c = compile_scenario(_road_case(tmp, 0.4, "moist"), recs, StraightWorld())
+            r = core.BatchRun(c, StraightWorld(), P.PointMass(c.n),
+                              ecu_batch.load_batch(P.Accel, {}, {}, [0]), model_dt=DT)
+            r.reset()
+            v0 = float(r.obs["v"][0, r.ego])
+            for _ in range(10):
+                r.step(P.commands([-6.0]), DT)
+            v = float(r.obs["v"][0, r.ego])
+        self.assertAlmostEqual((v0 - v) / (10 * DT), 1.12 * 0.4 * 0.9 * P.G, places=9)
+
+    def test_a_moist_road_does_not_reach_aebs_braking(self):
+        """The user's "wet" (moist, scale 1): asphalt's 1.12 x 0.9 g is above 6 m/s^2, so the
+        stop is the dry one's, step for step."""
+        import tempfile
+        from scensim_batch import core
+        from scensim_batch.compile import compile_scenario
+        _isaac_rule_on_path()
+        try:
+            from scensim_isaac_world import surfaces  # noqa: F401
+        except ImportError as e:
+            self.skipTest(f"the friction rule is not importable: {e}")
+        recs = [{"values": {}, "seeds": {"scenario": 1, "pilots": {"walker": 2}}}]
+        traces = []
+        with tempfile.TemporaryDirectory() as tmp:
+            for case in (CASE, _road_case(tmp, 1.0, "moist")):
+                c = compile_scenario(case, recs, StraightWorld())
+                r = core.BatchRun(c, StraightWorld(), P.PointMass(c.n),
+                                  ecu_batch.load_batch(P.Accel, {}, {}, [0]), model_dt=DT)
+                r.reset()
+                tr = []
+                for _ in range(40):
+                    r.step(P.commands([-6.0]), DT)
+                    tr.append(float(r.obs["v"][0, r.ego]))
+                traces.append(tr)
+        self.assertEqual(traces[0], traces[1])
+
+    def test_the_pilot_never_reads_the_road(self):
+        """The ground-truth rule: AebTtc decides from its own observations only."""
+        import inspect
+        src = inspect.getsource(P.AebTtc).lower()
+        for word in ("road", "friction", "surface", "mu", "wet"):
+            self.assertNotRegex(src, rf"\b{word}\b", word)
+
+
 if __name__ == "__main__":
     unittest.main()
