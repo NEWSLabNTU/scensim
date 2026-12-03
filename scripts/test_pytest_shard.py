@@ -1,4 +1,5 @@
 """scripts/pytest_shard.py: every test in exactly one shard, and `just test`'s shard:= argument."""
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -49,8 +50,9 @@ def test_without_shard_every_test_runs(tmp_path):
 def recipe_args(*args):
     return subprocess.run(["just", "--justfile", str(ROOT / "justfile"), "--working-directory",
                            str(ROOT), "test", *args], capture_output=True, text=True,
-                          env={"PATH": "/usr/bin:/bin:" + str(Path.home() / ".cargo/bin") + ":"
-                               + str(Path.home() / ".local/bin"), "HOME": str(Path.home())})
+                          # the caller's PATH, where `just` is (~/.cargo/bin on a lab host,
+                          # /usr/local/bin in the CI image)
+                          env={"PATH": os.environ["PATH"], "HOME": str(Path.home())})
 
 
 @pytest.mark.parametrize("args, said", [
