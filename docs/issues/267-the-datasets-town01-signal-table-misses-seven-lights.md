@@ -65,32 +65,57 @@ A world server without a `state_dir` refuses instead. The launch file's default 
 That covers a bare launch, as in 246's conformance step, and `scensim_world_check
 conformance` against such a server.
 
-Not yet checked: whether `just run` and the `*-direct` recipes hit it. They start the world
-server through `simulation.launch.xml`, whose `state_dir` also defaults to empty, but their
-Town01 may come from somewhere other than this dataset. Not yet seen live either: a
+`just run` and the `*-direct` recipes are not affected, although their world server also has no
+`state_dir` (`simulation.launch.xml` defaults it to empty). Their Town01 is not the dataset's.
+It is `$CARLA_MAPS/Town01`, by default `data/carla-autoware-bridge/Town01`, which
+`scripts/download_maps.sh` fills from the carla-autoware-maps `tum-2024-06` release. That copy
+has a different lanelet map: 72 `traffic_light` tags, 36 light elements (sha256
+`a5346343d143b2dc...`). Its table maps 36 lights and lists none unmapped, which matches stock
+CARLA, so the check keeps it.
+
+That is also where the seven come from. The dataset's lanelet map (`a85836f51b628342...`) has
+58 `traffic_light` tags, 29 light elements. Seven of CARLA's lights are really not referenced
+by it, and the table should list them under `unmapped.carla_opendrive_ids` instead of
+leaving that list empty.
+
+Not yet seen live: a
 rewritten `state/Town01/traffic_lights.yaml`. No project on this host has one, because the
 trees that ran Town01 here have since been deleted. 246's conformance step, now given a
 `state_dir`, will show the rewrite in its server log ("was ... from the resolved one; wrote").
 
 ## Proposed fix
 
-Two ways:
+The fix is smaller than regenerating the whole table. The 29 mapped entries are right for the
+dataset's lanelet map. Only the `unmapped` list is wrong. The table's 29 `opendrive_id`s and
+CARLA's 360 to 395 differ by seven lights, which the table should list:
 
-1. **A regenerated table in a new dataset revision (recommended).** Run `scensim_carla_world
-   --generate-signal-table <map dir>` against a stock CARLA 0.9.16 for every town in the
-   dataset that has a table. It writes the dataset's form beside the map (issue 060). Diff
-   each new table against the old one, publish a new revision of carla-town-autoware-maps,
-   and bump the pin in each project's `scensim.lock`. The table stays a reviewable, versioned
-   file, and a run needs no CARLA at fetch time.
-2. **Generation at fetch time.** `scensim assets fetch` would produce the table itself. Fetch
-   has no CARLA, though, and the table is resolved against CARLA's live lights. This would
-   move the work to the first Initialize, which is what a `state_dir` already does, so it
-   adds nothing over today's behaviour except for a server without one.
+```yaml
+unmapped:
+  lanelet_way_ids: []
+  carla_opendrive_ids: ['360', '367', '371', '372', '378', '384', '392']
+```
 
-Option 1 also needs checking that the other towns' tables are not stale in the same way:
-count each town's lights on a stock CARLA and compare with its table's `signals` plus
-`unmapped.carla_opendrive_ids`. The dataset change and the pin bump go to 133 before
-anything is published.
+Steps:
+
+1. Regenerate the table with `scensim_carla_world --generate-signal-table` against a stock
+   CARLA 0.9.16, on a copy of the dataset's Town01. Confirm that it differs from the
+   published table only in those seven ids.
+2. Do the same check for Town05, the dataset's other town.
+3. Publish a new revision of carla-town-autoware-maps and bump the pin in each project's
+   `scensim.lock`. The dataset change and the pin bump go to 133 before anything is
+   published.
+
+Generating the table at fetch time was considered and is not proposed. Fetch has no CARLA,
+and the table is resolved against CARLA's live lights, so the work would move to the first
+Initialize. A `state_dir` already does that.
 
 Meanwhile, 246's conformance step passes the world server a `state_dir`
 (`/var/tmp/aeon/r246-work/conf246.sh`, `state_dir:=$O/state`), as a project stack does.
+
+## A separate question: two Town01 lanelet maps
+
+Two different Town01 lanelet maps are in use. The dataset's has 29 traffic light elements,
+and projects run on it. The `tum-2024-06` download's has 36, and `just run` and the
+`*-direct` recipes run on it. A scenario's verdict can therefore depend on which map it ran
+on, for example where a light the other map does not have would stop the ego. That question is
+for later and is not part of this issue's fix.
