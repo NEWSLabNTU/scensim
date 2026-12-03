@@ -72,7 +72,7 @@ esac
 
 
 @pytest.fixture()
-def host(env, tmp_path: Path):
+def host(env, tmp_path: Path):  # noqa: F811  imported pytest fixture
     """A host with ROS Humble and Autoware 1.5.0 under fake roots, the release published."""
     publish(env)
     bin_ = tmp_path / "stubs"
@@ -340,7 +340,7 @@ def test_a_server_that_does_not_resume_fails_the_fetch(tmp_path: Path, monkeypat
     srv.httpd.shutdown()
 
 
-def test_carla_fetch_refuses_an_unknown_version(env) -> None:
+def test_carla_fetch_refuses_an_unknown_version(env) -> None:  # noqa: F811  imported pytest fixture
     r = env.run("carla", "fetch", "0.9.15")
     assert r.returncode == 3
     assert "no CARLA '0.9.15' to fetch" in r.stderr and "0.9.16" in r.stderr

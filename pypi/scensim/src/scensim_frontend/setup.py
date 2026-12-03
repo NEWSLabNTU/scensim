@@ -22,7 +22,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .release import Refused, Release, home, read_release_yaml, sim_prefix
+from .release import Refused, Release, home, sim_prefix
 
 # The CycloneDDS socket buffers (config/99-cyclonedds-max.conf; a test keeps the two equal)
 SYSCTL_NAME = "99-cyclonedds-max.conf"
