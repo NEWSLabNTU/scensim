@@ -1,9 +1,12 @@
 # 219: SSv2 maps a SpeedAction's dynamicsDimension time/distance to LONGITUDINAL_ACCELERATION; the batch differs
 
-**Status:** confirmed on seats and copied by the batch, 2026-11-30 (139): SSv2 takes a time or
-distance dimension's value as an acceleration. Raising it on our SSv2 fork is open (the user's
-decision, with 092 K2.3's SpeedProfileAction epsilon quirk). **Severity:** low today: no scenario in our projects has a
-non-step SpeedAction with a time or distance dimension. **Found:** 2026-11-30, 139, reading SSv2
+**Status:** fixed in our SSv2 fork, the batch following it (139, 2026-12-03): scenario_simulator_v2
+f8f3a1a4 (branch issue-219-speed-dimension, one commit on managed-ego-unforked b0fc6569) maps
+`time` to TIME, takes `continuous` on the time path, and refuses a non-step SpeedAction over a
+distance; the user sends the upstream pull request (that commit). Found and confirmed on seats
+2026-11-30 (139): SSv2 took a time or distance dimension's value as an acceleration.
+**Severity:** low: no generated or hand-written scenario of ours has a non-step SpeedAction over
+a time or distance but k219/k220 (below). **Found:** 2026-11-30, 139, reading SSv2
 (bacd986517a1729e31d7542cef6dcf48209da742) for the SpeedProfileAction port.
 
 ## What SSv2 does (as read)
@@ -65,7 +68,84 @@ seats' tick. A step SpeedAction is unchanged in effect (the step sets the speed 
 value); one with a distance dimension now also sets the speed, as SSv2's STEP does, where the
 batch set only the target.
 
+## The fix (2026-12-03, 139; the user's decision through 133)
+
+### The fork: scenario_simulator_v2 f8f3a1a4
+
+One commit on managed-ego-unforked b0fc6569, which fast-forwards to it when this lands; it is
+the commit for the user's upstream pull request.
+
+- `DynamicsDimension` maps `time` to `speed_change::Constraint::Type::TIME`.
+- `TransitionDynamics` refuses a non-step SpeedAction over a distance with a SyntaxError when
+  the scenario is read (`SpeedAction`'s constructor converts it): "SpeedAction with
+  dynamicsShape linear and dynamicsDimension distance is not supported: traffic_simulator has no
+  speed change over a distance. Use dynamicsDimension rate or time." traffic_simulator has no
+  distance constraint (its `@todo Add DISTANCE constraint type`); a constant rate
+  (v_t^2 - v_0^2) / 2d is one reading of OpenSCENARIO's linear-over-distance and speed linear in
+  the distance travelled another, so the fork does not pick one. A step over a distance is still
+  a step (a step reaches its target at once; it goes to the entity as TIME 0).
+- `EntityBase`'s time path takes `continuous` as the acceleration path does. Mapping `time` to
+  TIME alone was not safe: the time path dropped `continuous`, so an absolute target (a
+  SpeedAction's is continuous) was released once reached, after which a default vehicle drives
+  at its lane's speed limit, and a continuous relative target was refused ("continuous = true
+  is not allowed with time constraint"). This repository's scenarios (every .xosc and .yaml,
+  the SSv2 submodule's included) have 277 step SpeedActions over a time to an absolute target
+  and two to a continuous relative one (scensim_study_scenarios gap/town01_truck_pass, SSv2's
+  relative_target_speed.yaml): all would have changed or failed. Now a step over a time is the same
+  as a step at a rate (upstream's own cpp_mock_scenarios `request_speed_change_step` runs the
+  two side by side with continuous true and expects the same), a linear change over a time is
+  the constant-acceleration change at (target - speed) / time from the speed at its start and
+  holds its target, a continuous relative step over a time is taken, and a continuous relative
+  AUTO change over a time is still refused. SpeedProfileAction passes continuous false with a
+  time, so it is unchanged.
+
+Tests, red first: `test_transition_dynamics` (openscenario_interpreter: time is TIME, a
+non-step distance is a SyntaxError, a step over a distance is a step) failed 2 of 4 on
+b0fc6569; `test_speed_change_constraint` (traffic_simulator: a step over a time holds a
+continuous target and releases an ordinary one, a linear change over a time holds its target, a
+continuous relative step over a time is taken, the AUTO one refused) failed 3 of 5. All pass on
+f8f3a1a4, with traffic_simulator's other gtest binaries; built CPU-only on 139
+(`--packages-up-to openscenario_interpreter traffic_simulator`).
+
+### The batch
+
+`storyboard.SpeedAction` follows the fork's three rules: a linear (or cubic, LINEAR in SSv2)
+change over a time is the rate change at (target - speed) / time, per slot from the speed at the
+action's start, a time at most machine epsilon is a step; a non-step change over a distance is
+refused when compiled, with SSv2's text; a step over a distance is a step.
+`test_speed_dimension_fork` holds these on copies of the scenarios (tim over 4 s equals tim at
+1.25 m/s^2 every frame; over no time equals a step; the refusal; a step over a distance equals
+a step over no time); 3 of its 4 failed before the port.
+
+### What changes behaviour
+
+Only non-step SpeedActions over a time or a distance (steps are byte-identical by the
+continuous rule above). Ours: the k219_speed_dimension project; SSv2's own example
+`openscenario_interpreter/example/lane_change.xosc` (two linear SpeedActions over time 0: they
+were accelerations of 0, so the vehicle never accelerated; now each is a step) and its
+test_runner scenarios `Event.Priority.skip`, `.parallel` and `.override` (linear over time 2,
+3 and 10). No generator of ours writes a time or distance dimension other than step over time 0.
+
+### The scenarios, and which records ran on the old reading
+
+Do not compare a k219/k220 record from before the fix with one after it.
+
+- `k219_speed_dimension.xosc` keeps `tim` (linear over time 4: now 1.25 m/s^2, before 4 clamped
+  to 3) and `rat` (rate 1); `dis` moved out. Its seats run 2026-11-30T21-52-48_k219_speed_dimension_r0
+  (139, SSv2 bacd9865; `data/seats_k219_speed_dimension.json`, NAS `219-speed-dimension/139`)
+  ran on the old reading: its tim and dis are no reference for the fork, its rat still is
+  (`test_speed_dimension` holds only rat to it now).
+- `k219_speed_distance.xosc` (new) is `dis` alone, an expected refusal: the fork's SyntaxError,
+  and the batch's CompileError with the same text (`test_speed_dimension`).
+- The k220 variants (issue 220's forcing set; seats runs on 118, SSv2 bacd9865,
+  2026-12-01T17-13-37_k220_tim_minjerk_m1p5_r0, 2026-12-01T17-13-56_k220_tim_maxjerk_m1_r0,
+  2026-12-01T17-14-12_k220_tim_maxspeed_4_step_r0; `data/seats_k220_forcing.json`) drop `dis`,
+  and `tim`'s linear SpeedAction in maxjerk and minjerk is now rate 4: it was time 4, which that
+  SSv2 read as acceleration 4, so the records stay valid references (their xosc_sha256 is of
+  the files as run). `test_out_of_range`'s jerk test makes the same swap in its copy of k219.
+
 ## Left open
 
-Whether to raise it against our SSv2 fork is the user's decision, with the SpeedProfileAction
-epsilon quirk (092's K2.3).
+- The k219_speed_dimension seats run on the fork, for `tim` over 4 s on seats (the batch holds
+  it to its rate equivalent until then); it waits for a free GPU.
+- The SpeedProfileAction epsilon quirk (092's K2.3) is not part of this fix.
