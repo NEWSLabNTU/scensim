@@ -11,7 +11,6 @@ Reported: the prepare time (module -> start), the lateral move (start -> end), s
 
   scripts/coop/e2_lane_change.py <bag dir> <map dir> <start lanelet id> <target lanelet id>
 """
-import math
 import sys
 
 import lanelet2

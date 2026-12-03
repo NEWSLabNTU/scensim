@@ -84,10 +84,8 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
-import math
 import os
 import sys
-from collections import deque
 from dataclasses import dataclass, replace
 from multiprocessing import Pool
 
@@ -259,7 +257,7 @@ def clear_test(M_, S, i, t, my_in, my_out):
 
 def decide_rest(M_, S, i, t):
     """An at-rest car's decision: True = go."""
-    p, k = M_.p, M_.k
+    _p, k = M_.p, M_.k
     rule = M_.rule[i]
     c = S[1][M_.names.index(i)]
     r = c[R]
