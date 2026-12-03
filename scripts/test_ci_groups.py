@@ -73,3 +73,17 @@ def test_the_build_job_runs_no_tests():
 def test_the_jobs_beside_the_build_need_no_install():
     for groups, _ in jobs()["queue-pure"]:
         assert set(groups) <= set(recipe_list("pure")), groups
+
+
+def test_a_docs_only_queue_entry_skips_the_build_and_test_jobs():
+    """Issue 272: the image job classifies a merge_group entry (scripts/ci_docs_only.py, the
+    queue ref against its base) and every queue job is skipped when it changed only documents;
+    `CI` takes a skipped job as passed."""
+    wf = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    assert "docs_only" in wf["image"]["outputs"]
+    run = "\n".join(s.get("run", "") for s in wf["image"]["steps"])
+    assert "scripts/ci_docs_only.py" in run and "merge_group.base_sha" in yaml.safe_dump(wf["image"])
+    assert "scripts/check_docs.py" in run   # a docs-only entry still has its documents checked
+    for name in ("queue-build", "queue-rust", "queue-pure", "queue-test"):
+        assert "image" in wf[name]["needs"], name
+        assert "needs.image.outputs.docs_only != 'true'" in wf[name]["if"], name
