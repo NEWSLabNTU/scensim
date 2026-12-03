@@ -3,7 +3,11 @@ and `aeb_ttc`, the invented emergency-braking ego K11c's search runs against.
 
 - `PointMass` (a backend): a mass along its heading, its wheels at one radius, no steering, no
   tyres; the batch tests' stand-in, promoted. It is neither engine A (aib's PhysX vehicle) nor B
-  (the articulation), and results run on it say so.
+  (the articulation), and results run on it say so. On a scenario's road condition (its
+  RoadCondition, `scensim_batch.road`) its force is capped by the road's friction: braking at
+  mu m g, drive at mu m g times the driven rear axle's static share (scensim #53, doc-255), so a
+  slippery road lengthens a stop. The cap is physics only: the pilot asks as before and finds
+  out through what it observes. Without a road condition the force is as asked, as before.
 - `Accel` (a component, sim_vehicle_ecu's load_batch resolves its `batch`): the requested
   acceleration as rear-wheel torque, so the point mass accelerates exactly as asked.
 - `AebTtc`: holds the ego's initial speed (acceleration 0) until its time to collision with the
@@ -17,18 +21,32 @@ import math
 
 import numpy as np
 import torch
+from sim_vehicle_ecu.calibration import G
 
 RADIUS, MASS = 0.35, 1800.0       # the point mass's wheel radius (m) and mass (kg)
 TTC, DECEL = 1.5, 6.0             # aeb_ttc's threshold (s) and braking (m/s^2): invented
+# the driven rear axle's static share of the load: 1 - the Model 3 RWD spec's com_front_fraction
+# (sim_vehicle_spec vehicles/tesla_model3.yaml, 0.47; drive_axle rear, one rear motor)
+REAR_SHARE = 1.0 - 0.47
 
 
 class PointMass:
     """The backend: N point masses (x, y, yaw, v), each along its heading."""
 
+    applies_road = True   # BatchRun hands it each slot's road friction (`road_friction`)
+    # the friction its tyres have on the road class table's reference ground, dry: None takes
+    # the table's own (asphalt, measured on the Model 3: scensim issue 013)
+    tire_friction = None
+
     def __init__(self, n):
         z = torch.zeros(n, dtype=torch.float64)
         self.x, self.y, self.yaw, self.v, self.ax = (z.clone() for _ in range(5))
         self.force = z.clone()
+        self.mu = None        # each slot's road friction; None: no road condition, no cap
+
+    def road_friction(self, mu):
+        """Each slot's friction [N] for the next step (None: no road condition)."""
+        self.mu = None if mu is None else torch.as_tensor(mu, dtype=torch.float64)
 
     def reset(self, mask, x, y, yaw, speed):
         for name, val in (("x", x), ("y", y), ("yaw", yaw), ("v", speed)):
@@ -39,6 +57,10 @@ class PointMass:
         drive = torch.as_tensor(act["drive"], dtype=torch.float64).sum(-1)
         brake = torch.as_tensor(act["brake"], dtype=torch.float64).sum(-1)
         self.force = (drive - brake * torch.sign(self.v)) / RADIUS
+        if self.mu is not None:   # what the tyres can carry on this road
+            grip = self.mu * MASS * G
+            # elementwise bounds (torch 1.8, the gate's apt torch, has no tensor clamp)
+            self.force = torch.maximum(torch.minimum(self.force, grip * REAR_SHARE), -grip)
 
     def advance(self, dt):
         self.ax = self.force / MASS

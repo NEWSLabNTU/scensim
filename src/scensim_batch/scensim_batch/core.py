@@ -571,8 +571,28 @@ class BatchRun:
             # a numpy component on a device run: its actuation back to the device
             act = {k: (torch.as_tensor(v, device=self.device) if k != "telemetry" else v)
                    for k, v in act.items()}
+        if self.road is not None and hasattr(self.backend, "road_friction"):
+            self.backend.road_friction(self._road_friction(st))
         self.backend.apply(act, velocity=velocity, gear=gear)
         return act
+
+    def _road_friction(self, st):
+        """Each slot's friction under the ego's position on its road (scensim_batch.road: the
+        Isaac world server's rule), for a backend that takes it (`road_friction`): the
+        backend's `tire_friction`, or the class table's reference ground's (scensim #53)."""
+        from . import road as roadmod
+        x = st["x"].detach().cpu().numpy() if torch.is_tensor(st["x"]) else st["x"]
+        y = st["y"].detach().cpu().numpy() if torch.is_tensor(st["y"]) else st["y"]
+        v = st["v"].detach().cpu().numpy() if torch.is_tensor(st["v"]) else st["v"]
+        out = []
+        for k in range(self.c.n):
+            cond, smap = self.road.condition(k), self.road.map(k)
+            tire = getattr(self.backend, "tire_friction", None)
+            if tire is None:
+                tire = smap.table[smap.table.reference].mu
+            out.append(roadmod.wheel_friction(cond, smap, float(x[k]), float(y[k]), None, tire,
+                                              float(v[k])))
+        return torch.tensor(out, dtype=torch.float64)
 
     def _held(self, commands, dt):
         """`commands` with its age grown by the time it has been held (before_physics)."""
