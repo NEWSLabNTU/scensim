@@ -30,10 +30,11 @@ e6497c6e...) is frozen and is not run.
 - confirm reads the archive's real schema, `bins`, through `scensim_sampler.archive`.
 - The flagged set's order and its cut come from explore's ranking, not from a second
   computation: `confirm open` takes the explore report (`--ranking`, scensim.explore/1) and
-  keeps its ranked elites at a score at most 0, by bin mass, largest first. Each ranked elite
-  must be the archive's elite of its bin, and the report's system the archive's, or `open` is
-  refused as a stale report. The plan records the report's path and sha256 and each flagged
-  record's mass.
+  keeps its ranked elites at a score at most 0, by bin mass, largest first (confirm sorts them
+  by mass and bin itself, as `Archive.ranked` does). The ranked bins must be exactly the
+  archive's, each ranked elite the archive's elite of its bin, and the report's system the
+  archive's, or `open` is refused as a stale report. The plan records the report's path and
+  sha256 and each flagged record's mass.
 - `--max-flagged` without a ranking is refused: an order by mass needs one.
 - `test_confirm`'s archive is written by `scensim_sampler.archive.save` from inserted runs, and
   its ranking by `Archive.ranked`, so the formats cannot drift apart again.
