@@ -5,6 +5,7 @@ phases, and prints every label and issue it would create on GitHub, with the cou
 run it on a small fixture tree; the expectations come from the design (open ones only, `doc-NNN`
 links, the four label families, one C-tracking issue per active phase) and from the fixture."""
 import importlib.util
+import json
 import socket
 import subprocess
 from pathlib import Path
@@ -213,10 +214,113 @@ def test_the_dry_run_opens_no_connection(tree, monkeypatch):
     assert mi.main(["--root", str(tree)]) == 0
 
 
-def test_there_is_no_create_mode_yet():
-    """Step 4 creates nothing: the user reviews the count first."""
+class FakeGitHub:
+    """The repository as the creating run sees it: its labels and issues, and a creation that
+    fails on demand (the n-th call, counting from 1)."""
+
+    def __init__(self, labels=(), issues=None, fail_at=None):
+        self.label_names = set(labels)
+        self.issue_titles = dict(issues or {})
+        self.calls = []
+        self.fail_at = fail_at
+        self.next = 100
+
+    def _call(self, what):
+        self.calls.append(what)
+        if self.fail_at is not None and len(self.calls) == self.fail_at:
+            raise RuntimeError("API refused")
+
+    def labels(self):
+        return set(self.label_names)
+
+    def issues(self):
+        return dict(self.issue_titles)
+
+    def create_label(self, label):
+        self._call(("label", label["name"]))
+        self.label_names.add(label["name"])
+        return f"https://github.com/o/r/labels/{label['name']}"
+
+    def create_issue(self, title, body, labels):
+        self._call(("issue", title))
+        n = self.next
+        self.next += 1
+        url = f"https://github.com/o/r/issues/{n}"
+        self.issue_titles[title] = (n, url)
+        return n, url
+
+
+def log_of(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_the_creating_run_logs_one_line_per_creation(tree, tmp_path):
+    """Labels first (the issues use them), then the issues, then the phases; each line names
+    its kind, old id, GitHub number and URL, and the time."""
+    gh = FakeGitHub()
+    log = tmp_path / "cutover.jsonl"
+    p = mi.plan(tree)
+    mi.create(p, gh, log)
+    lines = log_of(log)
+    assert len(lines) == 29 + 9 + 5
+    assert [rec["kind"] for rec in lines] == ["label"] * 29 + ["issue"] * 9 + ["phase"] * 5
+    issue = next(rec for rec in lines if rec["old"] == "doc-203")
+    assert issue["number"] == gh.issue_titles[
+        "doc-203: a wheel that rolls over a rock leaves no contact record"][0]
+    assert issue["url"].endswith(f"/issues/{issue['number']}")
+    assert {rec["old"] for rec in lines if rec["kind"] == "phase"} == {
+        "phase-083", "phase-084", "phase-086", "phase-091", "phase-092"}
+    label = lines[0]
+    assert label["old"] == "A-bridge" and label["number"] is None
+    assert all(rec["time"] for rec in lines)
+
+
+def test_a_run_that_dies_leaves_exactly_what_it_created(tree, tmp_path):
+    gh = FakeGitHub(fail_at=32)
+    log = tmp_path / "cutover.jsonl"
+    with pytest.raises(RuntimeError):
+        mi.create(mi.plan(tree), gh, log)
+    lines = log_of(log)
+    assert len(lines) == 31
+    assert len(gh.calls) == 32
+
+
+def test_a_rerun_creates_only_what_is_missing(tree, tmp_path):
+    """Idempotent by title: a rerun after a death creates nothing twice, and finishes the log."""
+    gh = FakeGitHub(fail_at=32)
+    log = tmp_path / "cutover.jsonl"
+    with pytest.raises(RuntimeError):
+        mi.create(mi.plan(tree), gh, log)
+    gh.fail_at = None
+    gh.calls.clear()
+    mi.create(mi.plan(tree), gh, log)
+    lines = log_of(log)
+    assert len(lines) == 43
+    assert len({(rec["kind"], rec["old"]) for rec in lines}) == 43
+    assert len(gh.calls) == 43 - 31
+
+
+def test_what_github_has_but_the_log_lacks_is_logged_not_created(tree, tmp_path):
+    """A creation whose API call succeeded but whose line was never written (the run died
+    between them) is found by its title and logged from GitHub."""
+    title = "doc-203: a wheel that rolls over a rock leaves no contact record"
+    gh = FakeGitHub(labels=["A-isaac"], issues={title: (7, "https://github.com/o/r/issues/7")})
+    log = tmp_path / "cutover.jsonl"
+    mi.create(mi.plan(tree), gh, log)
+    lines = log_of(log)
+    assert len(lines) == 43
+    assert ("issue", title) not in gh.calls and ("label", "A-isaac") not in gh.calls
+    issue = next(rec for rec in lines if rec["old"] == "doc-203")
+    assert issue["number"] == 7 and issue["found"] is True
+
+
+def test_create_needs_a_log_and_a_repo(tree):
     with pytest.raises(SystemExit):
-        mi.main(["--create"])
+        mi.main(["--root", str(tree), "--create"])
+
+
+def test_the_issue_number_is_read_from_its_url():
+    assert mi.number_of("https://github.com/NEWSLabNTU/scensim/issues/42\n") == 42
 
 
 def test_the_real_tree_plans_without_error():
