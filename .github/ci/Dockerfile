@@ -3,7 +3,8 @@
 # package.xml files name (NEWSLab's localrepo, CPU build, installed under /opt/autoware/1.5.0 as
 # on a lab host, so `just build`'s default AUTOWARE_SETUP holds); every other rosdep key of the
 # workspace; Rust stable and the nightly whose rustfmt `just check` and the gate use; the colcon
-# plugins, just, cargo-nextest, sccache, ruff. No CARLA: carla-sys downloads its prebuilt.
+# plugins, just, cargo-nextest, ruff (sccache is the queue job's, from sccache-action: one
+# binary, so its stats are the build's). No CARLA: carla-sys downloads its prebuilt.
 #
 # Built by .github/workflows/ci-image.yml with a context holding the workspace's package.xml
 # files (.github/ci/package_xmls.sh), so rosdep reads the keys the pinned submodules name.
@@ -17,7 +18,6 @@ ARG RUST_NIGHTLY=nightly-2025-06-28
 ARG COLCON_CARGO_ROS2=0.5.5
 ARG JUST=1.50.0
 ARG NEXTEST=0.9.99
-ARG SCCACHE=0.10.0
 ARG RUFF=0.16.10
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -62,8 +62,6 @@ RUN curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-
     && curl -sSfL "https://github.com/casey/just/releases/download/$JUST/just-$JUST-x86_64-unknown-linux-musl.tar.gz" \
         | tar -xz -C /usr/local/bin just \
     && curl -sSfL "https://get.nexte.st/$NEXTEST/linux" | tar -xz -C "$CARGO_HOME/bin" \
-    && curl -sSfL "https://github.com/mozilla/sccache/releases/download/v$SCCACHE/sccache-v$SCCACHE-x86_64-unknown-linux-musl.tar.gz" \
-        | tar -xz -C /usr/local/bin --strip-components=1 "sccache-v$SCCACHE-x86_64-unknown-linux-musl/sccache" \
     && chmod -R a+rwX /opt/rust
 
 RUN python3 -m pip install -q --no-cache-dir "colcon-cargo-ros2==$COLCON_CARGO_ROS2" "ruff==$RUFF"
@@ -80,7 +78,7 @@ RUN useradd -m -u 1001 -s /bin/bash ci
 
 # what the image holds, for a job's log
 RUN { echo "scensim-ci: $(lsb_release -ds), ROS $ROS_DISTRO"; rustc --version; rustfmt +nightly --version; \
-      just --version; cargo nextest --version | head -1; sccache --version; ruff --version; \
+      just --version; cargo nextest --version | head -1; ruff --version; \
       python3 -c 'from importlib.metadata import version; print("colcon-cargo-ros2", version("colcon-cargo-ros2"))'; \
       python3 -c 'import torch, numpy, scipy; print("torch", torch.__version__, "numpy", numpy.__version__, "scipy", scipy.__version__)'; \
     } | tee /etc/scensim-ci-versions
