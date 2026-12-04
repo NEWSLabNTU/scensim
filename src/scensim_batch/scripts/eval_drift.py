@@ -15,7 +15,7 @@ The bar, the laps, the spin-out and the controlled slip are stock's code's, word
 A policy passes when at least 90 % of envs complete 3 laps clean, the median peak controlled
 slip is at least 40 deg and the mean speed at least 1.2 m/s.
 
-    python eval_drift.py --run-path <run dir> --project <MuSHR drift project dir> \\
+    python eval_drift.py --run-path <run dir> --project-dir <MuSHR drift project dir> \\
         [--checkpoint N] [--envs 32] [--seconds 30] [--row b|a] [--starts stock|uniform] \\
         --out <json>
 
@@ -31,8 +31,8 @@ from wheeledlab_rl.startup import startup  # noqa: E402
 
 parser = argparse.ArgumentParser(description="094 P2: the drift policy's pass bar, ours.")
 parser.add_argument("--run-path", required=True)
-parser.add_argument("--project", required=True,
-                    help="the MuSHR drift project's directory (#131: a user's project)")
+parser.add_argument("--project-dir", required=True,
+                    help="the MuSHR drift project's directory (env.project_dir; #131)")
 parser.add_argument("--checkpoint", type=int, default=None, help="default: the last")
 parser.add_argument("--envs", type=int, default=32)
 parser.add_argument("--seconds", type=float, default=30.0)
@@ -87,7 +87,7 @@ def main():
     env_cfg = MushrDriftRLEnvCfg()
     env_cfg.num_envs = env_cfg.scene.num_envs = args_cli.envs
     env_cfg.seed = args_cli.seed
-    env_cfg.project_dir = args_cli.project
+    env_cfg.project_dir = args_cli.project_dir
     env_cfg.starts = args_cli.starts
     env_cfg.drift_component = ROW_A if args_cli.row == "a" else ""
     env_cfg.terminate_off_track = False                 # counted here instead
