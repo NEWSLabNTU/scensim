@@ -182,3 +182,29 @@ def test_it_finds_the_prs_of_the_event(tmp_path, number, run_prs, want):
                        text=True)
     assert r.returncode == 0, r.stderr
     assert out.read_text() == f"prs={want}\n"
+
+
+# --- #126: until the App exists (vars.SCENSIM_APP_ID empty), skip cleanly and say so ---------
+
+APP_SET = "vars.SCENSIM_APP_ID != ''"
+APP_UNSET = "vars.SCENSIM_APP_ID == ''"
+
+
+def test_the_automerge_job_runs_only_once_the_app_exists():
+    cond = WF["jobs"]["automerge"]["if"]
+    assert cond.startswith(APP_SET + " && ("), cond
+    # the old condition kept whole inside the parentheses
+    assert "github.event_name == 'pull_request_target' ||" in cond
+
+
+def test_without_the_app_one_job_says_automerge_is_disabled_and_passes():
+    jobs = WF["jobs"]
+    assert set(jobs) == {"automerge", "disabled"}
+    off = jobs["disabled"]
+    assert off["if"] == APP_UNSET
+    assert len(off["steps"]) == 1
+    step = off["steps"][0]
+    assert "uses" not in step and "secrets." not in json.dumps(off)
+    run = step["run"]
+    assert "GITHUB_STEP_SUMMARY" in run and "::notice" in run
+    assert "SCENSIM_APP_ID" in run and "disabled" in run
