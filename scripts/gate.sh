@@ -74,6 +74,28 @@ if [ -e "$dir" ]; then
     echo "gate FAILED $sha at worktree: $dir exists (a gate never reuses a tree)" >&2
     exit 2
 fi
+# One gate at a time per host (#138): parallel gates interfere (the zenoh lane's fixed ROS
+# domain) and run the disk out. A flock on GATE_LOCK (default /tmp/scensim-locks/gate.lock, one
+# for every user here), held on descriptor 9 until this script ends, however it ends (the
+# kernel releases it); no step inherits it (9<&- below). A second gate is refused at once,
+# naming the first.
+lock=${GATE_LOCK:-/tmp/scensim-locks/gate.lock}
+if [ ! -d "$(dirname "$lock")" ]; then
+    mkdir -p "$(dirname "$lock")" && chmod 1777 "$(dirname "$lock")" 2>/dev/null || true
+fi
+if [ ! -e "$lock" ]; then
+    (umask 0; : >> "$lock") 2>/dev/null || true
+fi
+# (the braces keep the 2>/dev/null to the open: on exec itself it would be this shell's for good)
+{ exec 9<> "$lock"; } 2>/dev/null || { exec 9< "$lock"; } 2>/dev/null \
+    || { echo "gate FAILED $sha at lock: cannot open $lock" >&2; exit 2; }
+if ! flock -n 9; then
+    echo "gate FAILED $sha at lock: another gate runs on this host: $(head -1 "$lock" 2>/dev/null)" \
+         "(one gate at a time per host, #138; $lock)" >&2
+    exit 2
+fi
+printf '%s by %s pid %s in %s since %s\n' "$sha" "${USER:-$(id -un)}" "$$" "$dir" "$(date -Is)" \
+    > "$lock" 2>/dev/null || true
 mkdir -p "$(dirname "$dir")"
 git -C "$top" worktree add -q --detach "$dir" "$sha"
 cd "$dir" || exit 2
@@ -120,7 +142,7 @@ echo "gate $sha tree $tree in $dir, $(date -Is)" >> "$log"
 echo "== blas $(date -Is)" >> "$log"
 read -r -a blascmd <<< "$BLAS"
 bout="$dir/gate-blas.out"
-if ! "${clean[@]}" "${blascmd[@]}" > "$bout" 2>&1; then
+if ! "${clean[@]}" "${blascmd[@]}" > "$bout" 2>&1 9<&-; then
     cat "$bout" >> "$log"
     core=$(grep -m1 '^OpenBLAS core: ' "$bout" || true)
     res=$(grep -m1 '^result: ' "$bout" || tail -1 "$bout")
@@ -135,7 +157,7 @@ for step in $STEPS; do
     echo "== $step $(date -Is)" >> "$log"
     out="$dir/gate-$step.out"
     # streamed into gate.log as it runs, so a long build can be watched (tail -f)
-    if ! "${wrap[@]}" "${clean[@]}" "$JUST" "$step" 2>&1 | tee -a "$log" > "$out"; then
+    if ! "${wrap[@]}" "${clean[@]}" "$JUST" "$step" 2>&1 9<&- | tee -a "$log" > "$out"; then
         # the first rustfmt `Diff in` or compiler `error` line names the file, the last
         # line is usually just's own `error: Recipe ... failed` (issue 191's follow-up)
         last=$(tail -1 "$out")
