@@ -38,9 +38,9 @@ class ProjectDir(unittest.TestCase):
             D.MushrDriftRLEnvCfg.resolve(cfg())
 
     def test_the_field_is_declared_empty(self):
-        import dataclasses
-        fields = {f.name: f for f in dataclasses.fields(D.MushrDriftRLEnvCfg)}
-        self.assertEqual(fields["project_dir"].default, "")
+        import dataclasses   # configclass: every default is a factory, so ask an instance
+        self.assertIn("project_dir", {f.name for f in dataclasses.fields(D.MushrDriftRLEnvCfg)})
+        self.assertEqual(D.MushrDriftRLEnvCfg().project_dir, "")
 
     def test_the_default_config_is_made_and_refused_only_at_the_envs_start(self):
         """The trainer makes the default config and sets its fields after (hydra), so making
