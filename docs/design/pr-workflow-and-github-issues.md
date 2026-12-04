@@ -34,6 +34,11 @@ workflows measured.
 4. The queue tests batches of up to 4 PRs on top of `main` and merges a green batch by rebase,
    so history stays linear. A red PR is ejected and the rest retried.
 5. Rebasing an open PR re-runs only the cheap lane; the heavy lane runs once per batch.
+6. **After fixing a ready PR's gate line, rerun the failed run**: `gh run rerun <id> --failed`.
+   Editing the body starts a new run, but GitHub counts every run's `CI` on the head, and the
+   older red one blocks the merge until it is rerun (fail-closed, #119). A PR's runs are never
+   cancelled in progress: a newer one queues behind the running one, and a pending one that a
+   newer one replaces leaves no check.
 
 No slot, no central re-gate. Drafts never enter the queue, so a change waiting for a decision
 stays a draft (label `S-needs-ruling`; put on a queued PR, it takes it out).
