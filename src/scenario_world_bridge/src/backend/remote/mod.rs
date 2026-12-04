@@ -1588,6 +1588,8 @@ impl RemoteBackend {
                 map_origin: v3(world.map_origin),
                 step_time: episode.step_time,
                 realtime_factor: episode.realtime_factor,
+                seed: 0,
+                has_seed: false,
             }),
             self.load_timeout,
         )?;

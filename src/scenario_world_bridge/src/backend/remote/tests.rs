@@ -90,11 +90,19 @@ fn honest_with(caps: &'static [wire::Capability], instance: &'static str) -> Beh
                 // the host's boot, naming the clock of the tick stamps below (issue 135 step 3)
                 boot_id: "stand-in-boot".into(),
             }))),
-            R::LoadWorld(_) => {
+            R::LoadWorld(l) => {
                 bodies.clear();
+                // seeds as CARLA's world server does (scensim #29): the run's, else its config's
+                let (seed, seed_source) = if l.has_seed {
+                    (l.seed, "run")
+                } else {
+                    (2017, "config")
+                };
                 ok(Some(wire::reply::Reply::LoadWorld(wire::LoadWorldReply {
                     sim_time_ns: (time * 1e9_f64).round() as i64,
                     episode_id: 1,
+                    seed,
+                    seed_source: seed_source.into(),
                 })))
             }
             R::Spawn(s) => {
@@ -2049,3 +2057,4 @@ fn a_start_speed_without_the_capability_is_refused_by_name() {
     assert_eq!(b.update_entity_initial_speed("ap", 0.0), Ok(()));
     assert_eq!(*seen.lock().unwrap(), 0);
 }
+
