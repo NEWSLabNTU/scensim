@@ -88,7 +88,7 @@ PRESETS = ("isaac", "carla")
 
 
 def world_connect_host(bind):
-    """The host this stack's bridge dials the CARLA world server on: the bind host, or
+    """The host this stack's bridge dials the world server (CARLA or Isaac) on: the bind host, or
     127.0.0.1 when that is loopback, empty or every interface (0.0.0.0, *)."""
     bind = (bind or "").strip()
     return "127.0.0.1" if bind in ("", "0.0.0.0", "*", "localhost", "::", "127.0.0.1") else bind
@@ -421,7 +421,9 @@ def _stack(context):
         world = os.path.join(get_package_share_directory("scensim_isaac_world"), "launch",
                              "scensim_isaac_world.launch.xml")
         port = world_port or _env("ISAAC_PORT", "5590")
-        endpoint = endpoint or f"tcp://127.0.0.1:{port}"
+        endpoint = endpoint or f"tcp://{world_connect_host(world_bind)}:{port}"
+        # world.bind, as for CARLA (#86); empty: the world server's WORLD_BIND, else 127.0.0.1
+        sim_args = {"world_bind": world_bind, **sim_args}
         # scensim_isaac_world.launch.xml reads both from the environment
         sim_env = {"EGO_ROS_DOMAIN_ID": ego_domain, "ISAAC_PORT": port}
         timeouts = {}
@@ -599,7 +601,7 @@ def generate_launch_description():
         arg("ssv2_port", default_value=_env("SSV2_PORT", "5555"), description="SSv2's ZMQ port on the bridge; default SSV2_PORT, else 5555"),
         arg("agent_port", default_value=_env("AGENT_PORT", "5560"), description="the agent relay's TCP port; default AGENT_PORT, else 5560"),
         arg("world_port", default_value="", description="the world server's port; empty: WORLD_PORT (CARLA, else 5591) or ISAAC_PORT (Isaac, else 5590)"),
-        arg("world_bind", default_value=_env("WORLD_BIND", ""), description="the host the CARLA world server binds (host setting world.bind); empty: WORLD_BIND, else 127.0.0.1. Another address serves the world protocol, which has no authentication, beyond this host"),
+        arg("world_bind", default_value=_env("WORLD_BIND", ""), description="the host the world server (CARLA or Isaac) binds (host setting world.bind); empty: WORLD_BIND, else 127.0.0.1. Another address serves the world protocol, which has no authentication, beyond this host"),
         arg("carla_host", default_value=_env("CARLA_HOST", ""), description="CARLA's RPC host; default CARLA_HOST, else the world server's own default"),
         arg("carla_port", default_value=_env("CARLA_PORT", ""), description="CARLA's RPC port; default CARLA_PORT, else the world server's own default"),
         arg("nest_side", default_value="false", description="true: the world server and the simulation side (bridge, relay) as nested play_launches logging under log_dir/simulator and log_dir/bridge (scensim.launch.xml's stack)"),
