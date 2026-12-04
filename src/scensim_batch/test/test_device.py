@@ -52,6 +52,13 @@ except Exception as e:   # noqa: BLE001 - no torch, or a GPU it cannot run on
     WHY = f"no torch 2 with a usable GPU ({type(e).__name__}: {e})"
 CUDA = WHY is None
 WHY = WHY or ""
+try:      # the CPU tests: torch and sim_vehicle_ecu, any GPU or none
+    import numpy as np
+    import torch  # noqa: F811
+    from sim_vehicle_ecu import batch as ecu_batch  # noqa: F811
+    HAVE_ECU = True
+except Exception:   # noqa: BLE001
+    HAVE_ECU = False
 
 from test_core import CASES, DT, MASS, RADIUS, PointMass, StraightWorld, cmds  # noqa: E402
 
@@ -137,24 +144,19 @@ class DeviceResident(unittest.TestCase):
             self.assertEqual(oa, ob, k)
 
 
-ROBORACER = HERE.parents[2] / "scenarios" / "projects" / "roboracer"
-
-
-def _roboracer():
-    """roboracer_vesc and its test car, where this checkout has the project; else None."""
-    comp = ROBORACER / "component" / "roboracer_vesc"
-    if not comp.is_dir():
-        return None
-    sys.path[:0] = [str(comp), str(comp / "test")]
-    from roboracer_vesc.component import RoboRacerVesc
-    from _car import CAR   # not test_batch: it imports pytest (issue 186)
-    return RoboRacerVesc, CAR
+def _speed_loop():
+    """scensim's own stateful test component and its car (#132: it stands where the roboracer
+    project's VESC stood, which left with the project): batched tensor state, a per-step update
+    of tensors alone, a host check only at BatchRun's checks."""
+    sys.path.insert(0, str(HERE / "data"))
+    from speed_loop_component import CAR, SpeedLoop
+    return SpeedLoop, CAR
 
 
 @unittest.skipUnless(CUDA, WHY)
 class NoHostSync(unittest.TestCase):
-    """094 P2's configuration (an ego alone, a storyboard that ends it on time, the VESC
-    component on torch on the device): no host sync in a step between BatchRun's checks, every
+    """094 P2's configuration (an ego alone, a storyboard that ends it on time, a stateful
+    component on torch on the device: scensim's speed loop, as the VESC was): no host sync in a step between BatchRun's checks, every
     `sync_every` steps (torch's sync debug mode raises on one); what the skipped checks guard is
     raised at the next."""
 
@@ -194,11 +196,8 @@ class NoHostSync(unittest.TestCase):
             quiet += not checking
         return checks, quiet
 
-    def test_no_sync_between_checks_with_the_vesc(self):
-        rr = _roboracer()
-        if rr is None:
-            self.skipTest("no roboracer project in this checkout")
-        cls, car = rr
+    def test_no_sync_between_checks_with_a_stateful_component(self):
+        cls, car = _speed_loop()
         run = self.run_of(cls, car)
         cm = self.vesc_commands(run.c.n)
         for _ in range(2):          # the first steps build what later ones reuse
@@ -308,22 +307,17 @@ def _paths(sb):
     return A.element_paths(sb)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 @unittest.skipIf("ecu_batch" not in globals(), "no torch, or no sim_vehicle_ecu")
 class HeldCommand(unittest.TestCase):
     """A command held over steps (the same dict, as ScensimEnv holds one action over its
     decimation's substeps) is one message that ages (BatchRun.before_physics). Before, it stayed
-    at age 0, roboracer_vesc read it as the message it had, and released the motor at its 0.5 s
-    timeout under a steady command (094 P2: the MuSHR stalled at 0.33 m/s)."""
+    at age 0, a component that times its command out (roboracer_vesc then, the speed loop here,
+    #132) read it as the message it had, and released the motor at its 0.5 s timeout under a
+    steady command (094 P2: the MuSHR stalled at 0.33 m/s)."""
 
-    def test_a_steady_held_command_keeps_the_vesc_driving_past_its_timeout(self):
-        rr = _roboracer()
-        if rr is None:
-            self.skipTest("no roboracer project in this checkout")
-        cls, car = rr
+    def test_a_steady_held_command_keeps_the_component_driving_past_its_timeout(self):
+        cls, car = _speed_loop()
         import numpy as np
         from scensim_batch import compile as C, core
         from sim_vehicle_ecu.signals import MOTOR_MODES
@@ -334,7 +328,7 @@ class HeldCommand(unittest.TestCase):
         run = core.BatchRun(c, StraightWorld(), PointMass(n), comp)
         run.route_length = 1000.0
         run.reset()
-        steps = round(1.0 / DT)                          # 1 s, twice the VESC's timeout
+        steps = round(1.0 / DT)                          # 1 s, twice the loop's timeout
         for _ in range(steps // 4):                      # a 4-substep env: 4 steps a message
             held = {"value": np.full(n, 3000.0), "servo": np.full(n, 0.6),
                     "motor": np.full(n, MOTOR_MODES.index("speed"), dtype=np.int64),
@@ -343,12 +337,72 @@ class HeldCommand(unittest.TestCase):
                 run.before_physics(held, DT)
                 run.backend.advance(DT)
                 run.after_physics(DT)
-        current = np.asarray(comp.current)
-        self.assertTrue((current > 0.0).all(), current)   # still driving: not timed out
+        torque = np.asarray(comp.torque)
+        self.assertTrue((torque > 0.0).all(), torque)     # still driving: not timed out
         # one dict held for the whole second is one message: it times out, as a real VESC's
         run.reset()
         for _ in range(steps):
             run.before_physics(held, DT)
             run.backend.advance(DT)
             run.after_physics(DT)
-        self.assertTrue((np.asarray(comp.current) == 0.0).all())
+        self.assertTrue((np.asarray(comp.torque) == 0.0).all())
+
+
+@unittest.skipIf(not HAVE_ECU, "no torch or no sim_vehicle_ecu")
+class SpeedLoopComponent(unittest.TestCase):
+    """The stateful test component itself, on the CPU: numpy and torch give the same outputs
+    bit for bit, its state is per car, a reset touches only the masked cars, and its host check
+    raises what step_batch only flagged."""
+
+    N = 3
+
+    def make(self, api):
+        cls, car = _speed_loop()
+        return ecu_batch.load_batch(cls, car, {}, list(range(self.N)), array_api=api,
+                                    device="cpu")
+
+    def commands(self, xp, k, valid=(True, True, True)):
+        from sim_vehicle_ecu.signals import MOTOR_MODES
+        return {"value": xp.asarray([2000.0 + 100 * k, 3000.0, 1000.0 * (k % 3)], xp.float64),
+                "servo": xp.asarray([0.6, 0.4 + 0.01 * k, 0.5], xp.float64),
+                "motor": xp.asarray([MOTOR_MODES.index("speed")] * self.N, xp.int64),
+                "age": xp.zeros(self.N, xp.float64),
+                "valid": xp.asarray(list(valid), xp.bool)}
+
+    def sensors(self, xp, k):
+        w = [[10.0 + k, 10.0 + k, 9.0 + k, 9.0 + k], [5.0] * 4, [0.5 * k] * 4]
+        return {"valid": xp.asarray([True] * self.N, xp.bool),
+                "wheel_speeds": xp.asarray(w, xp.float64)}
+
+    def out(self, comp, xp, k, **kw):
+        return comp.step_batch(self.commands(xp, k, **kw), self.sensors(xp, k), DT)
+
+    def test_numpy_and_torch_agree_bit_for_bit(self):
+        a, b = self.make("numpy"), self.make("torch")
+        for k in range(50):
+            oa, ob = self.out(a, a.xp, k), self.out(b, b.xp, k)
+            for key in ("drive", "brake", "tire_angle"):
+                self.assertTrue((np.asarray(oa[key]) == ob[key].cpu().numpy()).all(), (k, key))
+
+    def test_its_state_is_per_car_and_a_reset_is_masked(self):
+        c = self.make("numpy")
+        for k in range(20):
+            self.out(c, c.xp, k, valid=(True, False, True))
+        self.assertNotEqual(c.integral[0], 0.0)
+        self.assertEqual(c.integral[1], 0.0)      # no command yet: its loop never ran
+        self.assertNotEqual(c.integral[2], 0.0)
+        c.reset_batch(np.array([True, False, False]))
+        self.assertEqual(c.integral[0], 0.0)
+        self.assertNotEqual(c.integral[2], 0.0)
+
+    def test_a_bad_command_is_flagged_in_the_step_and_raised_at_the_check(self):
+        c = self.make("numpy")
+        cm = self.commands(c.xp, 0)
+        cm["value"][1] = np.nan
+        c.step_batch(cm, self.sensors(c.xp, 0), DT)     # tensors only: no raise here
+        with self.assertRaisesRegex(RuntimeError, r"speed_loop: a non-finite command in car 1"):
+            c.check()
+
+
+if __name__ == "__main__":
+    unittest.main()
