@@ -549,6 +549,50 @@ def test_suite_cli_summary_resume_retry(live, where, monkeypatch):
     assert out.getvalue().startswith("failed (expected failed) ")
 
 
+
+def test_a_suites_runs_record_their_seed_scheme_and_resume_keeps_it(live, where, monkeypatch):
+    """#48: each run's result names how its seed was derived; --resume of a directory begun
+    before #48 (no scheme recorded: plus-k) derives the runs it still owes the old way, and
+    one that mixes the schemes is refused."""
+    from scensim import seed_scheme as ss
+    d, _ = live
+    monkeypatch.setattr(run, "scenario_argv", fake(where))
+    (d / "suites").mkdir()
+    (d / "suites" / "s.yaml").write_text(yaml.safe_dump({
+        "scenarios": ["scenarios/three_pilots.xosc"], "repetitions": 3, "seed": 1000,
+        "logging": {"keep": {}}}))
+    assert run.main(["suites/s.yaml", "--project", str(d)], out=io.StringIO()) == 0
+    suite_dir = where["tmp"] / "logs" / "proj" / "suites" / "s"
+    sc = {k: json.loads((suite_dir / f"three_pilots_r{k}" / "result.json").read_text())
+          ["scenario"] for k in range(3)}
+    assert [sc[k]["seed"] for k in range(3)] == [ss.derive(1000, k, "seedseq-v1")
+                                                for k in range(3)]
+    assert all(sc[k]["seed_scheme"] == "seedseq-v1" for k in range(3))
+
+    # as a directory begun before #48: r0 and r1 recorded no scheme, r2 is still owed
+    for k in (0, 1):
+        f = suite_dir / f"three_pilots_r{k}" / "result.json"
+        r = json.loads(f.read_text())
+        r["scenario"].pop("seed_scheme")
+        r["scenario"]["seed"] = 1000 + k
+        f.write_text(json.dumps(r))
+    (suite_dir / "three_pilots_r2").unlink()
+    out = io.StringIO()
+    assert run.main(["suites/s.yaml", "--project", str(d), "--resume"], out=out) == 0
+    r2 = json.loads((suite_dir / "three_pilots_r2" / "result.json").read_text())["scenario"]
+    assert (r2["seed"], r2["seed_scheme"]) == (1002, "plus-k")
+
+    # r2 now says plus-k; r1 is made a seedseq-v1 run: the directory mixes them
+    f = suite_dir / "three_pilots_r1" / "result.json"
+    r = json.loads(f.read_text())
+    r["scenario"]["seed_scheme"] = "seedseq-v1"
+    f.write_text(json.dumps(r))
+    err = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", err)
+    assert run.main(["suites/s.yaml", "--project", str(d), "--resume"],
+                    out=io.StringIO()) == run.EXIT_REFUSED
+    assert "mixes seed schemes: plus-k" in err.getvalue()
+
 TWO_TOWNS = """simulator: carla
 assets:
   - dataset: carla-town-autoware-maps

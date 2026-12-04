@@ -42,6 +42,37 @@ def test_a_missing_run_is_a_problem(tmp_path):
     assert problems == ["a.xosc r1: no result (the reference has passed)"]
 
 
+
+def test_a_run_with_another_seed_names_the_seed_scheme(tmp_path):
+    """#48: a suite re-seeded by another scheme has its runs under other seeds; the problem
+    says so, not only that the reference's run is missing."""
+    ref, got = tmp_path / "ref.csv", tmp_path / "got.csv"
+    seeded = lambda seed: f"x,/a/a.xosc,,1,{seed},passed,,100,physical_verdict=passed,/p\n"
+    ref.write_text(HEAD + seeded(1001))
+    got.write_text(HEAD + seeded(1508206213))
+    problems, _ = t3.compare_rows(t3.read_summary(ref), t3.read_summary(got))
+    assert problems == ["a.xosc r1: no result (the reference has passed); this run has seed "
+                        "1508206213, the reference 1001: another seed_scheme? (#48: seedseq-v1 "
+                        "is the default; pin plus-k in the suite)"]
+
+
+def test_the_suites_whose_references_hold_derived_seeds_pin_plus_k():
+    """#48: a reference recorded run k >= 1 at seed + k; its suite keeps that scheme."""
+    import csv
+    import yaml
+    root = Path(__file__).resolve().parent.parent
+    manifest = yaml.safe_load((root / "scenarios" / "t3.yaml").read_text())
+    for e in manifest["suites"]:
+        ref = root / manifest["references"] / Path(e["project"]).name / f"{e['suite']}.csv"
+        if not ref.is_file():
+            continue
+        with open(ref, newline="") as f:
+            derived = [r for r in csv.DictReader(f) if r["seed"] and int(r["repetition"]) > 0]
+        if derived:
+            suite = yaml.safe_load((root / e["project"] / "suites" / f"{e['suite']}.yaml")
+                                   .read_text())
+            assert suite.get("seed_scheme") == "plus-k", e
+
 def test_the_manifest_names_existing_suites():
     doc = t3.load()
     for e in doc["suites"]:
