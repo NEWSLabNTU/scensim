@@ -10,7 +10,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 REPO = HERE.parents[2]
-DIST = REPO / "scenarios" / "projects" / "leadbrake_rl" / "scenarios" / "leadbrake_dist.xosc"
+PROJECT = HERE / "data" / "leadbrake_rl"     # the project's files the tests read
+DIST = PROJECT / "scenarios" / "leadbrake_dist.xosc"
 CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
 try:
     import torch
@@ -41,7 +42,7 @@ def ks_two(a, b):
     return d
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Distribution(unittest.TestCase):
     N = 10000
 
@@ -87,7 +88,7 @@ class Distribution(unittest.TestCase):
             self.assertAlmostEqual(gap, e["headway"] * e["lead_speed"], places=9)
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Compile(unittest.TestCase):
     def test_it_compiles_on_the_straight_world_and_rebinds_per_slot(self):
         pool = SP.StartPool(DIST, LB.straight_world(), seed=2, chunk=8, background=False,
@@ -115,7 +116,7 @@ class Compile(unittest.TestCase):
 
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Resets(unittest.TestCase):
     def test_a_reset_gives_every_entity_its_records_init(self):
         """A reset slot's lead starts where its new record puts it, at its speed: the pool wrote
@@ -196,7 +197,7 @@ class Resets(unittest.TestCase):
 
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Replay(unittest.TestCase):
     """Stock's evaluator's episodes (--samples-out) replayed as the pool's records."""
 
@@ -281,7 +282,7 @@ def stock_lead(rear0, v0, decel, onset, steps, dt):
     return vs, first
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Lead(unittest.TestCase):
     """243: the lead as SSv2's default vehicle under the storyboard against stock's own lead:
     the brake's rate and sign, and its first step, at stock's 20 Hz policy step; one lead starts
@@ -341,7 +342,7 @@ class Lead(unittest.TestCase):
 
 
 
-@unittest.skipIf(torch is None or not DIST.exists(), "no torch, or no leadbrake_rl project")
+@unittest.skipIf(torch is None, "no torch")
 class Guards(unittest.TestCase):
     """243: the onset condition is the lead's s only on a straight lane along y = 0, the point on
     its line, the lead on the centre line; anything else is refused at the env's start."""
@@ -390,6 +391,54 @@ class Guards(unittest.TestCase):
         self.assertTrue(torch.equal(left, torch.where(small, torch.zeros_like(d), want_l)))
         self.assertTrue(torch.equal(right, torch.where(small, torch.zeros_like(d), want_r)))
         self.assertGreater(float(left[4]), float(right[4]))     # the inner wheel turns more
+
+
+
+class ProjectDir(unittest.TestCase):
+    """scensim #134: the task's project (leadbrake_rl, in 2026-scensim-testing-studies) is a
+    setting, env.project_dir, with no default into a user project; scensim_batch's drift task
+    takes its project the same way (#131)."""
+
+    def setUp(self):
+        try:
+            from scensim_batch.tasks import leadbrake
+        except ImportError:      # pragma: no cover
+            self.skipTest("scensim_batch not importable")
+        self.LB = leadbrake
+
+    def test_no_project_dir_is_refused_by_its_setting(self):
+        with self.assertRaisesRegex(ValueError, r"project_dir is required: pass "
+                                    r"env\.project_dir=<the project's directory> to train_rl\.py"):
+            self.LB.project("")
+
+    def test_a_directory_without_the_distribution_is_refused_by_name(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, r"no scenarios/leadbrake_dist\.xosc"):
+                self.LB.project(tmp)
+
+    def test_the_project_named_is_the_one_used(self):
+        self.assertEqual(self.LB.project(str(PROJECT)), PROJECT)
+
+
+@unittest.skipIf(torch is None, "no torch")
+class ProjectDirCfg(unittest.TestCase):
+    """#134, as #131 for the drift task: train_rl makes the default cfg and sets env.project_dir
+    after, so the default is made with project_dir unset; resolve() then refuses it, and with
+    the fixture's directory set it resolves the pool from there."""
+
+    def test_the_default_is_made_and_resolve_requires_the_project(self):
+        try:
+            from scensim_batch.tasks.leadbrake_env import LeadBrakeEnvCfg
+        except ImportError as e:      # outside Isaac Lab's Python
+            self.skipTest(f"no Isaac Lab: {e}")
+        cfg = LeadBrakeEnvCfg(num_envs=2)
+        self.assertEqual(cfg.project_dir, "")
+        with self.assertRaisesRegex(ValueError, "project_dir is required"):
+            cfg.resolve()
+        cfg.project_dir = str(PROJECT)
+        cfg.resolve()
+        self.assertEqual(cfg.start_pool["distribution"], str(DIST))
 
 
 if __name__ == "__main__":

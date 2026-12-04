@@ -23,7 +23,7 @@ from test_follow_trajectory import POSITION_TOL, YAW_TOL, town01_world, yaw_erro
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
 FIXTURE = HERE / "data" / "seats_k219_speed_dimension.json"
-XOSC = (REPO / "scenarios" / "projects" / "k219_speed_dimension" / "scenarios"
+XOSC = (HERE / "data" / "k219_speed_dimension" / "scenarios"
         / "k219_speed_dimension.xosc")
 DISTANCE = XOSC.with_name("k219_speed_distance.xosc")
 REFUSAL = ("SpeedAction with dynamicsShape linear and dynamicsDimension distance is not "

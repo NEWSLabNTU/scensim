@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 from test_speed_profile_executor import DT, run_sp, torch  # noqa: E402
 from test_follow_trajectory import town01_world  # noqa: E402
 
-K219 = (REPO / "scenarios" / "projects" / "k219_speed_dimension" / "scenarios"
+K219 = (HERE / "data" / "k219_speed_dimension" / "scenarios"
         / "k219_speed_dimension.xosc")
 DISTANCE = K219.with_name("k219_speed_distance.xosc")
 STEPS = int(round(8.0 / DT))

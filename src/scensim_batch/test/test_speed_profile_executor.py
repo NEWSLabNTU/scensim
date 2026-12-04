@@ -33,7 +33,7 @@ from test_follow_trajectory import POSITION_TOL, YAW_TOL, town01_world, yaw_erro
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
 FIXTURE = HERE / "data" / "seats_k23_speed_profile.json"
-XOSC = REPO / "scenarios" / "projects" / "k23_speed_profile" / "scenarios" / "k23_speed_profile.xosc"
+XOSC = HERE / "data" / "k23_speed_profile" / "scenarios" / "k23_speed_profile.xosc"
 CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
 DT = 0.05
 START_FRAMES = 19          # as k23: SSv2's scenario time counts from npc_logic_started

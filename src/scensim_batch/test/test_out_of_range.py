@@ -20,7 +20,7 @@ from test_speed_profile_executor import DT, torch  # noqa: E402
 from test_follow_trajectory import town01_world  # noqa: E402
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
-K219 = REPO / "scenarios" / "projects" / "k219_speed_dimension" / "scenarios" / "k219_speed_dimension.xosc"
+K219 = HERE / "data" / "k219_speed_dimension" / "scenarios" / "k219_speed_dimension.xosc"
 
 
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
