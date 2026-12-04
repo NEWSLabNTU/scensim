@@ -8,8 +8,11 @@ run passes and names the newer run, which gives the verdict. Without this, the o
 blocked the merge until someone reran it (#111). A run cancelled with no newer run of its head
 (cancelled by hand) still fails.
 
-    RESULTS='["success", ...]' CANCELLED=false scripts/ci_verdict.py
-    (in a cancelled run: GITHUB_REPOSITORY, HEAD_SHA, GITHUB_RUN_ID and GH_TOKEN, for `gh api`)
+A cancelled run shows here as a need that ended `cancelled`: `cancelled()` reads false in the
+always() aggregator itself (#121's run 47304977288).
+
+    RESULTS='["success", ...]' scripts/ci_verdict.py
+    (with a cancelled need: GITHUB_REPOSITORY, HEAD_SHA, GITHUB_RUN_ID and GH_TOKEN, for `gh api`)
 """
 import json
 import os
@@ -48,7 +51,7 @@ def runs_of(repo, head_sha):
 
 def main():
     results = json.loads(os.environ["RESULTS"])
-    cancelled = os.environ.get("CANCELLED") == "true"
+    cancelled = "cancelled" in results
     print(f"image, pr, queue-build, queue-rust, queue-pure, queue-test: {results}"
           f"{' (run cancelled)' if cancelled else ''}")
     later = []

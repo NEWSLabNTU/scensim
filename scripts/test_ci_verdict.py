@@ -54,3 +54,17 @@ def test_the_aggregator_runs_on_cancellation_and_asks_the_script():
     run = "\n".join(s.get("run", "") for s in job["steps"])
     assert "scripts/ci_verdict.py" in run
     assert wf["permissions"].get("actions") == "read"   # to list this head's runs
+
+
+def test_a_cancelled_need_is_how_a_cancelled_run_shows(monkeypatch):
+    """cancelled() read false in the always() aggregator of #121's cancelled run 47304977288,
+    whose needs read success, cancelled, then skipped: the script reads the needs."""
+    monkeypatch.setenv("RESULTS", '["success", "cancelled", "skipped", "skipped", "skipped", '
+                                  '"skipped"]')
+    monkeypatch.setenv("HEAD_SHA", "a")
+    monkeypatch.setenv("GITHUB_RUN_ID", "5")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(V, "runs_of", lambda repo, sha: [{"id": 9, "head_sha": "a"}])
+    assert V.main() == 0
+    monkeypatch.setattr(V, "runs_of", lambda repo, sha: [])
+    assert V.main() == 1

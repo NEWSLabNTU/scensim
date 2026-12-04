@@ -454,16 +454,13 @@ jobs:
     timeout-minutes: 5
     # always(): GitHub marks it cancelled, a red required check, in a run the concurrency group
     # cancelled; the verdict passes such a run when a newer run of its head gives the verdict
-    # (status functions such as cancelled() are allowed in `if:` only, hence the marker step)
+    # (a need cancelled is how a cancelled run shows here: cancelled() reads false in this job)
     steps:
       - uses: actions/checkout@v4
         if: always()
         with:
           sparse-checkout: scripts/ci_verdict.py
           sparse-checkout-cone-mode: false
-      - name: This run was cancelled
-        if: cancelled()
-        run: echo "CANCELLED=true" >> "$GITHUB_ENV"
       - name: Verdict
         if: always()
         env:
