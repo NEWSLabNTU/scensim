@@ -1,4 +1,4 @@
-"""An authored Isaac map's stage (roadmap 091 W15, W16; design roboracer-indoor-twin.md 3.4).
+"""An authored Isaac map's stage (roadmap 091 W15, W16; design components-and-stages.md 3.4).
 
 The map check: ``testbench check`` runs scensim_isaac_world's ``stage_record map`` on every map
 whose ``isaac/world.yaml`` says ``authored: true``, in a Python that has pxr (Isaac's, else
@@ -128,7 +128,7 @@ def map_findings(project, settings: dict, host: dict, ws=None) -> list:
             continue
         for p in res.get("problems") or []:
             out.append(Finding(where, p, "fix the stage in Isaac's editor (design "
-                               "roboracer-indoor-twin.md 3)", refused=True))
+                               "components-and-stages.md 3)", refused=True))
         for n in res.get("notes") or []:
             _NOTES.setdefault(str(project), []).append(f"{where}: {n}")
     return out
