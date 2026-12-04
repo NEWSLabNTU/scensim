@@ -9,6 +9,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/GetWeather.srv"
   "srv/LoadMap.srv"
   "srv/SetKnobProfiles.srv"
+  "srv/SetRunSeed.srv"
+  "srv/GetRunSeed.srv"
   "msg/TruthEntity.msg"
   "msg/TruthEntities.msg"
   "msg/TruthContact.msg"

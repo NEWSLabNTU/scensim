@@ -1,0 +1,11 @@
+# What the last Initialize's world applied (scensim #29): the seed the run sent (sent_seed, when
+# has_sent) and the world server's answer, the seed it applied and where it came from
+# (applied_source: "run", "config", "none"; empty from a server that does not say, or before any
+# Initialize). Reading it changes nothing.
+#
+#   ros2 service call /scenario_world_bridge/get_run_seed scensim_interfaces/srv/GetRunSeed
+---
+bool has_sent
+uint64 sent_seed
+uint64 applied_seed
+string applied_source

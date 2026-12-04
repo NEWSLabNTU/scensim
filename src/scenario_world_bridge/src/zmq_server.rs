@@ -87,6 +87,12 @@ impl ZmqServer {
                 WorldCommand::LoadMap(path, reply) => {
                     let _ = reply.send(self.load_map(&path));
                 }
+                WorldCommand::SetRunSeed(seed, reply) => {
+                    let _ = reply.send(self.coordinator.set_run_seed(seed));
+                }
+                WorldCommand::GetRunSeed(reply) => {
+                    let _ = reply.send(self.coordinator.run_seed());
+                }
                 WorldCommand::SetKnobProfiles(json, reply) => {
                     let _ = reply.send(
                         self.coordinator

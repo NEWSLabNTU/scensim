@@ -228,6 +228,9 @@ def test_sampled_runs_carry_their_bound_record_and_replay_exactly(stack_up, wher
         if "car" not in rec:
             assert any(n.startswith("car:") for n in r.sample["unbound"])
         assert r.scenario["parameters"]["gap"] == rec["values"]["gap"]
+        # scensim #29: the record's world seed reached the world, which applied it
+        assert r.world_seed == {"sent": rec["seeds"]["world"], "applied": rec["seeds"]["world"],
+                                "source": "run"}
     # the follower (lifetime: run) got each record's seed for it
     pilot_runs = [json.loads(line) for line in seen.read_text().splitlines()]
     recs = [json.loads((rd / "sample.json").read_text()) for rd in dirs]
@@ -249,6 +252,7 @@ def test_sampled_runs_carry_their_bound_record_and_replay_exactly(stack_up, wher
         json.loads((first / "sample.json").read_text())["seeds"]
     assert json.loads(seen.read_text().splitlines()[-1]).split("--seed ")[1] == \
         str(recs[0]["seeds"]["pilots"]["follower"])
+    assert rr.world_seed["sent"] == orig.world_seed["sent"] == recs[0]["seeds"]["world"]
 
     # fidelity: the replay reached the original's outcome
     out = io.StringIO()

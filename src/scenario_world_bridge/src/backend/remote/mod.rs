@@ -626,6 +626,10 @@ pub struct RemoteBackend {
     episode: u64,
     /// The world server's episode (its LoadWorldReply's episode_id; roadmap 051), 0 unknown.
     world_episode: u64,
+    /// The run's world seed (scensim #29), set before the run, used up by its Initialize.
+    pending_seed: Option<u64>,
+    /// What the last Initialize sent and its world applied.
+    last_seed: super::RunSeed,
     tick_time: Duration,
     wedged: Option<String>,
     server_lost: Option<String>,
@@ -692,6 +696,8 @@ impl RemoteBackend {
             frame: 0,
             episode: 0,
             world_episode: 0,
+            pending_seed: None,
+            last_seed: Default::default(),
             tick_time: Duration::ZERO,
             wedged: None,
             server_lost: None,
@@ -1521,7 +1527,11 @@ impl RemoteBackend {
     /// The world load an `Initialize` makes, and a load between scenarios (`load_map`): end
     /// the previous run, send `LoadWorld` for the episode's map, map its signals, forget its
     /// entities. The server's sim time after the load, ns, when it said.
-    fn load_world(&mut self, episode: &Episode) -> Result<Option<i64>, BackendError> {
+    fn load_world(
+        &mut self,
+        episode: &Episode,
+        run_start: bool,
+    ) -> Result<Option<i64>, BackendError> {
         self.finish_ego_run(true);
         if !self.entities.is_empty() {
             self.log_tracking();
@@ -1588,13 +1598,34 @@ impl RemoteBackend {
                 map_origin: v3(world.map_origin),
                 step_time: episode.step_time,
                 realtime_factor: episode.realtime_factor,
-                seed: 0,
-                has_seed: false,
+                // the run's world seed (scensim #29): every load carries it, the run's own
+                // Initialize uses it up below
+                seed: self.pending_seed.unwrap_or(0),
+                has_seed: self.pending_seed.is_some(),
             }),
             self.load_timeout,
         )?;
-        let (start_ns, world_episode) = match reply.reply {
-            Some(wire::reply::Reply::LoadWorld(l)) => (Some(l.sim_time_ns), l.episode_id),
+        let (start_ns, world_episode) = match &reply.reply {
+            Some(wire::reply::Reply::LoadWorld(l)) => {
+                if run_start {
+                    self.last_seed = super::RunSeed {
+                        sent: self.pending_seed.take(),
+                        applied: l.seed,
+                        source: l.seed_source.clone(),
+                    };
+                    tracing::info!(
+                        "Run seed: sent {:?}, the world applied {} ({})",
+                        self.last_seed.sent,
+                        l.seed,
+                        if l.seed_source.is_empty() {
+                            "not reported"
+                        } else {
+                            &l.seed_source
+                        }
+                    );
+                }
+                (Some(l.sim_time_ns), l.episode_id)
+            }
             _ => (None, 0),
         };
         // An episode change ends every vehicle stack of the old episode (roadmap 051): their
@@ -1660,6 +1691,18 @@ impl RemoteBackend {
 }
 
 impl BridgeBackend for RemoteBackend {
+    fn set_run_seed(&mut self, seed: Option<u64>) -> String {
+        self.pending_seed = seed;
+        match seed {
+            Some(s) => format!("run seed {s}: sent with the run's Initialize"),
+            None => "no run seed: the world uses its own".into(),
+        }
+    }
+
+    fn run_seed(&self) -> super::RunSeed {
+        self.last_seed.clone()
+    }
+
     fn set_knob_profiles(&mut self, json: &str) -> Result<String, BackendError> {
         let parsed = profiles::parse(json).map_err(BackendError::Failed)?;
         if !parsed.is_empty() && !self.offers(wire::Capability::EnvironmentApplied) {
@@ -1703,7 +1746,7 @@ impl BridgeBackend for RemoteBackend {
             realtime_factor: self.realtime_factor,
             lanelet2_map_path: lanelet2_map_path.to_string(),
         };
-        self.load_world(&episode)?;
+        self.load_world(&episode, false)?;
         let dir = map_dir_of(Path::new(lanelet2_map_path));
         let map = dir.file_name().map_or_else(
             || dir.display().to_string(),
@@ -1750,7 +1793,7 @@ impl SimBackend for RemoteBackend {
             episode.step_time,
             episode.lanelet2_map_path
         );
-        let start_ns = self.load_world(episode)?;
+        let start_ns = self.load_world(episode, true)?;
         self.frame = 0;
         self.episode += 1;
         let motion = match self.config.npc_motion {

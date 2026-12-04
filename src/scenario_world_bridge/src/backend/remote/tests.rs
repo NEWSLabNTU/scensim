@@ -2059,7 +2059,10 @@ fn a_start_speed_without_the_capability_is_refused_by_name() {
 }
 
 /// The seeds of every LoadWorld the bridge sends: `(has_seed, seed)`.
-fn seed_recorder() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(bool, u64)>>>) {
+/// Each LoadWorld's (has_seed, seed), in order.
+type SeedLog = std::sync::Arc<std::sync::Mutex<Vec<(bool, u64)>>>;
+
+fn seed_recorder() -> (String, SeedLog) {
     let loads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let seen = loads.clone();
     let mut inner = honest_with(CARLA_LIKE, "one");
@@ -2102,7 +2105,10 @@ fn a_run_seed_is_used_once() {
     b.initialize(&episode()).unwrap();
     assert_eq!(*loads.lock().unwrap(), vec![(true, 0), (false, 0)]);
     let r = b.run_seed();
-    assert_eq!((r.sent, r.applied, r.source.as_str()), (None, 2017, "config"));
+    assert_eq!(
+        (r.sent, r.applied, r.source.as_str()),
+        (None, 2017, "config")
+    );
 }
 
 /// Without a set, no seed is sent; reading what was applied changes nothing.
@@ -2114,7 +2120,10 @@ fn no_seed_unless_set_and_reading_it_back_changes_nothing() {
     b.set_run_seed(Some(9));
     let before = b.run_seed();
     assert_eq!(b.run_seed(), before);
-    assert_eq!(before.sent, None, "the last Initialize's, not the pending seed");
+    assert_eq!(
+        before.sent, None,
+        "the last Initialize's, not the pending seed"
+    );
     b.initialize(&episode()).unwrap();
     assert_eq!(*loads.lock().unwrap(), vec![(false, 0), (true, 9)]);
     assert_eq!(b.run_seed().sent, Some(9));

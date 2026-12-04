@@ -4,6 +4,8 @@
 //!   /scenario_world_bridge/get_weather  scensim_interfaces/srv/GetWeather
 //!   /scenario_world_bridge/load_map     scensim_interfaces/srv/LoadMap (roadmap 077)
 //!   /scenario_world_bridge/set_knob_profiles  scensim_interfaces/srv/SetKnobProfiles (092 K9)
+//!   /scenario_world_bridge/set_run_seed  scensim_interfaces/srv/SetRunSeed (scensim #29)
+//!   /scenario_world_bridge/get_run_seed  scensim_interfaces/srv/GetRunSeed
 //!
 //! and, with `truth_topic:=true`, the truth stream's publishers (roadmap 092 K4,
 //! [`crate::truth_topic`]), which the world-owning thread publishes on.
@@ -31,11 +33,13 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use rclrs::{CreateBasicExecutor, IntoPrimitiveOptions};
+use scensim_interfaces::srv::get_run_seed::{GetRunSeed_Request, GetRunSeed_Response};
 use scensim_interfaces::srv::get_weather::{GetWeather_Request, GetWeather_Response};
 use scensim_interfaces::srv::load_map::{LoadMap_Request, LoadMap_Response};
 use scensim_interfaces::srv::set_knob_profiles::{
     SetKnobProfiles_Request, SetKnobProfiles_Response,
 };
+use scensim_interfaces::srv::set_run_seed::{SetRunSeed_Request, SetRunSeed_Response};
 use scensim_interfaces::srv::set_weather::{SetWeather_Request, SetWeather_Response};
 
 use scensim_interfaces::msg::{TruthEntities, TruthFrame};
@@ -47,6 +51,8 @@ pub const SET_WEATHER: &str = "~/set_weather";
 pub const GET_WEATHER: &str = "~/get_weather";
 pub const LOAD_MAP: &str = "~/load_map";
 pub const SET_KNOB_PROFILES: &str = "~/set_knob_profiles";
+pub const SET_RUN_SEED: &str = "~/set_run_seed";
+pub const GET_RUN_SEED: &str = "~/get_run_seed";
 
 /// The Lanelet2 file a map directory holds, as SSv2 names it.
 pub const LANELET2_FILE: &str = "lanelet2_map.osm";
@@ -59,6 +65,10 @@ pub enum WorldCommand {
     LoadMap(String, oneshot::Sender<Result<String, String>>),
     /// The run's knob profiles, JSON (092 K9); what was set, or why not.
     SetKnobProfiles(String, oneshot::Sender<Result<String, String>>),
+    /// The run's world seed (scensim #29; None: none); what was set.
+    SetRunSeed(Option<u64>, oneshot::Sender<String>),
+    /// What the last Initialize sent and its world applied.
+    GetRunSeed(oneshot::Sender<crate::backend::RunSeed>),
 }
 
 /// The Lanelet2 file of `path`: a map directory's `lanelet2_map.osm`, or the file itself.
@@ -154,6 +164,20 @@ pub fn start(
                         move |req: SetKnobProfiles_Request| set_knob_profiles(tx.clone(), req),
                     )?
                 };
+                let seeds = {
+                    let set_tx = tx.clone();
+                    let get_tx = tx.clone();
+                    (
+                        node.create_async_service::<scensim_interfaces::srv::SetRunSeed, _>(
+                            SET_RUN_SEED,
+                            move |req: SetRunSeed_Request| set_run_seed(set_tx.clone(), req),
+                        )?,
+                        node.create_async_service::<scensim_interfaces::srv::GetRunSeed, _>(
+                            GET_RUN_SEED,
+                            move |_: GetRunSeed_Request| get_run_seed(get_tx.clone()),
+                        )?,
+                    )
+                };
                 // The truth topics (roadmap 092 K4): created here, published from the
                 // world-owning thread.
                 let truth = if truth {
@@ -177,7 +201,7 @@ pub fn start(
                     (node, config_param),
                     set,
                     get,
-                    (load, profiles),
+                    (load, profiles, seeds),
                     truth,
                 ))
             })();
@@ -302,6 +326,46 @@ async fn set_knob_profiles(
     };
     tracing::info!("{SET_KNOB_PROFILES} -> {message}");
     SetKnobProfiles_Response { success, message }
+}
+
+async fn set_run_seed(
+    tx: mpsc::Sender<WorldCommand>,
+    req: SetRunSeed_Request,
+) -> SetRunSeed_Response {
+    let seed = req.has_seed.then_some(req.seed);
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let reply = if tx.send(WorldCommand::SetRunSeed(seed, reply_tx)).is_err() {
+        Err("the bridge is shutting down".to_string())
+    } else {
+        reply_rx
+            .await
+            .map_err(|_| "the bridge dropped the request".to_string())
+    };
+    let (success, message) = match reply {
+        Ok(m) => (true, m),
+        Err(m) => (false, m),
+    };
+    tracing::info!("{SET_RUN_SEED} {seed:?} -> {message}");
+    SetRunSeed_Response { success, message }
+}
+
+async fn get_run_seed(tx: mpsc::Sender<WorldCommand>) -> GetRunSeed_Response {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let r = if tx.send(WorldCommand::GetRunSeed(reply_tx)).is_err() {
+        None
+    } else {
+        reply_rx.await.ok()
+    };
+    let r = r.unwrap_or(crate::backend::RunSeed {
+        source: "unknown: the bridge did not answer".into(),
+        ..Default::default()
+    });
+    GetRunSeed_Response {
+        has_sent: r.sent.is_some(),
+        sent_seed: r.sent.unwrap_or(0),
+        applied_seed: r.applied,
+        applied_source: r.source,
+    }
 }
 
 #[cfg(test)]

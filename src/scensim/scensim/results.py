@@ -143,12 +143,16 @@ class RunResult:
     # scenario, by name) and evaluated on the truth trace (scensim.requirements.result_block);
     # absent from runs that declare none
     requirements: dict = None
+    # scensim #29, additive: the run's world seed, {sent, applied, source}: what the run sent
+    # (its sample record's, None without one) and what the world server applied (source run,
+    # config, none; empty when it did not say); absent from runs not on a stack
+    world_seed: dict = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
-                  "commands", "debug", "requirements"):
+                  "commands", "debug", "requirements", "world_seed"):
             if d.get(k) is None:
                 d.pop(k)
         return {"schema": d.pop("schema"), **d}
@@ -191,7 +195,7 @@ class RunResult:
 
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
-        "error", "clock", "commands", "debug", "requirements")
+        "error", "clock", "commands", "debug", "requirements", "world_seed")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
