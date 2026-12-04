@@ -31,6 +31,8 @@ workflows measured.
    default token start no workflows. Not an auto-merge arm: under a required queue an armed,
    green PR stayed out of it, and the queue refuses a PR whose `CI` has not passed (#72).
    By hand: `gh pr merge <n> --rebase` on a green PR enqueues it; never `--auto`.
+   Until the App exists (the org variable `SCENSIM_APP_ID` empty) the workflow only says it is
+   disabled and passes (#126); enqueue by hand.
 4. The queue tests batches of up to 4 PRs on top of `main` and merges a green batch by rebase,
    so history stays linear. A red PR is ejected and the rest retried.
 5. Rebasing an open PR re-runs only the cheap lane; the heavy lane runs once per batch.

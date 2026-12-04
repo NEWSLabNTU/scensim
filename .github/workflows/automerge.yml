@@ -14,6 +14,8 @@
 # SCENSIM_APP_PRIVATE_KEY): what the default token does starts no workflows, so a queue entry it
 # made would never run CI. Both triggers run this repository's default-branch workflow with its
 # secrets: it checks out nothing, runs none of the PR's code and reads the PR from the API.
+# Until the App exists (SCENSIM_APP_ID empty), the automerge job is skipped and the job
+# `disabled` says so instead, so a run passes rather than failing at the token (#126).
 name: automerge
 
 on:
@@ -30,12 +32,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  disabled:
+    # no App yet (#126): say so and pass, instead of failing at the token on every CI completion
+    if: vars.SCENSIM_APP_ID == ''
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    steps:
+      - name: Automerge is disabled
+        run: |
+          msg="automerge: disabled until the GitHub App exists (the org variable SCENSIM_APP_ID is empty); mark a green PR ready and enqueue it with gh pr merge --rebase"
+          echo "::notice::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
   automerge:
-    # a CI run counts only when it was a pull request's and it passed
+    # the App exists (#126), and a CI run counts only when it was a pull request's and it passed
     if: >-
+      vars.SCENSIM_APP_ID != '' && (
       github.event_name == 'pull_request_target' ||
       (github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success')
+       github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
