@@ -104,9 +104,12 @@ def test_sample_sits_beside_the_old_keys_and_they_are_unchanged(where, maps_hub)
                    {"distribution": "../scenarios/sampled_dist.xosc", "n": 1, "seed": 2}]}))
     specs, _ = run.expand(d / "suites" / "both.yaml", d)
     old = [s for s in specs if s.sample is None]
+    from scensim import seed_scheme as ss
+    r1 = ss.derive(1000, 1, "seedseq-v1")   # #48: the default scheme
     assert [(s.key, s.seed) for s in old] == [
-        ("three_pilots_outcome-passed_r0", 1000), ("three_pilots_outcome-passed_r1", 1001),
-        ("three_pilots_outcome-failed_r0", 1000), ("three_pilots_outcome-failed_r1", 1001)]
+        ("three_pilots_outcome-passed_r0", 1000), ("three_pilots_outcome-passed_r1", r1),
+        ("three_pilots_outcome-failed_r0", 1000), ("three_pilots_outcome-failed_r1", r1)]
+    assert all(s.seed_scheme is None for s in specs if s.sample is not None)
     new = [s for s in specs if s.sample is not None]
     assert [(s.key, s.seed) for s in new] == [("sampled_s0_r0", 1), ("sampled_s1_r0", 1),
                                               ("sampled_s0_r0", 2)]
@@ -508,7 +511,7 @@ def test_repetitions_and_seeds_of_a_bound_scenario_each_bind_their_own_parameter
     spec's anchor binding wrote the bound value into the second's, which was then refused as
     given. Repetitions, --seeds and a suite's repetitions each give a spec its own dict."""
     sc = _cs7_on_a_resolved_exit(tmp_path)
-    for kw in ({"repeat": 2}, {"repeat": 3, "seed": 1}):
+    for kw in ({"repeat": 2}, {"repeat": 3, "seed": 1, "seed_scheme": "plus-k"}):  # --seeds 1-3
         specs, _ = run.expand(sc, tmp_path, params={"cyclist_s": [20.0]}, **kw)
         assert len(specs) == kw["repeat"]
         assert len({id(s.parameters) for s in specs}) == len(specs)

@@ -5,4 +5,6 @@
 scenarios: [scenarios/four_pilots.xosc]
 repetitions: 5
 seed: 1000
+# seed + k, as its T3 reference was recorded (#48: seedseq-v1 is the default)
+seed_scheme: plus-k
 retry: {on: error, times: 1}

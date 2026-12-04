@@ -246,6 +246,9 @@ def problems(d) -> list:
         out.append("scenario.repetition: expected an integer >= 0")
     if sc.get("seed") is not None and not _is_int(sc["seed"]):
         out.append("scenario.seed: expected an integer or null")
+    # #48, additive: how the seed came from the suite's base seed; absent: plus-k (or no seed)
+    if sc.get("seed_scheme") is not None and not isinstance(sc["seed_scheme"], str):
+        out.append("scenario.seed_scheme: expected a string or null")
 
     ss = obj("ssv2")
     for k in ("failures", "errors"):
