@@ -73,6 +73,23 @@ class InitSpeed(unittest.TestCase):
         got = A.init_speed_check(compiled(), tr, S)
         self.assertEqual(got["follower"]["seats"], [8.0, 8.4, 8.8, 9.2, 9.6, 10.0])
 
+    def test_r3_seats_starts_are_taken_and_a_wrong_start_is_not(self):
+        """scensim #95: the follower of #74's r3 (platoon_town01-init204, Init 8 m/s, an IDM)
+        on CARLA, its seats speeds S .. S + 5 from the runs' truth. BEFORE (the lead crawling)
+        its IDM brakes first; AFTER (the lead at 8 m/s, 25 m ahead) it accelerates at
+        +0.76 m/s^2. Both are the model's own command, both are taken. A start that is not
+        the Init speed at S is refused."""
+        before = [0.0, 0.0, 0.0, 8.0, 7.961, 7.933, 7.916, 7.955, 7.994]
+        after = [0.0, 0.0, 0.0, 8.0, 8.039, 8.076, 8.113, 8.15, 8.185]
+        for name, speeds in (("before", before), ("after", after)):
+            with self.subTest(name):
+                got = A.init_speed_check(compiled(), trace(speeds), S)
+                for g, w in zip(got["follower"]["seats"], speeds[S:], strict=True):
+                    self.assertAlmostEqual(g, w)
+        wrong = [0.0, 0.0, 0.0, 0.83, 1.66, 2.5, 3.3, 4.1, 4.9]   # started near rest
+        with self.assertRaisesRegex(A.NoAgreement, r"follower.*8\.0.*0\.83"):
+            A.init_speed_check(compiled(), trace(wrong), S)
+
     def test_a_drop_toward_rest_is_named_a_reset(self):
         tr = trace([0.0, 0.0, 0.0, 8.0, 8.0, 8.0, 0.0, 0.5, 1.0])
         with self.assertRaisesRegex(A.NoAgreement, r"follower.*0\.000 m/s at S \+ 3.*reset"):
