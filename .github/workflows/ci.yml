@@ -447,8 +447,12 @@ jobs:
   # was cancelled fails it.
   CI:
     needs: [image, pr, queue-build, queue-rust, queue-pure, queue-test]
-    # not on a push to main: that run builds main's cache and is no verdict on anything
-    if: always() && github.event_name != 'push'
+    # not on a push to main: that run builds main's cache and is no verdict on anything. Not in
+    # a cancelled run (#119): a pull_request run superseded by a newer one is cancelled, and a
+    # verdict from it read its needs as cancelled and failed the required check, blocking the
+    # merge until rerun. !cancelled() still runs it when a need failed; a cancelled run leaves
+    # `CI` skipped, and the superseding run (or the merge queue's, never cancelled) gives it
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
