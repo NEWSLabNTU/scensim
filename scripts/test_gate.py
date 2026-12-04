@@ -43,7 +43,8 @@ def repo(tmp_path):
 BLAS_OK = "echo 'OpenBLAS core: Haswell in /stub'; echo 'result: ok'"
 
 
-def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, **stub_env):
+def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, script=GATE,
+         **stub_env):
     # the stub's own settings reach it through the clean environment's only door: a wrapper
     wrapper = tmp_path / f"just-{dirname}"
     exports = "".join(f"export {k}={v}\n" for k, v in stub_env.items())
@@ -63,7 +64,7 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, **
     if isaac:
         env["ISAAC_ROOT"] = isaac
     d = tmp_path / "gates" / dirname
-    p = subprocess.run(["bash", str(GATE), "HEAD", str(d)], cwd=r, env=env,
+    p = subprocess.run(["bash", str(script), "HEAD", str(d)], cwd=r, env=env,
                        capture_output=True, text=True)
     return p, d
 
@@ -215,6 +216,44 @@ def test_a_gate_gpu_that_names_no_gpu_is_refused(tmp_path):
                     host={"GATE_GPU": bad})
         assert p.returncode == 2, (bad, p.stdout, p.stderr)
         assert "GATE_GPU" in p.stderr and not d.exists(), (bad, p.stderr)
+
+
+
+def driver(tmp_path):
+    """A driver checkout: a repository whose scripts/gate.sh is this gate.sh, committed."""
+    dr = tmp_path / "driver"
+    (dr / "scripts").mkdir(parents=True)
+    script = dr / "scripts" / "gate.sh"
+    script.write_text(GATE.read_text())
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+               GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+    subprocess.run(["git", "init", "-q", str(dr)], check=True)
+    subprocess.run(["git", "-C", str(dr), "add", "scripts/gate.sh"], check=True)
+    subprocess.run(["git", "-C", str(dr), "commit", "-qm", "driver"], check=True, env=env)
+    head = subprocess.run(["git", "-C", str(dr), "rev-parse", "HEAD"], capture_output=True,
+                          text=True, check=True).stdout.strip()
+    return script, head
+
+
+def test_the_line_names_the_driver_whose_gate_script_ran(tmp_path):
+    # issue #109: `just gate` runs the calling checkout's gate.sh, so the line names that
+    # checkout's commit; a stale driver then shows in the attestation
+    r, stub = repo(tmp_path)
+    script, head = driver(tmp_path)
+    p, d = gate(r, stub, tmp_path, script=script)
+    assert p.returncode == 0, p.stderr
+    line = p.stdout.strip().splitlines()[-1]
+    assert f"; cpu-only; driver {head[:8]}; colcon-cargo-ros2 " in line
+    assert "+edited" not in line
+
+
+def test_an_edited_driver_script_is_marked(tmp_path):
+    r, stub = repo(tmp_path)
+    script, head = driver(tmp_path)
+    script.write_text(script.read_text() + "\n# a local edit\n")
+    p, d = gate(r, stub, tmp_path, script=script)
+    assert p.returncode == 0, p.stderr
+    assert f"; driver {head[:8]}+edited; " in p.stdout.strip().splitlines()[-1]
 
 
 # --- scripts/gate_clean.sh: a landed gate's worktree goes, a rebased one's SHA is tagged ----
