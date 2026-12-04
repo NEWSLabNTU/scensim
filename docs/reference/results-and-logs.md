@@ -112,6 +112,15 @@ A result that compares lidar points with the truth should allow for it.
 because CARLA has no per-actor physics material. On CARLA 1.0 it is also what Chaos keeps from
 the blueprint's asset. It is absent when nothing was left out.
 
+`world_seed` is the seed the world ran with (scensim #29). Before the scenario starts, every
+run hands the bridge its record's `seeds.world`, or no seed for a run without a record, so no
+run inherits another's. `sent` is that seed (`null`: none); `applied`, the seed the world
+server used; `source`, where it came from: `run` (the one sent), `config` (none was sent and
+the world server's configured seed applied), `none` (the world has no randomness a seed
+drives, Isaac today; `applied` is then 0); `""` from a world server older than the seed, and
+`unknown: ...` when the bridge did not answer the read-back. A bridge that refuses the seed,
+or does not answer, is an `infra` error (`stack`).
+
 Event types: `collision.vehicle`, `collision.pedestrian`, `collision.static`, `red_light`,
 `off_lane`, `stuck`, `route_complete`, `pilot.restart`, `stack.error`.
 

@@ -18,6 +18,21 @@ pub trait BridgeBackend: SimBackend {
     /// `~/set_knob_profiles` (roadmap 092 K9): the run's knob profiles, JSON
     /// (`remote::profiles`), replacing the last run's; what was set, for the reply.
     fn set_knob_profiles(&mut self, json: &str) -> Result<String, BackendError>;
+    /// `~/set_run_seed` (scensim #29): the run's world seed (None: the run has none), sent in
+    /// the LoadWorld of the run's `Initialize`, which uses it up; a load between scenarios
+    /// carries it without using it. What was set, for the reply.
+    fn set_run_seed(&mut self, seed: Option<u64>) -> String;
+    /// `~/get_run_seed`: what the last `Initialize` sent and its world applied; no side effect.
+    fn run_seed(&self) -> RunSeed;
+}
+
+/// What the last `Initialize` sent as the run's world seed and what its world server applied
+/// (scensim #29): `source` "run", "config" or "none", empty when it did not say or before any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunSeed {
+    pub sent: Option<u64>,
+    pub applied: u64,
+    pub source: String,
 }
 
 /// The fake loads a map as it initializes, at the default step.
@@ -34,5 +49,11 @@ impl BridgeBackend for fake::FakeBackend {
     fn set_knob_profiles(&mut self, json: &str) -> Result<String, BackendError> {
         let p = remote::profiles::parse(json).map_err(BackendError::Failed)?;
         Ok(format!("{} knob profile(s)", p.len()))
+    }
+    fn set_run_seed(&mut self, seed: Option<u64>) -> String {
+        format!("run seed {seed:?}")
+    }
+    fn run_seed(&self) -> RunSeed {
+        RunSeed::default()
     }
 }

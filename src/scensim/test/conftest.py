@@ -159,6 +159,26 @@ def bridge_up(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def run_seed_bridge(monkeypatch):
+    """No bridge in these tests: the run flow's set_run_seed and get_run_seed (scensim #29)
+    answer as a bridge whose world applied the run's seed, its config's (2017) without one.
+    test_run_seed checks the calls themselves against its own fake."""
+    from scensim import run
+    state = {"seed": None}
+
+    def call(rec, argv, timeout=20.0):
+        if argv[3] == run.SET_RUN_SEED:
+            has = "has_seed: true" in argv[5]
+            state["seed"] = int(argv[5].split("seed: ")[-1].rstrip("}")) if has else None
+            return "response:\nSetRunSeed_Response(success=True, message='set')\n", ""
+        s = state["seed"]
+        return ("response:\nGetRunSeed_Response(has_sent=" + str(s is not None) + ", sent_seed="
+                + str(s or 0) + ", applied_seed=" + str(2017 if s is None else s)
+                + ", applied_source='" + ("config" if s is None else "run") + "')\n"), ""
+    monkeypatch.setattr(run, "_seed_call", call)
+
+
+@pytest.fixture(autouse=True)
 def carla_serving(monkeypatch):
     """No CARLA in these tests: a stack whose host settings name no CARLA (no root, the
     default start mode) takes the port as external, as before G39 refused it; a test that

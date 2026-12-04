@@ -1642,6 +1642,42 @@ def _profiles_argv(profiles: list) -> list:
                            default_flow_style=True, width=10 ** 9).strip()]
 
 
+SET_RUN_SEED = "/scenario_world_bridge/set_run_seed"
+# how the run flow reaches the bridge's run-seed services (tests swap in a fake bridge)
+_seed_call = _ros_call
+GET_RUN_SEED = "/scenario_world_bridge/get_run_seed"
+
+
+def send_run_seed(rec, spec, call=_ros_call):
+    """`(the seed sent or None, why the run cannot go on or "")` (scensim #29): every run sends
+    the bridge its sample record's world seed before SSv2 starts, or none for a run without a
+    record, so no run inherits another's. The bridge puts it in the run's LoadWorld, where it
+    wins over the world server's own config."""
+    seed = ((getattr(spec, "sample", None) or {}).get("seeds") or {}).get("world")
+    seed = None if seed is None else int(seed)
+    req = f"{{has_seed: {'true' if seed is not None else 'false'}, seed: {seed or 0}}}"
+    out, err = call(rec, ["ros2", "service", "call", SET_RUN_SEED,
+                          "scensim_interfaces/srv/SetRunSeed", req])
+    if "success=True" not in out:
+        m = re.search(r"message='([^']*)'", out)
+        return seed, ("run seed: the bridge's set_run_seed refused or did not answer: "
+                      f"{(m.group(1) if m else '') or err or 'no answer'}")
+    return seed, ""
+
+
+def read_run_seed(rec, call=_ros_call) -> dict:
+    """result.json's `world_seed` (scensim #29): what the run's Initialize sent and its world
+    applied, {sent, applied, source}, read from the bridge's get_run_seed, which changes
+    nothing; source "unknown: ..." when it did not answer."""
+    out, err = call(rec, ["ros2", "service", "call", GET_RUN_SEED,
+                          "scensim_interfaces/srv/GetRunSeed"])
+    f = dict(re.findall(r"(has_sent|sent_seed|applied_seed|applied_source)=('[^']*'|\w+)", out))
+    if "applied_source" not in f:
+        return {"sent": None, "applied": None, "source": f"unknown: {err or 'no answer'}"}
+    return {"sent": int(f["sent_seed"]) if f.get("has_sent") == "True" else None,
+            "applied": int(f["applied_seed"]), "source": f["applied_source"].strip("'")}
+
+
 def apply_profiles(rec, spec, psettings, project=None, call=_ros_call):
     """`(plan, why the run cannot go on or "")` for a run's knob profiles (092 K9): every run of
     a testbench that declares a profile knob sends its profiles to the bridge, an empty list
@@ -2066,6 +2102,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         samples = [host_sample()]
 
     knob_block = None
+    world_seed_block, seed_sent = None, False   # scensim #29
     procs, recorders = [], []
     attached = []   # the run's attachments (scensim.attachments)
     run_procs = {}   # entity -> its launch process, for a run's own pilots
@@ -2186,6 +2223,15 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                 kind = ("knob_refused" if knob_block is None or knob_block.get("refused")
                         or knob_block.get("error") else "knob_mismatch")
                 infra.append(results.Infra(kind, why_not))
+        # the run's world seed (scensim #29): every run's, none for a run without a record, so
+        # none is inherited; the bridge sends it in the run's LoadWorld
+        if not infra and sc is not None:
+            sent, why_seed = send_run_seed(rec, spec, call=_seed_call)
+            seed_sent = not why_seed
+            run_events.append({"t_wall": time.time(), "event": "run_seed.sent", "seed": sent,
+                               "ok": seed_sent})
+            if why_seed:
+                infra.append(results.Infra("stack", why_seed))
         if not infra:
             wants = judgesmod.needed(config.project_settings(project).get("judges"))
             for name, domain, rargv in recordmod.plan(run_dir, capture, pilots,
@@ -2308,6 +2354,13 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             why = None
         if why:
             infra.append(results.Infra("command_lag", why))
+    # scensim #29: what the run's Initialize sent and its world applied; a run that ended before
+    # SSv2 initialized leaves its seed pending, so it is cleared for the next run
+    if seed_sent:
+        if ssv2 is not None:
+            world_seed_block = read_run_seed(rec, call=_seed_call)
+        else:
+            send_run_seed(rec, None, call=_seed_call)
     # 092 K9: each knob profile's commanded and read-back values, from the gap trace's knob
     # lines; one the world did not follow within its tolerance makes it an error run
     profile_plan = (knob_block or {}).pop("_profile_plan", None)
@@ -2497,6 +2550,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
         commands=commands_block, debug=debug_options(pilots, project) or None,
+        world_seed=world_seed_block,
         requirements=requirements_block(
             spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
             else None) if junit.is_file() else None)
