@@ -14,9 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 GLOBS = ("scripts/test_*.py", "scripts/*/test_*.py")
 EXCLUDED = {
-    # the user-site lane: they import the CARLA client, installed with pip --user (issue 260)
-    "scripts/test_coop_pilots_dir.py": "run by the user-site lane (the CARLA client)",
-    "scripts/test_crossing_aw_score.py": "run by the user-site lane (the CARLA client)",
     "scripts/test_world_conformance.py": "run by its own lane, against a running world server",
     "scripts/test_scenario_vehicle.py": "run by the vehicles lane",
     "scripts/test_catalog_scenarios.py": "run by the vehicles lane",

@@ -45,6 +45,13 @@
 
 ### Interface changes
 
+- **The cooperation research moved out** (#130): the conflict-zone protocol (`czp`), the
+  `coop_pilots` package, `scripts/coop`, the C2B, S5 and E2 projects, and roadmaps 074, 078 and
+  084 are in their own repository (NEWSLabNTU/2026-coop-czp, private), with their history.
+  `scensim_launch` no longer depends on `czp`. `vehicle_agent.launch.xml` drops its
+  `interaction_strategy` arguments: a project starts its own nodes beside the vehicle side with
+  `user_launch:=<its launch file>`, the generic hook. The `carla-coop-scenario-maps` dataset is
+  no longer in `scensim assets`; the coop strategy atlas moved with the studies.
 - **Removed: acb's `seed_localization_on_attach` and `publish_direct_localization`**, and the
   agent's `position_tolerance` and `yaw_tolerance`; each is refused by name.
   `pilots/autoware.launch.xml`'s `gnss_enabled` is now true with a relay too.

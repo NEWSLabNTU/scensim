@@ -16,13 +16,12 @@ ROOT = Path(__file__).resolve().parents[1]
 # - scensim_launch: play_launch is installed with pip --user by design, and its launcher tests
 #   spawn ~/.local/bin/play_launch, which inherits the variable and cannot import itself without
 #   the user site (10 tests skip, one fails). That lane must not import what a numpy 2 breaks:
-#   test_the_lanes_with_the_user_site_import_no_scipy_or_torch;
-# - the scripts tests that import the CARLA client (arena, crossing_aw), also pip --user: without
-#   the user site they skip (14 tests).
+#   test_the_lanes_with_the_user_site_import_no_scipy_or_torch.
+# (The scripts tests that imported the CARLA client moved with the cooperation research to
+# NEWSLabNTU/2026-coop-czp, #130.)
 WITH_USER_SITE = ("PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q "
                   "src/scensim_sampler/test/test_record.py",
-                  "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test",
-                  "python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py")
+                  "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test")
 # What a numpy 2 in ~/.local breaks: compiled modules built against the system's numpy 1.x.
 # numpy itself is fine either way (scensim_launch's svl_to_carla imports it).
 BROKEN_BY_A_USER_NUMPY = ("scipy", "torch")

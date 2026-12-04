@@ -5,8 +5,8 @@
 # Each entry: project (a directory holding testbench.yaml), suite (under its suites/), sim, and
 # what the host needs; minutes, a rough wall time with the stack's start, splits the set
 # across hosts (`--part i/n`); `part: k, parts: n` pins a project to host k of n (the
-# release runs' assignment, 2026-11-16: 1 swb 118, 2 swb 241, 3 swb 243) (`long: true`: tens of minutes). c2b, e2 and s5 reach into scripts/coop:
-# they run in this repository, never a copy. A scenario expected to fail says so in its suite's `expect:`, so the
+# release runs' assignment, 2026-11-16: 1 swb 118, 2 swb 241, 3 swb 243) (`long: true`: tens of minutes). (c2b, e2
+# and s5 moved with the cooperation research, #130.) A scenario expected to fail says so in its suite's `expect:`, so the
 # suite still exits 0 on it; the reference records the verdict either way.
 references: scenarios/t3-references
 suites:
@@ -26,9 +26,6 @@ suites:
   - {project: scenarios/projects/set050, suite: bench, sim: carla, part: 2, parts: 3, minutes: 10}       # npc_20
   - {project: scenarios/projects/set050, suite: two_av, sim: carla, part: 2, parts: 3, minutes: 15}      # two Autoware stacks
   - {project: scenarios/projects/set050_tour, suite: tour, sim: carla, part: 1, parts: 3, minutes: 25, needs: [tensorrt], long: true}  # ~20 min
-  - {project: scenarios/projects/c2b, suite: c2b, sim: carla, part: 3, parts: 3, minutes: 40}
-  - {project: scenarios/projects/s5, suite: s5, sim: carla, part: 1, parts: 3, minutes: 30, needs: [tensorrt], long: true}  # one 7 s run fails physical_verdict as expected
-  - {project: scenarios/projects/e2, suite: e2, sim: carla, part: 2, parts: 3, minutes: 10}
   - {project: src/scensim_examples/projects/safety_suite, suite: nightly, sim: carla, part: 1, parts: 3, minutes: 55, copy: true}
   - {project: src/scensim_examples/projects/multi_pilot, suite: cut_in_seeds, sim: carla, part: 3, parts: 3, minutes: 15, copy: true}
   # Isaac Sim 6.1, Town01 (077 T2's five pilot cells, swb 241)

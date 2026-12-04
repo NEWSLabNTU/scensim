@@ -16,8 +16,6 @@
   <exec_depend>scenario_world_bridge</exec_depend>
   <exec_depend>scenario_agent_relay</exec_depend>
   <exec_depend>scensim_agent</exec_depend>
-  <!-- vehicle_agent.launch.xml: interaction_strategy:=true (roadmap 078) -->
-  <exec_depend>czp</exec_depend>
   <!-- scensim.launch.py: the project, seat and pilots plan (scensim.stack) -->
   <exec_depend>scensim</exec_depend>
   <!-- every launch here runs on Cyclone DDS (config/cyclonedds-localhost.xml), which a stock
