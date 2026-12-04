@@ -342,16 +342,12 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
         """The fields into the env's own settings; again at the env's start, after the
         trainer's arguments have set the fields."""
         import os
-        from pathlib import Path
         for name, arg in RETIRED_ENV.items():
             if name in os.environ:
                 raise ValueError(f"{name} is retired: a project setting, pass {arg} to "
                                  "train_rl.py instead")
-        if not self.project_dir:
-            raise ValueError("project_dir is required: pass env.project_dir=<the project's "
-                             "directory> to train_rl.py")
-        project = Path(self.project_dir)
-        scen = project / "scenarios"
+        project_ = project(self.project_dir)
+        scen = project_ / "scenarios"
         if self.starts == "stock":
             self.start_pool = {"distribution": str(scen / "mushr_drift_dist.xosc"),
                                "run_knobs": "scensim_batch.tasks.drift_start:reference_points"}
@@ -371,7 +367,7 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
         self.vesc_driver = {}
         if self.drift_component:
             import yaml
-            path = project / self.vesc_params
+            path = project_ / self.vesc_params
             doc = yaml.safe_load(path.read_text())
             self.component_params = dict(doc["params"])
             self.vesc_driver = dict(doc["driver"])
@@ -389,6 +385,24 @@ RETIRED_ENV = {"SCENSIM_DRIFT_STARTS_UNIFORM": "env.starts=uniform",
                "SCENSIM_DRIFT_STARTS": "env.starts_log=<jsonl>",
                "SCENSIM_DRIFT_POOL_SEED": "env.pool_seed=<n>",
                "SCENSIM_DRIFT_COMPONENT": "env.drift_component=<name>"}
+
+
+DISTRIBUTION = "scenarios/mushr_drift_dist.xosc"
+
+
+def project(project_dir):
+    """The MuSHR drift project's directory (#131: a user's project, NEWSLabNTU/2026-scensim-
+    offroad's scenarios/projects/mushr_drift), as leadbrake's `project` (#134): an empty one is
+    refused by name, and one without the start distribution, naming the file."""
+    from pathlib import Path
+    if not project_dir:
+        raise ValueError("project_dir is required: pass env.project_dir=<the project's "
+                         "directory> to train_rl.py")
+    d = Path(project_dir)
+    if not (d / DISTRIBUTION).is_file():
+        raise ValueError(f"project_dir={project_dir}: no {DISTRIBUTION} there (the MuSHR drift "
+                         "project's directory)")
+    return d
 
 
 def _oval_world():
