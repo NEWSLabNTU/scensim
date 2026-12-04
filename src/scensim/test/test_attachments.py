@@ -274,7 +274,7 @@ def _platoon_with_init_speed(tmp_path):
     the model follower's Init (issue 175)."""
     import re
     import shutil
-    src = Path(__file__).resolve().parents[3] / "scenarios" / "projects" / "k13_platoon"
+    src = Path(__file__).resolve().parent / "data" / "k13_platoon"
     (tmp_path / "scenarios").mkdir()
     shutil.copy(src / "testbench.yaml", tmp_path / "testbench.yaml")
     xml = (src / "scenarios" / "platoon_town01.xosc").read_text()
@@ -307,7 +307,7 @@ def test_seats_refuse_a_model_entitys_initial_speed_naming_175(tmp_path):
     except R.Refused as e:
         assert "issue 175" in str(e)
     # the scenario as written (no Init speed) is not refused for it
-    plain = Path(__file__).resolve().parents[3] / "scenarios" / "projects" / "k13_platoon" \
+    plain = Path(__file__).resolve().parent / "data" / "k13_platoon" \
         / "scenarios" / "platoon_town01.xosc"
     assert at.initial_speed_problems(plain, P.read_scenario(plain).entities) == []
 

@@ -364,11 +364,10 @@ def test_a_layout_prop_in_a_stretch_beside_a_zone_warns_at_run_and_is_refused_by
     assert project.zone_problems(d, tb) == []
 
 
-REPO = Path(__file__).resolve().parents[3] / "scenarios" / "projects"
+# k9f_zones's files this reads (the project is in 2026-scensim-testing-studies)
+REPO = Path(__file__).resolve().parent / "data"
 
 
-@pytest.mark.skipif(not (REPO / "k9f_zones" / "testbench.yaml").is_file(),
-                    reason="the repository's scenarios/projects is not beside this package")
 def test_k9f_zones_sets_ice_at_goal_either_way_and_passes_the_rule(tmp_path):
     """092 K9f-a's exit testbench: both goal_surface values set ice_at_goal's class on its own
     copy of town01_route, the check finds nothing, and CARLA would refuse it by name."""

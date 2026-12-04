@@ -21,7 +21,7 @@ from test_speed_profile_executor import DT, run_sp, torch  # noqa: E402
 from test_follow_trajectory import town01_world  # noqa: E402
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
-BASE = (REPO / "scenarios" / "projects" / "k219_speed_dimension" / "scenarios"
+BASE = (HERE / "data" / "k219_speed_dimension" / "scenarios"
         / "k219_speed_dimension.xosc")
 
 

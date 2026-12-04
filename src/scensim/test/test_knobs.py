@@ -754,12 +754,10 @@ def test_k9e_a_fields_read_back_lands_in_its_knobs_entry_and_needs_the_gap_trace
     assert "environment: values are read back from the gap trace" in why
 
 
-REPO = Path(__file__).resolve().parents[3]
-CS3 = REPO / "scenarios" / "projects"
+# k9_cs3 and k9_cs3_isaac's files this reads (the projects are in 2026-scensim-testing-studies)
+CS3 = Path(__file__).resolve().parent / "data"
 
 
-@pytest.mark.skipif(not (CS3 / "k9_cs3_isaac" / "testbench.yaml").is_file(),
-                    reason="the repository's scenarios/projects is not beside this package")
 def test_k9e_cs3_binds_the_same_on_carla_and_isaac(tmp_path):
     """092 K9e step 1: k9_cs3 and k9_cs3_isaac, the same scenario byte for byte, give the same
     spec the same bound values (barrier_lane, light, the pilot's map) and the same knob plan

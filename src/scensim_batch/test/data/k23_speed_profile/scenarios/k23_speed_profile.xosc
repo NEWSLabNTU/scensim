@@ -1,0 +1,224 @@
+<?xml version="1.0"?>
+<!--
+	K2.3 (roadmap 092): SSv2's SpeedProfileAction on default vehicles, the reference for the
+	batch's port. After SSv2's own example (LongitudinalAction.SpeedProfileAction.yaml) at street
+	speeds, on Town01's two long straight lanes by follow_to_goal's start: the westbound 6583
+	(x 325.6 to 101.4, y about -129.5) and the eastbound 5230 (x 101.4 to 325.6, y about -133.5).
+	Each vehicle is held at rest in Init (speed 0) until its profile starts at t = 1 s:
+	- `pos` on 6583 at x = 300: followingMode position (each entry LINEAR at the default
+	  max_acceleration, or in its `time`): 5 m/s, then -2 m/s in 6 s (reversing), then 3 m/s;
+	- `fol` on 6583 at x = 200, 100 m ahead of `pos`: followingMode follow with DynamicConstraints
+	  (max speed 10, acceleration and deceleration 1.5 m/s^2, their rates 1 m/s^3): 4, -1.5, 2;
+	- `rel` on 5230 at x = 150: followingMode follow, entityRef pos (each entry `pos`'s speed plus
+	  its value): +1, -1.
+	SSv2 starts an entry when the entity's speed equals the previous one's to within the double
+	epsilon (functional/equal_to.hpp 42-54), and completes the action after the last.
+	The ego (CARLA's BasicAgent) drives 15 m on 5230 at x = 305, 155 m ahead of `rel`.
+	Success: 30 s pass. Failure: the ego touches any of them.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-11-30T00:00:00+00:00" description="K2.3: SSv2's SpeedProfileAction, both following modes, relative, reversing" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<CatalogLocations>
+		<VehicleCatalog>
+			<Directory path="$(env SCENSIM_VEHICLES)" />
+		</VehicleCatalog>
+	</CatalogLocations>
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<CatalogReference catalogName="vehicles" entryName="tesla_model3">
+				<ParameterAssignments>
+					<ParameterAssignment parameterRef="maxSpeed" value="50" />
+					<ParameterAssignment parameterRef="maxAcceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxDeceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxSteering" value="0.5" />
+				</ParameterAssignments>
+			</CatalogReference>
+			<ObjectController><Controller name="Autoware"><Properties>
+				<Property name="maxJerk" value="1.5" /><Property name="minJerk" value="-1.5" />
+			</Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="pos">
+			<Vehicle name="pos" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="fol">
+			<Vehicle name="fol" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="rel">
+			<Vehicle name="rel" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="ego">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="305.00" y="-133.50" z="0.30" h="0.0" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><RoutingAction><AcquirePositionAction><Position>
+						<WorldPosition x="320.00" y="-133.50" z="0.00" h="0.0" p="0" r="0" />
+					</Position></AcquirePositionAction></RoutingAction></PrivateAction>
+				</Private>
+				<Private entityRef="pos">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="300.00" y="-129.51" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+				<Private entityRef="fol">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="200.00" y="-129.46" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+				<Private entityRef="rel">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="150.00" y="-133.43" z="0.30" h="0.0" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction>
+						<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+						<SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget>
+					</SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="k23_speed_profile">
+			<Act name="act">
+				<ManeuverGroup maximumExecutionCount="1" name="pos_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="pos" /></Actors>
+					<Maneuver name="pos_maneuver">
+						<Event name="pos_profile" priority="parallel">
+							<Action name="pos_speed_profile">
+								<PrivateAction><LongitudinalAction>
+									<SpeedProfileAction followingMode="position">
+										<SpeedProfileEntry speed="5" />
+										<SpeedProfileEntry speed="-2" time="6" />
+										<SpeedProfileEntry speed="3" />
+									</SpeedProfileAction>
+								</LongitudinalAction></PrivateAction>
+							</Action>
+							<StartTrigger><ConditionGroup><Condition name="pos_t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="fol_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="fol" /></Actors>
+					<Maneuver name="fol_maneuver">
+						<Event name="fol_profile" priority="parallel">
+							<Action name="fol_speed_profile">
+								<PrivateAction><LongitudinalAction>
+									<SpeedProfileAction followingMode="follow">
+										<DynamicConstraints maxSpeed="10" maxAcceleration="1.5" maxAccelerationRate="1.0" maxDeceleration="1.5" maxDecelerationRate="1.0" />
+										<SpeedProfileEntry speed="4" />
+										<SpeedProfileEntry speed="-1.5" />
+										<SpeedProfileEntry speed="2" />
+									</SpeedProfileAction>
+								</LongitudinalAction></PrivateAction>
+							</Action>
+							<StartTrigger><ConditionGroup><Condition name="fol_t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="rel_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="rel" /></Actors>
+					<Maneuver name="rel_maneuver">
+						<Event name="rel_profile" priority="parallel">
+							<Action name="rel_speed_profile">
+								<PrivateAction><LongitudinalAction>
+									<SpeedProfileAction followingMode="follow" entityRef="pos">
+										<SpeedProfileEntry speed="1" />
+										<SpeedProfileEntry speed="-1" />
+									</SpeedProfileAction>
+								</LongitudinalAction></PrivateAction>
+							</Action>
+							<StartTrigger><ConditionGroup><Condition name="rel_t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="1" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="end_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="end_conditions">
+						<Event name="time_up" priority="parallel">
+							<Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="30" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="touched" priority="parallel">
+							<Action name="touched_exit"><UserDefinedAction><CustomCommandAction type="exitFailure" /></UserDefinedAction></Action>
+							<StartTrigger>
+								<ConditionGroup><Condition name="c_pos" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="pos" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+								<ConditionGroup><Condition name="c_fol" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="fol" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+								<ConditionGroup><Condition name="c_rel" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="rel" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+							</StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger><ConditionGroup><Condition name="start" delay="0" conditionEdge="none"><ByValueCondition>
+					<SimulationTimeCondition value="0" rule="greaterThan" />
+				</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>
