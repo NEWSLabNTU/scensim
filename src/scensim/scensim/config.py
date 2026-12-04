@@ -59,9 +59,9 @@ DEFAULTS = {
     # and its runtime for every pilot on rmw: zenoh, e.g. {router: tcp/localhost:7447, runtime:
     # "(net: (worker_threads: 8))"} (roadmap 096 A); "" router: no zenoh pilot runs here
     "zenoh": {"router": "", "runtime": ""},
-    # world.bind: the host the CARLA world server's protocol (and its sensor-release channel)
-    # binds. 127.0.0.1: this host only. Another address (this host's LAN address, or 0.0.0.0)
-    # lets a client on another machine drive this CARLA, as from a simulator service. The
+    # world.bind: the host the world server's protocol binds, CARLA's (with its sensor-release
+    # channel) or Isaac's (#86). 127.0.0.1: this host only. Another address (this host's LAN
+    # address, or 0.0.0.0) lets a client on another machine drive this simulator. The
     # protocol has no authentication: a trusted, isolated LAN only, never a routed or shared
     # network (docs/reference/host-settings.md)
     "world": {"bind": "127.0.0.1"},

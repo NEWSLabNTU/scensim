@@ -7,6 +7,7 @@
 
     play_launch launch FLAGS scensim_launch isaac_simulation.launch.xml [isaac_port:=5590]
         [ssv2_port:=5555] [agent_port:=5560] [world_render:=true] [gap_trace_dir:=DIR]
+        [world_bind:=<host>]
 -->
 <launch>
   <!-- One DDS transport for every process of a run (roadmap 070, frictions 8 and 14): Cyclone
@@ -16,7 +17,8 @@
   <arg name="dds_config" default="$(env CYCLONEDDS_URI file://$(find-pkg-share scensim_launch)/config/cyclonedds-localhost.xml)" description="CYCLONEDDS_URI for every process this launch starts (default: the environment's, else scensim_launch's localhost profile)"/>
   <set_env name="CYCLONEDDS_URI" value="$(var dds_config)"/>
   <set_env name="RMW_IMPLEMENTATION" value="$(env RMW_IMPLEMENTATION rmw_cyclonedds_cpp)"/>
-  <arg name="isaac_port" default="5590" description="the Isaac world server's port on 127.0.0.1"/>
+  <arg name="isaac_port" default="5590" description="the Isaac world server's port (on world_bind)"/>
+  <arg name="world_bind" default="$(env WORLD_BIND 127.0.0.1)" description="the host the Isaac world server binds (world.bind); default WORLD_BIND, else 127.0.0.1. The bridge dials it, or 127.0.0.1 when it is loopback or every interface"/>
   <arg name="world_render" default=""/>
   <arg name="world_request_timeout_seconds" default=""/>
   <arg name="world_load_timeout_seconds" default=""/>
@@ -32,7 +34,8 @@
   <arg name="vehicle_catalogs" default="" description="vehicle catalog(s), comma- or colon-separated, the ego spec_hash check reads beside the installed sim_vehicle_spec one (a car from another repository); added to the config file key vehicle_catalogs; empty = none added"/>
 
   <include file="$(find-pkg-share scensim_launch)/launch/simulation.launch.xml">
-    <arg name="world_endpoint" value="tcp://127.0.0.1:$(var isaac_port)"/>
+    <!-- the bind host, or 127.0.0.1 when it is loopback or every interface -->
+    <arg name="world_endpoint" value="tcp://$(eval &quot;'127.0.0.1' if '$(var world_bind)' in ('', '0.0.0.0', '*', 'localhost', '127.0.0.1') else '$(var world_bind)'&quot;):$(var isaac_port)"/>
     <arg name="world_render" value="$(var world_render)"/>
     <arg name="world_request_timeout_seconds" value="$(var world_request_timeout_seconds)"/>
     <arg name="world_load_timeout_seconds" value="$(var world_load_timeout_seconds)"/>
