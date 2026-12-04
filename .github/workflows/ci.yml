@@ -33,9 +33,13 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # a push's build is superseded by the next push's: a burst of merges builds the newest main
+  # a push's build is superseded by the next push's: a burst of merges builds the newest main.
+  # A PR's runs are never cancelled in progress (#119): a body edit, `ready` or a push starts a
+  # run that queues behind the running one, which runs to the end and judges its own event (a
+  # cancelled one left a red `CI` that blocked the merge until rerun, #111); a pending run that a
+  # newer one replaces is dropped before any job and leaves no check
   group: ci-${{ github.event_name == 'push' && 'main-cache' || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 # #88: OpenBLAS 0.3.20 (the image's, Ubuntu 22.04's) runs a wrong-result DGEMM kernel
 # ("Cooperlake") on some recent Intel runners (a Xeon 6973P-C: every float64 numpy matmul
