@@ -411,10 +411,10 @@ test *args:
     set -e
     # a retired setting (SCENSIM_SLOW_CI, ...) is refused by name, not silently unread (issue 237)
     source "{{lib}}"; scensim_reject_env
-    groups=(rust static scripts launch scensim roboracer agent sampler batch world-server isaac-world isaac-python profile vehicles)
+    groups=(rust static scripts launch scensim agent sampler batch world-server isaac-world isaac-python profile vehicles)
     # the groups that need no colcon install: CI runs them beside the build, with the
     # workspace's Python packages from the source tree (as its PR lane)
-    pure=(roboracer sampler batch world-server isaac-world)
+    pure=(sampler batch world-server isaac-world)
     only="" shard=""
     for a in "$@"; do
         case "$a" in
@@ -515,13 +515,6 @@ test *args:
         else
             PYTHONNOUSERSITE=1 python3 -m pytest -q src/scensim/test
         fi
-    fi
-    # The RoboRacer example's pure parts: the stand-in component, the protocol, the harness's
-    # quantities and bands, the fit's stages, the recovery check (roadmap 091 W23, W10)
-    # Without the user site, as scensim_isaac_world's step: their scipy and torch are the system's,
-    # which a numpy 2 in ~/.local breaks at import ("cannot import name 'Inf'", "_ARRAY_API")
-    if want roboracer; then
-        PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scenarios/projects/roboracer/test scenarios/projects/roboracer/component/roboracer_vesc/test
     fi
     # The agent SDK and protocol, and the relay against it (roadmap 030); without the user site,
     # as the lanes above: its aeb_ttc test imports scensim_batch's torch, which a numpy 2 in

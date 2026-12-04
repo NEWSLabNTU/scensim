@@ -207,8 +207,6 @@ jobs:
             lane=$(python3 scripts/scripts_lane.py)
             python3 -m pytest -q -p no:cacheprovider $lane \
               --deselect scripts/test_user_site_rule.py::test_the_lanes_with_the_user_site_import_no_scipy_or_torch
-            python3 -m pytest -q -p no:cacheprovider scenarios/projects/roboracer/test \
-              scenarios/projects/roboracer/component/roboracer_vesc/test
             python3 -m unittest discover -s src/scensim_world_protocol/scensim_world_server/test
           elif [ "$PART" = python-b ]; then
             # one pytest each, as in `just test` (test files of the same name in both), less
@@ -365,7 +363,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        only: ["roboracer,sampler", "batch,world-server,isaac-world"]
+        only: ["sampler", "batch,world-server,isaac-world"]
     name: queue-pure (${{ matrix.only }})
     runs-on: ubuntu-22.04
     timeout-minutes: 30

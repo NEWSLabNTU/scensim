@@ -1,14 +1,25 @@
-# A RoboRacer indoor twin: the design (roadmap 091 step 1)
+# Vehicle components and authored stages: the design
 
-This note fixes four interfaces before any code is written (091 step 2 onward):
+Formerly sections 1 to 4 of roboracer-indoor-twin.md (moved to NEWSLabNTU/2026-roboracer-twin,
+private).
 
-- the plug-in point for the user's control component;
-- the authored USD stage as the source of truth;
-- the vehicle interface for an `ackermann_msgs` stack;
-- the measurement protocol and its acceptance bands.
+This note is the design of four scensim interfaces:
+
+- the plug-in point for a user's control component (section 1);
+- the component's interface, its substep contract, commands, sensors, naming and batched form
+  (section 2);
+- an authored USD stage as the source of truth for a map (section 3);
+- the vehicle interface for an `ackermann_msgs` or VESC stack (section 4).
+
+It was written as sections 1 to 4 of the RoboRacer indoor twin's design (roadmap 091 step 1,
+approved by 133 on 2026-11-20). The twin, its measurement protocol and its procedure moved to
+NEWSLabNTU/2026-roboracer-twin (private) on 2026-12-04 (#132); these generic parts stay here.
+The section numbers are the original ones, which code in scensim and its components cites.
 
 Read against `sim_vehicle_ecu` b4dda7d (`signals`, `calibration`, `powertrain.make`, `ecu`) and
-aib b05142f (`rig`, `gen`, `isaac/vehicle.py`, `isaac/ego.py`, `runner`). Status: approved by 133 on 2026-11-20, with its four notes folded in.
+aib b05142f (`rig`, `gen`, `isaac/vehicle.py`, `isaac/ego.py`, `runner`). Where the text names
+a RoboRacer, a VESC or f1tenth_system, they are the example the interfaces were designed
+against.
 
 ## 1. Where the component sits today
 
@@ -335,10 +346,11 @@ At 256 slots it is about 80 times faster than the loop, and at 2048 about 400 ti
 per-slot Python generator the factors are about 20 and 30: the generator costs about 0.15 us
 per slot-step.
 
-The vectorised reference is the roboracer project's stand-in VESC component (091 W23,
-`scenarios/projects/roboracer/component`). Once W23 lands it is converted to this form, as an
+The vectorised reference was the roboracer project's stand-in VESC component (091 W23), an
 example in that project and not a shipped model: a car's control component stays the user's
-(091), and one model is kept, not two.
+(091), and one model is kept, not two. The project moved to NEWSLabNTU/2026-roboracer-twin
+(private) with the VESC. scensim's own test component (`src/scensim_batch/test/data/`, #132)
+now exercises this form in the batch's device-residency test.
 
 ## 3. The USD stage as the source of truth
 
@@ -425,7 +437,8 @@ This is what makes "set the floor's friction in the editor" work. Highest first:
 2. **the authored `scensim:surface` class** on the collider or an ancestor;
 3. **the authored physics material's `dynamicFriction`**, taken as the peak friction of our
    tires on that ground, on the same scale as the class table's `mu`. That is the quantity the
-   user measures (5, M6). Internally it is divided by the reference class's `mu` (1.12, the
+   user measures (the twin's measurement M6, in its design's section 5,
+   now in NEWSLabNTU/2026-roboracer-twin (private)). Internally it is divided by the reference class's `mu` (1.12, the
    issue 013 reference: the Model 3's tire on asphalt) before it scales the car's tire table,
    exactly as a class's `mu` is, so a floor authored at 1.12 drives as asphalt does. This is
    not PhysX's own meaning. For PhysX it is the coefficient between two colliders, and the
@@ -471,7 +484,7 @@ Each run's `result.json` gets `provenance.stage`:
 
 The pilot's vehicle side gets a profile, `vehicle_interface: ackermann | vesc | autoware`
 (default `autoware`). It sets the topics, and the command type of 2.3 that it hands the
-component. Topic names follow f1tenth_system's `humble-devel` (6, the reference stack) and are
+component. Topic names follow f1tenth_system's `humble-devel` (the twin's reference stack) and are
 remappable per pilot (`remap:`), since stacks differ (f1tenth_gym_ros uses `/ego_racecar/odom`).
 
 ### 4.1 In
@@ -500,243 +513,3 @@ The last message on any of the motor topics wins, as on the VESC driver.
 `vesc_msgs` is a build dependency of the vehicle side only for the `vesc` profile. It comes
 from the user's workspace, which a VESC stack already has, so scensim does not vendor it.
 
-## 5. The measurement protocol and acceptance bands
-
-The same manoeuvres are run on the real car, on the real floor, and on the twin. The fitting
-harness (step 6) compares them. Each real manoeuvre is repeated **at least 5 times** at the
-same condition, from the same battery state window (for example 7.6 to 8.2 V on a 2S pack),
-with tires at room temperature.
-
-### 5.1 Instrumentation
-
-- **The real car.** A rosbag of the commands (`/drive` or the VESC commands), `/sensors/core`,
-  `/sensors/imu/raw`, `/odom` and `/scan`.
-- **The external reference.** Motion capture if the field has it; otherwise lidar scan
-  matching against a prior map of the field (the stack's own localisation, at 40 Hz), stated in
-  the record.
-- **Clocks.** The bag's stamps, with no wall-clock mixing.
-- **The twin.** The same topics, in the run's `record/` at `capture: full`, plus ground truth.
-
-### 5.2 Manoeuvres and quantities
-
-| # | manoeuvre | conditions | quantities |
-|---|---|---|---|
-| M1 | speed step from rest, straight | commanded 1, 2, 4 m/s and the highest safe speed | dead time (s), 10-90 % rise time (s), overshoot (%), steady speed (m/s) |
-| M2 | coast-down | from steady 2 and 4 m/s to a neutral command (`current: 0`) | speed against time; fitted `a(v) = c0 + c2 v^2` (m/s^2) |
-| M3 | braking | from steady 2 and 4 m/s, commanded speed 0 (and `brake` current for `vesc`) | stopping time (s) and distance (m) |
-| M4 | steering step | at 1 m/s, centre to full lock and back, both sides | steering dead time and rate (rad/s), from the yaw rate's rise |
-| M5 | steady circles | tire angles 0.1, 0.2 and 0.3 rad and full lock, both sides, at 1, 2 and 3 m/s | radius (m), yaw rate (rad/s); the understeer gradient (rad per m/s^2) from the angle against lateral acceleration |
-| M6 | grip limit | on a circle, speed raised slowly until the car slides | lateral acceleration at the slide (m/s^2), giving the floor's peak friction (3.3, 3) |
-| M6b | rear grip limit | a 6 s circle at 0.2 rad from 2.5 and 3 m/s, then a 20 A brake current for 1.5 s with the steering held, both sides | the sideslip's peak (rad) and the heading's change over the brake (rad), giving the rear's friction through the twin (091 W10) |
-| M7 | laps, closed loop | the user's stack, 5 laps, at the stack's race settings | lap time (s), the speed profile along the lap, minimum wall distance (m) |
-
-M1 to M4 fit the component. M5 and M6 fit the tyres and the floor: the spec's tyre stiffness,
-and the floor's friction authored in the stage. On a car that understeers, M6's slide is the
-front's, so M6b brakes in a turn to bring the rear to its limit: the load moves forward and the
-braking spends the rear's grip. Its quantities are transient, so they feed the twin-in-the-loop
-refinement of the rear's friction, not the steady-turn tyre fit. M7 is the acceptance of the whole twin, which
-091's success sentence names.
-
-### 5.3 Acceptance bands
-
-For each quantity at each condition:
-- `real` is the set of at least 5 real values;
-- `res` is the measurement resolution: 1/rate of the topic it is read from for times, the
-  reference's position noise for distances (about 0.02 m with motion capture, 0.05 m with scan
-  matching).
-
-The twin's value passes when it lies in
-**`[min(real) - res, max(real) + res]`**: within the real car's spread, widened by what the
-measurement cannot tell apart. This is 091's "within the spread of the real car's, measured the
-same way".
-
-Two refinements:
-- **A spread smaller than the resolution.** The band is `mean(real) ± 2 res`, so that a very
-  repeatable real car does not demand an impossible match.
-- **Curves.** M1's and M2's speed traces pass when their RMS difference from the real runs'
-  mean trace is at most 1.5 times the largest RMS difference of a real run from that same mean.
-  So the twin is no further from the average run than the real runs are from each other, with a
-  margin.
-
-The twin is deterministic, so one run per condition is enough, unless the component models
-noise. Then it gets 5 seeds and the same rule applies to their range. A failed band is
-reported per quantity and condition, never averaged away, by the harness of step 6.
-
-## 6. What this leaves to the later steps
-
-- **Step 2.** The `scensim.vehicle_components` entry point group:
-  - `Ecu` behind the interface;
-  - `ideal` and `ev` registered;
-  - the `component` model in `sim_vehicle_ecu`;
-  - aib's `Vehicle.apply` calling the component;
-  - `testbench check`'s import and cost checks;
-  - a sample component in a test workspace outside scensim's repositories.
-- **Step 3.** These parameters are tuned for a full-size car and must be fitted again for
-  a small one, and the physics rate chosen:
-  - PhysX's slip denominators (4 m/s), `est_slip_offset`;
-  - the sticky-tyre thresholds, the suspension frequency, the wheel inertia.
-
-  Its open risks (133's study, approved by the user, 2026-11-20):
-  - PhysX's tyre model against foam and soft RC tyres;
-  - a light car's jitter (forums suggest steps of 5-10 ms or smaller);
-  - wall and cone collisions, with restitution and friction measured, not assumed.
-- **Step 3b, fitting.** A tool that fits the spec and the component from logged manoeuvres:
-  - **Score.** The long-horizon trajectory error from matched starts, not the one-step error.
-  - **Method.** First on-track identification (arXiv 2411.17508: a Pacejka tyre from on-track
-    F1TENTH data in under a minute). Fitting through a differentiable simulator is an option
-    later.
-  - **Order.** Identification runs first (arXiv 2606.22062: a few identification rollouts close
-    most of the gap).
-  - **Randomisation.** Only around the fit, in a band no wider than the real runs' own spread
-    (5.3).
-- **Step 4.** `authored: true` maps:
-  - the material and `scensim:surface` readers in the surface layer;
-  - the session-layer rule;
-  - `provenance.stage`;
-  - the minimal lanelet2 loop.
-
-  The field stage is layered (3.1, 3.4):
-  - **Visual.** A visual layer from a scan (Isaac's NuRec Gaussian splats, or a mesh), with
-    the raw scan kept beside it as evidence.
-  - **Physics.** A physics layer of colliders authored in Isaac, required because splats have
-    no collision.
-  - **Measured attributes.** Tilt-test friction and object masses go on the prims with their
-    source (`scensim:source`, a note or a file of the measurement).
-  - **Hashes.** `provenance.stage` hashes every layer, the scan's included.
-- **Validation (step 6's harness).** Three levels:
-  - (a) **the component alone**: logged commands replayed into it against the logged VESC
-    telemetry (`/sensors/core`), with no physics;
-  - (b) **the car**: M1 to M6's bands (5.3);
-  - (c) **laps with the user's stack**: M7.
-- **Session conditions.** Battery voltage, floor state (clean, dusty, waxed: the user's words)
-  and tyre age (km or laps since new), recorded with every run and every real log, and
-  compared before two are matched.
-  - The component may declare `battery_voltage` as an input (2.4). It is a session value, not
-    ground truth: constant per run, or a discharge profile the run gives.
-  - A learned VESC model in the style of ANYmal's actuator net (arXiv 1901.08652) needs it.
-- **Friction two ways.** An inclined-plane tilt test of the tyre on the floor (ASTM G219 style)
-  and M6's grip limit must agree, within their measurement resolutions, before the value goes
-  into the stage (3.3).
-- **Step 5.** The two new profiles:
-  - the `ackermann` and `vesc` vehicle-interface profiles;
-  - a planar lidar profile (Hokuyo UST-10LX class: 270 deg, 1081 beams, 40 Hz, 0.06 to 10 m),
-    checked against a real scan of the field.
-- **The reference stack** for step 5 is f1tenth_system (github.com/f1tenth/f1tenth_system),
-  branch `humble-devel`, which f1tenth's install docs (f1tenth.readthedocs.io) clone for ROS 2
-  Humble (133, 2026-11-20). The repository's default branch is `jazzy-devel`; step 5 checks its
-  topic names against 4 before relying on them. Autoware's own RoboRacer reference design
-  (f1tenth_galactic) is old and is not used.
-  - Bringup: `ros2 launch f1tenth_stack bringup_launch.py`, with vesc_driver_node,
-    ackermann_to_vesc_node, vesc_to_odom_node, ackermann_mux, joy_teleop and urg_node.
-  - The `vesc` profile mirrors vesc_driver_node exactly, so the user's ackermann_to_vesc and
-    vesc_to_odom run unchanged:
-    - commands in: `commands/motor/speed`, `duty_cycle`, `current`, `brake` and
-      `commands/servo/position`;
-    - out: `/sensors/core`, `/sensors/imu/raw`, `/sensors/servo_position_command`.
-    - The gains (`speed_to_erpm_gain` and `_offset`, `steering_angle_to_servo_gain` and
-      `_offset`) are the user's, in their own launch configuration.
-  - Another stack is a remap (`remap:`), or a profile of its own if its commands differ.
-- **The names, checked** (241, 2026-11-20, roadmap 091 W18):
-  - The two branches agree. Between `humble-devel` and `jazzy-devel`, `f1tenth_stack`'s
-    `vesc.yaml`, `sensors.yaml`, `mux.yaml` and `bringup_launch.py` are identical. Their `vesc`
-    submodules (`ros2` at 153998d, `jazzy` at 1bc8251) have the same `vesc_driver.cpp`.
-  - The driver's topics are relative names, so a namespace moves them all:
-    - it takes `commands/motor/{duty_cycle,current,brake,speed,position}` and
-      `commands/servo/position`;
-    - it publishes `sensors/core`, `sensors/imu` (`vesc_msgs/VescImuStamped`),
-      `sensors/imu/raw` and `sensors/servo_position_command`.
-    - The `vesc` profile publishes all four, `sensors/imu` included (4.2).
-  - `vesc_to_odom` takes `sensors/core` and, with `use_servo_cmd_to_calc_angular_velocity: true`
-    (the shipped `vesc.yaml`), `sensors/servo_position_command`. It publishes `odom`, with
-    `wheelbase: 0.25`. The servo echo is therefore required, not optional.
-  - The bringup connects `ackermann_mux` to `ackermann_to_vesc`: the mux publishes
-    `ackermann_cmd` (`ackermann_mux.cpp`), which `ackermann_to_vesc` takes. The launch's remap of
-    `ackermann_cmd_out` to `ackermann_drive` names a topic the mux does not have, so it changes
-    nothing. (The first reading of this check, from the launch alone, said they were not
-    connected; the mux's source corrects it, 2026-11-20.) The twin's two profiles:
-    - the `ackermann` profile takes `/drive`, the mux's navigation input (`mux.yaml`);
-    - the `vesc` profile takes the driver's own inputs.
-  - Two more details from the bringup:
-    - `throttle_interpolator` is in the launch but not added, so `commands/motor/speed` comes
-      straight from `ackermann_to_vesc`;
-    - the lidar frame is a static transform, `base_link` to `laser` at (0.27, 0, 0.11) m, and
-      the spec's lidar mount should match the user's car, not this default.
-
-## 7. Procedure
-
-The end-to-end steps a user follows to build the two twins and join them (133's draft, the
-user's request, 2026-11-20). "Who" says who does the step: the user, a scensim tool, or both.
-"Provided by" names the 091 step that provides the tool or the interface the step needs.
-
-```mermaid
-flowchart TB
-    subgraph MAP["Map twin"]
-        direction TB
-        F1["F1 Survey<br/>scan the field, control points, floor flatness"]
-        F2["F2 Stage layers<br/>visual (splats or mesh), evidence (raw scan),<br/>physics colliders authored in Isaac"]
-        F3["F3 Materials<br/>tilt-test friction per zone,<br/>wall and cone drop and push tests, masses"]
-        F4["F4 Maps for the stacks<br/>occupancy map (user), lanelet loop (scensim)"]
-        F5{"F5 Check<br/>map check, simulated lidar<br/>against real scans"}
-        F1 --> F2 --> F3 --> F4 --> F5
-    end
-    subgraph CAR["Vehicle twin"]
-        direction TB
-        V1["V1 Spec<br/>measured geometry, mass, inertia,<br/>wheels, tyres, steering"]
-        V2["V2 Log the real car<br/>M1 to M6, 5 times each,<br/>session conditions, reference poses"]
-        V3{"V3 The user's component<br/>VESC, motor, servo, fitted from logs<br/>check (a): component replay"}
-        V4{"V4 Car physics<br/>fit tyre and suspension by<br/>long-horizon error, choose the rate<br/>check (b): M1 to M6 bands"}
-        V1 --> V2 --> V3 --> V4
-    end
-    F3 -. "tilt-test friction<br/>must agree with M6" .- V4
-    F5 --> J1
-    V4 --> J1
-    J1{"J1 The user's stack<br/>f1tenth_system at the vesc level<br/>check (c): M7 laps"}
-    J2["J2 Freeze a twin release<br/>spec hash, component version,<br/>stage hash, session conditions"]
-    J3["J3 Upkeep<br/>floor, tyres or battery changed:<br/>rerun the measurements, refit"]
-    J1 --> J2 --> J3
-    J3 -. "floor" .-> F3
-    J3 -. "tyres, battery" .-> V2
-
-    classDef user fill:#e8f1fb,stroke:#3b6ea5,color:#0b2540
-    classDef check fill:#fdf3e1,stroke:#b07d1a,color:#3d2a05
-    classDef release fill:#e9f6ec,stroke:#3a8a4f,color:#0d3318
-    class F1,F2,F3,F4,V1,V2 user
-    class F5,V3,V4,J1 check
-    class J2,J3 release
-```
-
-Blue: steps the user does with their own equipment and Isaac's editor. Amber: checks, run with
-scensim's tools (map check, fitting tool, harnesses (a) to (c)). Green: the twin release and its
-upkeep. Dotted lines: the friction cross-check and the upkeep loops.
-
-### 7.1 The map twin
-
-| # | step | who | provided by |
-|---|---|---|---|
-| F1 | **Survey.** Scan the field (handheld or terrestrial lidar, or a photo scan), with taped or total-station control points for scale and level, and a floor flatness map. | user | (the user's equipment) |
-| F2 | **Stage layers**, in metres, Z up (3.1): the visual layer (splats or a mesh); the evidence layer (the raw scan); and the physics colliders (floor, walls, cones) authored in Isaac. | user, in Isaac's editor | step 4 (the layered stage, the session-layer rule) |
-| F3 | **Materials.** Measure, then store on the prims with their source (`scensim:source`): the tyre-on-floor friction per floor zone by the tilt test, agreeing with M6 (6, "friction two ways"; entered as `dynamicFriction`, 3.3); wall and cone friction and restitution (drop and push tests); object masses. | user (measures), Isaac's editor (stores) | step 4 (the readers), step 6 (the guide's tests) |
-| F4 | **Maps for the stacks**, from the same scan: the 2D occupancy map the user's stack localises on, which is the user's (3.1); and the minimal lanelet2 loop SSv2 needs. | user (occupancy map), scensim tool (lanelet loop) | step 4 (the loop's generator) |
-| F5 | **Check.** The map check: units and axes, no PhysX vehicle prim, every layer and asset resolved and hashed. Then the simulated lidar against real scans at known poses. | scensim tools | step 4 (map check, `provenance.stage`), step 5 (the planar lidar profile) |
-
-### 7.2 The vehicle twin
-
-| # | step | who | provided by |
-|---|---|---|---|
-| V1 | **Spec.** Measured geometry, mass, inertia, wheels, tyres, steering limits, in a spec of the user's (v2, `powertrain.model: component`). | user | step 2 (the `component` model), step 3 (own small cars on Isaac) |
-| V2 | **Log the real car.** M1 to M6, each at least 5 times, with the session conditions (battery voltage, floor state, tyre age), and motion capture or scan matching as the reference (5.1). | user | step 6 (the protocol in the guide) |
-| V3 | **The user's component** (the VESC, motor and servo). The user writes it (2). Its parameters are fitted from the logs, by the user or by the fitting tool when the component exposes them as `params`. Check level (a), component replay. | user, fitting tool | step 2 (the interface), step 3b (the fitting tool), step 6 (the level (a) harness) |
-| V4 | **Car physics.** The fitting tool fits the tyre and suspension parameters by long-horizon trajectory error from matched starts, and the physics rate is chosen. Check level (b): M1 to M6 in the twin, against 5.3's bands. | fitting tool, user (chooses) | step 3 (the rate, the small-car settings), step 3b (fitting), step 6 (the level (b) harness) |
-
-### 7.3 Joining them
-
-| # | step | who | provided by |
-|---|---|---|---|
-| J1 | **The user's stack** (f1tenth_system at the `vesc` level, 4) drives the twin. Its laps (M7) are checked against the real laps: check level (c). | user (the stack), scensim (the run) | step 5 (the vehicle interface), step 6 (the level (c) harness) |
-| J2 | **Freeze a twin release.** A testbench commit that names the spec (its `spec_hash`), the component (entry point, package version, file hash), the stage (`provenance.stage`'s hash) and the session conditions the fit was made in. Randomisation, if any, stays within the real runs' spread. | user (commits), scensim (records each run's provenance) | step 2 (its testbench side: the component's provenance), step 4 (the stage's) |
-| J3 | **Upkeep.** When the floor, the tyres or the battery change, rerun the affected measurements (the tilt test and M6 for a floor, M5 and M6 for tyres, M1 to M3 for a battery), then refit (V3, V4) and freeze a new release (J2). | user, fitting tool | step 3b, step 6 |
-
-What is not scensim's in this procedure: the survey equipment and its processing (F1), the
-occupancy map (F4), the real car's logging (V2), the component's code (V3), and the user's
-stack (J1). scensim provides the interfaces, the checks and the fitting tool, and records what
-each run used.

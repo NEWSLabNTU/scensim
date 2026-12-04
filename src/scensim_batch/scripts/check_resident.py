@@ -9,7 +9,8 @@ physics and 4 substeps (50 Hz, 094 P2's rates); per step the ego's x, y, yaw, v 
 outcome. `--resident`: BatchRun, the car model and the component on the GPU (array_api
 torch), else on the CPU with the component on numpy. Run both, then
 `check_resident.py --compare a.json b.json`. Run in the Isaac Lab venv, headless, with
-sim_vehicle_ecu, scensim_sampler and roboracer_vesc on the path.
+sim_vehicle_ecu, scensim_sampler and roboracer_vesc on the path (the user's component: since #132
+in NEWSLabNTU/2026-roboracer-twin's scenarios/projects/roboracer/component/roboracer_vesc).
 """
 import argparse
 import json
