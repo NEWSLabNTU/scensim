@@ -8,7 +8,10 @@ component is built and tested against other code than its neighbours. Repositori
 matched by URL. Reads the pins from git (the committed tree), not from checkouts.
 
 It also checks that a component's scripts/blas_check.py, where it has one, is a byte-identical
-copy of this repository's (#108: #88's BLAS check, which each component's CI runs).
+copy of this repository's (#108: #88's BLAS check, which each component's CI runs), and that no
+CI here or in a pinned component cancels a pull_request run in progress while its pull_request
+fires on `edited` or `ready_for_review` (#119: two runs of one head; a cancelled one's red `CI`
+blocks the merge).
 
     scripts/check_pins.py              exit 1 on a mismatch, naming component, dependency and both commits
     scripts/check_pins.py --rev <sha>  the same for another commit of this repository (the pre-push
@@ -18,6 +21,7 @@ copy of this repository's (#108: #88's BLAS check, which each component's CI run
 import argparse
 import configparser
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -68,6 +72,47 @@ def blas_copy_problems(root, rev, path, commit) -> list:
     return []
 
 
+CI = ".github/workflows/ci.yml"
+SAME_HEAD = ("edited", "ready_for_review")   # pull_request events that rerun one head
+
+
+def _cancels(expr, event):
+    """`concurrency.cancel-in-progress` (a bool, or a `${{ }}` over github.event_name) for
+    `event`."""
+    if isinstance(expr, bool):
+        return expr
+    text = str(expr).strip()
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", text)
+    if not m:
+        return text.lower() == "true"
+    py = (m.group(1).replace("github.event_name", repr(event))
+          .replace("||", " or ").replace("&&", " and "))
+    return bool(eval(py, {"__builtins__": {}}))  # noqa: S307  over literals only
+
+
+def ci_cancel_problem(text):
+    """#119: why a ci.yml breaks the rule, or None. A `pull_request` that fires on `edited` or
+    `ready_for_review` starts two runs of one head; cancelling one in progress leaves a red `CI`
+    that blocks the merge until rerun, so such a CI must not cancel pull_request runs."""
+    import yaml  # noqa: PLC0415
+    wf = yaml.safe_load(text) or {}
+    on = wf.get("on", wf.get(True)) or {}
+    pr = on.get("pull_request") if isinstance(on, dict) else None
+    types = (pr or {}).get("types") or []
+    same = [t for t in SAME_HEAD if t in types]
+    cancel = (wf.get("concurrency") or {}).get("cancel-in-progress", False)
+    if same and _cancels(cancel, "pull_request"):
+        return (f"pull_request fires on {', '.join(same)} (two runs of one head) and "
+                "cancel-in-progress cancels a pull_request run: its red CI blocks the merge; "
+                "never cancel pull_request runs in progress (#119)")
+    return None
+
+
+def _ci_problems(where, text):
+    why = ci_cancel_problem(text) if text is not None else None
+    return [f"{where}: {why}"] if why else []
+
+
 def check(rev="HEAD", root=ROOT):
     """(dependencies checked, [mismatch lines]) of `root` at commit `rev`."""
     ours = submodules(root, rev)
@@ -99,6 +144,11 @@ def check(rev="HEAD", root=ROOT):
                 bad.append(f"{path}/{dep_path} is {dep_commit[:10]}, but {mine[0]} here is "
                            f"{mine[1][:10]}: move one pin to the other")
         bad += blas_copy_problems(root, rev, path, commit)
+        theirs = _git("-C", str(root / path), "show", f"{commit}:{CI}")
+        bad += _ci_problems(f"{path}/{CI} at {commit[:10]}",
+                            None if theirs.returncode else theirs.stdout)
+    ours = _git("-C", str(root), "show", f"{rev}:{CI}")
+    bad += _ci_problems(CI, None if ours.returncode else ours.stdout)
     if any(": not initialised" in b for b in bad):
         bad.append("every submodule must be initialised to check the pins: "
                    "`git submodule update --init --recursive` initialises the whole set at once")
