@@ -126,8 +126,7 @@ def main():
     for path, name, config in cores:
         print(f"OpenBLAS core: {name} in {path} ({config})")
     if not cores:
-        print(f"OpenBLAS core: not OpenBLAS, or not found (BLAS libraries mapped: "
-              f"{', '.join(libs) or 'none found'})")
+        print(f"BLAS: not OpenBLAS ({', '.join(libs) or 'no BLAS library found mapped'})")
     print("result:", "ok" if ok else "WRONG: this host's BLAS gives wrong products (#88)")
     return 0 if ok else 1
 
