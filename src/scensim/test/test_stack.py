@@ -1337,6 +1337,70 @@ def test_a_start_that_never_loads_is_restarted_twice_then_left_not_ready(where, 
         "(stalled) /planning/behavior_planning_container (its reply")
 
 
+CENTERPOINT = "/perception/object_recognition/detection/centerpoint/lidar_centerpoint"
+TRT_FAILED = ("component_node failed: Exception loading "
+              "'autoware::lidar_centerpoint::LidarCenterPointNode': Failed to setup TRT engine.")
+
+
+def test_a_run_waiting_for_a_pilot_left_not_ready_fails_at_once_naming_it(where, maps_hub,
+                                                                         tmp_path, monkeypatch):
+    """#84 (243, 2026-12-04): a pilot whose composable fails to load at every start (an engine
+    TensorRT cannot read) is restarted LOAD_RESTARTS times, then left not ready; the run that
+    started the stack waited out its whole ready timeout (900 s) and said only "not ready".
+    Now its wait ends as soon as the stack records the pilot so, with the component's error.
+
+    The keeper of a run's stack keeps running; keep(once=True) ends at that point instead, so
+    the test takes its stack.json there, as the run's wait reads it: starting, no error."""
+    from scensim import run
+    d = make(where)
+    p = stack.plan(project_arg=str(d), map_name="Town01")
+    _ego_ready_on(p, tmp_path / "never")
+    stack.write_plan(p)
+    failed = ["INFO Step 1/3: Parsing launch file...",
+              f"WARN x: control channel LOAD_FAILED for 'composable:{CENTERPOINT}': {TRT_FAILED}"]
+    cmd, starts = _composables_pilot(tmp_path / "never", failed)
+    assert stack.keep(p.stack_dir, poll=0.05, once=True, pilot_command=cmd, respawn_delay=0.1,
+                      once_timeout=60) == 3
+    assert len(starts) == 1 + stack.LOAD_RESTARTS
+    rec = json.loads((p.stack_dir / "stack.json").read_text())
+    rec["state"] = stack.STARTING
+    rec.pop("error", None)
+
+    class P:
+        def poll(self):
+            return None
+
+    started = run.StartedStack(proc=P(), argv=[], log=tmp_path / "console.log", seat=0)
+    monkeypatch.setattr(run, "find_stack", lambda project, h: rec)
+    t0 = time.time()
+    with pytest.raises(run.StackFailed) as e:
+        run.wait_started(started, d, {"logs": str(tmp_path)}, timeout=60)
+    msg = str(e.value)
+    assert msg.startswith(f"pilot ego left not ready after {stack.LOAD_RESTARTS} restarts: "
+                          f"its launch did not load {CENTERPOINT}"), msg
+    assert "Failed to setup TRT engine." in msg and str(started.log) in msg
+    # the reason is the message; the time only guards the 60 s wait (issue 237, rule 2)
+    assert time.time() - t0 + LOAD_SLACK < 60 / 2
+
+
+def test_a_pilot_still_within_its_restarts_does_not_end_the_wait(tmp_path, monkeypatch):
+    """A composable that failed on a start with restarts left is the keeper's to retry: the
+    run waits on (here to its 1 s timeout)."""
+    from scensim import run
+    rec = {"state": stack.STARTING, "pilots": [
+        {"entity": "ego", "load_restarts": stack.LOAD_RESTARTS - 1,
+         "missing": f"{CENTERPOINT} ({TRT_FAILED})"}]}
+
+    class P:
+        def poll(self):
+            return None
+
+    started = run.StartedStack(proc=P(), argv=[], log=tmp_path / "console.log", seat=0)
+    monkeypatch.setattr(run, "find_stack", lambda project, h: rec)
+    with pytest.raises(run.StackFailed, match="not ready within 1 s"):
+        run.wait_started(started, tmp_path, {"logs": str(tmp_path)}, timeout=1)
+
+
 def test_an_autoware_pilot_with_an_empty_console_is_not_ready_in_the_keeper(where, maps_hub,
                                                                              tmp_path):
     """243 (2026-11-30): the keeper counted the ego ready 5 ms after its start, its console
