@@ -667,10 +667,13 @@ the track drawn once a run (`tasks.drift_start.reference_points`, knobs `ref_s_0
 `ref_s_19`), then per episode one of them and stock's noise (`mushr_drift_dist.xosc`).
 Uniform along the track per episode is the variant row (`mushr_drift_uniform_dist.xosc`,
 `env.starts=uniform`, an argument of train_rl.py like the run's other project settings:
-`env.starts_log=<jsonl>`, `env.pool_seed=<n>`, `env.drift_component=<name>` for row a).
+`env.project_dir=<dir>` (required: the MuSHR drift project, a user's, in
+[2026-scensim-offroad](https://github.com/NEWSLabNTU/2026-scensim-offroad) (private) since
+2026-12), `env.starts_log=<jsonl>`, `env.pool_seed=<n>`, `env.drift_component=<name>` for row
+a).
 
 Row (a) of 094 P2 drives the MuSHR through its VESC: roboracer_vesc at MuSHR's values
-(`scenarios/projects/mushr_drift/component/mushr_vesc.yaml`, each value cited to MuSHR's
+(the MuSHR drift project's `component/mushr_vesc.yaml`, each value cited to MuSHR's
 `racecar-uw-nano/vesc.yaml`, its sensorless VESC configuration and VESC firmware 3.67's speed
 loop), the action mapped as MuSHR's driver maps it (ERPM = 3500 v, servo = 0.8 d + 0.5 within
 [0.15, 0.85]), the driven wheels on the spec's `component_spin_drive` (an effort drive: the
@@ -699,7 +702,8 @@ condition's scale and wetness, standing water and, in a soil zone, the soil laye
 (`surfaces.WheelSurfaces.update`, `peak_mu`).
 
 **The batch's reference is Isaac.** Every Town01 scenario with a RoadCondition is an Isaac
-project (13: isaac_soil, isaac_verge, k9f_zones, road_physics), and engine A is aib's PhysX car,
+project (13: isaac_soil and isaac_verge, since 2026-12 in 2026-scensim-offroad (private),
+k9f_zones, road_physics), and engine A is aib's PhysX car,
 the car the Isaac world server drives, with the same per-wheel hooks (`Vehicle.contacts`,
 `wheel_states`, `set_wheel_friction`, `set_wheel_stiffness`). So the batch calls the Isaac world
 server's own rule (`scensim_isaac_world.surfaces`, plain numpy, no Isaac in it): one rule, two
