@@ -250,9 +250,15 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
 
   ```
   gate ok <sha> tree <tree8> on <host> <time>: build test check clean;
-      Isaac lane ran (942 tests); cpu-only; colcon-cargo-ros2 0.5.5;
+      Isaac lane ran (942 tests); cpu-only; driver <sha8>; colcon-cargo-ros2 0.5.5;
       rustfmt <nightly>; carried .env MAKEFLAGS
   ```
+
+  `just gate` runs the calling checkout's `scripts/gate.sh`, not the gated commit's, so the
+  line names that checkout's commit as `driver` (issue #109), with `+edited` when its
+  `gate.sh` differs from that commit's. Drive each gate from a fresh worktree at the gated
+  commit (`git worktree add --detach <dir> <sha>`, then `just gate <sha>` there): its driver
+  is then the gated sha, and a change to `gate.sh` gates itself.
 
   The full log is `<worktree>/gate.log`. `just gate-clean <commit>` removes the worktree once
   the commit is on origin. A commit gated and then rebased before landing counts too, when

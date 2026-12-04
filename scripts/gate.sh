@@ -18,8 +18,14 @@
 # output goes to <dir>/gate.log, and the summary line to stdout and <dir>/gate.txt:
 #
 #     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; <Isaac lane>;
-#         cpu-only|GPU <n>; colcon-cargo-ros2 <v>; rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
+#         cpu-only|GPU <n>; driver <sha8>[+edited]; colcon-cargo-ros2 <v>; rustfmt <v>;
+#         carried <.env and keys>[; under <GATE_WRAP>]
 #     gate FAILED <sha> at <step>: <reason>
+#
+# The driver (issue #109) is the commit of the checkout whose gate.sh ran, which `just gate`
+# takes from the calling checkout, not from the gated commit: "+edited" when this script
+# differs from that commit's copy, "driver none" outside git. Drive a gate from a fresh
+# worktree at the gated commit, and the driver is the gated sha.
 #
 # A failed step's reason quotes its last line and, when there is one, its first rustfmt `Diff
 # in` or compiler `error` line, which names the file.
@@ -44,6 +50,14 @@ if [ -n "${GATE_GPU+set}" ]; then
 else
     gpu=-1
     device=cpu-only
+fi
+# issue #109: which gate.sh this is, before anything changes directory
+self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")
+driver=none
+if dtop=$(git -C "$(dirname "$self")" rev-parse --show-toplevel 2>/dev/null); then
+    driver=$(git -C "$dtop" rev-parse HEAD); driver=${driver:0:8}
+    [ "$(git -C "$dtop" rev-parse --quiet --verify "HEAD:${self#"$dtop"/}" 2>/dev/null)" \
+        = "$(git hash-object "$self")" ] || driver="$driver+edited"
 fi
 top=$(git rev-parse --show-toplevel)
 sha=$(git -C "$top" rev-parse --verify --quiet "$commit^{commit}") \
@@ -127,6 +141,6 @@ done
 
 ccr=$("${clean[@]}" python3 -c 'from importlib.metadata import version; print(version("colcon-cargo-ros2"))' 2>/dev/null || echo "?")
 fmt=$("${clean[@]}" rustfmt +nightly --version 2>/dev/null | sed 's/^rustfmt //' || echo "?")
-line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $lane; $device; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
+line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $lane; $device; driver $driver; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
 echo "$line" | tee "$summary"
 echo "$line" >> "$log"
