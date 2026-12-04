@@ -1,7 +1,6 @@
 """scensim #134: the testing-framework studies live in NEWSLabNTU/2026-scensim-testing-studies
 (private), a scensim user project; scensim keeps none of them and no code of its own reads them.
 The tests that used their files as fixtures read minimal copies under their test data dirs."""
-import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
