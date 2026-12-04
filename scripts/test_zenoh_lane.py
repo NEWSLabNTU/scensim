@@ -182,7 +182,12 @@ def test_cyclone_in_the_same_domain_does_not_see_it(lane):
     cyclone = (f"export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID={DOMAIN} "
                f"CYCLONEDDS_URI={lane['profile']}")
     p = _echo(cyclone, lane["topic"], lane["env"], 8)
-    assert p.returncode == 124 and "data: zenoh" not in p.stdout, p.stdout + p.stderr
+    assert _saw_nothing(p), (p.returncode, p.stdout + p.stderr)
+
+
+def _saw_nothing(p) -> bool:
+    """An `_echo` that received nothing: our timeout ended it, and no message came."""
+    return p.returncode == 124 and "data: zenoh" not in p.stdout
 
 
 def test_the_lane_leaves_no_ros2_daemon(tmp_path):
