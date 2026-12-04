@@ -1,6 +1,8 @@
 # Flaky tests quarantined in the PR lane (docs/design/pr-workflow-and-github-issues.md: a flaky
 # test is quarantined, with an issue). The lane leaves them out (scripts/ci_unittest.py) and
 # runs them in a step of their own that reports and never fails; the local gate still requires
-# them. Each group names its issue; remove its lines when the issue's fix lands. Only python-c's
-# suite (unittest) reads it today.
+# them. Each group names its issue; remove its lines when the issue's fix lands. A line is a
+# pytest node id from the repository's root (`<dir>/<file>.py::<Class>::<method>`, or
+# `::<function>` for pytest's): python-c's unittest suite reads it (scripts/ci_unittest.py),
+# python-b's pytest suites too (scripts/ci_pytest.py, #88).
 
