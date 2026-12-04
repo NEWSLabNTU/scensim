@@ -21,10 +21,11 @@ def quarantined(qfile, top):
         line = line.split("#", 1)[0].strip()
         if not line:
             continue
+        p = Path(line.split("::", 1)[0])
+        if p.parent.resolve() != top:
+            continue        # another directory's line, perhaps a pytest function's (#88)
         path, cls, meth = line.split("::")
-        p = Path(path)
-        if p.parent.resolve() == top:
-            out.append(f"{p.stem}.{cls}.{meth}")
+        out.append(f"{p.stem}.{cls}.{meth}")
     return out
 
 
