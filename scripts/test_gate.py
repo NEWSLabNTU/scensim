@@ -8,8 +8,15 @@ GATE = Path(__file__).resolve().parent / "gate.sh"
 STUB = """#!/bin/bash
 # a stub `just`: STUB_FAIL=<step> fails that step, STUB_DIRTY=<step> changes a tracked file,
 # STUB_FIRST=<line> prints that line before a failing step's last one,
-# STUB_LANE=ran|skipped picks `just test`'s last line
+# STUB_LANE=ran|skipped picks `just test`'s last line, STUB_LOCK=<path> prints the gate lock's
+# holder and whether the step inherited the lock's descriptor (#138)
 step=$1
+if [ -n "${STUB_LOCK:-}" ]; then
+    echo "stub lock: $(cat "$STUB_LOCK")"
+    for fd in /proc/$$/fd/*; do
+        [ "$(readlink "$fd")" = "$STUB_LOCK" ] && echo "stub lock fd: inherited"
+    done
+fi
 echo "stub env: MAKEFLAGS=${MAKEFLAGS:-} CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-} COLCON_DEFAULTS_FILE=${COLCON_DEFAULTS_FILE:-} PWD=$PWD"
 echo "stub gpu: CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset}"
 [ "${STUB_FAIL:-}" = "$step" ] && { [ -n "${STUB_FIRST:-}" ] && echo "$STUB_FIRST"; echo "$step broke"; exit 3; }
@@ -55,7 +62,8 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, sc
              "OPENBLAS_CORETYPE")
     env = {k: v for k, v in os.environ.items() if k not in carry}
     env.update(host or {})
-    env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"))
+    env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"),
+               GATE_LOCK=str(tmp_path / "gate.lock"))
     # the BLAS check (#88): a stub in place of scripts/blas_check.py, which this repo lacks
     check = tmp_path / f"blas-{dirname}.sh"
     check.write_text(f"#!/bin/bash\n{blas}\n")
@@ -254,6 +262,53 @@ def test_an_edited_driver_script_is_marked(tmp_path):
     p, d = gate(r, stub, tmp_path, script=script)
     assert p.returncode == 0, p.stderr
     assert f"; driver {head[:8]}+edited; " in p.stdout.strip().splitlines()[-1]
+
+
+
+# --- #138: one gate at a time per host, a lock the kernel releases ---------------------------
+
+def hold_lock(path, holder):
+    """Hold the gate lock as a running gate does, its holder line in it."""
+    import fcntl
+    f = open(path, "a+")
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    f.seek(0)
+    f.truncate()
+    f.write(holder + "\n")
+    f.flush()
+    return f
+
+
+def test_a_second_gate_on_the_host_is_refused_naming_the_first(tmp_path):
+    r, stub = repo(tmp_path)
+    first = "f" * 40 + " by someone pid 4242 in /x/gate-ffffffff since 2026-12-04T22:00:00+08:00"
+    held = hold_lock(tmp_path / "gate.lock", first)
+    try:
+        p, d = gate(r, stub, tmp_path)
+    finally:
+        held.close()
+    assert p.returncode == 2, (p.stdout, p.stderr)
+    assert " at lock: " in p.stderr and "f" * 40 in p.stderr, p.stderr
+    assert not d.exists()
+
+
+def test_a_running_gate_holds_the_lock_and_names_itself_and_no_step_inherits_it(tmp_path):
+    r, stub = repo(tmp_path)
+    lock = tmp_path / "gate.lock"
+    p, d = gate(r, stub, tmp_path, STUB_LOCK=str(lock))
+    assert p.returncode == 0, p.stderr
+    sha = subprocess.run(["git", "-C", str(r), "rev-parse", "HEAD"], capture_output=True,
+                         text=True).stdout.strip()
+    log = (d / "gate.log").read_text()
+    assert f"stub lock: {sha} by " in log and str(d) in log, log
+    assert "stub lock fd: inherited" not in log
+
+
+def test_a_gate_runs_once_the_holder_lets_go(tmp_path):
+    r, stub = repo(tmp_path)
+    hold_lock(tmp_path / "gate.lock", "someone").close()
+    p, d = gate(r, stub, tmp_path)
+    assert p.returncode == 0, p.stderr
 
 
 # --- scripts/gate_clean.sh: a landed gate's worktree goes, a rebased one's SHA is tagged ----
