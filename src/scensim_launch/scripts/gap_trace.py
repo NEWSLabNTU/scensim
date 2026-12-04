@@ -274,9 +274,10 @@ class ZoneApplied:
 class RoadCondition:
     """Schema 4 (scensim roadmap 092 K9f-a): a road condition the bridge sent (`sent`: its
     `friction_scale_factor`, `wetness` and `properties`, the `scensim.*` ones), and the world's
-    read-back (`applied`: `friction_scale_factor`, `wetness` and `zones` {id: ZoneApplied}; None
-    from a server without one), `after_step` when that read-back was taken after a step's tick
-    (READBACK_AFTER_STEP)."""
+    read-back (`applied`: `friction_scale_factor`, `wetness` and `zones` {id: ZoneApplied}, and
+    `surface_map`, the named map in use or "" for the map's own, only from a server with
+    SURFACE_MAP_APPLIED, scensim #30; None from a server without a read-back), `after_step` when
+    that read-back was taken after a step's tick (READBACK_AFTER_STEP)."""
 
     frame: int
     sim_time_ns: int
@@ -648,6 +649,8 @@ def _road_condition(ln):
         applied = {"friction_scale_factor": ln.num(a, "friction_scale_factor",
                                                    "applied.friction_scale_factor"),
                    "wetness": ln.str_(a, "wetness", "applied.wetness"), "zones": zones}
+        if "surface_map" in a:     # scensim #30: a server with SURFACE_MAP_APPLIED
+            applied["surface_map"] = ln.str_(a, "surface_map", "applied.surface_map")
     return RoadCondition(
         frame=ln.int_(o, "frame", minimum=0),
         sim_time_ns=ln.int_(o, "sim_time_ns", minimum=0),
@@ -906,7 +909,8 @@ def to_json(record, schema=SCHEMA):
                 "friction_scale_factor": a["friction_scale_factor"], "wetness": a["wetness"],
                 "zones": {zid: {"surface_class": z.surface_class, "wetness": z.wetness,
                                 "water_depth": z.water_depth, "mu": z.mu}
-                          for zid, z in a["zones"].items()}},
+                          for zid, z in a["zones"].items()},
+                **({"surface_map": a["surface_map"]} if "surface_map" in a else {})},
             **({"after_step": True} if record.after_step else {}),
         }
     if isinstance(record, End):

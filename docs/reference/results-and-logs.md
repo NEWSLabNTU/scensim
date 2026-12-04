@@ -139,7 +139,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `pilot` | a pilot never became ready, or was lost during the run |
 | `ssv2` | SSv2 did not start or end, reported an error, or wrote no usable JUnit |
 | `scenario` | the scenario cannot be read or run here |
-| `knob_refused`, `knob_mismatch` | a bound knob the world cannot honour, or whose read-back differs (a `weather:` read-back on CARLA is recorded, not judged: issue 171; a zone knob is judged from the truth's first `road_condition` record read back after a step, in `knobs.<knob>.zones`: per zone `sent`, `expected`, `read`, `frame`, `ok`, and `off`, the fields that differ; no such record is a mismatch too) |
+| `knob_refused`, `knob_mismatch` | a bound knob the world cannot honour, or whose read-back differs (a `weather:` read-back on CARLA is recorded, not judged: issue 171; a zone knob is judged from the truth's first `road_condition` record read back after a step, in `knobs.<knob>.zones`: per zone `sent`, `expected`, `read`, `frame`, `ok`, and `off`, the fields that differ; no such record is a mismatch too; a knob's `surface_map` is judged from the first such record that names a map, in `knobs.<knob>.surface_map`: `sent`, `read`, `frame`, and stays `read: unverified` when none does: scensim #30) |
 | `attachment` | a required attachment failed |
 | `clock_lag` | a paced run fell behind wall time by more than its budget |
 | `command_lag` | under lockstep, a commanded entity's commands were not the previous frame's at every frame (`commands` below) |
