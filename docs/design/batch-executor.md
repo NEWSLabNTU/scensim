@@ -672,7 +672,8 @@ Uniform along the track per episode is the variant row (`mushr_drift_uniform_dis
 2026-12), `env.starts_log=<jsonl>`, `env.pool_seed=<n>`, `env.drift_component=<name>` for row
 a).
 
-Row (a) of 094 P2 drives the MuSHR through its VESC: roboracer_vesc at MuSHR's values
+Row (a) of 094 P2 drives the MuSHR through its VESC: roboracer_vesc (a user's component, in
+NEWSLabNTU/2026-roboracer-twin (private) since 2026-12, #132) at MuSHR's values
 (the MuSHR drift project's `component/mushr_vesc.yaml`, each value cited to MuSHR's
 `racecar-uw-nano/vesc.yaml`, its sensorless VESC configuration and VESC firmware 3.67's speed
 loop), the action mapped as MuSHR's driver maps it (ERPM = 3500 v, servo = 0.8 d + 0.5 within

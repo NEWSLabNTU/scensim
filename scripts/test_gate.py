@@ -995,8 +995,8 @@ def test_an_empty_dir_is_refused(tmp_path):
 def test_the_sampler_suite_runs_without_the_user_site():
     """`just test`, which the gate runs: the sampler's claim tests import the system's scipy,
     which a numpy 2 in ~/.local breaks at import ("numpy.dtype size changed"; T6's claimtest,
-    host 243's gate of 2026-12-02), so the suite runs with PYTHONNOUSERSITE=1, as the batch's,
-    the agent's and roboracer's do; test_record runs again with the user site, where a
+    host 243's gate of 2026-12-02), so the suite runs with PYTHONNOUSERSITE=1, as the batch's
+    and the agent's do; test_record runs again with the user site, where a
     jsonschema >= 4 checks the record's schema (the system's 3.2 skips that)."""
     import re
     text = (GATE.parent.parent / "justfile").read_text()
