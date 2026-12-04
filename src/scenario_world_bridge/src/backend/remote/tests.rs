@@ -1897,6 +1897,106 @@ fn k9f_a_a_road_condition_and_its_read_backs_are_recorded() {
     assert!(roads[1]["frame"].as_u64() > roads[0]["frame"].as_u64());
 }
 
+const AFTER_STEP_MAP: &[wire::Capability] = &[
+    wire::Capability::TrackedMotion,
+    wire::Capability::Environment,
+    wire::Capability::EnvironmentApplied,
+    wire::Capability::RoadCondition,
+    wire::Capability::RoadConditionApplied,
+    wire::Capability::ReadbackAfterStep,
+    wire::Capability::SurfaceMapApplied,
+];
+
+/// The truth's road_condition records from a server whose every road read-back names the
+/// surface map "mud", declaring `caps`.
+fn road_records_naming_mud(
+    caps: &'static [wire::Capability],
+    instance: &'static str,
+) -> Vec<serde_json::Value> {
+    let dir = std::env::temp_dir().join(format!(
+        "scensim-truth-{instance}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let reply = || wire::RoadConditionReply {
+        friction_scale_factor: 0.8,
+        wetness: "moist".to_string(),
+        surface_map: "mud".to_string(),
+        ..Default::default()
+    };
+    let mut inner = honest_with(caps, instance);
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(false));
+    let p = pending.clone();
+    let behaviour: Behaviour = Box::new(move |req| {
+        if let Some(wire::request::Request::SetRoadCondition(_)) = &req.request {
+            *p.lock().unwrap() = true;
+            return Some(ok(Some(wire::reply::Reply::RoadCondition(reply()))));
+        }
+        let mut out = inner(req)?;
+        if let Some(wire::reply::Reply::Step(st)) = out.reply.as_mut() {
+            if std::mem::take(&mut *p.lock().unwrap()) {
+                st.road_condition_applied = Some(reply());
+            }
+        }
+        Some(out)
+    });
+    let mut config = BridgeConfig {
+        npc_motion: NpcMotion::Kinematic,
+        gap_trace_dir: dir.display().to_string(),
+        ..Default::default()
+    };
+    config.world.endpoint = server(behaviour);
+    config.world.request_timeout_seconds = 1;
+    config.contact_report_dir = Some(contact_report::OFF.to_string());
+    config.agent_relay = "tcp://127.0.0.1:9".into();
+    let shutdown = AtomicBool::new(false);
+    let mut b = connect(config, &shutdown).unwrap().expect("connected");
+    b.initialize(&episode()).unwrap();
+    b.update_frame(0.05).unwrap();
+    b.update_environment(&road(0.8, "moist", &[("scensim.surface_map", "mud")]))
+        .unwrap();
+    b.update_frame(0.10).unwrap();
+    drop(b);
+    let path = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .find(|p| p.extension().is_some_and(|x| x == "jsonl"))
+        .expect("a trace file");
+    let lines: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    lines
+        .into_iter()
+        .filter(|l| l["type"] == "road_condition")
+        .collect()
+}
+
+/// scensim #30: a server declaring SURFACE_MAP_APPLIED names the surface map in use in its
+/// road read-back, and the truth records it, both with the send's reply and after the step.
+#[test]
+fn the_surface_map_read_back_reaches_the_truth_from_a_server_declaring_it() {
+    let roads = road_records_naming_mud(AFTER_STEP_MAP, "map-30");
+    assert_eq!(roads.len(), 2, "{roads:?}");
+    assert_eq!(roads[0]["applied"]["surface_map"], "mud");
+    assert_eq!(roads[1]["after_step"], true);
+    assert_eq!(roads[1]["applied"]["surface_map"], "mud");
+}
+
+/// scensim #30: from a server without SURFACE_MAP_APPLIED the bridge records no surface map,
+/// whatever the reply carries: the record is as before the field.
+#[test]
+fn a_surface_map_from_a_server_without_the_capability_is_not_recorded() {
+    let roads = road_records_naming_mud(AFTER_STEP, "nomap-30");
+    assert_eq!(roads.len(), 2, "{roads:?}");
+    for r in &roads {
+        assert!(r["applied"].get("surface_map").is_none(), "{r}");
+        assert_eq!(r["applied"]["wetness"], "moist");
+    }
+}
+
 /// scensim issue 204: SSv2's UpdateEntityInitialSpeed reaches a server offering INITIAL_SPEED
 /// as SetInitialSpeed, by the entity's handle; the server's refusal is SSv2's.
 #[test]
