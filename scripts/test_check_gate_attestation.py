@@ -254,3 +254,9 @@ def test_a_refused_driver_on_a_draft_is_reported_not_required(repo109):
     r = repo109.check(head, line_at(head, "df58a3c9"), "--draft")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "not yet" in r.stdout and "driver df58a3c9" in r.stdout
+
+
+def test_this_repos_gate_writes_what_the_check_looks_for():
+    """If gate.sh's line changes shape, the check must change with it, or it waves every
+    driverless line through."""
+    assert att.DRIVER_CODE in (ROOT / "scripts" / "gate.sh").read_text()

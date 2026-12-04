@@ -61,9 +61,9 @@ its own merge-base) must equal the PR head's. A rebase that applies cleanly keep
 so the attestation carries over; a rebase that resolved a conflict in code changes it, and the
 PR needs a re-gate. A PR whose diff outside `docs/` is empty needs no line and passes saying
 so. The line's driver (`driver <sha8>`, issue #109) must be the gated commit, without
-`+edited`. A gate run from a stale or edited checkout's gate.sh does not attest (#116). Lines
-dated before #112 merged (2026-12-04T08:40:55Z) have no driver field and need none. Integration
-with the new `main` is the queue lane's job.
+`+edited`. A gate run from a stale or edited checkout's gate.sh does not attest (#116). A gated
+commit branched before #109, whose own gate.sh writes no driver field, needs none. A line that
+has one must still name the gated commit. Integration with the new `main` is the queue lane's job.
 
 CARLA scenarios, Isaac Sim and anything on a GPU stay out of `CI`: they are covered by the local
 gate before ready and by lab runs, whose results go in the PR or its issue.
