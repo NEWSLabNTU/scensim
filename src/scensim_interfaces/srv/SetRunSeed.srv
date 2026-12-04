@@ -1,0 +1,12 @@
+# The run's world seed (scensim #29): the sample record's `seeds.world`, for whatever the world
+# draws at random. scensim run sends every run's before SSv2 starts (has_seed false for a run
+# with none). The bridge puts it in the LoadWorld of the run's Initialize, where it wins over the
+# world server's own config, and uses it up there: the next run gets none unless it sets its own.
+# A load between scenarios (~/load_map) carries it without using it up.
+#
+#   ros2 service call /scenario_world_bridge/set_run_seed scensim_interfaces/srv/SetRunSeed "{seed: 7, has_seed: true}"
+uint64 seed
+bool has_seed
+---
+bool success
+string message

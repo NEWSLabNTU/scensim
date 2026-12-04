@@ -308,6 +308,16 @@ impl Coordinator {
         self.backend.set_knob_profiles(json)
     }
 
+    /// `~/set_run_seed` (scensim #29): the run's world seed, for its Initialize.
+    pub fn set_run_seed(&mut self, seed: Option<u64>) -> String {
+        self.backend.set_run_seed(seed)
+    }
+
+    /// `~/get_run_seed`: what the last Initialize sent and its world applied.
+    pub fn run_seed(&self) -> crate::backend::RunSeed {
+        self.backend.run_seed()
+    }
+
     pub fn load_map(&mut self, lanelet2_map_path: &str) -> Result<String, BackendError> {
         self.backend.load_map(lanelet2_map_path)
     }
