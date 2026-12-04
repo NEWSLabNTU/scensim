@@ -17,9 +17,9 @@ merge-base with the base branch to the commit, as `git patch-id --stable`; the g
   - a `gate FAILED` line never counts;
   - the line's driver (#109: `driver <sha8>[+edited]`, the commit whose gate.sh ran) must be
     the gated commit, unedited: each gate runs from a fresh worktree at the gated commit, so
-    a stale or edited gate script cannot attest (#116). A line dated before #109 landed
-    (DRIVER_SINCE) has no driver field and needs none; a line whose time cannot be read
-    gets no such grace.
+    a stale or edited gate script cannot attest (#116). A gated commit whose own
+    scripts/gate.sh writes no driver field (branched before #109) needs none; a line that
+    has one must still name the gated commit.
 
 Integration with the new base is the merge queue's job. A draft PR needs no line yet (drafts
 never merge); its result is reported, not required.
@@ -32,17 +32,15 @@ a gated commit that is not here from that remote first. Exit 0: attested, docs o
 1: not attested; 2: usage.
 """
 import argparse
-import datetime
 import json
 import re
 import subprocess
 import sys
 
 LINE = re.compile(r"^\s*`?gate ok (?P<sha>[0-9a-f]{40})\b(?P<rest>.*)")
-TIME = re.compile(r"^ tree \S+ on \S+ (?P<time>\S+): ")
 DRIVER = re.compile(r"; driver (?P<driver>[^;\s]+);")
-# #112 (issue #109) merged: lines from gates before it name no driver
-DRIVER_SINCE = datetime.datetime(2026, 12, 4, 8, 40, 55, tzinfo=datetime.timezone.utc)
+# what #109 put in scripts/gate.sh's summary line: a gate.sh with it writes the driver field
+DRIVER_CODE = "; driver $driver;"
 OUTSIDE_DOCS = [".", ":(exclude)docs"]
 
 
@@ -51,23 +49,24 @@ def lines(body):
     return [m["sha"] for m in map(LINE.match, (body or "").splitlines()) if m]
 
 
+def writes_driver(sha):
+    """Whether the commit's own scripts/gate.sh writes the driver field (#109)."""
+    gate = git("show", f"{sha}:scripts/gate.sh", ok=True)
+    return gate is not None and DRIVER_CODE in gate
+
+
 def driver_refusal(body, sha):
     """Why the body's line for sha may not attest because of its driver, or None (#116)."""
     for m in map(LINE.match, (body or "").splitlines()):
         if not m or m["sha"] != sha:
             continue
-        rest = m["rest"]
-        d = DRIVER.search(rest)
+        d = DRIVER.search(m["rest"])
         if d is None:
-            t = TIME.match(rest)
-            try:
-                when = datetime.datetime.fromisoformat(t["time"]) if t else None
-            except ValueError:
-                when = None
-            if when is not None and when.tzinfo is not None and when < DRIVER_SINCE:
-                return None
-            return (f"gate of {sha[:8]} names no driver (a gate.sh from before #109, or a "
-                    "line whose time cannot be read): re-gate from a worktree at the commit")
+            if writes_driver(sha):
+                return (f"gate of {sha[:8]} names no driver, though that commit's gate.sh "
+                        "writes one (a stale gate.sh ran): re-gate from a worktree at the "
+                        "commit")
+            return None
         if d["driver"] != sha[:8]:
             return (f"gate of {sha[:8]} ran driver {d['driver']}, not the gated commit: "
                     "re-gate from a fresh worktree at the commit")
