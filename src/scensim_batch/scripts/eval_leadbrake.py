@@ -22,6 +22,9 @@ from isaaclab.app import AppLauncher
 
 ap = argparse.ArgumentParser(description="094 P4: the lead-brake policy's pass bar, ours.")
 ap.add_argument("--checkpoint", required=True)
+ap.add_argument("--project-dir", required=True,
+                help="the lead-brake project's directory (env.project_dir; it is in "
+                     "2026-scensim-testing-studies, scensim #134)")
 ap.add_argument("--conditions", type=int, default=256)
 ap.add_argument("--seed", type=int, default=20261122)
 ap.add_argument("--out", default="")
@@ -74,6 +77,7 @@ def main():
     env_cfg.conditions_from = args.conditions_from    # or stock's episodes, in its env order
     env_cfg.train_headway = "record"         # the evaluation is at h exactly, as stock's
     env_cfg.row, env_cfg.engine_name = args.row, args.engine
+    env_cfg.project_dir = args.project_dir
     env_cfg.__post_init__()
     configure_seed(args.seed)
     env = RslRlVecEnvWrapper(gym.make(TASK, cfg=env_cfg), clip_actions=agent_cfg.clip_actions)

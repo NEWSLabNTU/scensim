@@ -1,3 +1,0 @@
-# CS3: the stale map (current) and the updated one (works), one run each
-scenarios: [scenarios/cs3_stale_map.xosc]
-cases: [{pm: current}, {pm: works}]

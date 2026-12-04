@@ -1,5 +1,10 @@
 # 077 inventory: everything a user or a study runs, and what the project workflow lacks for it
 
+> The testing-framework studies named here (`scripts/gap_live.py`,
+> `scenarios/projects/gap_campaign`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 Written 2026-11-15 for [roadmap 077](../077-migration-and-test-matrix.md), read-only, from
 the roadmaps 017 to 076, the justfile, `scripts/`, `scenarios/`, `src/swb_examples/`,
 `src/swb_launch/scripts/`, `src/swb_agent/`, `src/swb/` (the 076 workflow as built), acb's and

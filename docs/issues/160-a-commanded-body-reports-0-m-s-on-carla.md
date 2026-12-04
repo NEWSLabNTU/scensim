@@ -1,5 +1,9 @@
 # 160: a COMMANDED body's state reports 0 m/s on CARLA
 
+> The testing-framework studies named here (`scenarios/projects/k13_platoon`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 **Status:** fixed 2026-11-25 (241; numbered by 133). **Severity:** medium: a behaviour model on
 CARLA's truth saw its own body at rest, so 092 K13's car follower crawled; K12's walker had the
 same state, and nothing read its speed.

@@ -1,5 +1,0 @@
-# Batch 2: the entity bodies (an ego and six bodies) and ten NPCs.
-scenarios:
-  - pkg://scensim_study_scenarios/gap/town01_entity_bodies.xosc
-  - pkg://scensim_study_scenarios/bench/town01_npc_10.xosc
-expect: {}

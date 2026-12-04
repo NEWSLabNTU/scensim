@@ -1,5 +1,9 @@
 # 175: a model entity starts at rest; an initial speed is batch-only
 
+> The testing-framework studies named here (`scenarios/projects/k13_platoon`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 **Status:** fixed in code and tests (092 K13 step v; plan approved by 133, 2026-11-25). **Severity:** medium. A
 scenario that gives a model entity an initial speed gets a run that silently ignores it, and no
 scenario can start a model car moving, which a platoon at speed needs.

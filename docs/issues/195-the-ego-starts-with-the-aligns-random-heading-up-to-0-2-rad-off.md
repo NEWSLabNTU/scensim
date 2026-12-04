@@ -1,5 +1,9 @@
 # 195: the ego starts with the align's random heading, up to 0.2 rad off
 
+> The testing-framework studies named here (`scripts/gap_live.py`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 > **On GitHub:** [#45](https://github.com/NEWSLabNTU/scensim/issues/45) since the cutover (2026-12-03). This file is history (doc-195); findings go there as comments.
 
 **Status:** open, with the start heading a known limit: the user chose A for the tie-break

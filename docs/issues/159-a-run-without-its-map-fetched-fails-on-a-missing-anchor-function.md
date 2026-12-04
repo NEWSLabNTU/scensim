@@ -1,5 +1,9 @@
 # 159: a run without its map fetched fails on a missing anchor function
 
+> The testing-framework studies named here (`scenarios/projects/k13_platoon`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 **Status:** fixed 2026-11-25 (241; numbered by 133). **Severity:** low: the run is refused either
 way, but the message names the wrong cause.
 **Found:** 2026-11-25, scensim 241, in 092 K13's exit check 2, attempt 1: a fresh worktree's

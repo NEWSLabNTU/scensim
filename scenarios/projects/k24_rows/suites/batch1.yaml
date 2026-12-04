@@ -1,6 +1,0 @@
-# Batch 1: the ego-only smoke row (one of the six identical drive_to_goal copies) and the
-# tutorial's follow_to_goal (not k24's file).
-scenarios:
-  - pkg://scensim_examples/scenarios/basic/town01_ego_drive.xosc
-  - pkg://scensim_examples/scenarios/tutorial/town01_follow_to_goal.xosc
-expect: {}
