@@ -1,0 +1,67 @@
+"""scensim #131: the drift task takes its project's directory as `project_dir`, a required field
+(`env.project_dir=<dir>` to train_rl.py), with no default path into a user project: the
+MuSHR drift project left scensim for NEWSLabNTU/2026-scensim-offroad. The same shape as
+leadbrake's (#134, 241). Its tests read the fixture under test/data/mushr_drift/."""
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+FIXTURE = HERE / "data" / "mushr_drift"
+
+try:
+    from scensim_batch.tasks import drift as D
+except ImportError:      # no torch or no Isaac Lab
+    D = None
+
+
+def cfg(**kw):
+    """The fields resolve() reads, as the trainer's arguments leave them."""
+    c = SimpleNamespace(project_dir="", starts="stock", starts_log="", pool_seed=-1,
+                        drift_component="", vesc_params="component/mushr_vesc.yaml",
+                        events=SimpleNamespace(randomize_gains=None))
+    for k, v in kw.items():
+        setattr(c, k, v)
+    return c
+
+
+@unittest.skipIf(D is None, "no torch or no Isaac Lab")
+class ProjectDir(unittest.TestCase):
+    def test_no_project_dir_is_refused_by_name(self):
+        with self.assertRaisesRegex(ValueError, r"project_dir is required: pass "
+                                                r"env\.project_dir=<the project's directory> "
+                                                r"to train_rl\.py"):
+            D.MushrDriftRLEnvCfg.resolve(cfg())
+
+    def test_the_field_is_declared_empty(self):
+        self.assertEqual(D.MushrDriftRLEnvCfg.project_dir, "")
+
+    def test_the_project_dir_is_the_one_used(self):
+        c = cfg(project_dir=str(FIXTURE))
+        D.MushrDriftRLEnvCfg.resolve(c)
+        self.assertEqual(c.start_pool["distribution"],
+                         str(FIXTURE / "scenarios" / "mushr_drift_dist.xosc"))
+        c = cfg(project_dir=str(FIXTURE), starts="uniform")
+        D.MushrDriftRLEnvCfg.resolve(c)
+        self.assertEqual(c.start_pool["distribution"],
+                         str(FIXTURE / "scenarios" / "mushr_drift_uniform_dist.xosc"))
+
+    def test_row_as_vesc_parameters_are_the_projects(self):
+        c = cfg(project_dir=str(FIXTURE), drift_component="row_a")
+        D.MushrDriftRLEnvCfg.resolve(c)
+        doc = yaml.safe_load((FIXTURE / "component" / "mushr_vesc.yaml").read_text())
+        self.assertEqual(c.component_params, doc["params"])
+        self.assertEqual(c.vesc_driver, doc["driver"])
+
+    def test_no_path_into_a_user_project_is_left(self):
+        self.assertFalse(hasattr(D, "_project"))
+        src = Path(D.__file__).read_text()
+        self.assertNotIn("scenarios\" / \"projects", src)
+
+
+if __name__ == "__main__":
+    unittest.main()
