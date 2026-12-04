@@ -137,7 +137,7 @@ simulation packages, 45, in 13 min 52 s), then `just test`, every suite:
 | scensim_agent and the relay | 273 passed, 1 skipped |
 | scensim_sampler | 141 passed, 2 skipped |
 | scensim_batch | skipped: torch does not import |
-| czp | 86 passed |
+| czp (in NEWSLabNTU/2026-coop-czp, private, since #130) | 86 passed |
 | scensim_world_server | 39 OK |
 | scensim_isaac_world | 487 OK, 47 skipped (no aib, no pyproj) |
 | autoware_sim_vehicle, the scenario vehicle checks | 40 passed, 8 skipped; 10 passed |

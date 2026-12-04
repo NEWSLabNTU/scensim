@@ -1,6 +1,6 @@
 # Phase 039: Several Autoware Instances on Isaac Sim
 
-**Track**: part of [084](084-track-cooperation.md) (consolidated 2026-11-18).
+**Track**: part of [084](https://github.com/NEWSLabNTU/2026-coop-czp/blob/main/docs/roadmap/084-track-cooperation.md) (consolidated 2026-11-18; 084 is in NEWSLabNTU/2026-coop-czp (private) since #130).
 
 What 010 and 017 deliver on CARLA, on Isaac: several Autoware egos in one Isaac world, each in
 its own ROS domain, all registered with the agent relay, SSv2 in the scenario domain (9)

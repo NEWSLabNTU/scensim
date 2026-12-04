@@ -395,10 +395,10 @@ test *args:
     set -e
     # a retired setting (SCENSIM_SLOW_CI, ...) is refused by name, not silently unread (issue 237)
     source "{{lib}}"; scensim_reject_env
-    groups=(rust static scripts launch scensim roboracer agent sampler batch czp world-server isaac-world isaac-python profile vehicles)
+    groups=(rust static scripts launch scensim roboracer agent sampler batch world-server isaac-world isaac-python profile vehicles)
     # the groups that need no colcon install: CI runs them beside the build, with the
     # workspace's Python packages from the source tree (as its PR lane)
-    pure=(roboracer sampler batch czp world-server isaac-world)
+    pure=(roboracer sampler batch world-server isaac-world)
     only="" shard=""
     for a in "$@"; do
         case "$a" in
@@ -476,9 +476,6 @@ test *args:
         # fails, naming its globs, when they match nothing
         lane=$(python3 scripts/scripts_lane.py)
         PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q $lane
-        # with the user site (issue 260): these import the CARLA client, installed with pip --user;
-        # scripts/test_user_site_rule.py checks this lane imports no scipy or torch
-        PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q scripts/test_coop_pilots_dir.py scripts/test_crossing_aw_score.py
         # T1, world-server conformance (077 item 56): skipped unless SCENSIM_WORLD_CHECK=carla|isaac
         # names a running world server (SCENSIM_WORLD_ENDPOINT, SCENSIM_WORLD_MAP; scripts/test_world_conformance.py)
         PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs scripts/test_world_conformance.py
@@ -537,10 +534,6 @@ test *args:
         else
             echo "scensim_batch: skipped, torch does not import (PYTHONNOUSERSITE=1 python3 -c 'import torch')"
         fi
-    fi
-    # The conflict-zone protocol's library: unit and property tests (roadmap 078 I2)
-    if want czp; then
-        PYTHONNOUSERSITE=1 python3 -m pytest -q src/czp/test
     fi
     # The world server shell, on a fake world (roadmaps 037, 046; protobuf only), and the Isaac
     # world's pure modules
@@ -2104,22 +2097,6 @@ prune-logs *args:
     [ -n "$dest" ] || { echo "prune-logs: no archive: dest:=<dir> or SCENSIM_LOG_ARCHIVE (a slow disk is fine)" >&2; exit 2; }
     exec python3 "{{project}}/scripts/prune_logs.py" --root "$SCENSIM_LOG_ROOT" --dest "$dest" \
         --days "$days" "${dry[@]}"
-
-# Roadmap 074's strategy atlas: every result in scripts/coop/atlas/sources.yaml -> atlas.json -> one atlas.html
-# (out:=<dir>, default play_log/atlas; only:=cutin,crossing for some scenarios)
-[positional-arguments]
-coop-atlas *args:
-    #!/usr/bin/env bash
-    set -e
-    out="{{project}}/play_log/atlas"; only=""
-    for a in "$@"; do
-        case "$a" in
-            out:=?*) out="${a#*:=}" ;;
-            only:=?*) only="${a#*:=}" ;;
-            *) echo "coop-atlas: unknown argument '$a' (out:=DIR, only:=SCENARIOS)" >&2; exit 2 ;;
-        esac
-    done
-    exec python3 "{{project}}/scripts/coop/atlas/atlas.py" --out "$out" ${only:+--only "$only"}
 
 # Download pre-converted CARLA maps for Autoware (present ones: apply any newer repairs)
 download-maps:

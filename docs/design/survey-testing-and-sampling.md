@@ -241,7 +241,7 @@ large tracking error below it the controller's.
   NIEON-like one, both).
 - K11's score (the closest gap, box to box, from `scensim.truth closest`) is a robustness of
   "always gap > 0" with one predicate. The cooperative study's S0 risk ρ is the negated
-  robustness of a four-predicate STL formula ([cooperative-driving.md](cooperative-driving.md)).
+  robustness of a four-predicate STL formula ([cooperative-driving.md](https://github.com/NEWSLabNTU/2026-coop-czp/blob/main/docs/design/cooperative-driving.md), in NEWSLabNTU/2026-coop-czp (private) since #130).
   There is no common form for a requirement's margin across the two.
 - Attribution: the truth stream gives what DVCA and PKL need (perception output against truth
   per object per frame); a ground-truth substitute for Autoware's perception is not designed.
