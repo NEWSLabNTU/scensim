@@ -7,6 +7,9 @@ builds on its own (decision 4). Here, where the same repositories are direct sub
 component is built and tested against other code than its neighbours. Repositories are
 matched by URL. Reads the pins from git (the committed tree), not from checkouts.
 
+It also checks that a component's scripts/blas_check.py, where it has one, is a byte-identical
+copy of this repository's (#108: #88's BLAS check, which each component's CI runs).
+
     scripts/check_pins.py              exit 1 on a mismatch, naming component, dependency and both commits
     scripts/check_pins.py --rev <sha>  the same for another commit of this repository (the pre-push
                                        hook's: the commit a push to main would make main)
@@ -48,6 +51,23 @@ def submodules(repo, rev="HEAD"):
     return out
 
 
+BLAS_CHECK = "scripts/blas_check.py"
+
+
+def blas_copy_problems(root, rev, path, commit) -> list:
+    """#108: a component's scripts/blas_check.py at its pinned commit is a byte-identical copy
+    of this repository's at `rev` (#88's check, which each component's CI runs), so the copies
+    cannot drift. A component without one passes: the copies land repository by repository."""
+    theirs = _git("-C", str(root / path), "show", f"{commit}:{BLAS_CHECK}")
+    if theirs.returncode:
+        return []
+    ours = _git("-C", str(root), "show", f"{rev}:{BLAS_CHECK}")
+    if ours.returncode or theirs.stdout != ours.stdout:
+        return [f"{path}/{BLAS_CHECK} at {commit[:10]} is not this repository's "
+                f"{BLAS_CHECK}: copy it byte for byte (#108)"]
+    return []
+
+
 def check(rev="HEAD", root=ROOT):
     """(dependencies checked, [mismatch lines]) of `root` at commit `rev`."""
     ours = submodules(root, rev)
@@ -78,6 +98,7 @@ def check(rev="HEAD", root=ROOT):
             elif mine[1] != dep_commit:
                 bad.append(f"{path}/{dep_path} is {dep_commit[:10]}, but {mine[0]} here is "
                            f"{mine[1][:10]}: move one pin to the other")
+        bad += blas_copy_problems(root, rev, path, commit)
     if any(": not initialised" in b for b in bad):
         bad.append("every submodule must be initialised to check the pins: "
                    "`git submodule update --init --recursive` initialises the whole set at once")
