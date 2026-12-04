@@ -178,3 +178,14 @@ def test_a_push_to_main_builds_main_cache_and_nothing_else():
     # its build job says what it is; on merge_group it is queue-build, as before
     assert jobs["queue-build"]["name"] == "${{ github.event_name == 'push' && 'main cache build' || 'queue-build' }}"
     assert jobs["queue-rust"]["name"] == "${{ github.event_name == 'push' && 'main cache rust' || 'queue-rust' }}"
+
+
+def test_a_cancelled_run_leaves_no_ci_verdict():
+    """#119: a pull_request run superseded by a newer one (same PR, `cancel-in-progress`) is
+    cancelled, and its `CI` aggregator ran anyway under `always()`, read its needs as cancelled
+    and failed: a red required check that blocked the merge until someone reran it. It runs only
+    when the run was not cancelled (`!cancelled()`, still true when a need failed), so a
+    cancelled run leaves `CI` skipped and the superseding run gives the verdict."""
+    cond = str(yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["CI"]["if"])
+    assert "!cancelled()" in cond, cond
+    assert "always()" not in cond, cond
