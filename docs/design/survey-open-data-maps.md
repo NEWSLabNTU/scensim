@@ -30,6 +30,7 @@ written because a map lacked it.
 | `speed_limit` on every road lanelet | Without it, Autoware falls back to its default and drives a highway at 50 km/h (057, laps 10-13). | `carla_map_gen.repairs.speed_limits` (acb) |
 | Traffic-light regulatory elements, each with its stop line and the lanelets it controls | Without the right links, the planner treats a signalised junction as unsignalised. | `carla_map_gen.repairs.traffic_lights` (acb), `signal_links`, `far_traffic_lights` |
 | `right_of_way` elements that name a lanelet with right of way | If any element lacks one, SSv2's loader refuses the whole map. | `carla_map_gen.repairs.right_of_way` (acb) |
+| No stop line or traffic-light element that nothing uses | Driving never meets them, since no lanelet leads to them, but Autoware's map validator counts each one (Town05 10, Town10 23; #28). | `carla_map_gen.repairs.orphan_signals` (acb) |
 | Crosswalks and walkways on their real level | The car stops for footpaths under a bridge (057, lap 12). | `carla_map_gen.repairs.walkways_under_roads` (acb), `subtypes` |
 | `local_x`/`local_y` on every point, and `map_projector_info.yaml` | Autoware needs one map frame shared with the simulator. | `carla_map_gen.repairs.local_coords` (acb) |
 
