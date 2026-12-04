@@ -2058,3 +2058,64 @@ fn a_start_speed_without_the_capability_is_refused_by_name() {
     assert_eq!(*seen.lock().unwrap(), 0);
 }
 
+/// The seeds of every LoadWorld the bridge sends: `(has_seed, seed)`.
+fn seed_recorder() -> (String, std::sync::Arc<std::sync::Mutex<Vec<(bool, u64)>>>) {
+    let loads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = loads.clone();
+    let mut inner = honest_with(CARLA_LIKE, "one");
+    let endpoint = server(Box::new(move |req| {
+        if let Some(wire::request::Request::LoadWorld(l)) = &req.request {
+            seen.lock().unwrap().push((l.has_seed, l.seed));
+        }
+        inner(req)
+    }));
+    (endpoint, loads)
+}
+
+/// scensim #29: the run's world seed (`~/set_run_seed`, before SSv2 starts) rides the run's
+/// Initialize, and a load between scenarios carries it without using it up, so the run itself
+/// gets it; `~/get_run_seed` then says what the world applied.
+#[test]
+fn the_runs_seed_rides_its_initialize_after_a_map_load() {
+    let (endpoint, loads) = seed_recorder();
+    let mut b = backend(&endpoint);
+    b.set_run_seed(Some(7));
+    b.load_map("/nonexistent/Town02/lanelet2_map.osm").unwrap();
+    b.initialize(&Episode {
+        lanelet2_map_path: "/nonexistent/Town02/lanelet2_map.osm".into(),
+        ..episode()
+    })
+    .unwrap();
+    assert_eq!(*loads.lock().unwrap(), vec![(true, 7), (true, 7)]);
+    let r = b.run_seed();
+    assert_eq!((r.sent, r.applied, r.source.as_str()), (Some(7), 7, "run"));
+}
+
+/// The seed is used up by the run's Initialize: a run that never set one gets none, whatever
+/// the run before it set.
+#[test]
+fn a_run_seed_is_used_once() {
+    let (endpoint, loads) = seed_recorder();
+    let mut b = backend(&endpoint);
+    b.set_run_seed(Some(0)); // 0 is a seed
+    b.initialize(&episode()).unwrap();
+    b.initialize(&episode()).unwrap();
+    assert_eq!(*loads.lock().unwrap(), vec![(true, 0), (false, 0)]);
+    let r = b.run_seed();
+    assert_eq!((r.sent, r.applied, r.source.as_str()), (None, 2017, "config"));
+}
+
+/// Without a set, no seed is sent; reading what was applied changes nothing.
+#[test]
+fn no_seed_unless_set_and_reading_it_back_changes_nothing() {
+    let (endpoint, loads) = seed_recorder();
+    let mut b = backend(&endpoint);
+    b.initialize(&episode()).unwrap();
+    b.set_run_seed(Some(9));
+    let before = b.run_seed();
+    assert_eq!(b.run_seed(), before);
+    assert_eq!(before.sent, None, "the last Initialize's, not the pending seed");
+    b.initialize(&episode()).unwrap();
+    assert_eq!(*loads.lock().unwrap(), vec![(false, 0), (true, 9)]);
+    assert_eq!(b.run_seed().sent, Some(9));
+}
