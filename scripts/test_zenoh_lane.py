@@ -17,6 +17,8 @@ import pytest
 
 from scensim import seat as seatmod, stack
 
+import domain_lock  # scripts/, beside this file (pytest puts it on sys.path)
+
 
 def _installed() -> bool:
     try:
@@ -91,6 +93,13 @@ def _stop_daemons(env: dict, exports: list):
 
 @contextlib.contextmanager
 def _lane(tmp_path):
+    """The lane, holding its fixed domain against any other run on this host (#138)."""
+    with domain_lock.domain_lock(DOMAIN), _lane_held(tmp_path) as lane:
+        yield lane
+
+
+@contextlib.contextmanager
+def _lane_held(tmp_path):
     port = _free_port()
     router = f"tcp/localhost:{port}"
     base = dict(os.environ)
