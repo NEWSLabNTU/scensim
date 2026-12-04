@@ -5,11 +5,13 @@ pilot, and a Cyclone subscriber in the same domain, which must not see it (the s
 stays Cyclone: two RMWs share no graph).
 
 Skips, naming why, where rmw_zenoh_cpp is not installed (as the Isaac lane does)."""
+import contextlib
 import os
 import signal
 import socket
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -57,8 +59,29 @@ def _stop(proc):
             continue
 
 
-@pytest.fixture
-def lane(tmp_path):
+def _daemons() -> dict:
+    """{pid: rmw}: this user's ros2 daemons in the lane's domain (issue #96)."""
+    out = {}
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            if d.stat().st_uid != os.getuid():
+                continue
+            argv = (d / "cmdline").read_bytes().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if not any("ros2cli.daemon" in a for a in argv) or "--ros-domain-id" not in argv:
+            continue
+        if argv[argv.index("--ros-domain-id") + 1] != str(DOMAIN):
+            continue
+        rmw = "--rmw-implementation"
+        out[int(d.name)] = argv[argv.index(rmw) + 1] if rmw in argv else "?"
+    return out
+
+
+@contextlib.contextmanager
+def _lane(tmp_path):
     port = _free_port()
     router = f"tcp/localhost:{port}"
     base = dict(os.environ)
@@ -93,6 +116,12 @@ def lane(tmp_path):
     finally:
         _stop(pub)
         _stop(zenohd)
+
+
+@pytest.fixture
+def lane(tmp_path):
+    with _lane(tmp_path) as lane:
+        yield lane
 
 
 KILL_AFTER = 2  # s after the timeout's SIGTERM: an echo may ignore it (issue 268)
@@ -139,3 +168,14 @@ def test_cyclone_in_the_same_domain_does_not_see_it(lane):
                f"CYCLONEDDS_URI={lane['profile']}")
     p = _echo(cyclone, lane["topic"], lane["env"], 8)
     assert p.returncode == 124 and "data: zenoh" not in p.stdout, p.stdout + p.stderr
+
+
+def test_the_lane_leaves_no_ros2_daemon(tmp_path):
+    """Issue #96: the lane's ros2 commands start a ros2 daemon, which detaches into its own
+    session and outlived the gate, its cwd in the gate tree. None in the lane's domain may be
+    left once the lane ends (one an earlier test of this module left counts too)."""
+    with _lane(tmp_path) as lane:
+        exports = stack.env_exports(stack.pilot_dds(lane["rec"], lane["pilot"]))
+        p = _echo(exports, lane["topic"], lane["env"], 30)
+        assert p.returncode == 0, p.stdout + p.stderr
+    assert _daemons() == {}
