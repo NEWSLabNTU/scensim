@@ -1,6 +1,7 @@
 # Phase 046: One World Interface, then the Rename
 
-**Status:** tracked in [#61](https://github.com/NEWSLabNTU/scensim/issues/61).
+**Status:** done (user, 2026-12-04: close as done); part A landed in b414d41e, part B (the
+rename) in 7696e57a; [#61](https://github.com/NEWSLabNTU/scensim/issues/61) closed.
 
 Make every simulator a world server behind one protocol, with CARLA and Isaac Sim as its two
 implementations, prove both still run what they ran, and only then rename the project and
