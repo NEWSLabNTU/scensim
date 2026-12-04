@@ -56,12 +56,17 @@ def stand_in_checkpoint(path, seed=0, hidden=HIDDEN, extra=None, drop=None):
 
 
 def reference(sd, x):
-    """rsl_rl 5.5's MLPModel, deterministic, in float64 numpy from the checkpoint's tensors."""
+    """rsl_rl 5.5's MLPModel, deterministic, in float64 numpy from the checkpoint's tensors.
+
+    The products are np.einsum(optimize=False), which calls no BLAS: the reference must not
+    share a host's BLAS with what it checks (#88: OpenBLAS 0.3.20's Cooperlake kernel made a
+    hosted runner's float64 matmul, and this reference, 3.44 off)."""
     a = lambda k: sd[k].double().numpy()
     h = (x - a("obs_normalizer._mean")) / (a("obs_normalizer._std") + 1e-2)
     n = sum(1 for k in sd if k.startswith("mlp.") and k.endswith(".weight"))
     for k in range(n):
-        h = h @ a(f"mlp.{2 * k}.weight").T + a(f"mlp.{2 * k}.bias")
+        h = np.einsum("nk,mk->nm", h, a(f"mlp.{2 * k}.weight"), optimize=False) \
+            + a(f"mlp.{2 * k}.bias")
         if k < n - 1:
             h = np.where(h > 0, h, np.expm1(np.minimum(h, 0)))      # ELU, alpha 1
     return h
