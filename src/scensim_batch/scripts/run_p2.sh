@@ -9,11 +9,14 @@
 # Host settings (environment): FORK, the WheeledLab checkout at the harness pin (isaaclab-3.0
 # b491b13 or later: --task-package, --max-load, --clean-rows); CLEAN_ROWS, MAX_ROWS (the
 # continuous gate, run_p1.sh's); OV, the Isaac Lab
-# python; GPU (default 0); SHARED=1 runs on a shared GPU (--allow-shared: its wall-clock is marked
+# python; MUSHR_DRIFT, the MuSHR drift project's directory (#131); GPU (default 0); SHARED=1
+# runs on a shared GPU (--allow-shared: its wall-clock is marked
 # contended and stays out of the comparison; samples-to-pass does not depend on load).
 set -euo pipefail
 stage=${1:?stage: smoke|seeds|sweep}; out=${2:?out dir}; row=${3:-b}; starts=${4:-stock}
 FORK=${FORK:?FORK: the WheeledLab checkout}; OV=${OV:?OV: the Isaac Lab overlay python}
+# the MuSHR drift project (#131: NEWSLabNTU/2026-scensim-offroad's scenarios/projects/mushr_drift)
+MUSHR_DRIFT=${MUSHR_DRIFT:?MUSHR_DRIFT: the MuSHR drift project\'s directory}
 GPU=${GPU:-0}
 here=$(cd "$(dirname "$0")" && pwd)          # scensim_batch/scripts
 repo=$(cd "$here/../../.." && pwd)
@@ -70,7 +73,7 @@ run() {
         -- "$here/train_drift.py" "${thr[@]}" source/wheeledlab_rl/scripts/train_rl.py "${kit[@]}" -r SCENSIM_DRIFT_CONFIG \
         train.log.no_wandb=True train.log.video=False agent.seed="$seed" \
         train.num_iterations="$iters" env_setup.num_envs="$n" env.starts="$starts" \
-        env.starts_log="$d.starts.jsonl" "${comp[@]}" \
+        env.starts_log="$d.starts.jsonl" env.project_dir="$MUSHR_DRIFT" "${comp[@]}" \
         train.log.run_name="p2-$row-$starts-${out_stage:-$stage}-$name" > "$d.log" 2>&1
 }
 

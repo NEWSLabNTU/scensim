@@ -288,8 +288,12 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
     - drift_component: "" bypasses the control component (row b), else its name or
       "module:Class" (row a: roboracer_vesc.component:RoboRacerVesc at MuSHR's values,
       vesc_params);
-    - vesc_speed_cap: MuSHR's driver speed cap (0.93 m/s) on row (a)'s action: off, named."""
+    - vesc_speed_cap: MuSHR's driver speed cap (0.93 m/s) on row (a)'s action: off, named;
+    - project_dir: the MuSHR drift project's directory (its scenarios/ and component/),
+      required: a user's project, not scensim's (#131; NEWSLabNTU/2026-scensim-offroad's
+      scenarios/projects/mushr_drift), as leadbrake's (#134)."""
     num_envs: int = 1024
+    project_dir: str = ""
     starts: str = "stock"
     starts_log: str = ""
     pool_seed: int = -1
@@ -321,7 +325,11 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
         self.world_factory = _oval_world
         self.scene.num_envs = self.num_envs
         self.sim.device = "cuda:0"
-        self.resolve()
+        # the trainer makes this default and sets the fields from its arguments after (hydra):
+        # project_dir is resolved once given, and DriftEnv's start resolves again, refusing an
+        # empty one (#131)
+        if self.project_dir:
+            self.resolve()
         # WheeledLab's hydra flow updates this config from one whose spaces it serialized, and
         # deserializes them after (replace_strings_with_env_cfg_spaces): ours start serialized
         from isaaclab.envs.utils.spaces import serialize_space
@@ -334,11 +342,16 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
         """The fields into the env's own settings; again at the env's start, after the
         trainer's arguments have set the fields."""
         import os
+        from pathlib import Path
         for name, arg in RETIRED_ENV.items():
             if name in os.environ:
                 raise ValueError(f"{name} is retired: a project setting, pass {arg} to "
                                  "train_rl.py instead")
-        scen = _project() / "scenarios"
+        if not self.project_dir:
+            raise ValueError("project_dir is required: pass env.project_dir=<the project's "
+                             "directory> to train_rl.py")
+        project = Path(self.project_dir)
+        scen = project / "scenarios"
         if self.starts == "stock":
             self.start_pool = {"distribution": str(scen / "mushr_drift_dist.xosc"),
                                "run_knobs": "scensim_batch.tasks.drift_start:reference_points"}
@@ -358,7 +371,7 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
         self.vesc_driver = {}
         if self.drift_component:
             import yaml
-            path = _project() / self.vesc_params
+            path = project / self.vesc_params
             doc = yaml.safe_load(path.read_text())
             self.component_params = dict(doc["params"])
             self.vesc_driver = dict(doc["driver"])
@@ -376,11 +389,6 @@ RETIRED_ENV = {"SCENSIM_DRIFT_STARTS_UNIFORM": "env.starts=uniform",
                "SCENSIM_DRIFT_STARTS": "env.starts_log=<jsonl>",
                "SCENSIM_DRIFT_POOL_SEED": "env.pool_seed=<n>",
                "SCENSIM_DRIFT_COMPONENT": "env.drift_component=<name>"}
-
-
-def _project():
-    from pathlib import Path
-    return Path(__file__).resolve().parents[4] / "scenarios" / "projects" / "mushr_drift"
 
 
 def _oval_world():

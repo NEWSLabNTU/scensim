@@ -7,8 +7,9 @@ then runs the script as stock's run does:
         -r SCENSIM_DRIFT_CONFIG train.log.no_wandb=True ...
 
 SCENSIM_ASSET_ROOT (a host setting) names WheeledLab's source/ (the MuSHR's asset). The project
-settings are arguments: env.starts=stock|uniform, env.starts_log=<jsonl>, env.pool_seed=<n>,
-env.drift_component=<name> (row a; none: row b).
+settings are arguments: env.project_dir=<the MuSHR drift project's directory> (required, #131;
+NEWSLabNTU/2026-scensim-offroad's scenarios/projects/mushr_drift), env.starts=stock|uniform,
+env.starts_log=<jsonl>, env.pool_seed=<n>, env.drift_component=<name> (row a; none: row b).
 
 `--threads=N` (taken out before the script sees its arguments) caps the process's CPU threads:
 OMP, MKL, OpenBLAS and USD's (PXR_WORK_THREAD_LIMIT) at N, and torch's intra-op threads once
