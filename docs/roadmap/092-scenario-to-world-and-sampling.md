@@ -1,5 +1,11 @@
 # Phase 092: Scenario to world, and sampling
 
+> The testing-framework studies named here (`scenarios/projects/k9_cs3`,
+> `scenarios/projects/k9_cs3_isaac`, `scenarios/projects/k9f_zones`,
+> `scenarios/projects/k13_platoon`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 Turn a declared scenario into a world on a chosen target (an Isaac Lab batch for training,
 Isaac Sim or CARLA on seats for evaluation), and sample scenarios with an identity that
 replays across targets. Published as adaptable components and specifications, not a

@@ -1,6 +1,6 @@
 """094 P4, ours: the lead car brakes ahead (CS2's family, straight, dry, day), stock's task
 (WheeledLab isaaclab-3.0 bench/p4_leadbrake, fef6385) through K2's environment. The episode
-is a compiled scenario (scenarios/projects/leadbrake_rl: leadbrake.xosc, drawn per reset by
+is a compiled scenario (its project, env.project_dir: leadbrake.xosc, drawn per reset by
 leadbrake_dist.xosc's joint model at stock's distribution), the lead SSv2's default vehicle on
 the batched behaviour, braking by the storyboard at its record's onset and rate.
 
@@ -41,8 +41,18 @@ def route_box(a_drive, step_s, v0_max=None):
     return (EGO_S - over - corner, EGO_S + ROUTE + over + corner, OFF_ROAD + over + corner)
 
 
-def project():
-    return Path(__file__).resolve().parents[4] / "scenarios" / "projects" / "leadbrake_rl"
+def project(project_dir):
+    """The task's project directory (`env.project_dir`; the lead-brake project is
+    2026-scensim-testing-studies' scenarios/projects/leadbrake_rl, scensim #134): its
+    scenarios/leadbrake.xosc and leadbrake_dist.xosc. There is no default: unset is an error."""
+    if not project_dir:
+        raise ValueError("project_dir is required: pass env.project_dir=<the project's "
+                         "directory> to train_rl.py")
+    p = Path(project_dir).expanduser()
+    if not (p / "scenarios" / "leadbrake_dist.xosc").is_file():
+        raise ValueError(f"project_dir {p}: no scenarios/leadbrake_dist.xosc (the lead-brake "
+                         "project's distribution)")
+    return p
 
 
 def straight_world():

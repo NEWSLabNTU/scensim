@@ -25,6 +25,8 @@ from isaaclab.app import AppLauncher
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--samples", required=True)
+ap.add_argument("--project-dir", required=True,
+                help="the lead-brake project (env.project_dir, scensim #134)")
 ap.add_argument("--episode", type=int, default=0)
 ap.add_argument("--n", type=int, default=200)
 ap.add_argument("--steps", type=int, default=120)
@@ -74,6 +76,7 @@ def main():
     cfg = LeadBrakeEnvCfg(num_envs=args.n)
     cfg.row, cfg.engine_name = "ecu", "A"
     cfg.conditions_from, cfg.train_headway = same, "record"
+    cfg.project_dir = args.project_dir
     cfg.__post_init__()
     env = gym.make("Scensim-LeadBrake-v0", cfg=cfg)
     u = env.unwrapped

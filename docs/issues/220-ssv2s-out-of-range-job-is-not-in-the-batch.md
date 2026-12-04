@@ -1,5 +1,9 @@
 # 220: SSv2's out-of-range job on every spawned vehicle is not in the batch
 
+> The testing-framework studies named here (`scenarios/projects/k219_speed_dimension`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 **Status:** fixed in the batch, confirmed on seats (2026-12-01): the port ends a slot on the same
 check, value and frame as SSv2 in all three runs of a forcing set. **Severity:** medium: it can turn
 any default vehicle's run into an error, so the batch's verdict differs from SSv2's where it fires;

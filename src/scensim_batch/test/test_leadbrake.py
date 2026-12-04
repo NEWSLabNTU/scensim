@@ -1,4 +1,5 @@
-"""094 P4's episode (scenarios/projects/leadbrake_rl): its distribution is stock's
+"""094 P4's episode (the leadbrake_rl project, in 2026-scensim-testing-studies; its files here are
+test/data/leadbrake_rl): its distribution is stock's
 (bench/p4_leadbrake's RANGES, drawn as its reset_episode draws them), it compiles on the task's
 straight world, and a reset gives each slot its record's storyboard (Storyboard.rebind)."""
 import math

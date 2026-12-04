@@ -4,10 +4,12 @@ settings are stock's (p4_leadbrake.agent, verbatim), then runs the script:
 
     python -m wheeledlab_bench.launch ... -- <this> <Isaac Lab>/scripts/reinforcement_learning/train.py \\
         --rl_library rsl_rl --task Scensim-LeadBrake-v0 --num_envs 1024 --max_iterations 1500 \\
-        --seed 1 env.train_headway=stock env.starts_log=<jsonl>
+        --seed 1 env.project_dir=<the lead-brake project> env.train_headway=stock \\
+        env.starts_log=<jsonl>
 
-The project settings are the env's hydra arguments: env.train_headway=record|stock,
-env.starts_log=<jsonl>, env.pool_seed=<n>.
+The project settings are the env's hydra arguments: env.project_dir=<dir>, required (the
+lead-brake project, 2026-scensim-testing-studies' scenarios/projects/leadbrake_rl, scensim
+#134), env.train_headway=record|stock, env.starts_log=<jsonl>, env.pool_seed=<n>.
 
 A resume (`--checkpoint .../model_N.pt`) continues its first run's draws (scensim issue 212):
 the start pool from the first row the run had not taken, the RNG states restored, both from

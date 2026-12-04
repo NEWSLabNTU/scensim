@@ -1,5 +1,0 @@
-# Batch 4: fifty NPCs.
-scenarios:
-  - pkg://scensim_study_scenarios/bench/town01_npc_50.xosc
-ssv2: {global_timeout: 1200}
-expect: {}

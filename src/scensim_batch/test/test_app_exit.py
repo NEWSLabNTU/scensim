@@ -62,9 +62,9 @@ def run_fake(script, *args, fail=TORCH):
 # script, its arguments, where it is made to fail, and the message that says it failed there
 CASES = {
     "eval_drift.py": (["--run-path", "{tmp}", "--out", "{tmp}"], FIRST_CALL),
-    "eval_leadbrake.py": (["--checkpoint", "none.pt"], FIRST_CALL),
+    "eval_leadbrake.py": (["--checkpoint", "none.pt", "--project-dir", "x"], FIRST_CALL),
     "check_resident.py": (["--n", "1"], TORCH),
-    "check_engine_a_layout.py": (["--samples", "none.json"], TORCH),
+    "check_engine_a_layout.py": (["--samples", "none.json", "--project-dir", "x"], TORCH),
     "smoke_articulation.py": (["--body", "none.yaml"], TORCH),
     "smoke_drift.py": (["--spec", "x", "--asset-root", "x", "--dist", "x"], TORCH),
     "smoke_env.py": (["--ego", "x", "--vehicle", "x"], TORCH),

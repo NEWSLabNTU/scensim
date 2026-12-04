@@ -1,5 +1,9 @@
 # Phase 094: A real RL pipeline, measured
 
+> The testing-framework studies named here (`scenarios/projects/leadbrake_rl`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 Train real policies end to end on phase 092's components, and measure two things: the
 **throughput** of the pipeline, and the **learning efficiency** of training on it. Then
 evaluate the trained policies on seats, where an autopilot is evaluated today. The pipeline

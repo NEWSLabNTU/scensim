@@ -1,7 +1,0 @@
-# Batch 3: twenty NPCs on the shoulder, twenty NPCs. SSv2 alone paces 20 NPCs slowly (the bench
-# suite's note), so the global timeout is the bench's.
-scenarios:
-  - pkg://scensim_study_scenarios/gap/town01_npc_shoulder.xosc
-  - pkg://scensim_study_scenarios/bench/town01_npc_20.xosc
-ssv2: {global_timeout: 1200}
-expect: {}

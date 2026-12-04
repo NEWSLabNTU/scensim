@@ -1,5 +1,9 @@
 # The batch executor (roadmap 092 K2)
 
+> The testing-framework studies named here (`scenarios/projects/k24_agreement`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 The batch executor runs a scenario in the compilable subset ([compilable-subset.md](
 compilable-subset.md)) over N slots at once on an Isaac Lab environment, for training and
 evaluating learned policies ([ml-training-interface.md](ml-training-interface.md) sections 5
@@ -503,7 +507,8 @@ which SSv2 reads the same, so its vehicles cut that corner on seats as they do h
 ## 8. Agreement with seats (K2.4)
 
 A seats run and a batch replay of it, compared frame by frame (`scensim_batch.agreement`,
-`scripts/agreement_run.py`; the project `scenarios/projects/k24_agreement`). The seats ego is
+`scripts/agreement_run.py`; the project `scenarios/projects/k24_agreement`, in
+NEWSLabNTU/2026-scensim-testing-studies, private, since #134). The seats ego is
 `replay_pilot` on a fixed command file, each Control stamped with the clock of the frame it
 answers; the truth records, per frame, the command the ego's vehicle ran (`command`,
 `truth-stream.md`). The batch replays exactly that: what ran, not what was sent. It pre-rolls

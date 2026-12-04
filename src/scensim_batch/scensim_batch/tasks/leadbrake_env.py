@@ -52,6 +52,8 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
     # Model 3 rig, aib's config/ego.yaml) on PhysX's CPU pipeline, through ev (the ECU row only:
     # its wheels take a component's torques, there are no joints for stock's action law)
     engine_name: str = "B"
+    # the task's project (scensim #134): its scenarios/, read by leadbrake.project; no default
+    project_dir: str = ""
 
     def __post_init__(self):
         super().__post_init__()
@@ -60,18 +62,13 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
         self.sim.device = "cuda:0"
         self.scene.num_envs = self.num_envs
         self.scene.env_spacing = 10.0         # stock's: each env's road its own +x axis
-        self.resolve()
+        # train_rl's hydra flow makes this default and sets env.project_dir after: resolved here
+        # only when set; the env's start resolves again and refuses an unset one (#134, as #131)
+        if self.project_dir:
+            self.resolve()
 
-    def resolve(self):
-        """The task's paths and the pool from this checkout (as MushrDriftRLEnvCfg resolves)."""
-        from sim_vehicle_spec import spec as specmod
-        root = LB._spec_root()
-        sp = specmod.load(root / "vehicles" / f"{LB.SPEC}.yaml")
-        self.body = str(root / "generated" / LB.SPEC / LB.BODY)
-        self.vehicle = specmod.effective(sp, LB.BODY_NAME).doc    # the body the file is of
-        self.catalogs = {"vehicles": str(root / "catalogs" / "vehicles.xosc")}
-        self.world_factory = LB.straight_world
-        scen = LB.project() / "scenarios"
+    def _resolve_pool(self, scen):
+        """The start pool from the project's scenarios/ (its distribution) and the settings."""
         self.start_pool = {"distribution": str(scen / "leadbrake_dist.xosc"), "chunk": 10000,
                            "log": self.starts_log}
         if self.pool_seed >= 0:
@@ -90,6 +87,18 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
             self.start_pool["records"] = recs
             self.start_pool["chunk"] = len(recs)
         LB.check_trigger_geometry(scen / "leadbrake.xosc", LB.straight_world())
+
+    def resolve(self):
+        """The task's paths and the pool from this checkout and the project (`project_dir`,
+        required), as MushrDriftRLEnvCfg resolves."""
+        from sim_vehicle_spec import spec as specmod
+        root = LB._spec_root()
+        sp = specmod.load(root / "vehicles" / f"{LB.SPEC}.yaml")
+        self.body = str(root / "generated" / LB.SPEC / LB.BODY)
+        self.vehicle = specmod.effective(sp, LB.BODY_NAME).doc    # the body the file is of
+        self.catalogs = {"vehicles": str(root / "catalogs" / "vehicles.xosc")}
+        self.world_factory = LB.straight_world
+        self._resolve_pool(LB.project(self.project_dir) / "scenarios")
         if self.train_headway not in ("record", "stock"):
             raise ValueError(f"train_headway {self.train_headway!r}: record or stock")
         if self.row not in ("joints", "ecu"):
@@ -125,7 +134,7 @@ class LeadBrakeEnv(ScensimEnv):
     cfg: LeadBrakeEnvCfg
 
     def __init__(self, cfg, render_mode=None, **kwargs):
-        if hasattr(cfg, "resolve"):
+        if hasattr(cfg, "resolve"):     # the trainer's arguments set: the project required
             cfg.resolve()
         super().__init__(cfg, render_mode, **kwargs)
         n, dev = self.num_envs, self.device

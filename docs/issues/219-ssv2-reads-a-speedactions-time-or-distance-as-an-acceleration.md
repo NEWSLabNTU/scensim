@@ -1,5 +1,9 @@
 # 219: SSv2 maps a SpeedAction's dynamicsDimension time/distance to LONGITUDINAL_ACCELERATION; the batch differs
 
+> The testing-framework studies named here (`scenarios/projects/k219_speed_dimension`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 **Status:** fixed in our SSv2 fork, the batch following it (139, 2026-12-03): scenario_simulator_v2
 f8f3a1a4 (branch issue-219-speed-dimension, one commit on managed-ego-unforked b0fc6569) maps
 `time` to TIME, takes `continuous` on the time path, and refuses a non-step SpeedAction over a

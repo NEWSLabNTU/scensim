@@ -1,5 +1,9 @@
 # 077: earlier work on the project workflow, and a test matrix across autopilots and simulators
 
+> The testing-framework studies named here (`scenarios/projects/speed_ladder`) are in
+> [NEWSLabNTU/2026-scensim-testing-studies](https://github.com/NEWSLabNTU/2026-scensim-testing-studies)
+> (private) since #134, at the same paths.
+
 ## Goal
 
 User, 2026-11-15: "For your open items, we should have extensive tests on Autoware and other
