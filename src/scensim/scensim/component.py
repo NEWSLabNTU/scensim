@@ -12,7 +12,7 @@
           workspace: "{workspace:racer}/install/setup.bash"     # where it is; default: the overlays
 
 The component replaces the car's onboard computers (sim_vehicle_ecu's interface; docs/design/
-roboracer-indoor-twin.md, section 2). The Isaac world server imports it in Isaac's own Python, so scensim
+components-and-stages.md, section 2). The Isaac world server imports it in Isaac's own Python, so scensim
 hands it only the workspace's Python package directories (``paths``), never the workspace's environment:
 the stack writes them, with the rest, into the ego config's ``component`` (aib's Rig.make_component puts
 them on sys.path).
