@@ -1,0 +1,59 @@
+# Issue 88's diagnostic, on branch diag-88-runner-cpu only (never merged): each job gets its own
+# hosted runner, whose CPU varies; it prints the CPU and torch's build, runs the Export class 20
+# times in fresh processes and the whole scensim_batch suite once, as python-b does.
+name: diag-88
+on:
+  push:
+    branches: [diag-88-runner-cpu]
+defaults:
+  run:
+    shell: bash
+jobs:
+  runner:
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4, 5, 6]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    container:
+      image: ghcr.io/newslabntu/scensim-ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+      options: --init --user 1001
+    env:
+      PYTHONNOUSERSITE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: CPU and torch
+        run: |
+          lscpu | grep -E 'Model name|Vendor|^CPU\(s\)|Flags' | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -c 'import torch, numpy; print(torch.__version__, numpy.__version__); print(torch.__config__.show()); numpy.show_config()'
+          OPENBLAS_VERBOSE=2 python3 -c 'import numpy; numpy.ones((2,2)) @ numpy.ones((2,2))' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Export 20 times, fresh processes
+        run: |
+          set -uo pipefail
+          source /opt/ros/humble/setup.bash
+          export PYTHONPATH=$PWD/src/scensim_batch${PYTHONPATH:+:$PYTHONPATH}
+          for i in $(seq 1 20); do python3 .github/diag/diag88.py "${{ matrix.k }}.$i" /tmp/diag88; done \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The whole scensim_batch suite once, as python-b
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          source /opt/ros/humble/setup.bash
+          export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
+            -printf "$PWD/%h\n" | sort | paste -sd:)${PYTHONPATH:+:$PYTHONPATH}
+          python3 -m pytest -q -p no:cacheprovider src/scensim_batch/test 2>&1 | tail -15 | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: diag88-${{ matrix.k }}
+          path: /tmp/diag88
+          if-no-files-found: ignore
