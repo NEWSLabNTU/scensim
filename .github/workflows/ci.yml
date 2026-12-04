@@ -7,9 +7,10 @@
 #   merge_group    the queue lane (`queue`): `just build`, `just test` without the Isaac lane,
 #                  `just check`; for an entry that changes only documents (scripts/
 #                  ci_docs_only.py, issue 272), check_docs alone, in the image job
-#   push to main   main's build cache alone (#83): queue-build, no tests, no `CI` check; a
-#                  merge_group run reads sccache only (its entries would be scoped to its
-#                  one-off queue ref and evict main's), so each merge refreshes main's here
+#   push to main   main's build cache alone (#83): queue-build and queue-rust (#100), named
+#                  "main cache ...", no other tests, no `CI` check; a merge_group run reads
+#                  sccache only (its entries would be scoped to its one-off queue ref and evict
+#                  main's), so each merge refreshes main's here
 #   schedule, workflow_dispatch   both lanes on the branch, not required
 #
 # Both lanes run in ghcr.io/newslabntu/scensim-ci (.github/ci/Dockerfile): the branch's own
@@ -272,7 +273,6 @@ jobs:
           # --show-stats starts a new one with nothing counted
           sccache --show-stats | grep -E "Compile requests|Cache (hits|misses)  " | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Pack the install
-        if: github.event_name != 'push'   # a push builds main's cache; nothing unpacks it
         run: |
           set -e
           start=$(date +%s)
@@ -286,8 +286,8 @@ jobs:
       # an artifact, not the cache: the two took 10-25 s against 7-8 s (PR #7), but 1.1 GB a run
       # in the cache would evict sccache's entries from the repository's 10 GB, and a cold build
       # is 80-95 min against ~20
+      # on a push too: queue-rust unpacks it to build main's Rust cache (#100)
       - name: Hand off
-        if: github.event_name != 'push'   # a push builds main's cache; nothing unpacks it
         uses: actions/upload-artifact@v4
         with:
           name: workspace-${{ github.run_id }}-${{ github.run_attempt }}
@@ -296,8 +296,10 @@ jobs:
           retention-days: 1
 
   queue-rust:
+    # on a push to main it writes main's cache, as queue-build does (#100); no verdict there
+    name: ${{ github.event_name == 'push' && 'main cache rust' || 'queue-rust' }}
     needs: [image, queue-build]
-    if: github.event_name != 'pull_request' && github.event_name != 'push' && needs.image.outputs.docs_only != 'true'
+    if: github.event_name != 'pull_request' && needs.image.outputs.docs_only != 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     container:
