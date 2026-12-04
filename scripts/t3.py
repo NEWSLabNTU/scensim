@@ -167,7 +167,12 @@ def compare_rows(ref: list, got: list) -> tuple:
         name = f"{r['scenario']} r{r['repetition']}" + (f" {r['params']}" if r["params"] else "")
         g = have.pop(key(r), None)
         if g is None:
-            problems.append(f"{name}: no result (the reference has {r['verdict']})")
+            # the same run with another seed: a suite seeded by another scheme (#48)
+            other = next((x for x in have.values() if key(x)[:3] == key(r)[:3]), None)
+            problems.append(f"{name}: no result (the reference has {r['verdict']})" + (
+                f"; this run has seed {other['seed']}, the reference {r['seed']}: another "
+                f"seed_scheme? (#48: seedseq-v1 is the default; pin plus-k in the suite)"
+                if other is not None else ""))
             continue
         if g["verdict"] != r["verdict"]:
             problems.append(f"{name}: {g['verdict']}, the reference {r['verdict']}"

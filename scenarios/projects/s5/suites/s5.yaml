@@ -6,6 +6,8 @@
 scenarios: [scenarios/]
 repetitions: 2
 seed: 0
+# seed + k, as its T3 reference was recorded (#48: seedseq-v1 is the default)
+seed_scheme: plus-k
 retry: {on: error, times: 1}
 ssv2: {global_timeout: 600}
 expect: {}

@@ -262,7 +262,10 @@ def test_suite_grid_seeds_expect_distribution(tmp_path):
     assert len(specs) == 3 * 6 * 2 + 2
     first = specs[0]
     assert first.key == "cut_in_gap_m-6_policy-yield_r0" and first.seed == 1000
-    assert specs[1].key == "cut_in_gap_m-6_policy-yield_r1" and specs[1].seed == 1001
+    # #48: run k >= 1 by seedseq-v1, the default (plus-k gave 1001)
+    from scensim import seed_scheme as ss
+    assert specs[1].key == "cut_in_gap_m-6_policy-yield_r1" and \
+        specs[1].seed == ss.derive(1000, 1, "seedseq-v1")
     assert specs[2].parameters == {"gap_m": 6, "policy": "push"}
     known = [s for s in specs if s.scenario.name == "known_issue.xosc"]
     assert known and all(s.expect == "failed" for s in known)
@@ -279,7 +282,7 @@ def test_rollouts_of_one_scenario_seeds_and_a_param_list(tmp_path):
     first, n = run.seeds("100-104")
     assert (first, n) == (100, 5) and run.seeds("7") == (7, 1)
     specs, suite = run.expand(tmp_path / "s.xosc", tmp_path, repeat=n,
-                              params={"gap": [6, 10]}, seed=first)
+                              params={"gap": [6, 10]}, seed=first, seed_scheme="plus-k")
     assert suite is None and len(specs) == 10
     assert [s.seed for s in specs[:5]] == [100, 101, 102, 103, 104]
     assert specs[0].key == "s_gap-6_r0" and specs[5].key == "s_gap-10_r0"
@@ -310,9 +313,11 @@ def test_suite_cases_are_a_list_times_the_grid(tmp_path):
     assert len(specs) == 2 * 2 * 2
     assert specs[0].parameters == {"v": 10, "gap": 5, "policy": "yield"}
     assert specs[4].parameters == {"v": 20, "gap": 8, "policy": "yield"}
-    assert [s.seed for s in specs[:2]] == [50, 51]
-    # --seeds over the suite's own seed
-    specs, _ = run.expand(tmp_path / "s.yaml", tmp_path, repeat=3, seed=900)
+    from scensim import seed_scheme as ss
+    assert [s.seed for s in specs[:2]] == [50, ss.derive(50, 1, "seedseq-v1")]   # #48
+    # --seeds over the suite's own seed (its seeds A to B: plus-k, #48)
+    specs, _ = run.expand(tmp_path / "s.yaml", tmp_path, repeat=3, seed=900,
+                          seed_scheme="plus-k")
     assert [s.seed for s in specs[:3]] == [900, 901, 902]
     assert len({s.key for s in specs}) == len(specs)
 

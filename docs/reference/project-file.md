@@ -583,7 +583,8 @@ ssv2: {global_timeout: 600}
 | `cases` | a list of parameter sets, each a mapping name to one value, run as it is; with `parameters`, each case times the grid. A name is in one of them, not both |
 | `distribution` | an OpenSCENARIO `ParameterValueDistribution` file, passed to SSv2 as it is, one run per repetition (this SSv2 does not expand it yet) |
 | `repetitions` | runs per combination (default 1); run ids end `_r0`, `_r1`, ... |
-| `seed` | run k gets `seed + k` (`run --seeds A-B` overrides it: seeds A to B, one run each) |
+| `seed` | the base seed: run 0 gets it, run k one derived from it by `seed_scheme` (`run --seeds A-B` overrides it: seeds A to B, one run each) |
+| `seed_scheme` | `seedseq-v1` (the default): run k >= 1 gets numpy's `SeedSequence(seed, spawn_key=(k,))` word, masked to 31 bits, so suites with nearby seeds share no run; `plus-k`: `seed + k`, as before #48. Each run's result names its scheme; `--resume` keeps the one its directory began with |
 | `expect` | scenario (relative to the testbench or `scenarios/`) to the verdict expected; the suite exits 0 when runs end as expected |
 | `retry` | `{on: error, times: N}`: run again a run the stack could not judge |
 | `pilot_args` | per entity, `args` for `lifetime: run` pilots, substitutions applied |

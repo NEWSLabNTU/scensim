@@ -21,8 +21,9 @@ built, ``result.json`` written, ``logging.keep`` applied, one line printed.
 A suite file: ``scenarios`` (files, directories), ``parameters`` (a grid: every combination),
 ``cases`` (a list of parameter sets, each run as it is, times the grid), ``distribution``
 (OpenSCENARIO ParameterValueDistribution files, handed to SSv2 as they are, one run each),
-``repetitions``, ``seed`` (run k gets seed + k; ``--seeds A-B`` gives seeds A to B, one run
-each), ``expect`` (scenario ->
+``repetitions``, ``seed`` (run 0 gets it, run k a seed derived from it: ``seed_scheme``,
+``seedseq-v1`` by default or ``plus-k`` for seed + k, #48; ``--seeds A-B`` gives seeds A to B, one
+run each), ``expect`` (scenario ->
 verdict), ``retry`` (``{on: error, times: n}``), ``pilot_args`` (entity -> launch arguments
 for its ``lifetime: run`` pilot), ``logging``. A suite's runs are linked from
 ``<logs>/<project>/suites/<suite>[_shard-i-of-n]/``, which gets ``summary.csv`` and a merged
@@ -64,6 +65,7 @@ from scensim import attachments as attachmentsmod, knobs as knobsmod, sampled as
 from scensim import requirements as reqmod, truth as truthmod
 from scensim import anchors as anchorsmod
 from scensim import pilot_maps as pilotmapsmod
+from scensim import seed_scheme as seedschememod
 from scensim_sampler.bindings import written
 from scensim import stage as stagemod
 from scensim import simulator as simmod, testbenches
@@ -116,6 +118,10 @@ class RunSpec:
     # the suite's `requirements:` entries (testing framework T2): over the scenario's own
     # (its scensim.requirements property) by name; evaluated after the run
     requirements: list = field(default_factory=list)
+    # how ``seed`` came from the suite's base seed (scensim.seed_scheme, #48); None for a run
+    # with no seed or one whose seed is its own (a sample record's)
+    seed_scheme: str = None
+    seed_base: int = None
 
     def __post_init__(self):
         # its own parameters: binding the world's anchors writes into them, and the specs of
@@ -188,11 +194,13 @@ def _expect_for(expect: dict, project: Path, scenario: Path):
 
 
 def expand(target: Path, project: Path, repeat: int = None, params: dict = None,
-           seed: int = None) -> tuple:
+           seed: int = None, seed_scheme: str = None) -> tuple:
     """``(specs, suite settings or None)`` for a scenario file or a suite file. ``seed``
-    (``--seeds``): repetition k's seed is ``seed + k``, over a suite's own ``seed``. Each
-    spec's anchor-bound parameters are set from the world's anchors (092 K9b)."""
-    specs, suite = _expand(target, project, repeat, params, seed)
+    (``--seeds``) is the base seed, over a suite's own ``seed``; repetition k's seed is derived
+    from it by ``seed_scheme`` (``--seeds``: plus-k), else the suite's ``seed_scheme``, else
+    seedseq-v1 (#48). Each spec's anchor-bound parameters are set from the world's anchors
+    (092 K9b)."""
+    specs, suite = _expand(target, project, repeat, params, seed, seed_scheme)
     if suite is not None:
         check_suite_truth_debug(target, suite, project)
     for s in specs:
@@ -479,7 +487,7 @@ def bind_anchors(spec, project: Path):
 
 
 def _expand(target: Path, project: Path, repeat: int = None, params: dict = None,
-            seed: int = None) -> tuple:
+            seed: int = None, seed_scheme: str = None) -> tuple:
     target = Path(target)
     if not target.is_absolute():
         target = _resolve(target, project, Path.cwd())
@@ -490,11 +498,13 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
         if not files:
             raise Refused(f"{target}: no scenario in it")
         reps = repeat or 1
-        return [RunSpec(f, combo, k, _seed(seed, k))
+        scheme = _scheme(target, seed, seed_scheme)
+        return [_seeded(RunSpec(f, combo, k), seed, scheme)
                 for f in files for combo in grid(params) for k in range(reps)], None
     if not is_suite(target):
         # --param name=[a,b]: one more axis, as in a suite's grid
-        return [RunSpec(target, combo, k, _seed(seed, k))
+        scheme = _scheme(target, seed, seed_scheme)
+        return [_seeded(RunSpec(target, combo, k), seed, scheme)
                 for combo in grid(params) for k in range(repeat or 1)], None
 
     try:
@@ -533,6 +543,7 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
     if own_seed is not None and (not isinstance(own_seed, int) or isinstance(own_seed, bool)):
         raise Refused(f"{target}: seed must be an integer, not {own_seed!r}")
     seed = own_seed if seed is None else seed
+    scheme = _scheme(target, seed, seed_scheme or suite.get("seed_scheme"))
     parameters = suite.get("parameters") or {}
     if not isinstance(parameters, dict):
         raise Refused(f"{target}: parameters: a mapping name -> [values]")
@@ -555,17 +566,19 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
     for f in files:
         for combo in combos:
             for k in range(reps):
-                specs.append(RunSpec(f, combo, k, _seed(seed, k),
-                                     _expect_for(expect, project, f), pilot_args, logging,
-                                     ssv2=dict(own_ssv2.get(str(f), {}))))
+                specs.append(_seeded(RunSpec(f, combo, k, None,
+                                             _expect_for(expect, project, f), pilot_args,
+                                             logging, ssv2=dict(own_ssv2.get(str(f), {}))),
+                                     seed, scheme))
     for d in dists:
         p = _resolve(d, project, base)
         if not p.is_file():
             raise Refused(f"{target}: distribution {d}: no such file")
         for k in range(reps):
-            specs.append(RunSpec(p, {}, k, _seed(seed, k),
-                                 _expect_for(expect, project, p), pilot_args, logging,
-                                 distribution=True, ssv2=ssv2mod.merge(suite.get("ssv2"))))
+            specs.append(_seeded(RunSpec(p, {}, k, None, _expect_for(expect, project, p),
+                                         pilot_args, logging, distribution=True,
+                                         ssv2=ssv2mod.merge(suite.get("ssv2"))),
+                                 seed, scheme))
     if suite.get("sample"):
         # roadmap 092 K3: one run per sample record, its values and seeds the record's
         try:
@@ -695,8 +708,60 @@ def replay_specs(target: str, index, project: Path, pre_roll=None) -> list:
     return [spec]
 
 
-def _seed(seed, k):
-    return None if seed is None else seed + k
+def _scheme(target, seed, scheme):
+    """The seed scheme of a target's runs: the one given, else the default; refused when it is
+    not one, or when seedseq-v1 is given a negative base seed (#48)."""
+    if seed is None:
+        return None
+    scheme = scheme or seedschememod.DEFAULT
+    if scheme not in seedschememod.SCHEMES:
+        raise Refused(f"{target}: seed_scheme must be one of {', '.join(seedschememod.SCHEMES)}, "
+                      f"not {scheme!r}")
+    try:
+        seedschememod.derive(seed, 1, scheme)
+    except ValueError as e:
+        raise Refused(f"{target}: {e}") from None
+    return scheme
+
+
+def _seeded(spec: "RunSpec", base, scheme) -> "RunSpec":
+    """``spec`` with its repetition's seed from ``base`` under ``scheme`` (none without a base)."""
+    spec.seed_base, spec.seed_scheme = base, (scheme if base is not None else None)
+    spec.seed = seedschememod.derive(base, spec.repetition, scheme) if base is not None else None
+    return spec
+
+
+def reseed(specs, scheme: str) -> None:
+    """Derive every derived seed among ``specs`` again under ``scheme`` (--resume, #48)."""
+    for s in specs:
+        if s.seed_base is not None:
+            _seeded(s, s.seed_base, scheme)
+
+
+def resume_scheme(suite_dir: Path):
+    """The seed scheme the runs linked in ``suite_dir`` were seeded by: a result naming none is
+    a plus-k run (before #48); None when no linked run has a seed. Refused when they mix."""
+    found = set()
+    for link in sorted(Path(suite_dir).iterdir()) if Path(suite_dir).is_dir() else []:
+        if not link.is_symlink() or not (link / "result.json").is_file():
+            continue
+        r = runsmod.load(link) or {}
+        sc = r.get("scenario") or {}
+        if sc.get("seed") is None or r.get("sample"):   # a sample record's seed is its own
+            continue
+        found.add(sc.get("seed_scheme") or seedschememod.LEGACY)
+    if len(found) > 1:
+        raise Refused(f"{suite_dir} mixes seed schemes: {' and '.join(sorted(found))}; "
+                      f"--resume would seed the rest by one of them: start a new suite "
+                      f"directory, or move the runs of one scheme away")
+    return found.pop() if found else None
+
+
+def _resume_seeds(specs, suite_dir) -> None:
+    """--resume: the runs still owed are seeded as the directory's were (#48)."""
+    scheme = resume_scheme(suite_dir)
+    if scheme is not None:
+        reseed(specs, scheme)
 
 
 def seeds(text: str) -> tuple:
@@ -2375,7 +2440,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         run_id=run_id, verdict=verdict, reason=reason,
         scenario={"file": sc_rel, "sha256": resolved["scenario"]["sha256"],
                   "parameters": {k: v for k, v in spec.parameters.items()},
-                  "repetition": spec.repetition, "seed": spec.seed},
+                  "repetition": spec.repetition, "seed": spec.seed,
+                  **({"seed_scheme": spec.seed_scheme} if spec.seed_scheme else {})},
         ssv2=results.ssv2_block(junit if junit.is_file() else None),
         events=events,
         metrics={"duration_s": round(t_end - t_start, 3), **frame_metrics},
@@ -2575,6 +2641,8 @@ def run_suite(ctx: Context, specs, suite_dir: Path = None, resume=False, retry=N
     done = {}
     if suite_dir is not None:
         suite_dir.mkdir(parents=True, exist_ok=True)
+        if resume:
+            _resume_seeds(specs, suite_dir)
         for link in suite_dir.iterdir():
             if not link.is_symlink():
                 continue
@@ -2683,6 +2751,7 @@ def main(argv=None, out=None, stack_command=None) -> int:
         sys.stderr.write("scensim run: --repeat must be at least 1\n")
         return EXIT_REFUSED
     args.seed = None
+    args.seed_scheme = None
     if args.replay:
         clash = [f for f, v in (("a target", args.target), ("--repeat", args.repeat),
                                 ("--seeds", args.seeds), ("--param", args.param),
@@ -2705,6 +2774,7 @@ def main(argv=None, out=None, stack_command=None) -> int:
             if args.repeat is not None:
                 raise Refused("--seeds gives the number of runs itself; drop --repeat")
             args.seed, args.repeat = seeds(args.seeds)
+            args.seed_scheme = "plus-k"    # the seeds the user names, A to B (#48)
         except Refused as e:
             sys.stderr.write(f"scensim run: refused: {e}\n")
             return EXIT_REFUSED
@@ -2791,7 +2861,7 @@ def _dispatch(args, out, tbinfo) -> int:
     except (config.ConfigError, dispatch.DispatchRefused) as e:
         raise Refused(str(e)) from None
     specs, suite = expand(Path(args.target), project, args.repeat, _parse_params(args.param),
-                         args.seed)
+                         args.seed, args.seed_scheme)
     if args.timeout:
         for s in specs:
             s.timeout = args.timeout
@@ -2807,6 +2877,8 @@ def _dispatch(args, out, tbinfo) -> int:
         raise Refused("--resume is for suites and rollouts (their runs are linked by name)")
     worst = EXIT_OK
     done = set()
+    if suite_dir is not None and args.resume:
+        _resume_seeds(specs, suite_dir)
     if suite_dir is not None:
         for link in suite_dir.iterdir():
             if not link.is_symlink():
@@ -2874,7 +2946,7 @@ def _main(args, out, stack_command=None) -> int:
         if early is not None:
             early_specs = (replay_specs(args.replay, args.index, early, args.pre_roll) if args.replay else
                            expand(Path(args.target), early, args.repeat,
-                                  _parse_params(args.param), args.seed)[0])
+                                  _parse_params(args.param), args.seed, args.seed_scheme)[0])
             check_scenarios(early, early_specs,
                             testbench=early.name if testbenches.is_work_dir(early) else None)
             first_map = next((m for m in (scenario_map(s.scenario) for s in early_specs) if m),
@@ -2895,7 +2967,7 @@ def _main(args, out, stack_command=None) -> int:
         else:
             target = Path(args.target)
             specs, suite = expand(target, ctx.project, args.repeat, _parse_params(args.param),
-                                  args.seed)
+                                  args.seed, args.seed_scheme)
         if args.timeout:
             for s in specs:
                 s.timeout = args.timeout
