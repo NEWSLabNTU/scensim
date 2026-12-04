@@ -1852,6 +1852,7 @@ def test_a_required_attachment_that_dies_makes_the_run_an_error(where, maps_hub,
     # SSv2 ends after the attachment did, whatever the host's load: the order this test is
     # about, not a race (it once passed the run, SSv2 first, on a loaded host)
     monkeypatch.setenv("FAKE_SSV2_AFTER", "netsim")
+    monkeypatch.setenv("NETSIM_START_DELAY", "2")   # issue 97: it dies late, SSv2 still waits
     d = make(where, ATTACHED.replace("run: [python3, netsim.py]}",
                                      "run: [python3, netsim.py], required: true}"))
     (d / "netsim.py").write_text(NETSIM)
