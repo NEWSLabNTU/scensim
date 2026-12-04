@@ -80,6 +80,15 @@ def _daemons() -> dict:
     return out
 
 
+def _stop_daemons(env: dict, exports: list):
+    """`ros2 daemon stop` after each shell line of `exports`, bounded; one that is not running
+    is no error."""
+    for line in exports:
+        subprocess.run(["bash", "-c", f"{line}; exec timeout -k 2 20 ros2 daemon stop"],
+                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       start_new_session=True, timeout=40, check=False)
+
+
 @contextlib.contextmanager
 def _lane(tmp_path):
     port = _free_port()
@@ -115,6 +124,12 @@ def _lane(tmp_path):
                "tmp": tmp_path}
     finally:
         _stop(pub)
+        # the lane's ros2 commands started a ros2 daemon, detached into its own session, which
+        # no _stop reaches (#96): stop it in each environment the lane's commands ran in
+        _stop_daemons(stack_env, [
+            stack.env_exports(stack.pilot_dds(rec, pilot)),
+            f"export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID={DOMAIN} "
+            f"CYCLONEDDS_URI={profile}"])
         _stop(zenohd)
 
 
