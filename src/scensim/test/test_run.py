@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -30,15 +31,19 @@ FAKE_SSV2 = textwrap.dedent('''\
     err = proc / "bridge" / "2026-11-15_00-00-00" / "node" / "scenario_world_bridge" / "err"
     with open(err, "a") as f:
         f.write(f"[ERROR] [{t:.6f}] [scenario_world_bridge]: tick late\\n")
-    # FAKE_SSV2_AFTER=<name>: end only after the run's attachment <name> wrote its seen.json
-    # and has had a second to end (a test of an attachment that dies first)
+    # FAKE_SSV2_READY=<name>: end only after the run's attachment <name> wrote its seen.json,
+    # which it does once its SIGINT handler is in (issue 90); FAKE_SSV2_AFTER=<name>: that,
+    # and a second for it to end (a test of an attachment that dies first). The wait is
+    # load-scaled (_ceiling, copied beside this script; issue 97: it was never imported)
     import os
-    after = os.environ.get("FAKE_SSV2_AFTER")
+    from _ceiling import ceiling
+    after = os.environ.get("FAKE_SSV2_AFTER") or os.environ.get("FAKE_SSV2_READY")
     if after:
         seen = run_dir / "attachments" / after / "seen.json"
         deadline = time.time() + ceiling()
         while not seen.exists() and time.time() < deadline:
             time.sleep(0.05)
+    if os.environ.get("FAKE_SSV2_AFTER"):
         time.sleep(1.0)
     if outcome == "error":
         sys.exit(1)
@@ -124,6 +129,7 @@ def where(host):
          # (any session's) was observed into the provenance and failed the end-to-end test
          "carla": {"start": "external", "port": _free_block(1)}}))
     (tmp / "fake_ssv2.py").write_text(FAKE_SSV2)
+    shutil.copy(Path(__file__).with_name("_ceiling.py"), tmp)   # the fake SSv2's wait (#97)
     (tmp / "fake_pilot.py").write_text(FAKE_PILOT)
     # seat 1's ports, for the tests that check them
     host["seat1"] = {"ssv2": ports + 100, "relay": ports + 100 + seat.RELAY_OFFSET,
@@ -1804,14 +1810,17 @@ ATTACHED = JUDGED.replace(
     "attachments:\n  - {name: netsim, run: [python3, netsim.py]}\n").replace(
     "logging: {keep: {passed: result}, budget: {per_run: 1KB}}", "logging: {keep: {passed: standard}}")
 
+# seen.json is written once the SIGINT handler is in, and appears whole (a rename): a fake
+# SSv2 that waits for it never ends the run before the attachment can be stopped (issue 90)
 NETSIM = """import json, os, signal, sys, time
 d = os.environ["SCENSIM_ATTACHMENT_DIR"]
 time.sleep(float(os.environ.get("NETSIM_START_DELAY", "0")))   # a slow start (issue 90)
-json.dump({k: os.environ[k] for k in os.environ if k.startswith("SCENSIM_")},
-          open(os.path.join(d, "seen.json"), "w"))
+signal.signal(signal.SIGINT, lambda *a: sys.exit(0))
+with open(os.path.join(d, "seen.json.tmp"), "w") as f:
+    json.dump({k: os.environ[k] for k in os.environ if k.startswith("SCENSIM_")}, f)
+os.replace(os.path.join(d, "seen.json.tmp"), os.path.join(d, "seen.json"))
 if os.environ.get("NETSIM_DIE"):
     sys.exit(4)
-signal.signal(signal.SIGINT, lambda *a: sys.exit(0))
 while True:
     time.sleep(0.05)
 """
@@ -1823,6 +1832,7 @@ def test_an_attachment_runs_with_the_run_and_is_recorded(where, maps_hub, monkey
     monkeypatch.setattr(run, "scenario_argv", fake(where))
     # issue 90: the attachment is slow to install its SIGINT handler, as on a loaded host
     monkeypatch.setenv("NETSIM_START_DELAY", "2")
+    monkeypatch.setenv("FAKE_SSV2_READY", "netsim")   # SSv2 ends once its handler is in
     d = make(where, ATTACHED)
     (d / "netsim.py").write_text(NETSIM)
     p, proc = start_stack(d)
