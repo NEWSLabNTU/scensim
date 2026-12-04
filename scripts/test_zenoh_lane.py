@@ -185,9 +185,15 @@ def test_cyclone_in_the_same_domain_does_not_see_it(lane):
     assert _saw_nothing(p), (p.returncode, p.stdout + p.stderr)
 
 
+# how our `timeout -k KILL_AFTER` ends an echo: 124 when SIGTERM ended it, -9 when it took
+# SIGTERM later than KILL_AFTER and the grace's SIGKILL did (a Cyclone echo at load 30, #124)
+ENDED_BY_OUR_TIMEOUT = (124, -signal.SIGKILL)
+
+
 def _saw_nothing(p) -> bool:
-    """An `_echo` that received nothing: our timeout ended it, and no message came."""
-    return p.returncode == 124 and "data: zenoh" not in p.stdout
+    """An `_echo` that received nothing: our timeout ended it, by SIGTERM or by the -k grace's
+    SIGKILL, and no message came. Any other end (it exited on its own, or an error) is not."""
+    return p.returncode in ENDED_BY_OUR_TIMEOUT and "data: zenoh" not in p.stdout
 
 
 def test_the_lane_leaves_no_ros2_daemon(tmp_path):
