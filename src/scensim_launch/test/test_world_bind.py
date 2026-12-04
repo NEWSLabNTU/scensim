@@ -36,3 +36,25 @@ def test_carla_simulation_launch_passes_world_bind_and_dials_its_host():
     assert '<arg name="world_bind" default="$(env WORLD_BIND 127.0.0.1)"' in src
     assert '<arg name="world_bind" value="$(var world_bind)"/>' in src
     assert "tcp://127.0.0.1:$(var world_port)" not in src
+
+
+# --- the Isaac world server (#86): the same setting, through scensim_isaac_world's world_bind
+
+
+def isaac_branch(src):
+    start = src.index('elif sim == "isaac":')
+    return src[start:src.index('elif sim == "carla":', start)]
+
+
+def test_stack_launch_passes_world_bind_to_the_isaac_world_server_and_dials_it():
+    isaac = isaac_branch(read("stack.launch.py"))
+    assert '"world_bind": world_bind' in isaac
+    assert 'f"tcp://{world_connect_host(world_bind)}:{port}"' in isaac
+    assert 'f"tcp://127.0.0.1:{port}"' not in isaac
+
+
+def test_isaac_simulation_launch_dials_the_bind_host():
+    src = read("isaac_simulation.launch.xml")
+    assert '<arg name="world_bind" default="$(env WORLD_BIND 127.0.0.1)"' in src
+    assert "tcp://127.0.0.1:$(var isaac_port)" not in src
+    assert "'$(var world_bind)'" in src and ":$(var isaac_port)" in src
