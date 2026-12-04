@@ -155,23 +155,26 @@ def test_a_queue_run_reads_sccache_and_writes_nothing():
 
 def test_a_push_to_main_builds_main_cache_and_nothing_else():
     """#83: the queue's merges start no CI on main, so main's cache, the one queue runs read,
-    went stale between nights. A push to main runs the image job (docs-only: nothing to build)
-    and queue-build, in a group of its own that a newer push cancels; no test job, and no `CI`
-    check that could be taken for the queue's."""
+    went stale between nights. A push to main runs the image job (docs-only: nothing to build),
+    queue-build and queue-rust (#100: its Rust test build missed 116 of 1160 in every queue
+    entry while only queue-build wrote main's scope), in a group of its own that a newer push
+    cancels; no other test job, and no `CI` check that could be taken for the queue's."""
     wf = workflow()
     on = wf.get("on", wf.get(True))
     assert on["push"] == {"branches": ["main"]}
     jobs = wf["jobs"]
     assert "push" in yaml.safe_dump(jobs["image"]) and "github.event.before" in yaml.safe_dump(jobs["image"])
-    assert "github.event_name != 'pull_request'" in jobs["queue-build"]["if"]
-    for name in ("pr", "queue-rust", "queue-pure", "queue-test", "CI"):
+    for name in ("queue-build", "queue-rust"):
+        assert "github.event_name != 'pull_request'" in jobs[name]["if"], name
+        assert "github.event_name != 'push'" not in jobs[name]["if"], name
+    for name in ("pr", "queue-pure", "queue-test", "CI"):
         assert "github.event_name != 'push'" in jobs[name]["if"], name
-    # and hands nothing on: no test job would unpack it
-    for step in jobs["queue-build"]["steps"]:
-        if step.get("name") in ("Pack the install", "Hand off"):
-            assert step["if"].startswith("github.event_name != 'push'"), step["name"]
+    # queue-rust unpacks the install, so queue-build hands it on for a push too
+    handed = [s for s in jobs["queue-build"]["steps"] if s.get("name") in ("Pack the install", "Hand off")]
+    assert len(handed) == 2 and not any("push" in s.get("if", "") for s in handed), handed
     group = wf["concurrency"]["group"]
     assert "push" in group and "main-cache" in group
     assert "push" in wf["concurrency"]["cancel-in-progress"]
     # its build job says what it is; on merge_group it is queue-build, as before
     assert jobs["queue-build"]["name"] == "${{ github.event_name == 'push' && 'main cache build' || 'queue-build' }}"
+    assert jobs["queue-rust"]["name"] == "${{ github.event_name == 'push' && 'main cache rust' || 'queue-rust' }}"
