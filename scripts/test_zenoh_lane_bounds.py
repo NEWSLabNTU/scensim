@@ -113,3 +113,13 @@ def test_an_echo_slow_to_stop_that_saw_nothing_saw_nothing(stub, monkeypatch):
     assert not isinstance(r, BaseException), r
     assert r.returncode == -signal.SIGKILL, (r.returncode, r.stderr)
     assert _saw_nothing(r), (r.returncode, r.stdout, r.stderr)
+
+
+def test_a_message_seen_is_never_nothing_seen():
+    """#124's widening takes -9 as our timeout's end, never a received message."""
+    import subprocess
+    for rc in (124, -signal.SIGKILL):
+        seen = subprocess.CompletedProcess([], rc, "data: zenoh\n---\n", "")
+        assert not _saw_nothing(seen), rc
+    assert not _saw_nothing(subprocess.CompletedProcess([], 0, "", ""))   # it ended on its own
+    assert not _saw_nothing(subprocess.CompletedProcess([], 1, "", "error"))
