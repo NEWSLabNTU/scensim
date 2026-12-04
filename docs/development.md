@@ -243,6 +243,10 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   (`GATE_LOCK`) until it ends, and a second one is refused at once (`gate FAILED <sha> at lock:`)
   naming the running gate's sha, user, pid and directory. Parallel gates interfered (the zenoh
   lane's fixed ROS domain) and ran the disk out.
+  The zenoh lane also holds its domain itself (`scripts/domain_lock.py`: a `flock` on
+  `/tmp/scensim-locks/ros-domain-10.lock` while it runs), so a bare `just test` or a lane run
+  outside any gate waits for another run in that domain, then fails naming it, instead of
+  sharing it.
   After each step `git status --porcelain --untracked-files=no` must be empty. Where
   `ISAAC_ROOT` is set, the Isaac-Python lane must run.
   A gate runs on the CPU (issue 269): every step gets `CUDA_VISIBLE_DEVICES=-1`, so the gate

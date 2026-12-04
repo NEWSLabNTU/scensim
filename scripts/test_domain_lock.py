@@ -31,9 +31,9 @@ def test_a_second_holder_waits_then_fails_naming_the_first(tmp_path):
     try:
         assert holder.stdout.readline().strip() == "held"
         t0 = time.monotonic()
-        with pytest.raises(domain_lock.DomainTaken, match=rf"domain 10 held by .*pid {holder.pid}"):
-            with domain_lock.domain_lock(10, root=tmp_path, timeout=1.5):
-                pass
+        with pytest.raises(domain_lock.DomainTaken, match=rf"domain 10 held by .*pid {holder.pid}"), \
+                domain_lock.domain_lock(10, root=tmp_path, timeout=1.5):
+            pass
         assert time.monotonic() - t0 >= 1.4
     finally:
         holder.kill()
