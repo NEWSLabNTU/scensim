@@ -40,17 +40,26 @@ def repo(tmp_path):
     return r, stub
 
 
-def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, **stub_env):
+BLAS_OK = "echo 'OpenBLAS core: Haswell in /stub'; echo 'result: ok'"
+
+
+def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, **stub_env):
     # the stub's own settings reach it through the clean environment's only door: a wrapper
     wrapper = tmp_path / f"just-{dirname}"
     exports = "".join(f"export {k}={v}\n" for k, v in stub_env.items())
     wrapper.write_text(f"#!/bin/bash\n{exports}exec {stub} \"$@\"\n")
     wrapper.chmod(0o755)
     carry = ("ISAAC_ROOT", "SCENSIM_BUILD_JOBS", "MAKEFLAGS", "CARGO_BUILD_JOBS",
-             "COLCON_DEFAULTS_FILE", "CUDA_VISIBLE_DEVICES", "GATE_WRAP", "GATE_GPU")
+             "COLCON_DEFAULTS_FILE", "CUDA_VISIBLE_DEVICES", "GATE_WRAP", "GATE_GPU",
+             "OPENBLAS_CORETYPE")
     env = {k: v for k, v in os.environ.items() if k not in carry}
     env.update(host or {})
     env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"))
+    # the BLAS check (#88): a stub in place of scripts/blas_check.py, which this repo lacks
+    check = tmp_path / f"blas-{dirname}.sh"
+    check.write_text(f"#!/bin/bash\n{blas}\n")
+    check.chmod(0o755)
+    env["GATE_BLAS"] = str(check)
     if isaac:
         env["ISAAC_ROOT"] = isaac
     d = tmp_path / "gates" / dirname
@@ -67,7 +76,7 @@ def test_a_clean_gate_passes_and_names_the_commit_and_versions(tmp_path):
                          text=True).stdout.strip()
     line = p.stdout.strip().splitlines()[-1]
     assert line.startswith(f"gate ok {sha} tree ")
-    assert "build test check clean; Isaac lane ran (937 tests)" in line
+    assert "build test check clean; blas ok (Haswell); Isaac lane ran (937 tests)" in line
     assert "colcon-cargo-ros2 " in line and "rustfmt " in line
     assert (d / "gate.txt").read_text().strip() == line
     assert "status after check: []" in (d / "gate.log").read_text()
@@ -902,3 +911,29 @@ def test_the_sampler_suite_runs_without_the_user_site():
     assert suite and all(ln.startswith("PYTHONNOUSERSITE=1 ") for ln in suite), suite
     again = [ln for ln in lines if ln.endswith("src/scensim_sampler/test/test_record.py")]
     assert again and not any("PYTHONNOUSERSITE" in ln for ln in again), again
+
+
+# --- #88: the host's BLAS multiplies right, or the gate fails before it builds ---------------
+
+def test_a_wrong_blas_fails_the_gate_before_any_step(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, blas="echo 'OpenBLAS core: Cooperlake in /stub'; "
+                                         "echo 'result: WRONG'; exit 1")
+    assert p.returncode == 1
+    last = (d / "gate.txt").read_text()
+    assert last.startswith("gate FAILED ") and " at blas: " in last, last
+    assert "Cooperlake" in last and "result: WRONG" in last, last
+    assert "stub env:" not in (d / "gate.log").read_text()     # no step ran
+
+
+def test_the_blas_check_runs_in_the_clean_environment_with_the_hosts_coretype(tmp_path):
+    """OPENBLAS_CORETYPE is a host setting (a host whose kernel is wrong pins one): carried."""
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"OPENBLAS_CORETYPE": "Haswell"},
+                blas="echo \"OpenBLAS core: ${OPENBLAS_CORETYPE:-unset} in /stub\"; "
+                     "echo \"path $PATH\"; echo 'result: ok'")
+    assert p.returncode == 0, p.stderr
+    line = p.stdout.strip().splitlines()[-1]
+    assert "; blas ok (Haswell); " in line and "OPENBLAS_CORETYPE" in line, line
+    log = (d / "gate.log").read_text()
+    assert "path " + os.path.expanduser("~") + "/.cargo/bin:" in log     # env -i's PATH
