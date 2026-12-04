@@ -1,7 +1,11 @@
 """scensim #131: the drift task takes its project's directory as `project_dir`, a required field
 (`env.project_dir=<dir>` to train_rl.py), with no default path into a user project: the
 MuSHR drift project left scensim for NEWSLabNTU/2026-scensim-offroad. The same shape as
-leadbrake's (#134, 241). Its tests read the fixture under test/data/mushr_drift/."""
+leadbrake's (#134, 241): `project(project_dir)` names the directory, refusing an empty one by
+name and one without the start distribution, naming the file; the config resolves it once given,
+and the env's start resolves it again, refusing an empty one. Its tests read the fixture under
+test/data/mushr_drift/."""
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -35,7 +39,17 @@ class ProjectDir(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"project_dir is required: pass "
                                                 r"env\.project_dir=<the project's directory> "
                                                 r"to train_rl\.py"):
+            D.project("")
+        with self.assertRaisesRegex(ValueError, r"project_dir is required"):
             D.MushrDriftRLEnvCfg.resolve(cfg())
+
+    def test_a_directory_without_the_distribution_is_refused_naming_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaisesRegex(ValueError, r"scenarios/mushr_drift_dist\.xosc"):
+                D.project(d)
+
+    def test_the_given_directory_is_returned(self):
+        self.assertEqual(D.project(str(FIXTURE)), FIXTURE)
 
     def test_the_field_is_declared_empty(self):
         import dataclasses   # configclass: every default is a factory, so ask an instance
