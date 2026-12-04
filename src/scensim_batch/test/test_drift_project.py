@@ -38,7 +38,21 @@ class ProjectDir(unittest.TestCase):
             D.MushrDriftRLEnvCfg.resolve(cfg())
 
     def test_the_field_is_declared_empty(self):
-        self.assertEqual(D.MushrDriftRLEnvCfg.project_dir, "")
+        import dataclasses
+        fields = {f.name: f for f in dataclasses.fields(D.MushrDriftRLEnvCfg)}
+        self.assertEqual(fields["project_dir"].default, "")
+
+    def test_the_default_config_is_made_and_refused_only_at_the_envs_start(self):
+        """The trainer makes the default config and sets its fields after (hydra), so making
+        it does not ask for project_dir; DriftEnv's start resolves it again, and refuses."""
+        c = D.MushrDriftRLEnvCfg()
+        self.assertEqual(c.project_dir, "")
+        with self.assertRaisesRegex(ValueError, r"project_dir is required"):
+            c.resolve()
+        c.project_dir = str(FIXTURE)
+        c.resolve()
+        self.assertEqual(c.start_pool["distribution"],
+                         str(FIXTURE / "scenarios" / "mushr_drift_dist.xosc"))
 
     def test_the_project_dir_is_the_one_used(self):
         c = cfg(project_dir=str(FIXTURE))
