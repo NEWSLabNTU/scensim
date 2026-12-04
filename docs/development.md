@@ -258,7 +258,8 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   line names that checkout's commit as `driver` (issue #109), with `+edited` when its
   `gate.sh` differs from that commit's. Drive each gate from a fresh worktree at the gated
   commit (`git worktree add --detach <dir> <sha>`, then `just gate <sha>` there): its driver
-  is then the gated sha, and a change to `gate.sh` gates itself.
+  is then the gated sha, and a change to `gate.sh` gates itself. The PR's gate attestation
+  refuses any other driver, and an edited one (#116).
 
   The full log is `<worktree>/gate.log`. `just gate-clean <commit>` removes the worktree once
   the commit is on origin. A commit gated and then rebased before landing counts too, when
