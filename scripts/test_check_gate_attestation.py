@@ -174,3 +174,66 @@ def test_the_event_payload(repo):
 def test_lines_parses_only_gate_ok():
     sha = "dc6676e9ea9fc84da4e6c2a47dfe4f26dc215146"
     assert att.lines(f"x\n{line(sha)}\ngate FAILED {sha} at build: y") == [sha]
+
+
+# --- #116: since #109 the line names its driver, and it must be the gated commit ----------
+
+def line_at(sha, time, driver=None):
+    """A line of a gate.sh from #109 on (driver given) or from before it (driver None)."""
+    field = "" if driver is None else f" driver {driver};"
+    return (f"gate ok {sha} tree 0123abcd on newslab-118-server {time}: build test check "
+            f"clean; blas ok (not OpenBLAS); Isaac lane ran (1447 tests); cpu-only;{field} "
+            "colcon-cargo-ros2 0.5.5")
+
+
+AFTER = "2026-12-04T16:40:55+08:00"   # the moment #112 merged (08:40:55Z): no grace
+BEFORE = "2026-12-04T16:40:54+08:00"  # one second earlier: the grace
+
+
+def test_a_line_whose_driver_is_the_gated_commit_attests(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, AFTER, head[:8]))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attested" in r.stdout
+
+
+def test_a_line_from_another_driver_is_refused(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, AFTER, "df58a3c9"))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "driver df58a3c9" in r.stdout and head[:8] in r.stdout
+
+
+def test_an_edited_driver_is_refused(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, AFTER, f"{head[:8]}+edited"))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "+edited" in r.stdout
+
+
+def test_a_line_without_a_driver_after_109_is_refused(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, AFTER))
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "no driver" in r.stdout
+
+
+def test_a_line_from_before_109_needs_no_driver(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, BEFORE))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attested" in r.stdout
+
+
+def test_a_line_with_no_readable_time_gets_no_grace(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, f"gate ok {head} tree 0123abcd on h sometime: build test check clean")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "no driver" in r.stdout
+
+
+def test_a_refused_driver_on_a_draft_is_reported_not_required(repo):
+    head = repo.commit("pr", {"src/a.py": A_FIX})
+    r = repo.check(head, line_at(head, AFTER, "df58a3c9"), "--draft")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "not yet" in r.stdout and "driver df58a3c9" in r.stdout
