@@ -240,6 +240,10 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS` and
   `COLCON_DEFAULTS_FILE`, those the caller sets are passed. Nothing else is.
   `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
+  One gate runs at a time per host (#138): a gate holds a `flock` on `/tmp/scensim-locks/gate.lock`
+  (`GATE_LOCK`) until it ends, and a second one is refused at once (`gate FAILED <sha> at lock:`)
+  naming the running gate's sha, user, pid and directory. Parallel gates interfered (the zenoh
+  lane's fixed ROS domain) and ran the disk out.
   After each step `git status --porcelain --untracked-files=no` must be empty. Where
   `ISAAC_ROOT` is set, the Isaac-Python lane must run.
   A gate runs on the CPU (issue 269): every step gets `CUDA_VISIBLE_DEVICES=-1`, so the gate
