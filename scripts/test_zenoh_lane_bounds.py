@@ -11,16 +11,30 @@ PATH, so they need neither ROS nor rmw_zenoh_cpp:
 Each call runs in a thread joined with a bound, so a hang fails the test instead of the run."""
 import os
 import signal
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
-from test_zenoh_lane import _echo
+from test_zenoh_lane import KILL_AFTER, _echo, _saw_nothing
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "scensim" / "test"))
+from _ceiling import LOAD_SLACK  # noqa: E402
 
 IGNORES_SIGTERM = """#!/bin/bash
 echo $$ >> "$STUB_PIDS"
 trap '' TERM INT
+while :; do sleep 0.2; done
+"""
+
+# #124: an echo on a loaded host that takes SIGTERM later than KILL_AFTER (a Cyclone echo at
+# load 30), having received nothing; timeout's -k then SIGKILLs it
+SLOW_TO_STOP = """#!/bin/bash
+echo $$ >> "$STUB_PIDS"
+trap 'sleep "$STUB_STOP_S"; exit 0' TERM
+echo 'NetworkInterfaceAddress: deprecated element' >&2
 while :; do sleep 0.2; done
 """
 
@@ -87,3 +101,15 @@ def test_a_child_holding_the_pipe_fails_the_test_by_name(stub):
     assert isinstance(r, pytest.fail.Exception), r
     assert "still running after" in str(r) and "/issue_268" in str(r), str(r)
     assert took < 40, took
+
+
+def test_an_echo_slow_to_stop_that_saw_nothing_saw_nothing(stub, monkeypatch):
+    """#124: under load the Cyclone echo took SIGTERM later than KILL_AFTER, so timeout's -k
+    SIGKILLed it (-9): it still received nothing, and our timeout ended it."""
+    monkeypatch.setenv("STUB_STOP_S", str(KILL_AFTER + LOAD_SLACK))
+    got = _bounded(stub(SLOW_TO_STOP), timeout=2, bound=30)
+    assert got is not None
+    _, r = got
+    assert not isinstance(r, BaseException), r
+    assert r.returncode == -signal.SIGKILL, (r.returncode, r.stderr)
+    assert _saw_nothing(r), (r.returncode, r.stdout, r.stderr)
