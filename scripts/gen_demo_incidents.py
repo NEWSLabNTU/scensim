@@ -82,8 +82,9 @@ FILES = {
     8: "town01_i8_rear_approach.xosc",
 }
 # Incident 6 is in the set again (2026-10-18): it needs a classifying perception (CenterPoint)
-# and the 042 overlay's blind_spot fix. scenarios/demo/town01_i6_cyclist_inside.xosc is the
-# step 4b version, frozen as 042's reproducer of the stock module's right-turn bug.
+# and the 042 overlay's blind_spot fix. Its step 4b version, frozen as 042's reproducer of the
+# stock module's right-turn bug, was scenarios/demo/town01_i6_cyclist_inside.xosc until #133
+# removed it: `git show e167ed88:scenarios/demo/town01_i6_cyclist_inside.xosc`.
 
 # CARLA 0.9.16's boxes (config/blueprint_boxes_0.9.16.yaml): length, width, height
 BLUEPRINT_BOX = {
