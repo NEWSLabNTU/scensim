@@ -28,6 +28,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  actions: read   # the CI verdict lists this head's runs (#119)
   contents: read
   packages: read
   pull-requests: read
@@ -451,11 +452,18 @@ jobs:
     if: always() && github.event_name != 'push'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    # always(): GitHub marks it cancelled, a red required check, in a run the concurrency group
+    # cancelled; the verdict passes such a run when a newer run of its head gives the verdict
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci_verdict.py
+          sparse-checkout-cone-mode: false
       - name: Verdict
         env:
           RESULTS: ${{ toJSON(needs.*.result) }}
-        run: |
-          echo "image, pr, queue-build, queue-rust, queue-pure, queue-test: $RESULTS"
-          # every job ran and passed, or was skipped for this event
-          python3 -c 'import json, os, sys; r = json.loads(os.environ["RESULTS"]); sys.exit(len(r) != 6 or any(x not in ("success", "skipped") for x in r))'
+          CANCELLED: ${{ cancelled() }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        # every job ran and passed, or was skipped for this event; or this run was superseded
+        run: python3 scripts/ci_verdict.py
