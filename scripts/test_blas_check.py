@@ -17,7 +17,7 @@ def test_this_hosts_blas_multiplies_right(capsys):
     assert blas_check.main() == 0
     out = capsys.readouterr().out
     assert "numpy float64 matmul: ok" in out and "result: ok" in out
-    assert "OpenBLAS core: " in out
+    assert "OpenBLAS core: " in out or "BLAS: not OpenBLAS (" in out     # 118: reference BLAS
 
 
 def test_a_wrong_float64_product_fails_the_check(monkeypatch, capsys):
@@ -63,3 +63,11 @@ def test_ci_pins_the_kernel_and_checks_it_on_every_test_runner():
         before = " ".join(s.get("run", "") for s in steps[:i])
         assert "pytest" in later or "just test" in later or "ci_unittest" in later, job
         assert "pytest" not in before and "ci_unittest" not in before, job
+
+
+def test_a_blas_that_is_not_openblas_is_named_so(monkeypatch, capsys):
+    """The reference BLAS (118's system numpy) has no core: no "OpenBLAS core" line, a BLAS one."""
+    monkeypatch.setattr(blas_check, "openblas_cores", lambda paths: [])
+    assert blas_check.main() == 0
+    out = capsys.readouterr().out
+    assert "OpenBLAS core:" not in out and "BLAS: not OpenBLAS (" in out
