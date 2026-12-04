@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        k: [1, 2, 3, 4, 5, 6]
+        k: [1, 2, 3, 4, 5, 6, 7, 8]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     container:
@@ -38,7 +38,7 @@ jobs:
           OPENBLAS_VERBOSE=2 python3 -c 'import numpy; numpy.ones((2,2)) @ numpy.ones((2,2))' 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Export 20 times, fresh processes
         run: |
-          set -uo pipefail
+          set -o pipefail
           source /opt/ros/humble/setup.bash
           export PYTHONPATH=$PWD/src/scensim_batch${PYTHONPATH:+:$PYTHONPATH}
           for i in $(seq 1 20); do python3 .github/diag/diag88.py "${{ matrix.k }}.$i" /tmp/diag88; done \
