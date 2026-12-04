@@ -24,7 +24,8 @@ from test_speed_profile_executor import CATALOGS, DT, EGO, START_FRAMES, torch  
 from test_follow_trajectory import town01_world  # noqa: E402
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
-SOIL = REPO / "scenarios" / "projects" / "isaac_soil"
+# isaac_soil's files the tests read (#131: the project left for its own repository)
+SOIL = HERE / "data" / "isaac_soil"
 WET = SOIL / "scenarios" / "town01_wet.xosc"
 MUD = SOIL / "scenarios" / "town01_mud.xosc"
 SURFACE_MAPS = {"town01_mud": str(SOIL / "ground" / "town01_mud.yaml"),

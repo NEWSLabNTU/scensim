@@ -10,7 +10,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 REPO = HERE.parents[2]
-DRIFT = REPO / "scenarios" / "projects" / "mushr_drift" / "scenarios" / "mushr_drift_dist.xosc"
+# the MuSHR drift project's files the tests read (#131: the project left for its own repository)
+DRIFT = HERE / "data" / "mushr_drift" / "scenarios" / "mushr_drift_dist.xosc"
 CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
 CASES = HERE.parents[1] / "scensim_sampler" / "examples" / "cases"
 
@@ -22,7 +23,7 @@ except ImportError:      # no torch
     torch = None
 
 
-@unittest.skipIf(torch is None or not DRIFT.exists(), "no torch, or no mushr_drift project")
+@unittest.skipIf(torch is None, "no torch")
 class StartPoolTest(unittest.TestCase):
     def pool(self, **kw):
         return SP.StartPool(DRIFT, StraightWorld(), seed=7, chunk=kw.pop("chunk", 40),

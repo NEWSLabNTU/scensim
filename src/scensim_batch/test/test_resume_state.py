@@ -23,7 +23,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 REPO = HERE.parents[2]
-DRIFT = REPO / "scenarios" / "projects" / "mushr_drift" / "scenarios" / "mushr_drift_dist.xosc"
+# the MuSHR drift project's files the tests read (#131: the project left for its own repository)
+DRIFT = HERE / "data" / "mushr_drift" / "scenarios" / "mushr_drift_dist.xosc"
 CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
 
 from scensim_batch import resume_state as RS  # noqa: E402 (stdlib only at import)
@@ -41,7 +42,7 @@ def ids(pool, rows):
     return [pool.record(r)["id"] for r in rows]
 
 
-@unittest.skipIf(torch is None or not DRIFT.exists(), "no torch, or no mushr_drift project")
+@unittest.skipIf(torch is None, "no torch")
 class PoolContinuesTest(unittest.TestCase):
     def pool(self, **kw):
         return SP.StartPool(DRIFT, StraightWorld(), seed=kw.pop("seed", 4), chunk=20,
