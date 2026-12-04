@@ -970,6 +970,17 @@ def _tail(path: Path, n=15) -> str:
         return ""
 
 
+def _left_not_ready(rec) -> str:
+    """The first pilot the keeper has left not ready, with why; "" when none (#84). A pilot
+    whose start did not load a composable is restarted LOAD_RESTARTS times; after the last,
+    the keeper keeps it as it is and records what is missing, and no wait will change that."""
+    for p in (rec or {}).get("pilots") or []:
+        if p.get("missing") and int(p.get("load_restarts") or 0) >= stackmod.LOAD_RESTARTS:
+            return (f"pilot {p['entity']} left not ready after {stackmod.LOAD_RESTARTS} "
+                    f"restarts: its launch did not load {p['missing']}")
+    return ""
+
+
 def wait_started(started: StartedStack, project: Path, host: dict, timeout: float) -> dict:
     """The started stack's stack.json once it is ready; StackFailed (or Refused, when the
     launch refused the stack) when it ends first or ``timeout`` passes."""
@@ -988,6 +999,9 @@ def wait_started(started: StartedStack, project: Path, host: dict, timeout: floa
             rec = None
         if rec is not None and rec.get("state") == stackmod.READY:
             return rec
+        left = _left_not_ready(rec)
+        if left:
+            raise StackFailed(f"{left}; {started.log}")
         if time.time() >= next_loop:
             # a required node respawned without end is no slow start (077 G77): the stack's
             # own launch (its nested sides) and, once it has a record, each side's nodes
