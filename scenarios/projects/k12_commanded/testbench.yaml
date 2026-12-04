@@ -9,6 +9,20 @@ assets:
     take: [Town01]
 pilots:
   ego: {kind: carla_basic, vehicle: tesla_model3}
+world:
+  knobs:
+    # CS1's surface cell (scensim #53): dry, and wet as OpenSCENARIO's moist (the user's ruling,
+    # 2026-12-04: a damp film, no standing water). Look only: CARLA 0.9.16's wetness does not
+    # change friction, so both values say `physics: none`, and the batch skips a physics-none
+    # value too. CS1's "wet" is applied physically nowhere; at moist the grip stays above the
+    # pilot's braking anyway. `physics: none` touches the road only: the ego keeps its spec's
+    # physics. No CS1 scenario binds the knob yet (the landed ones keep their bytes, since
+    # records name their sha256); the next CS1 search spec binds it in a new scenario file.
+    surface:
+      values:
+        dry: {road: {wetness: dry}, physics: none}
+        wet: {road: {wetness: moist}, physics: none}
+      default: dry
 attachments:
   - name: walker
     # the runner builds its model with scensim_batch (torch): this host's numpy 2 in ~/.local
