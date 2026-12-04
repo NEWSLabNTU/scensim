@@ -4,10 +4,12 @@
 #
 #     scripts/gate.sh <commit> [<dir>]
 #
-# Steps: `just build`, `just test`, `just check`, each under `env -i` (HOME, USER, TERM, a fixed
-# PATH) plus the host's settings: the calling checkout's `.env` copied into the worktree (just's
-# dotenv-load reads it), and those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
-# CARGO_BUILD_JOBS and COLCON_DEFAULTS_FILE the caller sets; the line names what it carried.
+# Steps: first the BLAS check (#88: scripts/blas_check.py, GATE_BLAS for the gate's own tests;
+# a host whose BLAS multiplies wrong fails "at blas"), then `just build`, `just test`, `just
+# check`, each under `env -i` (HOME, USER, TERM, a fixed PATH) plus the host's settings: the
+# calling checkout's `.env` copied into the worktree (just's dotenv-load reads it), and those of
+# ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS, CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE and
+# OPENBLAS_CORETYPE the caller sets; the line names what it carried.
 # A gate runs on the CPU (issue 269): every step gets CUDA_VISIBLE_DEVICES=-1, whatever the
 # caller's, and the line says "cpu-only". GATE_GPU=<ordinal>[,<ordinal>...] is the only way
 # to a GPU (the line then says "GPU <n>"); one that names no GPU is refused.
@@ -17,8 +19,8 @@
 # `$SCENSIM_GATE_ROOT/gate-<sha8>` unless <dir> names one; an existing path is refused. The
 # output goes to <dir>/gate.log, and the summary line to stdout and <dir>/gate.txt:
 #
-#     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; <Isaac lane>;
-#         cpu-only|GPU <n>; colcon-cargo-ros2 <v>; rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
+#     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; blas ok (<core>);
+#         <Isaac lane>; cpu-only|GPU <n>; colcon-cargo-ros2 <v>; rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
 #     gate FAILED <sha> at <step>: <reason>
 #
 # A failed step's reason quotes its last line and, when there is one, its first rustfmt `Diff
@@ -30,7 +32,9 @@ set -euo pipefail
 commit=${1:?usage: scripts/gate.sh <commit> [<dir>]}
 JUST=${GATE_JUST:-just}
 STEPS=${GATE_STEPS:-build test check}
-CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE"
+CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE OPENBLAS_CORETYPE"
+# #88: the host's BLAS must multiply right before anything is built or judged on it
+BLAS=${GATE_BLAS:-python3 -I scripts/blas_check.py}
 # issue 269: no GPU unless GATE_GPU names one. -1 is no device; an empty value is not carried
 # through env -i's door below (139), so the gate sets -1 itself.
 if [ -n "${GATE_GPU+set}" ]; then
@@ -99,6 +103,19 @@ status_clean() {
 }
 
 echo "gate $sha tree $tree in $dir, $(date -Is)" >> "$log"
+echo "== blas $(date -Is)" >> "$log"
+read -r -a blascmd <<< "$BLAS"
+bout="$dir/gate-blas.out"
+if ! "${clean[@]}" "${blascmd[@]}" > "$bout" 2>&1; then
+    cat "$bout" >> "$log"
+    core=$(grep -m1 '^OpenBLAS core: ' "$bout" || true)
+    res=$(grep -m1 '^result: ' "$bout" || tail -1 "$bout")
+    fail blas "the host's BLAS gives wrong products (#88): ${core:-no core line}; ${res:-no output}"
+fi
+cat "$bout" >> "$log"
+core=$(grep -m1 '^OpenBLAS core: ' "$bout" | awk '{print $3}' || true)
+blas="blas ok (${core:-not OpenBLAS})"
+rm -f "$bout"
 lane="Isaac lane: not on this host (ISAAC_ROOT unset)"
 for step in $STEPS; do
     echo "== $step $(date -Is)" >> "$log"
@@ -127,6 +144,6 @@ done
 
 ccr=$("${clean[@]}" python3 -c 'from importlib.metadata import version; print(version("colcon-cargo-ros2"))' 2>/dev/null || echo "?")
 fmt=$("${clean[@]}" rustfmt +nightly --version 2>/dev/null | sed 's/^rustfmt //' || echo "?")
-line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $lane; $device; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
+line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $blas; $lane; $device; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
 echo "$line" | tee "$summary"
 echo "$line" >> "$log"
