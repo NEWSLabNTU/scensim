@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        k: [1, 2, 3, 4, 5, 6, 7, 8]
+        k: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     container:
@@ -41,16 +41,20 @@ jobs:
           set -o pipefail
           source /opt/ros/humble/setup.bash
           export PYTHONPATH=$PWD/src/scensim_batch${PYTHONPATH:+:$PYTHONPATH}
-          for i in $(seq 1 20); do python3 .github/diag/diag88.py "${{ matrix.k }}.$i" /tmp/diag88; done \
+          for i in 1 2 3 4 5; do python3 .github/diag/diag88.py "${{ matrix.k }}.$i" /tmp/diag88; done \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: The whole scensim_batch suite once, as python-b
+          OPENBLAS_VERBOSE=2 OPENBLAS_CORETYPE=Haswell python3 -c 'import numpy; numpy.ones((2,2)) @ numpy.ones((2,2))' 2>&1 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+          for i in 1 2 3 4 5; do OPENBLAS_CORETYPE=Haswell python3 .github/diag/diag88.py "${{ matrix.k }}.h$i" /tmp/diag88; done \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: The whole scensim_batch suite once, as python-b, pinned to Haswell
         continue-on-error: true
         run: |
           set -o pipefail
           source /opt/ros/humble/setup.bash
           export PYTHONPATH=$(find src -name setup.py -not -path '*/deps/*' -not -path 'src/scenario_simulator_v2/*' \
             -printf "$PWD/%h\n" | sort | paste -sd:)${PYTHONPATH:+:$PYTHONPATH}
-          python3 -m pytest -q -p no:cacheprovider src/scensim_batch/test 2>&1 | tail -15 | tee -a "$GITHUB_STEP_SUMMARY"
+          OPENBLAS_CORETYPE=Haswell python3 -m pytest -q -p no:cacheprovider src/scensim_batch/test 2>&1 | tail -15 | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
