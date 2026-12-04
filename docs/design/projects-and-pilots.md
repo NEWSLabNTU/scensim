@@ -404,7 +404,11 @@ and of the class table (mu: the class's mu times its wet factor at the zone's we
 world's where the zone sets none, times the condition's scale; a zone with no class reads
 class "" and mu 0). `result.json` records each zone in `knobs.<knob>.zones`; a mismatch, or no
 such record, is a `knob_mismatch` error run. The read-back needs the gap trace:
-`logging.gap_trace: false` with a zone knob is refused.
+`logging.gap_trace: false` with a zone knob is refused. A knob value's `surface_map` is judged
+the same way (scensim #30), from the first such record whose read-back names a surface map,
+which a world declaring `SURFACE_MAP_APPLIED` (Isaac) writes: another map is a
+`knob_mismatch`; a trace that names none (CARLA, an older world, no gap trace) leaves
+`knobs.<knob>.surface_map.read` `unverified`, as before.
 
 ```yaml
 world:

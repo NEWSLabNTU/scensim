@@ -209,9 +209,12 @@ fn to_map(pose: &wire::Pose, origin: [f64; 3]) -> Pose {
 }
 
 /// `[x, y, z, roll, pitch, yaw]` of an SSv2 pose, for the gap trace.
-/// A `RoadConditionReply` as the gap trace's `road_condition.applied` (092 K9f-a).
-fn road_applied(r: &wire::RoadConditionReply) -> gap_trace::RoadConditionApplied {
+/// A `RoadConditionReply` as the gap trace's `road_condition.applied` (092 K9f-a). `map`: the
+/// server declared SURFACE_MAP_APPLIED, so the reply's `surface_map` names the map in use
+/// (scensim #30); otherwise it is not recorded, whatever the reply holds.
+fn road_applied(r: &wire::RoadConditionReply, map: bool) -> gap_trace::RoadConditionApplied {
     gap_trace::RoadConditionApplied {
+        surface_map: map.then(|| r.surface_map.clone()),
         friction_scale_factor: r.friction_scale_factor,
         wetness: r.wetness.clone(),
         zones: r
@@ -239,8 +242,13 @@ fn describe_road(a: &gap_trace::RoadConditionApplied) -> String {
         .iter()
         .map(|(id, z)| format!("{id}: {} {} mu {:.4}", z.surface_class, z.wetness, z.mu))
         .collect();
+    let map = match a.surface_map.as_deref() {
+        None => String::new(),
+        Some("") => ", the map's own surface".to_string(),
+        Some(m) => format!(", surface map {m}"),
+    };
     format!(
-        "friction scale {}, {}{}",
+        "friction scale {}, {}{map}{}",
         a.friction_scale_factor,
         a.wetness,
         if zones.is_empty() {
@@ -824,7 +832,8 @@ impl RemoteBackend {
                     .road_condition_applied
                     .as_ref()
                     .ok_or_else(|| missing("road_condition_applied"))?;
-                let applied = road_applied(applied);
+                let applied =
+                    road_applied(applied, self.offers(wire::Capability::SurfaceMapApplied));
                 tracing::info!(
                     "RoadCondition read back after the step: {}",
                     describe_road(&applied)
@@ -2775,7 +2784,10 @@ impl SimBackend for RemoteBackend {
             // 092 K9f-a: the world's read-back (ROAD_CONDITION_APPLIED), logged and recorded
             if self.offers(wire::Capability::RoadConditionApplied) {
                 let applied = match reply.reply {
-                    Some(wire::reply::Reply::RoadCondition(r)) => Some(road_applied(&r)),
+                    Some(wire::reply::Reply::RoadCondition(r)) => Some(road_applied(
+                        &r,
+                        self.offers(wire::Capability::SurfaceMapApplied),
+                    )),
                     _ => None,
                 };
                 if let Some(a) = &applied {

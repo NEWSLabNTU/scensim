@@ -1825,6 +1825,7 @@ fn k9f_a_a_road_condition_and_its_read_backs_are_recorded() {
             },
         )]
         .into(),
+        ..Default::default()
     };
     let behaviour: Behaviour = Box::new(move |req| {
         if let Some(wire::request::Request::SetRoadCondition(r)) = &req.request {
@@ -1913,10 +1914,7 @@ fn road_records_naming_mud(
     caps: &'static [wire::Capability],
     instance: &'static str,
 ) -> Vec<serde_json::Value> {
-    let dir = std::env::temp_dir().join(format!(
-        "scensim-truth-{instance}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("scensim-truth-{instance}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let reply = || wire::RoadConditionReply {
         friction_scale_factor: 0.8,

@@ -1712,6 +1712,38 @@ def judge_zones(zone_runs, run_dir, knob_block, run_events) -> str:
     return why
 
 
+def judge_surface_maps(run_dir, knob_block, run_events) -> str:
+    """Each knob whose surface map is `unverified` (sent before frame 0, with no read of it then),
+    judged from the world's read-back (scensim #30): the first road_condition record read back
+    after a step whose `applied` names a surface map, which a world with SURFACE_MAP_APPLIED
+    writes. Another map than the one sent: the knob, and the block, not ok. A trace that names
+    no map (CARLA, a world from before) leaves the knob unverified. Returns the mismatch, or ""."""
+    pending = {k: e for k, e in (knob_block.get("knobs") or {}).items()
+               if (e.get("surface_map") or {}).get("read") == "unverified"}
+    if not pending:
+        return ""
+    try:
+        rcs = [r for t in truthmod.load(run_dir) for r in t.road_conditions]
+    except Exception as e:  # noqa: BLE001 -- an unreadable trace: unverified, said
+        run_events.append({"t_wall": time.time(), "event": "knobs.surface_map_unread",
+                           "why": str(e)})
+        return ""
+    rc = next((r for r in rcs if r.after_step and "surface_map" in (r.applied or {})), None)
+    if rc is None:
+        return ""
+    read, why = rc.applied["surface_map"], ""
+    for knob, entry in pending.items():
+        sent = entry["surface_map"]["sent"]
+        entry["surface_map"] = {"sent": sent, "read": read, "frame": rc.frame}
+        if read != sent:
+            entry["ok"] = False
+            knob_block["ok"] = False
+            why = why or (f"knobs: knob {knob} sent surface map {sent!r}, the world read back "
+                          f"{read!r}")
+    run_events.append({"t_wall": time.time(), "event": "knobs.surface_map", "ok": not why})
+    return why
+
+
 AFTER_RUN = "after the run"
 AFTER_RUN_LABEL = ("read with get_weather after the run ended, the stack still up (issue 161): "
                    "not the weather applied before frame 0")
@@ -2303,6 +2335,12 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     # after a step; a mismatch, or no such record, makes it an error run
     if zone_runs and ssv2 is not None and knob_block is not None:
         why = judge_zones(zone_runs, run_dir, knob_block, run_events)
+        if why:
+            infra.append(results.Infra("knob_mismatch", why))
+    # scensim #30: a knob's surface map, from the first road_condition record read back after a
+    # step that names one (SURFACE_MAP_APPLIED); another map makes it an error run
+    if ssv2 is not None and knob_block is not None:
+        why = judge_surface_maps(run_dir, knob_block, run_events)
         if why:
             infra.append(results.Infra("knob_mismatch", why))
     # issue 161: a weather: knob CARLA's immediate read-back could not judge, from a read now,
