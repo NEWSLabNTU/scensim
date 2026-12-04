@@ -59,6 +59,8 @@ def test_problems_refuse_naming_the_map(tmp_path, monkeypatch):
     [f] = stage.map_findings(tmp_path, {}, {}, ws=_ws(tmp_path))
     assert f.refused and f.file == "assets/maps/lab/isaac/world.yaml"
     assert "metersPerUnit is 0.01" in f.what
+    # the stage's design stays in scensim (#132: the twin's design moved with the twin)
+    assert "components-and-stages.md 3" in f.fix and "roboracer" not in f.fix
     assert seen["cmd"][:4] == ["py", "-m", "scensim_isaac_world.stage_record", "map"]
     assert seen["cmd"][4] == str(wy) and seen["cmd"][-1] == str(tmp_path / "state")
     assert "scensim_world_server" in seen["env"]["PYTHONPATH"]
