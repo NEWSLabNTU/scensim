@@ -937,3 +937,12 @@ def test_the_blas_check_runs_in_the_clean_environment_with_the_hosts_coretype(tm
     assert "; blas ok (Haswell); " in line and "OPENBLAS_CORETYPE" in line, line
     log = (d / "gate.log").read_text()
     assert "path " + os.path.expanduser("~") + "/.cargo/bin:" in log     # env -i's PATH
+
+
+def test_a_host_without_openblas_passes_the_blas_step_and_says_so(tmp_path):
+    """118's system numpy runs the reference BLAS: no OpenBLAS core to name, and that is fine."""
+    r, stub = repo(tmp_path)
+    p, _ = gate(r, stub, tmp_path, blas="echo 'BLAS: not OpenBLAS (libblas.so.3)'; "
+                                         "echo 'result: ok'")
+    assert p.returncode == 0, p.stderr
+    assert "; blas ok (not OpenBLAS); " in p.stdout.strip().splitlines()[-1]
