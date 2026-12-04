@@ -729,6 +729,26 @@ class Schema4Test(unittest.TestCase):
         none = gt.load_trace(lines(to_v4(SAMPLE3, [dict(ROAD, applied=None)])))
         self.assertIsNone(none.road_conditions[0].applied)
 
+    def test_the_read_back_may_name_the_surface_map_in_use(self):
+        """scensim #30: a server with SURFACE_MAP_APPLIED names the surface map in use in its
+        read-back ("" for the map's own); one without leaves the field out, as before."""
+        named = copy.deepcopy(ROAD)
+        named["applied"]["surface_map"] = "mud"
+        own = copy.deepcopy(ROAD)
+        own["applied"]["surface_map"] = ""
+        trace = gt.load_trace(lines(to_v4(SAMPLE3, [named, own, ROAD])))
+        a, b, c = trace.road_conditions
+        self.assertEqual(a.applied["surface_map"], "mud")
+        self.assertEqual(b.applied["surface_map"], "")
+        self.assertNotIn("surface_map", c.applied)
+        dumped = [json.loads(x) for x in gt.dumps(trace).splitlines() if '"road_condition"' in x]
+        self.assertEqual(dumped, [named, own, ROAD])
+        bad = copy.deepcopy(ROAD)
+        bad["applied"]["surface_map"] = 3
+        with self.assertRaises(gt.TraceError) as e:
+            gt.load_trace(lines(to_v4(SAMPLE3, [bad])))
+        self.assertEqual(e.exception.field, "applied.surface_map")
+
     def test_a_reader_of_schemas_1_to_3_refuses_a_schema_4_file_by_its_number(self):
         old = (1, 2, 3)
         with mock.patch.object(gt, "SCHEMAS", old):
