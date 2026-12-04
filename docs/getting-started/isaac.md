@@ -78,6 +78,23 @@ scensim isaac msgs --check
 
 prints nothing and exits 0 when every message package is built.
 
+### Isaac Sim as a service for another machine
+
+The Isaac world server answers scensim's world protocol on `127.0.0.1` only by default. The
+same host setting as CARLA's lets a scenario side on another machine drive this host's Isaac
+Sim (#86):
+
+```yaml
+world: {bind: 192.168.71.1}   # or 0.0.0.0: every interface
+```
+
+or `WORLD_BIND=192.168.71.1` for one run. On the client, point the bridge at the server
+with `world_endpoint:=tcp://192.168.71.1:<world port>`. Only the world protocol moves: the
+ego's sensors and vehicle interface stay ROS topics on this host. A non-loopback bind logs
+a warning that names the address. **The world protocol has no authentication**, so bind it only
+on a trusted, isolated LAN, as [for CARLA](carla.md#carla-as-a-service-for-another-machine),
+whose section also explains the 15 s lease of a remote client that dies.
+
 ## If it does not work
 
 | Symptom | Fix |
