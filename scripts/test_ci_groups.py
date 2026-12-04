@@ -178,3 +178,27 @@ def test_a_push_to_main_builds_main_cache_and_nothing_else():
     # its build job says what it is; on merge_group it is queue-build, as before
     assert jobs["queue-build"]["name"] == "${{ github.event_name == 'push' && 'main cache build' || 'queue-build' }}"
     assert jobs["queue-rust"]["name"] == "${{ github.event_name == 'push' && 'main cache rust' || 'queue-rust' }}"
+
+
+def _cancels_in_progress(event):
+    """ci.yml's `concurrency.cancel-in-progress` for `event`, its `${{ }}` evaluated."""
+    expr = str(yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+               ["concurrency"]["cancel-in-progress"])
+    m = re.fullmatch(r"\$\{\{(.*)\}\}", expr.strip())
+    if not m:
+        return expr.strip().lower() == "true"
+    py = (m.group(1).replace("github.event_name", repr(event))
+          .replace("||", " or ").replace("&&", " and "))
+    return bool(eval(py, {}))  # noqa: S307  ci.yml's own expression, over literals only
+
+
+def test_a_pull_request_run_is_never_cancelled_in_progress():
+    """#119: a newer pull_request run of the same PR (a body edit, `ready`, a push) cancelled the
+    running one, whose `CI` then failed or read cancelled: a red required check that blocked the
+    merge until rerun (#111). Passing a superseded run instead (#121) let its early success
+    stand for an attestation the newer body could fail. So a PR's runs queue: each runs to the
+    end and judges its own event; a pending run a newer one replaces is dropped before any job,
+    leaving no check. Only a push to main (the build cache) is cancelled in progress."""
+    assert not _cancels_in_progress("pull_request")
+    assert not _cancels_in_progress("merge_group")
+    assert _cancels_in_progress("push")
