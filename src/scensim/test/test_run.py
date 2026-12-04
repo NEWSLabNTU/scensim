@@ -1806,6 +1806,7 @@ ATTACHED = JUDGED.replace(
 
 NETSIM = """import json, os, signal, sys, time
 d = os.environ["SCENSIM_ATTACHMENT_DIR"]
+time.sleep(float(os.environ.get("NETSIM_START_DELAY", "0")))   # a slow start (issue 90)
 json.dump({k: os.environ[k] for k in os.environ if k.startswith("SCENSIM_")},
           open(os.path.join(d, "seen.json"), "w"))
 if os.environ.get("NETSIM_DIE"):
@@ -1820,6 +1821,8 @@ def test_an_attachment_runs_with_the_run_and_is_recorded(where, maps_hub, monkey
     """Roadmap 092 K4: an attachment starts per run with its environment, is stopped after
     SSv2, and is recorded in result.json; it does not change the verdict."""
     monkeypatch.setattr(run, "scenario_argv", fake(where))
+    # issue 90: the attachment is slow to install its SIGINT handler, as on a loaded host
+    monkeypatch.setenv("NETSIM_START_DELAY", "2")
     d = make(where, ATTACHED)
     (d / "netsim.py").write_text(NETSIM)
     p, proc = start_stack(d)
