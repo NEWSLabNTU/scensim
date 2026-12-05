@@ -466,6 +466,9 @@ Rules:
   and a model's own `knobs:` default that differs from the bound parameter's declared default
   when neither a given knob nor a draw sets it. A cell's mass follows: a not-drawn bound
   attribute has the knob's value in every record, and a cell naming another has none.
+  `scensim-sample knob-check <dir>...` lists, per search (an explore's cells among them), the
+  records drawn before this that ran at another value than their spec's knob (read only;
+  exit 1 when there are any).
 - **A sampled knob value must reach the world, and the record says what was applied.** The
   runner sends each bound knob's value to the world before the run (weather and light through
   the world server's weather call, surfaces through the per-scenario surfaces). The world reads

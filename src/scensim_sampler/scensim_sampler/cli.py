@@ -187,6 +187,26 @@ def list_plugins(a):
     return 0
 
 
+def knob_check_cmd(a):
+    """scensim #156: per search, its records that ran at another knob value than the spec's."""
+    from . import knobcheck
+    found = knobcheck.check(*a.dirs)
+    if a.json:
+        print(json.dumps(found, indent=1, sort_keys=True))
+    else:
+        for f in found:
+            line = f"{f['status']:9} {f['dir']}: {f['disagree']} of {f['records']} records"
+            if f["status"] == "disagree":
+                line += f", knobs {f['knobs']}, ran at {f['ran_at']}"
+            elif f["status"] == "unchecked":
+                line += f": {f['why']}"
+            print(line)
+        bad = sum(f["disagree"] for f in found)
+        print(f"{len(found)} searches, {bad} records ran at another knob value, "
+              f"{sum(f['status'] == 'unchecked' for f in found)} unchecked")
+    return 1 if any(f["status"] == "disagree" for f in found) else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="scensim-sample", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -210,6 +230,11 @@ def main(argv=None):
     c.add_argument("--scenario", help="the scenario the records must match")
     c.add_argument("--bound", action="store_true", help="world and car are required")
     c.set_defaults(func=check_cmd)
+    kc = sub.add_parser("knob-check", help="records that ran at another knob value than their "
+                                           "search's (scensim #156); read only")
+    kc.add_argument("dirs", nargs="+", help="directories holding searches or explores")
+    kc.add_argument("--json", action="store_true", help="the findings as JSON")
+    kc.set_defaults(func=knob_check_cmd)
     v = sub.add_parser("coverage", help="the coverage report: categories, conditions, rates")
     v.add_argument("inputs", nargs="+", help="run directories, directories of runs, or .jsonl "
                                              "files of {record, outcome}")
