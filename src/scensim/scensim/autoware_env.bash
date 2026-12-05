@@ -67,7 +67,7 @@ for f in "${extra[@]}"; do
     source "$f"
 done
 source "$ws/scripts/autoware_tensorrt.bash"
-scensim_tensorrt_source "${trt:-$ws/third_party/tensorrt/lib}"
+scensim_tensorrt_source "${trt:-$ws/third_party/tensorrt/lib}" || exit 1   # #114: it names why
 if [ ${#dds[@]} -gt 0 ]; then
     for kv in "${dds[@]}"; do
         if [ -n "${kv#*=}" ]; then export "$kv"; else unset "${kv%%=*}"; fi

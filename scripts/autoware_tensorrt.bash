@@ -59,18 +59,63 @@ _scensim_tensorrt_complete() {
 
 # Put the runtime first on LD_LIBRARY_PATH of the calling shell, after the setups are
 # sourced (they rewrite LD_LIBRARY_PATH). $1: the directory; empty turns it off. A missing
-# or incomplete directory warns and leaves the host's TensorRT in place.
+# or incomplete directory warns and leaves the host's TensorRT in place. Then refuses to start
+# on a cached engine the loaded runtime cannot read (scensim_tensorrt_engines_check, #114).
 scensim_tensorrt_source() {
     local dir="$1"
     if [ -z "$dir" ]; then
-        echo "[just] AUTOWARE_TENSORRT_LIB is empty: the host's TensorRT, engines rebuilt per start" >&2
-        return 0
+        echo "[just] AUTOWARE_TENSORRT_LIB is empty: the host's TensorRT, so an engine built by" \
+             "another version is rebuilt at each start" >&2
+    elif ! _scensim_tensorrt_complete "$dir"; then
+        echo "[just] WARNING: no TensorRT $SCENSIM_TENSORRT_VERSION in $dir: on the host's TensorRT," >&2
+        echo "[just]   Autoware's TensorRT nodes (CenterPoint, any TensorRT model) rebuild an engine" >&2
+        echo "[just]   of another version at each start, and cannot read one of" \
+             "$SCENSIM_TENSORRT_VERSION. Fill it: just setup-tensorrt" >&2
+    else
+        export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
-    if ! _scensim_tensorrt_complete "$dir"; then
-        echo "[just] WARNING: no TensorRT $SCENSIM_TENSORRT_VERSION in $dir: Autoware's TensorRT nodes" >&2
-        echo "[just]   (CenterPoint, any TensorRT model) rebuild their engines at every start" >&2
-        echo "[just]   when the host's TensorRT is another version. Fill it: just setup-tensorrt" >&2
-        return 0
-    fi
-    export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    scensim_tensorrt_engines_check "$HOME/autoware_data" "$(scensim_tensorrt_runtime_version)"
+}
+
+# The TensorRT version the loader picks for libnvinfer.so.10 under this shell's
+# LD_LIBRARY_PATH, as x.y.z; nothing when none loads. dlopen only: no CUDA, no GPU.
+scensim_tensorrt_runtime_version() {
+    python3 -c '
+import ctypes
+try:
+    v = ctypes.CDLL("libnvinfer.so.10").getInferLibVersion()
+except (OSError, AttributeError):
+    raise SystemExit
+print(f"{v // 10000}.{v // 100 % 100}.{v % 100}")' 2>/dev/null || true
+}
+
+# Refuse a cached engine under $1 (Autoware's data directory) that the runtime $2 cannot read
+# and Autoware would not rebuild (#114). autoware_tensorrt_common (0.48.0, TrtCommon::setup)
+# checks a plan's TensorRT version (header bytes 24-26) against the version it was compiled
+# against, SCENSIM_TENSORRT_VERSION, and rebuilds only when they differ; a plan of that version
+# is deserialized by the loaded runtime, and when that is another version the load fails and
+# the node never starts. A file shorter than the header cannot be read either. No file is
+# touched. Every other case is Autoware's own. No runtime ($2 empty) or no directory: nothing
+# to check.
+scensim_tensorrt_engines_check() {
+    local data="$1" runtime="$2" f size ver bad=()
+    [ -n "$runtime" ] && [ -d "$data" ] || return 0
+    while IFS= read -r -d '' f; do
+        size=$(stat -c %s "$f")
+        if [ "$size" -lt 27 ]; then
+            bad+=("$f: $size bytes, shorter than a plan's header")
+            continue
+        fi
+        ver=$(od -An -tu1 -j24 -N3 "$f" | awk '{print $1 "." $2 "." $3}')
+        if [ "$ver" = "$SCENSIM_TENSORRT_VERSION" ] && [ "$runtime" != "$ver" ]; then
+            bad+=("$f: built by TensorRT $ver, the loaded runtime is $runtime")
+        fi
+    done < <(find "$data" -type f -name '*.engine' -print0 | sort -z)
+    [ ${#bad[@]} -eq 0 ] && return 0
+    echo "[just] Autoware cannot read these engines and does not rebuild them (#114):" >&2
+    for f in "${bad[@]}"; do echo "[just]   $f" >&2; done
+    echo "[just] Run on TensorRT $SCENSIM_TENSORRT_VERSION, Autoware's: set AUTOWARE_TENSORRT_LIB" \
+         "(.env) and run just setup-tensorrt. Or move the engine aside by hand, and Autoware" \
+         "builds a new one with TensorRT $runtime." >&2
+    return 1
 }
