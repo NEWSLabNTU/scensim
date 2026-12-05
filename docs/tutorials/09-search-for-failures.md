@@ -81,6 +81,11 @@ which is a failure.
 lowest scores) and draws the next generation, until the elite's level reaches 0. It then draws
 a **fresh stage** from the final proposal, and the estimate comes from that stage alone.
 
+A search can also stop without reaching 0 (issue 162). It stops after 20 generations (the
+cap), or when the level has not moved for 5 generations (`stalled at level ...`; two levels
+within 1e-9 m are the same level). Either way it still draws the fresh stage, but its report
+then gives no rate (step 3).
+
 **Check**: the loop ends by itself after a few generations. `runs/` holds `g0` up to about
 `g6`, and `fresh`.
 
@@ -98,6 +103,27 @@ The rate is the base distribution's failure probability. Each fresh record's wei
 over proposal, capped at 10) corrects for having drawn where failures are frequent. The
 interval is approximate. The exact upper bound below it is loose, because it charges every
 failure the largest weight.
+
+**When the search did not converge** (issue 162), the report says `not converged` and gives no
+rate. That happens when the search stopped at the cap or on a stall, or when the fresh
+failures' mean weight is 1 or more. A mean weight of 1 or more means the final proposal finds
+failures no more often than the base does: the estimate is then no better than plain sampling
+of the same size, and its normal interval hides how skewed it is. The fresh stage's estimate
+is printed as a diagnostic only. For a rate, draw a plain Monte Carlo fallback from the base,
+run it like a stage, and read it back:
+
+```bash
+scensim-sample search next search --fallback mc 10000      # writes search/fallback.jsonl
+python3 ../../scensim_batch/scripts/search_run.py --records search/fallback.jsonl \
+    --scenario cs1_walker_search.xosc --world straight_world.json \
+    --margin-k 1.0 --out runs/fallback > runs/fallback.json
+scensim-sample search next search --outcomes runs/fallback/outcomes.jsonl
+scensim-sample search report search    # the fallback's rate, with an exact interval
+```
+
+The report then gives the fallback's rate with Clopper-Pearson's exact interval, and the search
+stays `not converged`. This tutorial's search converges: its failures' mean weight is well
+under 1.
 
 ## 4. Rerun one failure
 

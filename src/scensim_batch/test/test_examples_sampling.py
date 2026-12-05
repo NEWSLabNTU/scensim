@@ -83,7 +83,8 @@ class SearchAndCoverage(unittest.TestCase):
         self.assertEqual(self.stages[-1][0]["stage"], "fresh")
         from scensim_sampler import search as S
         rep = S.report(self.out)
-        self.assertEqual(rep["schema"], "scensim.search/1")
+        self.assertEqual(rep["schema"], "scensim.search/2")
+        self.assertTrue(rep["converged"], rep["not_converged"])
         e = self.state["estimate"]
         self.assertGreater(e["failures"], 0)
         lo, hi = e["interval"]

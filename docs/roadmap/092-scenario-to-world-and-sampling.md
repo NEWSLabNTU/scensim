@@ -2150,6 +2150,8 @@ after). The run goes on to its cap; predictions 2 to 4 are judged on its fresh s
 
 ### K11c's result (2026-11-24, 241; the run ended 15:18)
 
+**Since issue 162 (2026-12-05): not converged.** The search report no longer presents a rate for a search stopped by the generation cap, so its 0.0179 is a diagnostic, not this cell's rate (its fresh failures' mean weight is 1.28). The claim about this cell's rate rests on K11c's g0, plain Monte Carlo (17 in 1000, Wilson [0.0106, 0.0271]), which agrees, not on the search.
+
 **Stop: the generation cap (20).** The level never reached 0: it stayed between 0.416 and 0.430
 m from g0 to g19 (the plateau of "an observation during the run": the walker waits at the
 kerb), so the cross-entropy found no way down. Each generation's level and failures (elite 100
@@ -2446,6 +2448,8 @@ but add nothing to p. So no replicate was run; the SE of 0.0011 stands as the es
 
 ### K11d's result (2026-11-24, 241; the run ended 19:33)
 
+**Since issue 162 (2026-12-05): not converged.** The search report no longer presents a rate for a search stopped by the generation cap, so its 0.0207 is a diagnostic, not this cell's rate (its fresh failures' mean weight is 0.80). The claim about this cell's rate rests on K11c's g0, plain Monte Carlo (17 in 1000, Wilson [0.0106, 0.0271]), which agrees, not on the search.
+
 **Stop: the generation cap (20).** As K11c, the level stayed on the plateau, 0.416 to 0.431 m
 from g0 to g19 (prediction 1 failed at g5, recorded above). Each generation's level, failures
 and the elite's mean `accept_u` (the 100 lowest scores; from the saved records and outcomes):
@@ -2485,7 +2489,9 @@ over 5, all non-failures).
 [0.0126, 0.0171], and K11c's g0 by plain sampling 0.017 (Wilson [0.0106, 0.0271]): every
 interval overlaps every other, one rate under one base (K11e's narrow interval holds neither
 K11c's nor K11d's point estimate, which their wider intervals allow). The relative SEs, 0.30, 0.22 and 0.077 at
-the same N, rank the three searches; only K11e's score reached the failure branch.
+the same N, rank the three searches; only K11e's score reached the failure branch. Since
+issue 162 (2026-12-05), K11c's and K11d's reports read "not converged" (the cap), their rates
+diagnostics only; K11e converged (its fresh failures' mean weight 0.066).
 
 A reading, not a result (133): K11e and K11d differ by z = 1.25 (0.0059 over a combined SE of
 0.0047), not significant. And an importance-sampling estimate can miss a failure region its

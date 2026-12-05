@@ -384,7 +384,10 @@ class Interval183(unittest.TestCase):
         import io
         buf = io.StringIO()
         S.print_report(S.report(out), buf)
-        self.assertIn("failures 0 of 200: rate 0", buf.getvalue())
+        # a level that never moves stalls (issue 162): not converged, the estimate a diagnostic
+        self.assertTrue(st["stop"].startswith("stalled at level 1"), st["stop"])
+        self.assertIn("not converged", buf.getvalue())
+        self.assertIn("the fresh stage's estimate 0 (0 failures of 200)", buf.getvalue())
         self.assertIn("exact one-sided 95 % bound through the weight cap 10", buf.getvalue())
         d.close()
 

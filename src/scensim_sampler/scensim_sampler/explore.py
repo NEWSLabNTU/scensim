@@ -355,11 +355,18 @@ def report(out, pooled=False, summed=False, mass_draws=100_000):
         if k in state["started"]:
             rep = S.report(out / "cells" / f"c{i}")
             c["search"] = {"phase": rep["phase"], "stop": rep["stop"],
-                           "generations": len(rep["generations"]), "failures": len(rep["failures"])}
+                           "generations": len(rep["generations"]), "failures": len(rep["failures"]),
+                           "converged": rep["converged"], "not_converged": rep["not_converged"],
+                           "diagnostic_estimate": rep["diagnostic_estimate"]}
             e = rep["estimate"]
             if e is not None:
                 c["conditional"] = dict(e, estimand=COND)
-        if c["conditional"] is None:
+        if c["conditional"] is None and c["search"] and c["search"]["converged"] is False:
+            # issue 162: no rate from a search that did not converge (its fallback's, once run)
+            c["joint_why"] = (f"no conditional: the cell's search did not converge "
+                              f"({c['search']['not_converged']}); search next {c['dir']} "
+                              f"--fallback mc N gives a plain Monte Carlo rate")
+        elif c["conditional"] is None:
             c["joint_why"] = "no conditional yet: the cell's search has not reached its fresh stage"
         elif c["mass"] is None:
             c["joint_why"] = f"no exact mass: {c['mass_why']}"
