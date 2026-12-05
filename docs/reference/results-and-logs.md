@@ -121,6 +121,12 @@ drives, Isaac today; `applied` is then 0); `""` from a world server older than t
 `unknown: ...` when the bridge did not answer the read-back. A bridge that refuses the seed,
 or does not answer, is an `infra` error (`stack`).
 
+Two other seeds are not the record's. SSv2's own IMU noise seed stays fixed at 0
+(`openscenario_interpreter` sends it with `AttachImuSensor`), and it reaches no scensim run:
+the bridge refuses SSv2's sensors, and the vehicle bridges publish the ego's (#29). The ego's
+GNSS noise seed is 0 for every run (issue 195 A9), since each run's ego starts its noise afresh,
+so a run and its replay see the same noise; a record cannot vary it (#148, parked).
+
 Event types: `collision.vehicle`, `collision.pedestrian`, `collision.static`, `red_light`,
 `off_lane`, `stuck`, `route_complete`, `pilot.restart`, `stack.error`.
 
