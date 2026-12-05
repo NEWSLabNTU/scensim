@@ -113,7 +113,7 @@ is printed as a diagnostic only. For a rate, draw a plain Monte Carlo fallback f
 run it like a stage, and read it back:
 
 ```bash
-scensim-sample search next search --fallback mc 10000      # writes search/fallback.jsonl
+scensim-sample search next search --fallback mc 10000   # writes search/fallback.jsonl
 python3 ../../scensim_batch/scripts/search_run.py --records search/fallback.jsonl \
     --scenario cs1_walker_search.xosc --world straight_world.json \
     --margin-k 1.0 --out runs/fallback > runs/fallback.json
