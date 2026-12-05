@@ -141,11 +141,13 @@ def from_truth(a, run_dir, trace, S, A):
              if (run_dir / "context.jsonl").exists() else {},
              **A.seats_outcome(run_dir),
              "frame_base": first + S,      # the seats frame of the batch's frame 0
-             "decisions": A.seats_decisions(att / "decisions.jsonl", S, first)}
+             "decisions": A.seats_decisions(att / "decisions.jsonl", S, first),
+             "speeds": A.seats_speeds(trace, S, steps, entities)}   # a threshold event's (#74)
     with tempfile.TemporaryDirectory() as d:
         slots = truth.write(a.truth_out or d)
         box = A.batch_box_gap(slots[0])
     batch = {"poses": rec.poses, "steps": rec.steps, "decisions": rec.decisions,
+             "speeds": rec.speeds, "models": models,
              "outcome": {"success": "passed", "failure": "failed"}.get(outcome, outcome),
              "box_gap": box}
     if a.dump:
