@@ -5,11 +5,12 @@
 #     scripts/gate.sh <commit> [<dir>]
 #
 # Steps: first the BLAS check (#88: scripts/blas_check.py, GATE_BLAS for the gate's own tests;
-# a host whose BLAS multiplies wrong fails "at blas"), then `just build`, `just test`, `just
-# check`, each under `env -i` (HOME, USER, TERM, a fixed PATH) plus the host's settings: the
-# calling checkout's `.env` copied into the worktree (just's dotenv-load reads it), and those of
-# ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS, CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE and
-# OPENBLAS_CORETYPE the caller sets; the line names what it carried.
+# a host whose BLAS multiplies wrong fails "at blas"), then `just lint` (CI's checks lint,
+# #144), `just build`, `just test`, `just check`, each under `env -i` (HOME, USER, TERM, a
+# fixed PATH) plus the host's settings: the calling checkout's `.env` copied into the worktree
+# (just's dotenv-load reads it), and those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
+# CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE and OPENBLAS_CORETYPE the caller sets; the line names
+# what it carried.
 # A gate runs on the CPU (issue 269): every step gets CUDA_VISIBLE_DEVICES=-1, whatever the
 # caller's, and the line says "cpu-only". GATE_GPU=<ordinal>[,<ordinal>...] is the only way
 # to a GPU (the line then says "GPU <n>"); one that names no GPU is refused.
@@ -19,7 +20,7 @@
 # `$SCENSIM_GATE_ROOT/gate-<sha8>` unless <dir> names one; an existing path is refused. The
 # output goes to <dir>/gate.log, and the summary line to stdout and <dir>/gate.txt:
 #
-#     gate ok <sha> tree <tree8> on <host> <time>: build test check clean; blas ok (<core>);
+#     gate ok <sha> tree <tree8> on <host> <time>: lint build test check clean; blas ok (<core>);
 #         <Isaac lane>; cpu-only|GPU <n>; driver <sha8>[+edited]; colcon-cargo-ros2 <v>;
 #         rustfmt <v>; carried <.env and keys>[; under <GATE_WRAP>]
 #     gate FAILED <sha> at <step>: <reason>
@@ -32,12 +33,12 @@
 # A failed step's reason quotes its last line and, when there is one, its first rustfmt `Diff
 # in` or compiler `error` line, which names the file.
 #
-# GATE_JUST (default `just`) and GATE_STEPS (default "build test check") are for the gate's
+# GATE_JUST (default `just`) and GATE_STEPS (default "lint build test check") are for the gate's
 # own tests (scripts/test_gate.py), which run it against a stub.
 set -euo pipefail
 commit=${1:?usage: scripts/gate.sh <commit> [<dir>]}
 JUST=${GATE_JUST:-just}
-STEPS=${GATE_STEPS:-build test check}
+STEPS=${GATE_STEPS:-lint build test check}
 CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE OPENBLAS_CORETYPE"
 # #88: the host's BLAS must multiply right before anything is built or judged on it
 BLAS=${GATE_BLAS:-python3 -I scripts/blas_check.py}

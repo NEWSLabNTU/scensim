@@ -4,7 +4,7 @@
 Before a PR is marked ready, its author runs `just gate` on a lab host (CARLA, Isaac and the GPU
 lanes included, which CI does not run) and pastes the gate's summary line into the PR body:
 
-    gate ok <sha> tree <tree8> on <host> <time>: build test check clean; ...
+    gate ok <sha> tree <tree8> on <host> <time>: lint build test check clean; ...
 
 The line attests the PR's own change, not a tree. The change is the diff outside docs/ from the
 merge-base with the base branch to the commit, as `git patch-id --stable`; the gated commit's

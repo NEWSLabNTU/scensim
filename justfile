@@ -362,6 +362,22 @@ gate commit="HEAD" dir="":
 gate-clean commit *args:
     "{{justfile_directory()}}/scripts/gate_clean.sh" "$@"
 
+# The lint of CI's `pr (checks)` job, its only copy (#144): the checks job and the gate
+# (scripts/gate.sh) both run this recipe, so a gate-ok commit cannot fail CI's lint. CI sets
+# RUFF_OUTPUT_FORMAT=github, which annotates the PR.
+lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # ruff: syntax errors and undefined names over everything, submodules included: what
+    # fails at run time, not style
+    ruff check --isolated --select E9,F63,F7,F82 .
+    # ruff F (pyflakes: unused imports and variables, redefinitions) over this repository's
+    # own code; each submodule is linted in its own repository, so .gitmodules' paths are
+    # excluded, read here so that a new submodule cannot slip in or out of the list
+    subs=$(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}' | paste -sd, -)
+    test -n "$subs"
+    ruff check --isolated --select F --extend-exclude "$subs" .
+
 # Run format check and clippy
 check:
     #!/usr/bin/env bash
