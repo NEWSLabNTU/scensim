@@ -136,19 +136,45 @@ def _openblas():
                for line in open("/proc/self/maps") if len(line.split()) >= 6)
 
 
+def _cores():
+    """The OpenBLAS kernels this CPU can run: forcing one it cannot (SkylakeX without
+    AVX-512) dies on an illegal instruction."""
+    flags = set()
+    for line in open("/proc/cpuinfo"):
+        if line.startswith("flags"):
+            flags = set(line.split(":", 1)[1].split())
+            break
+    cores = ["Prescott"]
+    if "avx" in flags:
+        cores.append("Sandybridge")
+    if {"avx2", "fma"} <= flags:
+        cores.append("Haswell")
+    if {"avx512f", "avx512dq", "avx512bw", "avx512vl"} <= flags:
+        cores.append("SkylakeX")
+    return cores
+
+
+# Runs where numpy uses OpenBLAS: CI's image (Ubuntu's OpenBLAS 0.3.20, its python3-numpy), and
+# 241. It skips on 118, whose numpy uses the reference BLAS (the fake dot above stands in).
 @unittest.skipUnless(_openblas(), "numpy here does not use OpenBLAS: OPENBLAS_CORETYPE "
                                   "changes nothing (the fake dot above stands in)")
 class CoreTypes(unittest.TestCase):
     def test_every_openblas_kernel_gives_the_same_refit(self):
         code = ("import json,sys; sys.path.insert(0, %r); sys.path.insert(0, %r);"
-                "import test_search_fsum as T; print(json.dumps([T.refit_of(*T.data(s)) "
-                "for s in range(10)]))" % (str(HERE.parent), str(HERE)))
+                "import test_search_fsum as T; from scensim_sampler import fingerprint as F;"
+                "print(json.dumps([F.blas()['openblas_core'], [T.refit_of(*T.data(s)) "
+                "for s in range(10)], [T.np.dot(*T.data(s)) for s in range(10)]]))"
+                % (str(HERE.parent), str(HERE)))
         got = {}
-        for core in ("Prescott", "Sandybridge", "Haswell", "SkylakeX"):
+        for core in _cores():
             env = dict(os.environ, OPENBLAS_CORETYPE=core, OPENBLAS_NUM_THREADS="1")
-            got[core] = subprocess.run([sys.executable, "-c", code], env=env, check=True,
-                                       capture_output=True, text=True).stdout
-        self.assertEqual(len(set(got.values())), 1, got)
+            out = subprocess.run([sys.executable, "-c", code], env=env, check=True,
+                                 capture_output=True, text=True).stdout
+            got[core] = json.loads(out)
+        print(f"\nissue 168: OpenBLAS kernels {[g[0] for g in got.values()]} ran", file=sys.stderr)
+        self.assertGreaterEqual(len(got), 2, got)
+        refits = {json.dumps(g[1]) for g in got.values()}
+        self.assertEqual(len(refits), 1, got)
 
 
 class Fingerprint(unittest.TestCase):
