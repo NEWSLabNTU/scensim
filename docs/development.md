@@ -86,7 +86,8 @@ with plain `ros2 launch`, as the README shows.
 
 Project settings (map, rviz, vehicle and launch choices, scenario output) are recipe
 arguments, `name:=value` as for a launch file; host settings (ports, displays, install and
-data paths such as `CARLA_MAPS` and `AUTOWARE_TENSORRT_LIB`, the log root `SCENSIM_LOG_ROOT`) come from the environment, made
+data paths such as `CARLA_MAPS` and `AUTOWARE_TENSORRT_LIB`, the log root `SCENSIM_LOG_ROOT`,
+the gate's `SCENSIM_GATE_ROOT` and `SCENSIM_TEST_PYDEPS`) come from the environment, made
 permanent in `.env` or `.envrc`. The recipes refuse to run while one of the environment
 variables that used to carry a project setting is set, naming the argument that replaced it
 (`scripts/just_lib.bash`).
@@ -237,8 +238,16 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   (`$SCENSIM_GATE_ROOT/gate-<sha8>`, a host setting, default `/var/tmp/$USER`) and runs
   `just lint`, `just build`, `just test` and `just check` there from a clean environment. It
   carries the host's settings: the calling checkout's `.env` is copied into the worktree, and of
-  `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS` and
-  `COLCON_DEFAULTS_FILE`, those the caller sets are passed. Nothing else is.
+  `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS`,
+  `COLCON_DEFAULTS_FILE`, `OPENBLAS_CORETYPE` and `SCENSIM_TEST_PYDEPS`, those the caller sets
+  are passed. Nothing else is.
+  `SCENSIM_TEST_PYDEPS` is required (#154): a directory holding pyzmq, which the live
+  own-world tests (`src/scensim/test/test_own_world.py`,
+  `src/colcon_scensim/test/test_own_world.py`) need and the host's Python may lack; make it
+  once with `python3 -m pip install --target <dir> pyzmq` and set it in `.env`. A gate without
+  it, or whose directory holds no pyzmq, is refused before it starts (`gate FAILED <sha> at
+  pydeps:`). Every step runs with `SCENSIM_TEST_REQUIRE_LIVE=1`, under which those tests fail
+  where they cannot run instead of skipping; a gate host once skipped them silently.
   `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
   One gate runs at a time per host (#138): a gate holds a `flock` on `/tmp/scensim-locks/gate.lock`
   (`GATE_LOCK`) until it ends, and a second one is refused at once (`gate FAILED <sha> at lock:`)

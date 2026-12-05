@@ -9,8 +9,10 @@
 # #144), `just build`, `just test`, `just check`, each under `env -i` (HOME, USER, TERM, a
 # fixed PATH) plus the host's settings: the calling checkout's `.env` copied into the worktree
 # (just's dotenv-load reads it), and those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
-# CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE and OPENBLAS_CORETYPE the caller sets; the line names
-# what it carried.
+# CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE, OPENBLAS_CORETYPE and SCENSIM_TEST_PYDEPS the caller
+# sets; the line names what it carried. SCENSIM_TEST_PYDEPS (#154) is required: a directory
+# holding pyzmq for the live own-world tests, which every step runs with
+# SCENSIM_TEST_REQUIRE_LIVE=1, so they fail where they cannot run, never skip.
 # A gate runs on the CPU (issue 269): every step gets CUDA_VISIBLE_DEVICES=-1, whatever the
 # caller's, and the line says "cpu-only". GATE_GPU=<ordinal>[,<ordinal>...] is the only way
 # to a GPU (the line then says "GPU <n>"); one that names no GPU is refused.
@@ -39,7 +41,7 @@ set -euo pipefail
 commit=${1:?usage: scripts/gate.sh <commit> [<dir>]}
 JUST=${GATE_JUST:-just}
 STEPS=${GATE_STEPS:-lint build test check}
-CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE OPENBLAS_CORETYPE"
+CARRY="ISAAC_ROOT SCENSIM_BUILD_JOBS MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE OPENBLAS_CORETYPE SCENSIM_TEST_PYDEPS"
 # #88: the host's BLAS must multiply right before anything is built or judged on it
 BLAS=${GATE_BLAS:-python3 -I scripts/blas_check.py}
 # issue 269: no GPU unless GATE_GPU names one. -1 is no device; an empty value is not carried
@@ -55,6 +57,20 @@ if [ -n "${GATE_GPU+set}" ]; then
 else
     gpu=-1
     device=cpu-only
+fi
+# issue #154: the live own-world tests need pyzmq, which the host's Python may lack, and a gate
+# never skips them (SCENSIM_TEST_REQUIRE_LIVE below): SCENSIM_TEST_PYDEPS, a host setting, names
+# a directory holding it, and a gate without one is refused before it starts
+pydeps_fix="python3 -m pip install --target <dir> pyzmq, then set SCENSIM_TEST_PYDEPS=<dir> (a host setting, in .env)"
+if [ -z "${SCENSIM_TEST_PYDEPS:-}" ]; then
+    echo "gate FAILED $commit at pydeps: SCENSIM_TEST_PYDEPS is unset: the gate's live" \
+         "own-world tests need pyzmq (#154); $pydeps_fix" >&2
+    exit 2
+fi
+if [ ! -f "$SCENSIM_TEST_PYDEPS/zmq/__init__.py" ]; then
+    echo "gate FAILED $commit at pydeps: SCENSIM_TEST_PYDEPS=$SCENSIM_TEST_PYDEPS holds no" \
+         "pyzmq (no zmq package there); $pydeps_fix" >&2
+    exit 2
 fi
 # issue #109: which gate.sh this is, before anything changes directory
 self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/$(basename "${BASH_SOURCE[0]}")
@@ -128,6 +144,7 @@ for k in $CARRY; do
     fi
 done
 clean+=("CUDA_VISIBLE_DEVICES=$gpu")
+clean+=(SCENSIM_TEST_REQUIRE_LIVE=1)   # #154: a live test that cannot run fails the gate
 # GATE_WRAP: a command every step runs under (a memory guard, say), word-split
 read -r -a wrap <<< "${GATE_WRAP:-}"
 echo "gate: $device; carried ${carried[*]:-nothing}${wrap[*]:+; each step under: ${wrap[*]}}" | tee -a "$log"

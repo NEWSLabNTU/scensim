@@ -503,6 +503,10 @@ test *args:
     # pytest cannot load); these tests use none (the same pass and skip counts either way)
     if want launch; then
         PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q src/scensim_launch/test
+        # issue #154: a support package's world server, live (colcon builds it, the conformance
+        # check runs on it); it skips without pyzmq (SCENSIM_TEST_PYDEPS) and fails instead in a
+        # gate (SCENSIM_TEST_REQUIRE_LIVE). Its own run: it shares a basename with scensim's.
+        PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python3 -m pytest -q -rs src/colcon_scensim/test/test_own_world.py
     fi
     # the user commands (project, assets, seat, stack, run, runs), roadmap 076; shard:=<i>/<n>
     # runs every n-th of its tests (CI's queue lane, in n jobs; scripts/pytest_shard.py)
