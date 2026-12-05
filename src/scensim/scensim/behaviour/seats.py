@@ -204,6 +204,7 @@ def main(argv=None) -> int:
     import rclpy
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from rclpy.qos import DurabilityPolicy
+    from rclpy.executors import ExternalShutdownException
     from scensim_interfaces.msg import TruthEntities, TruthFrame
 
     from scensim.attachments import CommandGate, TRUTH_TOPIC
@@ -228,7 +229,7 @@ def main(argv=None) -> int:
         signal.signal(signal.SIGTERM, lambda *_: rclpy.try_shutdown())
         try:
             rclpy.spin(node)
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, ExternalShutdownException):   # a requested stop (#175)
             pass
         finally:
             node.destroy_node()
