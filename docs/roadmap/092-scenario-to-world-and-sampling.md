@@ -3274,7 +3274,7 @@ Passed by the checker, stopped at compile, 27 scenarios:
 | blocker | scenarios |
 |---|---|
 | RoadCondition: executor pending (per-slot friction, engine B) | 10 |
-| no seed given (K10, K12, K13: they compile with seeds, their agreement done) | 7 |
+| no seed given (K10, K12, K13: they compile with seeds, their agreement done; under the row verdict of #74 (2026-12-05) K13's decel 6 row agrees, its stop one step apart within the speed tolerance, and K12's cs1_town01 rows read agree=False, from stale seats evidence, #159) | 7 |
 | isBlind: executor pending (SSv2's lane following without perception) | 4; built 2026-12-01 (batch-executor.md section 12): 2 compile (`town01_rear_contact`, basic and isaac); `town01_truck_pass` stays blocked by a continuous RelativeTargetSpeed, `town01_motorbike_body` by its per-sample model3d (per-slot assets); none waits on issue 220 (their minJerk and maxJerk are the egos') |
 | RelativeDistanceCondition `freespace="true"`: executor pending (built 2026-12-01 in entity coordinates, SSv2's closest points between the boxes, batch-executor.md section 6; both compile; seats (town01_pedestrian, 2026-12-01): within 1e-3 m at SSv2's documented pairing (issue 224); in the batch's replay four of five truth-value flips on SSv2's since issue 225's fix, the walker's at 78.50 a step late on 225's leg residual, 2.7 mm from the threshold) | 2 |
 | TrafficSignalStateAction: executor pending (nominal: both rows, town01_traffic_light and first_drive red_light, are ego-only, so under `--ego-from-truth` the state reaches nothing; its consumers are the ego and SSv2's NPC stop-at-red, `stop_at_traffic_light_action.cpp`, a separate, bigger port; 133, 2026-12-01) | 2 |
