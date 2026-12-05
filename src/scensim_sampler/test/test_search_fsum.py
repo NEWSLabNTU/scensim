@@ -90,15 +90,17 @@ class Refit(unittest.TestCase):
             self.assertEqual(plain, other, seed)
 
     def test_k11e_g1_on_any_host(self):
-        """K11e's g0 elite, which gave 241 1.2082754427139257 and 118 1.208275442713926: the
-        correctly rounded variance is 241's (0x1.66e0816e88f32p+0)."""
+        """K11e's g0 elite gave 241 1.2082754427139257 (OpenBLAS, Prescott) and 118
+        1.208275442713926 (reference BLAS). Neither is the reference: with every sum correctly
+        rounded (the weights' total too, which moves the mean by an ulp to 0x1.027db57d98a46p+3)
+        the sd is 1.208275442713926, on any host and under any summation order."""
         fx = json.loads((HERE / "data" / "k11e_g0_elite.json").read_text())
-        top = max(fx["log_weight"])
-        w = [math.exp(v - top) for v in fx["log_weight"]]
-        th = fx["theta_before"]
-        out = S.refit({"v": th}, {"v": th}, [{"v": x} for x in fx["ego_speed"]], w)["v"]
-        self.assertEqual(out["sd"], 1.2082754427139257)
-        self.assertEqual(out["mean"], 8.144491731370577)
+        lw, x = fx["log_weight"], fx["ego_speed"]
+        got = refit_of(lw, x)
+        with mock.patch.object(S.np, "dot", reversed_dot):
+            self.assertEqual(refit_of(lw, x), got)
+        self.assertEqual(got, exact_refit(lw, x, TH))
+        self.assertEqual(got, (8.144491731370577, 1.208275442713926))
 
 
 class PlainEstimate(unittest.TestCase):

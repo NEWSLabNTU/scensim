@@ -17,7 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import __version__, anchors as A, cellmass as CM, plain as P, record as R
+from . import __version__, fingerprint as _fingerprint, anchors as A, cellmass as CM, plain as P, record as R
 from .dist import SpecError
 from .expr import ExprError
 from .plugins.importance import Importance
@@ -26,8 +26,11 @@ from .xosc import Distribution, Scenario
 
 # What drew it, for tracing a record that does not reproduce: numpy's Generator streams may
 # change between versions (NEP 19), and libm may differ in the last bit between hosts
+# issue 168: and the BLAS fingerprint (library, kernel, CPU), which decides the last bit of a
+# BLAS-backed sum
 ENV = {"python": platform.python_version(), "numpy": np.__version__,
-       "platform": f"{platform.system()}-{platform.machine()}"}
+       "platform": f"{platform.system()}-{platform.machine()}",
+       "blas": _fingerprint.text(_fingerprint.blas())}
 MAX_REJECTS = 1000  # per sample: draws refused by constraints or outside the base's support
 
 

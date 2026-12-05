@@ -65,7 +65,7 @@ sampler: {name: scensim_sampler, version: 0.1.0, plugins: [importance], run_seed
 | `search` | `{id, generation, stage, normaliser}`, and `explore: {id, cell}` when an explore drew it, or null | the search that drew it (purpose B, section 10): its id, the generation, the stage (`cross_entropy`, or `fresh` for the draws the rate is estimated from), and `normaliser`, Z_q / Z_b, the constraints' acceptance under the proposal over that under the base (1 without constraints), so `weight` times it is the exact density ratio. Null from a plain draw |
 | `world` | `{name, hash}` | the world it ran in. Written by the executor that binds it (the field is optional in a drawn record, required by `check --bound`) |
 | `car` | `{name, spec_hash}` | the car spec it ran with, by `sim_vehicle_spec`'s `spec_hash`; bound as `world` is |
-| `sampler` | `{name, version, plugins, run_seed, index, env}` | what drew it: the plug-ins in order, the run's seed, the sample's index in the run, and `env` `{python, numpy, platform}`, the host's versions, to trace a record that does not redraw the same (numpy's streams may change between versions; libm may differ in the last bit) |
+| `sampler` | `{name, version, plugins, run_seed, index, env}` | what drew it: the plug-ins in order, the run's seed, the sample's index in the run, and `env` `{python, numpy, platform[, blas]}`, the host's versions, to trace a record that does not redraw the same (numpy's streams may change between versions; libm may differ in the last bit); `blas` (issue 168, absent from older records) is the BLAS fingerprint: the library, OpenBLAS's kernel and threads, numpy and the CPU with its vector flags, which decide the last bit of a BLAS-backed sum |
 
 ## 2. Identity
 

@@ -32,6 +32,12 @@ acceptance probabilities are estimated by drawing (constraints need no simulatio
 record carries the ratio as `search.normaliser`, with the binomial errors in the estimate's
 standard error.
 
+The search's own sums (refit's weighted moments, the plain estimate) are math.fsum, correctly
+rounded on any host: through np.dot they took the BLAS library's and kernel's summation order,
+and K11e's g1 sd differed by an ulp between two hosts (issue 168). The search records the host's
+BLAS fingerprint (scensim_sampler.fingerprint) in its state, and a step or report on a host
+whose fingerprint differs warns (FingerprintWarning) and says which parts differ.
+
 A score is lower for more critical, and a run fails when its score is at most the threshold
 (K11: the closest gap, box to box, at most 0 m). The parameters are fixed (092, "K11's plan").
 """
@@ -39,12 +45,13 @@ import hashlib
 import json
 import math
 import os
+import warnings
 from pathlib import Path
 
 import numpy as np
 import yaml
 
-from . import record as R
+from . import fingerprint as FP, record as R
 from .dist import Categorical, LogNormal, Normal, SpecError, Uniform
 from .expr import Expr
 from .plugins.joint import Joint
@@ -63,6 +70,24 @@ Z95 = 1.959963984540054
 STATE = "state.json"
 SPEC_KEYS = {"search", "id", "scenario", "model", "variables", "n", "seed", "threshold", "knobs",
              "acceptance_draws", "map", "explore"}
+
+
+class FingerprintWarning(UserWarning):
+    """A step or report runs on a host whose BLAS fingerprint differs from the search's (issue
+    168)."""
+
+
+def _check_fingerprint(state, what):
+    """The keys of this host's fingerprint that differ from the search's, warned about."""
+    diff = FP.differs(state.get("fingerprint"), FP.blas())
+    if diff:
+        warnings.warn(FingerprintWarning(
+            f"search {state['id']}: {what} on a host whose BLAS fingerprint differs from the "
+            f"one the search started on ({', '.join(diff)}): the search's own sums do not "
+            f"depend on it (math.fsum), but host-dependent arithmetic elsewhere (libm, numpy's "
+            f"CPU-dispatched loops) may move a value by an ulp; started on "
+            f"{FP.text(state['fingerprint'])}, here {FP.text(FP.blas())}"), stacklevel=3)
+    return diff
 
 
 class SearchError(SpecError):
@@ -213,21 +238,23 @@ def _floor(p):
 
 def refit(theta, theta0, values, weights):
     """The weighted elite's moments (frequencies for a categorical), smoothed by alpha."""
-    w = np.asarray(weights, dtype=float)
-    w = w / w.sum()
+    # math.fsum throughout (issue 168): correctly rounded, so no host's BLAS or SIMD order
+    w = [float(x) for x in weights]
+    s = math.fsum(w)
+    w = [x / s for x in w]
     out = {}
     for n, th in theta.items():
         x = [v[n] for v in values]
         if th["kind"] == "categorical":
-            f = [float(sum(wi for wi, xi in zip(w, x) if str(xi) == str(c)))
+            f = [math.fsum(wi for wi, xi in zip(w, x) if str(xi) == str(c))
                  for c in th["values"]]
             p = [ALPHA * a + (1 - ALPHA) * b for a, b in zip(f, th["p"])]
-            s = sum(p)
+            s = math.fsum(p)
             out[n] = dict(th, p=_floor([q / s for q in p]))
             continue
-        xa = np.asarray(x, dtype=float)
-        m = float(np.dot(w, xa))
-        sd = math.sqrt(max(float(np.dot(w, (xa - m) ** 2)), 0.0))
+        xa = [float(v) for v in x]
+        m = math.fsum(wi * xi for wi, xi in zip(w, xa))
+        sd = math.sqrt(max(math.fsum(wi * (xi - m) ** 2 for wi, xi in zip(w, xa)), 0.0))
         m = ALPHA * m + (1 - ALPHA) * th["mean"]
         sd = max(ALPHA * sd + (1 - ALPHA) * th["sd"], SD_FLOOR * theta0[n]["sd"])
         if th["kind"] == "lognormal" and m <= 0:
@@ -355,7 +382,8 @@ def init(spec_path, out):
                             "sd_floor": SD_FLOOR, "n": spec["n"],
                             "threshold": spec["threshold"]},
              "z_base": zb, "z_base_draws": mb, "theta0": theta, "theta": theta,
-             "generations": [], "failures": [], "phase": "cross_entropy", "stop": None}
+             "generations": [], "failures": [], "phase": "cross_entropy", "stop": None,
+             "fingerprint": FP.blas()}     # issue 168: the host the search started on
     _write_proposal(out, 0, spec, state, theta)
     try:
         state["generations"].append(draw_stage(spec, out, state, 0, "cross_entropy"))
@@ -491,14 +519,17 @@ def plain_estimate(log_w, normaliser, failed, rel_err, *, cap=None, z_q=None, m_
     exact (None without `cap`). At k >= 1 the interval is the normal (delta-method) one,
     p +- 1.96 se, approximate; with counts its ends are widened by the normaliser's bounds
     instead of `rel_err`; an upper end past `upper_exact` is clipped there."""
-    w = np.exp(np.asarray(log_w, dtype=float)) * normaliser
-    f = np.asarray(failed, dtype=float)
+    # math.fsum and math.exp throughout (issue 168): the same on any host's BLAS and SIMD
+    w = [math.exp(float(v)) * normaliser for v in log_w]
+    f = [bool(x) for x in failed]
     n = len(w)
-    wf = w * f
-    p = float(wf.mean())
-    se0 = float(wf.std(ddof=1) / math.sqrt(n)) if n > 1 else math.inf
+    wf = [wi if fi else 0.0 for wi, fi in zip(w, f)]
+    swf = math.fsum(wf)
+    p = swf / n
+    se0 = (math.sqrt(math.fsum((x - p) ** 2 for x in wf) / (n - 1)) / math.sqrt(n)
+           if n > 1 else math.inf)
     se = math.sqrt(se0 ** 2 + (p * rel_err) ** 2)
-    k = int(f.sum())
+    k = sum(f)
     nb = _normaliser_bounds(z_q, m_q, z_b, m_b)
     if nb is None:
         normal = [max(0.0, p - Z95 * se), p + Z95 * se]
@@ -512,10 +543,10 @@ def plain_estimate(log_w, normaliser, failed, rel_err, *, cap=None, z_q=None, m_
         upper = cap * (normaliser if nb is None else nb[1]) * clopper_pearson(k, n, ALPHA_F)[1]
     out = {"n": n, "failures": k, "p": p, "se": se, "interval_normal": normal,
            "upper_exact": upper,
-           "n_eff": float(w.sum() ** 2 / (w ** 2).sum()), "max_weight": float(w.max()),
+           "n_eff": math.fsum(w) ** 2 / math.fsum(x * x for x in w), "max_weight": max(w),
            # issue 162: the failures' mean weight, p / (k / n); 1 or more and the proposal
            # finds failures no more often than the base
-           "failure_mean_weight": float(wf.sum() / k) if k else None}
+           "failure_mean_weight": swf / k if k else None}
     if k == 0:
         if upper is None:
             return dict(out, interval=None, interval_exact=False,
@@ -661,6 +692,9 @@ def next_step(out, outcomes_path, fallback=None):
         raise SearchError(f"{out}: the search is done (search report)")
     if state["phase"] == "fallback":
         gen = state["generations"][-1]
+        diff = _check_fingerprint(state, "the fallback is read")
+        if diff:
+            gen["fingerprint_differs"] = diff
         recs = _records(out / gen["records"])
         got = read_outcomes(outcomes_path, recs)
         th = spec["threshold"]
@@ -684,6 +718,9 @@ def next_step(out, outcomes_path, fallback=None):
     gen = state["generations"][-1]
     if "outcomes" in gen:
         raise SearchError(f"{out}: generation {gen['generation']} has its outcomes already")
+    diff = _check_fingerprint(state, f"generation {gen['generation']} is read")
+    if diff:
+        gen["fingerprint_differs"] = diff
     rows = _scored(out, gen, outcomes_path, spec, state)
     if state["phase"] == "fresh":
         gen.pop("_avoided", None)
@@ -692,7 +729,7 @@ def next_step(out, outcomes_path, fallback=None):
         # the generations' own estimate, each generation's plain estimate averaged: biased by
         # the adaptation, a diagnostic only
         state["diagnostic"] = {"generations_estimate":
-                               float(np.mean([g["estimate"]["p"] for g in ce])),
+                               math.fsum(g["estimate"]["p"] for g in ce) / len(ce),
                                "note": "from the adaptive generations: biased, not the rate"}
         state["phase"] = "done"
         _write(out / STATE, _dump(state))
@@ -709,8 +746,9 @@ def next_step(out, outcomes_path, fallback=None):
     stalled = not reached and unmoved(
         [g["level"] for g in state["generations"][-(STALL + 1):-1]
          if g["stage"] == "cross_entropy"] + [gamma])
-    lw = np.asarray([r["log_weight"] for r, _ in elite], dtype=float)
-    w = np.exp(lw - lw.max())
+    lw = [float(r["log_weight"]) for r, _ in elite]
+    top = max(lw)
+    w = [math.exp(v - top) for v in lw]
     values = [dict(r["values"], **(r.get("latent") or {})) for r, _ in elite]
     theta = refit(state["theta"], state["theta0"], values, w)
     av = set(gen.pop("_avoided", []))
@@ -758,6 +796,8 @@ def report(out):
                                "estimate": (g.get("estimate") or {}).get("p")}
                             for g in state["generations"]],
             **_presented(out, state), "diagnostic": state.get("diagnostic"),
+            "fingerprint": state.get("fingerprint"),
+            "fingerprint_differs": _check_fingerprint(state, "the report is made"),
             "failures": fails}
 
 
