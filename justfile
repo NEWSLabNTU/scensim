@@ -330,6 +330,14 @@ setup-tensorrt:
     source "{{project}}/scripts/autoware_tensorrt.bash"
     scensim_tensorrt_setup "{{autoware_tensorrt_lib}}"
 
+# The live tests' Python dependencies (#154: pyzmq 27.3.0) into SCENSIM_TEST_PYDEPS, a host
+# setting, by pip --target: nothing system-wide or in ~/.local. A gate refuses to start without
+# them. Idempotent.
+#
+# Install the test dependencies the gate requires
+setup-test-deps:
+    bash "{{project}}/scripts/setup_test_deps.sh"
+
 # Remove build artifacts
 clean:
     rm -rf build install log .cargo/config.toml target

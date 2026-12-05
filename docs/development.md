@@ -72,6 +72,7 @@ recipes. The ones you will use most:
 | `just ego-av` | the vehicle side for the ego, web UI on 8082 (`just ego-av rviz:=true` for RViz; any acb_launch argument as `name:=value`). It serves one scenario: `just scenario-direct` refuses it, and a `just bg-av` stack, once they have run one (roadmap 077, G64); restart it for the next |
 | `just build-autoware-overlay` | Autoware fixes 1.5.0 lacks, built from a pinned fork commit into `third_party/autoware_overlay/`; `ego-av` / `bg-av` source it by default (`autoware_overlay:=false`: off; roadmap 042) |
 | `just setup-tensorrt` | the TensorRT 10.8.0 runtime Autoware 1.5.0 was compiled against, from NVIDIA's pip wheel into `AUTOWARE_TENSORRT_LIB` (default `third_party/tensorrt/lib`); `ego-av` / `ego-isaac` / `bg-av` put it first on `LD_LIBRARY_PATH`, so CenterPoint's engines survive a restart |
+| `just setup-test-deps` | the live tests' Python dependencies (pyzmq 27.3.0, #154) into `SCENSIM_TEST_PYDEPS` (a host setting, in `.env`) by `pip --target`, nothing system-wide or in `~/.local`; a gate refuses to start without them |
 | `just scenario <file>` | one scenario on the project workflow (`ros2 run scensim run <file> --start-stack`) in the project holding it (the nearest `swb.yaml` above it, links not followed), else `scenarios/projects/dev`; the stack stays up. `project:=`, `global_timeout:=`; result under the host's logs (`ros2 run scensim runs show <id>`) |
 | `just scenario-direct <file>` | the stack-based path: one scenario (web UI on 8081) against `just run`'s stack, which it starts when it is not up; verdict in `<output_directory>/scenario_test_runner/` (`output_directory:=`, default `/tmp`; `sim:=`, `worlds:=`) |
 | `just two-av` | two Autoware stacks, one scenario, on the project workflow (`scenarios/projects/two_av`, its suite `two_av`); `just two-av-direct` is the stack-based path, where `record:=true` records a screencast |
@@ -244,9 +245,9 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   `SCENSIM_TEST_PYDEPS` is required (#154): a directory holding pyzmq, which the live
   own-world tests (`src/scensim/test/test_own_world.py`,
   `src/colcon_scensim/test/test_own_world.py`) need and the host's Python may lack; make it
-  once with `python3 -m pip install --target <dir> pyzmq` and set it in `.env`. A gate without
-  it, or whose directory holds no pyzmq, is refused before it starts (`gate FAILED <sha> at
-  pydeps:`). Every step runs with `SCENSIM_TEST_REQUIRE_LIVE=1`, under which those tests fail
+  once: set `SCENSIM_TEST_PYDEPS=<dir>` in `.env` and run `just setup-test-deps` (pip
+  `--target`, pyzmq 27.3.0). A gate without it, or whose directory holds no pyzmq, is refused
+  before it starts (`gate FAILED <sha> at pydeps:`), naming the recipe. Every step runs with `SCENSIM_TEST_REQUIRE_LIVE=1`, under which those tests fail
   where they cannot run instead of skipping; a gate host once skipped them silently.
   `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
   One gate runs at a time per host (#138): a gate holds a `flock` on `/tmp/scensim-locks/gate.lock`
