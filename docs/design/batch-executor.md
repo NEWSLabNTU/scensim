@@ -723,7 +723,13 @@ callers, as `scensim_batch.follow_trajectory` is SSv2's.
   road state: it replaces the last one, zones it does not name as the map has them.
 - Refused by name, each "batch pending": a soil zone (`soil: grid | closed_form`) in the map in
   force and `scensim.ruts` (the soil layer: sinkage, resistance, ruts). TimeOfDay, Weather and
-  Fog stay as they are (a slot camera); an Environment from a catalog is refused.
+  Fog stay as they are (a slot camera); an Environment from a catalog is refused. An ego with no
+  camera is the exception (scensim #53): for it the light (TimeOfDay and the illumination
+  knob, `subset.CAMERA_INPUTS`) reaches no input, so `compile_scenario(..., camera=False)` plays
+  those bindings back by name (`verdict.played_back`, "the ego has no camera") instead of
+  needing a slot camera. `search_run.py`'s point mass passes it and names them in `run.json`,
+  as does the seats walker's compile (`scensim.behaviour.seats`), which drives no ego. Any other
+  ego is checked as before.
 - Built (`scensim_batch.road`, `compile.road_condition`, `storyboard.RoadConditionAction`,
   `BatchRun.road`). A Story's condition is checked against the slot's map in force at the Init
   (a later `scensim.surface_map` after driving on soil is refused on seats anyway). Until R2, a

@@ -51,14 +51,15 @@ class Explicit(unittest.TestCase):
         from scensim_batch import compile as C
         seen = []
 
-        def check(path, ego="policy"):
-            seen.append(ego)
+        def check(path, ego="policy", camera=True):
+            seen.append((ego, camera))
             raise RuntimeError("stop")
         with mock.patch.object(C.subset, "check", check):
-            for kw in ({}, {"ego": "truth"}):
+            for kw in ({}, {"ego": "truth"}, {"camera": False}):
                 with self.assertRaises(RuntimeError):
                     C.compile_scenario("s.xosc", [{}], object(), **kw)
-        self.assertEqual(seen, ["policy", "truth"])
+        # an ego may have a camera unless the caller says it has none (scensim #53)
+        self.assertEqual(seen, [("policy", True), ("truth", True), ("policy", False)])
 
     def test_agreement_run_from_truth_compiles_in_truth_mode(self):
         spec = importlib.util.spec_from_file_location(

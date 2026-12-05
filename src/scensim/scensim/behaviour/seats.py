@@ -135,7 +135,10 @@ def build(env) -> tuple:
                          "required (a testbench attachment has them)")
     doc = export(map_dir)
     world = LaneletWorld(doc["lanelets"], doc["map"], doc["map_sha256"])
-    c = compile_scenario(scenario, [record_of(env)], world)
+    # the models' compile alone: the seat's ego is the simulator's, read from the truth, and
+    # this compile drives none, so its ego has no camera (scensim #53: a scenario whose light is
+    # a bound knob compiles here; the seat applies the light)
+    c = compile_scenario(scenario, [record_of(env)], world, camera=False)
     names = [e.name for e in c.entities]
     egos = [i for i, e in enumerate(c.entities) if e.role == "ego"]
     if len(egos) != 1:

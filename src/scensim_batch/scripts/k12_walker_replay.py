@@ -156,7 +156,8 @@ def main(argv=None) -> int:
     from scensim_batch.world_lanelet import LaneletWorld
     doc = export(args.map)
     world = LaneletWorld(doc["lanelets"], doc["map"], doc["map_sha256"])
-    c = compile_scenario(env["SCENSIM_SCENARIO"], [seats.record_of(env)], world)
+    # as seats.build: this compile drives no ego, so it has no camera (scensim #53)
+    c = compile_scenario(env["SCENSIM_SCENARIO"], [seats.record_of(env)], world, camera=False)
     i = [e.name for e in c.entities].index(args.entity)
     events = {}
     dec = run / "attachments"

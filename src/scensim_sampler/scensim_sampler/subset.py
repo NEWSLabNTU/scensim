@@ -210,6 +210,11 @@ EGO_INPUTS = {
     "pilot.*": (r"[\"']pilot\.", "the ego pilot's own parameters"),
 }
 EGO_MODES = ("policy", "seats", "truth")
+# scensim #53: of EGO_INPUTS, those only a camera reads. A batch ego with no camera
+# (check(camera=False): the batch's point mass) cannot see them, so they are played back for it
+# as for the ego from the truth, named in the verdict, instead of needing a slot camera.
+CAMERA_INPUTS = ("knob illumination", "TimeOfDay")
+NO_CAMERA = "the ego has no camera"
 
 EGO_POLICY = ("compiles with the ego replaced by the batch's policy; the scenario's own "
               "autopilot does not run in a batch")
@@ -430,13 +435,17 @@ class Verdict:
         self.refusals, self.conditions, self.notes, self.counts = [], [], [], {}
         self.static = set()
         self.ego_truth = False       # the ego played back from the seats truth (issue 244)
+        self.no_camera = False       # a batch ego with no camera (scensim #53)
         self.played_back = []        # the ego's inputs, played back: [{binding, construct, at, why}]
 
     def add(self, cls, where, what, reason, fix=None, ego_input=None):
-        if ego_input is not None and self.ego_truth:
+        blind = self.no_camera and ego_input in CAMERA_INPUTS
+        if ego_input is not None and (self.ego_truth or blind):
+            why = EGO_INPUTS[ego_input][1]
             self.counts["played_back"] = self.counts.get("played_back", 0) + 1
             self.played_back.append({"binding": ego_input, "construct": what, "at": where,
-                                     "why": EGO_INPUTS[ego_input][1]})
+                                     "why": f"{NO_CAMERA}: {why}" if blind and not self.ego_truth
+                                     else why})
             return
         self.counts[cls] = self.counts.get(cls, 0) + 1
         if cls in (SEATS, DERIVED, UNIMPLEMENTED, "unlisted"):
@@ -501,18 +510,25 @@ def _knob_class(knob, world_knobs, ego_truth):
     return WORLD_KNOBS.get(knob, UNKNOWN_KNOB)
 
 
-def check(path, ego="policy", world_knobs=None):
+def check(path, ego="policy", world_knobs=None, camera=True):
     """The Verdict for one scenario file. `ego`: "policy" (the ego is the batch's policy),
     "seats" (an ego driven by an autopilot is refused) or "truth" (issue 244: the ego played
     back from a seats run's truth, agreement_run --ego-from-truth only; checked as "policy",
     except that the bindings reaching only the ego's inputs, EGO_INPUTS, are played back).
     `world_knobs`: the testbench's world.knobs, which says which knobs are prop layouts (issue
-    245); without it a knob is classed by its name alone."""
+    245); without it a knob is classed by its name alone. `camera`: False for a batch ego that
+    has no camera (the point mass, scensim #53): the bindings only a camera reads
+    (CAMERA_INPUTS) are then played back, named in the verdict, not conditional on a slot
+    camera; nothing else changes."""
     if ego not in EGO_MODES:
         raise SubsetError(f"ego is policy, seats or truth, not {ego!r}")
+    if not camera and ego == "seats":
+        raise SubsetError("camera=False is for a batch ego (policy or truth); a seats ego is an "
+                          "autopilot with its own sensors")
     root, spath = read(path)
     v = Verdict(spath)
     v.ego_truth = ego == "truth"
+    v.no_camera = not camera
     ego = "policy" if ego == "truth" else ego
     egos = {o.get("name") for o in root.findall("Entities/ScenarioObject") if _is_ego(o)}
     # an Init controller assignment (Autoware to an entity) makes it an ego too

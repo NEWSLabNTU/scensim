@@ -193,3 +193,27 @@ def test_a_sampled_run_s_record_comes_from_the_environment_before_sample_json_ex
            "SCENSIM_SAMPLE": json.dumps(rec), "SCENSIM_PARAMETERS": json.dumps({"walk_speed": 1.4})}
     got = seats.record_of(env)
     assert got["seeds"] == rec["seeds"] and got["values"]["walk_speed"] == 1.4
+
+
+def test_the_walkers_compile_drives_no_ego_so_it_has_no_camera(monkeypatch, tmp_path):
+    """Scensim #53: the attachment compiles the scenario for its models alone; the seat's ego is
+    the simulator's, read from the truth, never driven by this compile. So a scenario whose
+    light is a bound knob (cs1_illumination's cells) compiles here: the compile says the ego it
+    builds has no camera."""
+    import pytest
+    from scensim_batch import compile as C
+    from scensim_batch import map_export, world_lanelet
+    seen = []
+
+    def compile_scenario(path, records, world, **kw):
+        seen.append(kw)
+        raise RuntimeError("stop")
+    monkeypatch.setattr(C, "compile_scenario", compile_scenario)
+    monkeypatch.setattr(map_export, "export",
+                        lambda d: {"lanelets": {}, "map": "m", "map_sha256": "0" * 64})
+    monkeypatch.setattr(world_lanelet, "LaneletWorld", lambda *a: object())
+    env = {"SCENSIM_SCENARIO": str(tmp_path / "s.xosc"), "SCENSIM_MAP_DIR": str(tmp_path)}
+    monkeypatch.setattr(seats, "record_of", lambda env: {})
+    with pytest.raises(RuntimeError):
+        seats.build(env)
+    assert seen == [{"camera": False}]

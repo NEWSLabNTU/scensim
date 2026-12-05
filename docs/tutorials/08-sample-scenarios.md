@@ -89,7 +89,8 @@ scensim-sample compilable ../cases/cs1_walker_gap_acceptance_k11c.xosc
 ```
 
 **Check**: the first scenario compiles if the batch provides a slot camera for its
-illumination knob and SSv2's default traffic behaviour. The second compiles with the ego
+illumination knob (or its ego has none: the point mass, scensim #53) and SSv2's default
+traffic behaviour. The second compiles with the ego
 replaced by the batch's policy and its walker as a batched behaviour model. Tutorial 9 runs
 the second.
 
