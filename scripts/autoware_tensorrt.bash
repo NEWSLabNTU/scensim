@@ -60,9 +60,10 @@ _scensim_tensorrt_complete() {
 # Put the runtime first on LD_LIBRARY_PATH of the calling shell, after the setups are
 # sourced (they rewrite LD_LIBRARY_PATH). $1: the directory; empty turns it off. A missing
 # or incomplete directory warns and leaves the host's TensorRT in place. Then refuses to start
-# on a cached engine the loaded runtime cannot read (scensim_tensorrt_engines_check, #114).
+# on a cached engine the loaded runtime cannot read (scensim_tensorrt_engines_check, #114), under
+# $2, Autoware's data directory (default ~/autoware_data, Autoware's own data_path default).
 scensim_tensorrt_source() {
-    local dir="$1"
+    local dir="$1" data="${2:-$HOME/autoware_data}"
     if [ -z "$dir" ]; then
         echo "[just] AUTOWARE_TENSORRT_LIB is empty: the host's TensorRT, so an engine built by" \
              "another version is rebuilt at each start" >&2
@@ -74,7 +75,17 @@ scensim_tensorrt_source() {
     else
         export LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
     fi
-    scensim_tensorrt_engines_check "$HOME/autoware_data" "$(scensim_tensorrt_runtime_version)"
+    scensim_tensorrt_engines_check "$data" "$(scensim_tensorrt_runtime_version)"
+}
+
+# Autoware's data directory for a recipe's arguments: the last data_path:=<dir> given (the
+# recipe hands it to Autoware's launch), else ~/autoware_data.
+scensim_tensorrt_data_path() {
+    local a d="$HOME/autoware_data"
+    for a in "$@"; do
+        case "$a" in data_path:=*) d="${a#data_path:=}" ;; esac
+    done
+    printf '%s\n' "$d"
 }
 
 # The TensorRT version the loader picks for libnvinfer.so.10 under this shell's

@@ -123,3 +123,25 @@ def test_the_pilot_environment_stops_when_the_check_refuses(tmp_path):
                 "touch", str(marker)], capture_output=True, text=True)
     assert r.returncode != 0
     assert not marker.exists()
+
+
+def data_path(*args):
+    return sp.run(["bash", "-c", f'source "{LIB}"; scensim_tensorrt_data_path "$@"', "x", *args],
+                  capture_output=True, text=True, env={"HOME": "/h", "PATH": "/usr/bin:/bin"}
+                  ).stdout.strip()
+
+
+def test_the_data_directory_is_the_recipes_data_path_else_autowares_default():
+    assert data_path() == "/h/autoware_data"
+    assert data_path("map_path:=/m", "data_path:=/d") == "/d"
+    assert data_path("data_path:=/a", "rviz:=true", "data_path:=/b") == "/b"   # the last, as a launch
+
+
+def test_the_source_step_checks_the_data_directory_it_is_given(tmp_path):
+    plan(tmp_path / "given" / "lidar_centerpoint" / "x.engine")
+    r = sp.run(["bash", "-c", f'source "{LIB}"; scensim_tensorrt_runtime_version() {{ echo 10.9.0; }}; '
+                'scensim_tensorrt_source "" "$1"', "x", str(tmp_path / "given")],
+               capture_output=True, text=True, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"})
+    assert r.returncode != 0 and "x.engine" in r.stderr
+    # the default directory, empty here, is not what was checked
+    assert str(tmp_path / "autoware_data") not in r.stderr

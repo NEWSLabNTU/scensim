@@ -1088,7 +1088,7 @@ run *args:
     if [ -f "{{acb_src}}/install/setup.bash" ]; then source "{{acb_src}}/install/setup.bash"; fi
     source "{{project}}/install/setup.bash"
     source "{{project}}/scripts/autoware_tensorrt.bash"
-    scensim_tensorrt_source "{{autoware_tensorrt_lib}}"
+    scensim_tensorrt_source "{{autoware_tensorrt_lib}}" "$(scensim_tensorrt_data_path "$@")"
     export CYCLONEDDS_URI="file://{{project}}/src/scensim_launch/config/cyclonedds-localhost.xml"
     # The file above is Cyclone DDS's: without this an unset RMW is Fast DDS, which never
     # reads it and cannot find the Cyclone processes (roadmap 070, friction 14).
@@ -1580,7 +1580,7 @@ ego-av *args: _require-carla
     # TensorRT 10.8.0 first on LD_LIBRARY_PATH, after the setups that rewrite it: the version
     # Autoware was compiled against, so cached engines validate (`just setup-tensorrt`).
     source "{{project}}/scripts/autoware_tensorrt.bash"
-    scensim_tensorrt_source "{{autoware_tensorrt_lib}}"
+    scensim_tensorrt_source "{{autoware_tensorrt_lib}}" "$(scensim_tensorrt_data_path "$@")"
     # Loopback-unicast DDS: lo multicast is disabled on this host and NIC-multicast
     # discovery flakes at this participant count - each run randomly failed to match
     # a different ADAPI service. Every ROS process in the pipeline must share this.
@@ -1687,7 +1687,7 @@ ego-isaac *args:
     if [ -f "{{acb_src}}/install/setup.bash" ]; then source "{{acb_src}}/install/setup.bash"; fi
     source "{{project}}/install/setup.bash"
     source "{{project}}/scripts/autoware_tensorrt.bash"
-    scensim_tensorrt_source "{{autoware_tensorrt_lib}}"
+    scensim_tensorrt_source "{{autoware_tensorrt_lib}}" "$(scensim_tensorrt_data_path "$@")"
     export CYCLONEDDS_URI="file://{{project}}/src/scensim_launch/config/cyclonedds-localhost.xml"
     # The file above is Cyclone DDS's: without this an unset RMW is Fast DDS, which never
     # reads it and cannot find the Cyclone processes (roadmap 070, friction 14).
@@ -1755,7 +1755,7 @@ bg-av *args: _require-carla
     if [ -f "{{acb_src}}/install/setup.bash" ]; then source "{{acb_src}}/install/setup.bash"; fi
     source "{{project}}/install/setup.bash"
     source "{{project}}/scripts/autoware_tensorrt.bash"
-    scensim_tensorrt_source "{{autoware_tensorrt_lib}}"
+    scensim_tensorrt_source "{{autoware_tensorrt_lib}}" "$(scensim_tensorrt_data_path "$@")"
     # Same loopback-unicast DDS config as every other process in the pipeline. DomainGain
     # 1000 in it is what keeps domain 1's unicast ports out of domain 0's range.
     export CYCLONEDDS_URI="file://{{project}}/src/scensim_launch/config/cyclonedds-localhost.xml"
