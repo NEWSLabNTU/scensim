@@ -456,6 +456,16 @@ Rules:
   `Properties`: `<Property name="scensim.knob.surface" value="param:surface"/>`. The sampler draws
   the parameter like any other; the runner reads the binding and applies the value to the
   world. `pilot.<name>` parameters reach pilots through the existing `{param:}` substitution.
+- *Built, scensim #156:* **a knob given to the sampler sets the record.** A knob value given to
+  the sampler (`--knob`, a search spec's `knobs:`, an explore cell's `knobs:`) for a knob the
+  scenario binds to a parameter becomes that parameter's value in every record: the draws read
+  it (under the knob's name and the parameter's), the cell is computed from it and the run
+  applies it to the world. Before, the draws read the knob while the record kept the
+  parameter's default, so the cell said `day` for draws made at night, and the run went at
+  `day`. Refused: a knob given for a parameter the model draws (the draw sets it: give one),
+  and a model's own `knobs:` default that differs from the bound parameter's declared default
+  when neither a given knob nor a draw sets it. A cell's mass follows: a not-drawn bound
+  attribute has the knob's value in every record, and a cell naming another has none.
 - **A sampled knob value must reach the world, and the record says what was applied.** The
   runner sends each bound knob's value to the world before the run (weather and light through
   the world server's weather call, surfaces through the per-scenario surfaces). The world reads
