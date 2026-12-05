@@ -41,7 +41,22 @@ FIXTURE = HERE / "fixtures" / "ws"
 ROS = Path(f"/opt/ros/{os.environ.get('ROS_DISTRO') or 'humble'}/setup.bash")
 SHELL_PY = Path(os.environ.get("SCENSIM_WORLD_SERVER_PY",
                                REPO / "src" / "scensim_world_protocol" / "scensim_world_server"))
-CHECK = os.environ.get("SCENSIM_WORLD_CHECK")
+
+
+def _check():
+    """scensim_world_check: SCENSIM_WORLD_CHECK, else the sourced workspace's; None without."""
+    if os.environ.get("SCENSIM_WORLD_CHECK"):
+        return os.environ["SCENSIM_WORLD_CHECK"]
+    try:
+        from ament_index_python.packages import get_package_prefix
+        exe = Path(get_package_prefix("scensim_world_check")) / "lib" / "scensim_world_check" \
+            / "scensim_world_check"
+    except Exception:  # noqa: BLE001 (not built, or no ROS)
+        return None
+    return str(exe) if exe.is_file() else None
+
+
+CHECK = _check()
 PYDEPS = os.environ.get("SCENSIM_TEST_PYDEPS", "")
 PYPATH = ":".join(p for p in (PYDEPS, str(SHELL_PY), str(SCENSIM_SRC)) if p)
 
@@ -51,11 +66,26 @@ def _has_zmq():
     return subprocess.run(["python3", "-c", "import zmq"], env=env,
                           capture_output=True).returncode == 0
 
-pytestmark = pytest.mark.skipif(
-    not ROS.is_file() or shutil.which("colcon") is None
-    or not (SHELL_PY / "scensim_world_server").is_dir()
-    or not (CHECK and Path(CHECK).is_file()) or not _has_zmq(),
-    reason="needs ROS 2, colcon, SCENSIM_WORLD_CHECK, the protocol's Python shell and pyzmq")
+
+
+def _unavailable(reason):
+    """Skip a live test that cannot run here, or fail it where the gate requires the live tests
+    (SCENSIM_TEST_REQUIRE_LIVE, issue #154: the gate host once skipped them silently)."""
+    if os.environ.get("SCENSIM_TEST_REQUIRE_LIVE"):
+        pytest.fail(f"{reason} (SCENSIM_TEST_REQUIRE_LIVE: the gate runs the live tests, never "
+                    "skips them; SCENSIM_TEST_PYDEPS names a directory holding pyzmq)")
+    pytest.skip(reason)
+
+
+def _missing():
+    """What the live tests lack here, or None."""
+    lacks = [what for what, ok in (
+        ("ROS 2", ROS.is_file()), ("colcon", shutil.which("colcon") is not None),
+        ("the protocol's Python shell", (SHELL_PY / "scensim_world_server").is_dir()),
+        ("scensim_world_check (SCENSIM_WORLD_CHECK, or a sourced workspace that has it)",
+         bool(CHECK and Path(CHECK).is_file())),
+        ("pyzmq (SCENSIM_TEST_PYDEPS)", _has_zmq())) if not ok]
+    return "needs " + ", ".join(lacks) if lacks else None
 
 
 def free_port():
@@ -66,6 +96,8 @@ def free_port():
 
 @pytest.fixture(scope="module")
 def ws(tmp_path_factory):
+    if _missing():
+        _unavailable(_missing())
     ws = tmp_path_factory.mktemp("own_world") / "ws"
     shutil.copytree(FIXTURE, ws)
     r = subprocess.run(["bash", "-c", f"source {ROS} && colcon build --packages-select "
