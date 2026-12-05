@@ -143,11 +143,80 @@ def seats_decisions(path, start_frames, first_frame):
     return out
 
 
-def decisions_agree(seats, batch):
-    """{entity: {seats, batch, agree}}: the same events at the same steps, per model entity."""
-    return {e: {"seats": seats.get(e, []), "batch": batch.get(e, []),
-                "agree": seats.get(e, []) == batch.get(e, [])}
-            for e in sorted(set(seats) | set(batch))}
+# #74 (the user's ruling, 2026-12-05): CARLA's realized speed departs from a model's commanded
+# speed while it brakes (#94, a measured limitation), and the batch's does not, so an event a
+# model decides by a speed threshold can fall a step apart on the two sides. Such an event is
+# accepted one step apart only when the entity's speeds agree within EVENT_SPEED_TOL at both
+# steps. The value comes from the speed gap at the steps it is checked at: platoon_town01-init204's
+# follower `stopped` (seats 291, batch 292), 20 r3 records on newslab-server243 (2026-12-04), gap
+# 0.0058 and 0.0054 m/s (AFTER, at the seats and batch steps) and 0.0049 and 0.0046 (BEFORE),
+# the same in every run. The gap while braking peaks at 0.027 m/s, but it is not checked there.
+EVENT_SPEED_TOL = 0.01      # m/s
+THRESHOLD_EVENTS = {"stopped"}
+# a model entity's largest pose error for the row to agree (#74's Expected: 0.05 m); the ego
+# and the played-back entities are not held to it
+MODEL_POSE_TOL = 0.05       # m
+
+
+def seats_speeds(trace, start_frames, steps, entities):
+    """{entity: [speed | None for k in 0..steps-1]}: the planar speed in seats frame S + k, from
+    the truth's velocity, None where the frame, the entity or its velocity is missing."""
+    frames = sorted(trace.frames, key=lambda f: f.frame)
+    first = frames[0].frame if frames else 0
+    by = {f.frame: f for f in frames}
+    out = {e: [] for e in entities}
+    for k in range(steps):
+        f = by.get(first + start_frames + k)
+        for e in entities:
+            st = None if f is None else f.entities.get(e)
+            v = None if st is None else getattr(st, "velocity", None)
+            out[e].append(None if v is None else math.hypot(v[0], v[1]))
+    return out
+
+
+def _speed(speeds, k):
+    return speeds[k] if speeds is not None and 0 <= k < len(speeds) else None
+
+
+def _slack(event, ks, kb, vs, vb):
+    """The step slack for one event pair, or None when it is not allowed."""
+    if event not in THRESHOLD_EVENTS or abs(ks - kb) != 1:
+        return None
+    gaps = []
+    for k in (ks, kb):
+        a, b = _speed(vs, k), _speed(vb, k)
+        if a is None or b is None:
+            return None
+        gaps.append(abs(a - b))
+    if max(gaps) > EVENT_SPEED_TOL:
+        return None
+    return {"event": event, "seats": ks, "batch": kb, "speed_gap": round(max(gaps), 4)}
+
+
+def decisions_agree(seats, batch, seats_speeds=None, batch_speeds=None):
+    """{entity: {seats, batch, agree, event_speed_tol, step_slack}} per model entity: the same
+    events in the same order at the same steps, but for a threshold event one step apart with
+    the entity's speeds within EVENT_SPEED_TOL at both steps (#74), each such pair named in
+    step_slack. Without speeds no slack is taken."""
+    out = {}
+    for e in sorted(set(seats) | set(batch)):
+        s, b = seats.get(e, []), batch.get(e, [])
+        vs = (seats_speeds or {}).get(e)
+        vb = (batch_speeds or {}).get(e)
+        slack, agree = [], len(s) == len(b)
+        if agree:
+            for (ks, es), (kb, eb) in zip(s, b):
+                if es != eb:
+                    agree = False
+                elif ks != kb:
+                    sl = _slack(es, ks, kb, vs, vb)
+                    if sl is None:
+                        agree = False
+                    else:
+                        slack.append(sl)
+        out[e] = {"seats": s, "batch": b, "agree": agree,
+                  "event_speed_tol": EVENT_SPEED_TOL, "step_slack": slack if agree else []}
+    return out
 
 
 def taken_commands(trace, start_frames, steps, ego):
@@ -355,6 +424,7 @@ class BatchRecorder:
         self.poses = {e.name: [] for e in run.c.entities}
         self.steps = {}
         self.decisions = {}      # {model entity: [(step, event)]} (092 K10)
+        self.speeds = {e.name: [] for e in run.c.entities}   # |v| per step (#74)
         self.event_names = event_names(run.c)
         self.k = 0
 
@@ -363,6 +433,7 @@ class BatchRecorder:
         for i, n in enumerate(names):
             self.poses[n].append((float(obs["x"][self.slot, i]), float(obs["y"][self.slot, i]),
                                   float(obs["yaw"][self.slot, i])))
+            self.speeds[n].append(abs(float(obs["v"][self.slot, i])) if "v" in obs else None)
         sb = self.run.storyboard
         for path, node in self.paths.items():
             name = self.NAMES.get(int(sb.state[id(node)][self.slot]))
@@ -522,9 +593,18 @@ def compare(seats, batch):
     carry seats_outcome's components, batch its box_gap (issue 239)."""
     traj = trajectory_error(seats["poses"], batch["poses"])
     trig = trigger_steps(seats["steps"], batch["steps"])
-    dec = ({"decisions": decisions_agree(seats.get("decisions", {}), batch.get("decisions", {}))}
+    dec = ({"decisions": decisions_agree(seats.get("decisions", {}), batch.get("decisions", {}),
+                                         seats.get("speeds"), batch.get("speeds"))}
            if seats.get("decisions") or batch.get("decisions") else {})
-    return {"outcome": compare_outcome(seats, batch),
+    outcome = compare_outcome(seats, batch)
+    # the row's verdict (#74): the outcome, every decision, and each model entity within
+    # MODEL_POSE_TOL; None while the outcome's agreement is unknown
+    models_ok = all((traj.get(m) or {}).get("max_m") is not None
+                    and traj[m]["max_m"] <= MODEL_POSE_TOL for m in batch.get("models", []))
+    decisions_ok = all(d["agree"] for d in dec.get("decisions", {}).values())
+    agree = (None if outcome["agree"] is None
+             else bool(outcome["agree"] and decisions_ok and models_ok))
+    return {"agree": agree, "model_pose_tol": MODEL_POSE_TOL, "outcome": outcome,
             "trajectory": traj, "triggers": trig, **dec,
             "trigger_offsets": sorted({r[2] for row in trig.values() for r in row.values()
                                        if r[2] is not None})}
