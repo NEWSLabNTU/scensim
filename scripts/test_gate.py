@@ -1064,7 +1064,7 @@ def test_a_gate_without_scensim_test_pydeps_is_refused_naming_it_and_the_pip_com
     p, d = gate(r, stub, tmp_path, host={"SCENSIM_TEST_PYDEPS": None})
     assert p.returncode == 2, p.stderr
     assert "at pydeps:" in p.stderr and "SCENSIM_TEST_PYDEPS" in p.stderr, p.stderr
-    assert "pip install --target" in p.stderr and "pyzmq" in p.stderr, p.stderr
+    assert "just setup-test-deps" in p.stderr, p.stderr
     assert not d.exists()
 
 
@@ -1074,7 +1074,7 @@ def test_a_scensim_test_pydeps_that_is_missing_or_lacks_pyzmq_is_refused(tmp_pat
         p, d = gate(r, stub, tmp_path, dirname=f"g{i}", host={"SCENSIM_TEST_PYDEPS": bad})
         assert p.returncode == 2, (bad, p.stderr)
         assert "at pydeps:" in p.stderr and bad in p.stderr, p.stderr
-        assert "pip install --target" in p.stderr, p.stderr
+        assert "just setup-test-deps" in p.stderr, p.stderr
         assert not d.exists()
 
 
