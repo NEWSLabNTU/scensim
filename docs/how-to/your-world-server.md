@@ -59,6 +59,11 @@ or `command` with a vehicle side of your own, or `none`.
 - **Answer `Hello` while it starts**, ready or not, so scensim sees it come up. The protocol's
   shells do this for you.
 - **End with its parent** and on SIGINT or SIGTERM: `lifetime.die_with_parent()` in Python.
+- **Report the seed it applied** from `load` (scensim #29): `{"seed": ..., "seed_source":
+  "run"}` when it seeds its randomness from the run's seed (`request.seed`, when
+  `request.has_seed`), which must win over its own config; `{"seed": 0, "seed_source":
+  "none"}` when it draws nothing at random. The conformance check sends a seed and refuses a
+  server that does not say.
 - **Pass the conformance check** (below).
 
 [Your simulator](your-simulator.md) shows how to write one: subclass
@@ -109,6 +114,7 @@ class MyWorld(World):
 
     def load(self, world, ground_paths, signals, request=None):
         self.poses.clear()
+        return {"seed": 0, "seed_source": "none"}   # nothing here is random
 
     def spawn(self, handle, name, kind, subtype, center, dims, pose, model="",
               motion="KINEMATIC"):
