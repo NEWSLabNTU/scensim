@@ -89,6 +89,13 @@ class KnobSetsTheRecord(unittest.TestCase):
             self.assertNotIn("limit", r["values"])
             self.assertEqual(r["cell"], {"illumination": "day"})
 
+    def test_the_cells_mass_follows_the_knob(self):
+        s = sampler(knobs={"illumination": "night"})
+        self.assertEqual(s.cell_mass({"illumination": "night"}), (1.0, None))
+        mass, why = s.cell_mass({"illumination": "day"})
+        self.assertIsNone(mass)
+        self.assertIn("every record has 'night'", why)
+
 
 class Refusals(unittest.TestCase):
     def test_a_knob_given_for_a_parameter_the_model_draws_is_refused(self):

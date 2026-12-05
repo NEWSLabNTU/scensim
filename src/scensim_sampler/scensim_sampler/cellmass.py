@@ -92,7 +92,13 @@ def _mass(sampler, cell):
                 raise _Null(f"{a}: parameter {ref} is bound to the world's anchor")
             e = entry.get(ref)
             if e is None:
-                continue        # not drawn: the scenario's default, the same in every record
+                # not drawn: a given knob's value (#156), else the scenario's default, the same
+                # in every record
+                have = getattr(sampler, "knob_values", {}).get(ref, sc.parameters[ref][1])
+                if not _same(want, have):
+                    raise _Null(f"{a}: every record has {have!r}, the cell has {want!r}: "
+                                f"no mass")
+                continue
             if isinstance(e, Group):
                 raise _Null(f"{a}: {ref} is drawn in a mixture group (a multivariate CDF)")
             if isinstance(e, Var) and isinstance(e.dist, Poisson):
