@@ -276,9 +276,12 @@ def check(rec, scenario=None, bound=False):
                 if isinstance(s[k], bool) or not isinstance(s[k], int) or s[k] < 0:
                     out.append(f"sampler.{k}: an integer >= 0")
             env = s["env"]
-            if (not isinstance(env, dict) or set(env) != {"python", "numpy", "platform"}
+            # blas (issue 168) is optional: records drawn before it have none
+            if (not isinstance(env, dict)
+                    or not {"python", "numpy", "platform"} <= set(env)
+                    <= {"python", "numpy", "platform", "blas"}
                     or not all(isinstance(x, str) for x in env.values())):
-                out.append("sampler.env: {python, numpy, platform}, strings")
+                out.append("sampler.env: {python, numpy, platform[, blas]}, strings")
     if scenario is not None:
         out += against(rec, scenario)
     return out

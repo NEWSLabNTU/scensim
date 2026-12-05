@@ -418,6 +418,10 @@
             },
             "platform": {
               "type": "string"
+            },
+            "blas": {
+              "type": "string",
+              "description": "the BLAS fingerprint (library, OpenBLAS kernel and threads, numpy, CPU and its vector flags; issue 168); records drawn before it have none"
             }
           },
           "description": "the host's versions, to trace a record that does not redraw the same; not part of the id"
