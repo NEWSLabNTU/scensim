@@ -11,10 +11,19 @@ fraction rho by the score as the elite, set the level gamma_t to the elite's lea
 score (never past the failure threshold), and refit the density to the elite, each sample
 weighted by base / the density it was drawn from; smooth the update by alpha. Each generation is
 drawn from the defensive mixture (1 - beta) g_t + beta base (Hesterberg 1995), through the
-importance plug-in's `defensive:`. When the level reaches the threshold, or after the last
-generation, N fresh draws from the last mixture give the rate, with the plain likelihood-ratio
-estimator: the generations chose their densities from their own draws, so an estimate from
-them is biased, and is reported only as a diagnostic.
+importance plug-in's `defensive:`. When the level reaches the threshold, after the last
+generation, or when the level has not moved for STALL generations (issue 162), N fresh draws
+from the last mixture give the estimate, with the plain likelihood-ratio estimator: the
+generations chose their densities from their own draws, so an estimate from them is biased,
+and is reported only as a diagnostic.
+
+Only a search whose level reached the threshold, and whose fresh failures weigh less than 1
+on average, presents its fresh estimate as the rate (issue 162). A failures' mean weight of 1
+or more says the proposal finds failures no more often than the base: the estimate is then no
+better than plain Monte Carlo of the same N, and its normal interval hides how skewed it is.
+Such a search, and one stopped by the cap or a stall, is "not converged": its report gives the
+fresh estimate as a diagnostic only, and `search next <dir> --fallback mc N` draws N records
+from the base whose plain Monte Carlo rate (Clopper-Pearson) it then presents.
 
 The weights must be exact density ratios for the plain estimator. A range's truncation is
 renormalised by the distributions themselves (scensim_sampler.dist). Constraints are not: they
@@ -43,6 +52,11 @@ from .plugins.model import Var
 from .sampler import Sampler
 
 RHO, ALPHA, BETA, MAX_GENERATIONS, FLOOR = 0.1, 0.7, 0.1, 20, 0.01
+# Issue 162: two levels within LEVEL_TIE are the same level (only when levels are compared: the
+# elite stays s <= gamma), and a level unmoved for STALL generations stops the search. 5 was
+# chosen so that K11e, which held its level for 4 generations (g3 to g7, 0.5205 m) before it
+# reached the threshold at g8, passes; the cs1_illumination cells, unmoved from g1, stop at g6.
+LEVEL_TIE, STALL = 1e-9, 5
 SD_FLOOR = 1e-3        # a refitted sd never below this share of the base's: the density stays one
 ACCEPTANCE_DRAWS = 100_000
 Z95 = 1.959963984540054
@@ -498,7 +512,10 @@ def plain_estimate(log_w, normaliser, failed, rel_err, *, cap=None, z_q=None, m_
         upper = cap * (normaliser if nb is None else nb[1]) * clopper_pearson(k, n, ALPHA_F)[1]
     out = {"n": n, "failures": k, "p": p, "se": se, "interval_normal": normal,
            "upper_exact": upper,
-           "n_eff": float(w.sum() ** 2 / (w ** 2).sum()), "max_weight": float(w.max())}
+           "n_eff": float(w.sum() ** 2 / (w ** 2).sum()), "max_weight": float(w.max()),
+           # issue 162: the failures' mean weight, p / (k / n); 1 or more and the proposal
+           # finds failures no more often than the base
+           "failure_mean_weight": float(wf.sum() / k) if k else None}
     if k == 0:
         if upper is None:
             return dict(out, interval=None, interval_exact=False,
@@ -565,14 +582,105 @@ def _scored(out, gen, outcomes_path, spec, state):
     return rows
 
 
-def next_step(out, outcomes_path):
+def unmoved(levels):
+    """Whether `levels`, the last STALL + 1 generations' levels in order, never moved: each
+    within LEVEL_TIE of the one before (issue 162)."""
+    return (len(levels) == STALL + 1
+            and all(abs(a - b) <= LEVEL_TIE for a, b in zip(levels, levels[1:])))
+
+
+def not_converged(stop, estimate):
+    """Why a finished search presents no rate (issue 162), or None when it converged: the level
+    reached the threshold and the fresh failures weigh less than 1 on average."""
+    if stop != "the level reached the threshold":
+        return f"the search stopped ({stop}); its level never reached the threshold"
+    mw = (estimate or {}).get("failure_mean_weight")
+    if mw is not None and mw >= 1.0:
+        return (f"the fresh failures' mean weight {mw:.3g} is at least 1: the proposal finds "
+                f"failures no more often than the base")
+    return None
+
+
+def _fallback(out, state, spec, kind, n):
+    """Draw the plain Monte Carlo fallback of a search that did not converge: n records from
+    the base, weight 1 (issue 162)."""
+    if kind != "mc":
+        raise SearchError(f"--fallback {kind}: the fallback is mc (plain Monte Carlo)")
+    if n < 1:
+        raise SearchError(f"--fallback mc {n}: draw at least one record")
+    if state["phase"] != "done":
+        raise SearchError(f"{out}: the search is not done; a fallback follows its fresh stage")
+    if state.get("fallback"):
+        raise SearchError(f"{out}: the fallback is drawn already")
+    why = not_converged(state["stop"], state.get("estimate"))
+    if why is None:
+        raise SearchError(f"{out}: the search converged; its fresh stage is the rate")
+    t = state["generations"][-1]["generation"] + 1
+    batch = _sampler(spec).draw(n=n, seed=_seed(spec["seed"], t, 4))
+    recs = []
+    for r in batch.records:
+        block = {"id": spec["id"], "generation": t, "stage": "fallback_mc", "normaliser": 1.0}
+        if spec.get("explore"):
+            block["explore"] = spec["explore"]
+        r = dict(r, search=block, normaliser=None,
+                 scenario=dict(r["scenario"], path=spec["scenario_as_written"]))
+        r.pop("id")
+        r["id"] = R.record_id(r)
+        recs.append({k: r[k] for k in R.KEYS if k in r})
+    _write(out / "fallback.jsonl", "".join(json.dumps(r, sort_keys=True) + "\n" for r in recs))
+    state["generations"].append({"generation": t, "stage": "fallback_mc",
+                                 "records": "fallback.jsonl", "proposal": None,
+                                 "normaliser": 1.0, "rejected": batch.rejected})
+    state["phase"], state["fallback"] = "fallback", {"kind": "mc", "n": n}
+    _write(out / STATE, _dump(state))
+    return state
+
+
+def mc_estimate(failed):
+    """Plain Monte Carlo: k of n, weight 1, with Clopper-Pearson's exact two-sided 95 %."""
+    k, n = int(sum(failed)), len(failed)
+    lo, hi = clopper_pearson(k, n, ALPHA_F)
+    return {"n": n, "failures": k, "p": k / n, "se": math.sqrt(k / n * (1 - k / n) / n),
+            "interval": [lo, hi], "interval_exact": True,
+            "interval_method": "plain Monte Carlo from the base (the fallback), "
+                               "Clopper-Pearson 95 %",
+            "n_eff": float(n), "max_weight": 1.0, "failure_mean_weight": 1.0 if k else None}
+
+
+def next_step(out, outcomes_path, fallback=None):
+    """Read a stage's outcomes and draw the next; or, with `fallback` ("mc", N) and no
+    outcomes, draw a finished, not converged search's plain Monte Carlo fallback."""
     out = Path(out)
     state = json.loads((out / STATE).read_text())
     spec = read_spec((out / state["spec"]).resolve())
     if spec["sha256"] != state["spec_sha256"]:
         raise SearchError(f"{state['spec']}: changed since the search started")
+    if fallback is not None:
+        return _fallback(out, state, spec, *fallback)
     if state["phase"] == "done":
         raise SearchError(f"{out}: the search is done (search report)")
+    if state["phase"] == "fallback":
+        gen = state["generations"][-1]
+        recs = _records(out / gen["records"])
+        got = read_outcomes(outcomes_path, recs)
+        th = spec["threshold"]
+        rows = [(r, float(got[r["id"]][0])) for r in recs if got[r["id"]][0] is not None]
+        if not rows:
+            raise SearchError("the fallback: no run has a score")
+        for r, sc in rows:
+            if sc <= th:
+                vals = dict(r["values"], **(r.get("latent") or {}))
+                state["failures"].append({"record": r["id"], "generation": gen["generation"],
+                                          "stage": gen["stage"], "score": sc,
+                                          "log_base_density":
+                                          _joint(_sampler(spec)).model.logpdf(vals)})
+        est = mc_estimate([sc <= th for _, sc in rows])
+        gen.update(outcomes=os.path.relpath(Path(outcomes_path).resolve(), out.resolve()),
+                   errors=len(recs) - len(rows), estimate=est, max_weight=1.0)
+        state["fallback"]["estimate"] = est
+        state["phase"] = "done"
+        _write(out / STATE, _dump(state))
+        return state
     gen = state["generations"][-1]
     if "outcomes" in gen:
         raise SearchError(f"{out}: generation {gen['generation']} has its outcomes already")
@@ -598,6 +706,9 @@ def next_step(out, outcomes_path):
     if reached:
         gamma = th
     elite = [(r, s) for r, s in rows if s <= gamma]
+    stalled = not reached and unmoved(
+        [g["level"] for g in state["generations"][-(STALL + 1):-1]
+         if g["stage"] == "cross_entropy"] + [gamma])
     lw = np.asarray([r["log_weight"] for r, _ in elite], dtype=float)
     w = np.exp(lw - lw.max())
     values = [dict(r["values"], **(r.get("latent") or {})) for r, _ in elite]
@@ -607,9 +718,10 @@ def next_step(out, outcomes_path):
                elite_went_avoided=sum(1 for r, _ in elite if r["id"] in av))
     state["theta"] = theta
     _write_proposal(out, t + 1, spec, state, theta)
-    if reached or t + 1 >= MAX_GENERATIONS:
+    if reached or stalled or t + 1 >= MAX_GENERATIONS:
         state["stop"] = ("the level reached the threshold" if reached
-                         else f"the generation cap ({MAX_GENERATIONS})")
+                         else f"stalled at level {gamma:.6g} (unmoved for {STALL} generations)"
+                         if stalled else f"the generation cap ({MAX_GENERATIONS})")
         state["phase"] = "fresh"
         state["generations"].append(draw_stage(spec, out, state, t + 1, "fresh"))
     else:
@@ -622,8 +734,9 @@ def _fresh_estimate(out, state):
     """The fresh stage's estimate read again from its records and outcomes, so a search done
     before issue 183 reports by today's rule (nothing is re-run); None before the fresh stage
     has its outcomes."""
-    gen = state["generations"][-1]
-    if gen.get("stage") != "fresh" or "outcomes" not in gen:
+    fresh = [g for g in state["generations"] if g.get("stage") == "fresh"]
+    gen = fresh[-1] if fresh else None
+    if gen is None or "outcomes" not in gen:
         return state.get("estimate")
     recs = _records(out / gen["records"])
     got = read_outcomes(out / gen["outcomes"], recs)
@@ -635,7 +748,7 @@ def report(out):
     out = Path(out)
     state = json.loads((out / STATE).read_text())
     fails = sorted(state["failures"], key=lambda f: (-f["log_base_density"], f["record"]))
-    return {"schema": "scensim.search/1", "id": state["id"], "phase": state["phase"],
+    return {"schema": "scensim.search/2", "id": state["id"], "phase": state["phase"],
             "stop": state["stop"], "parameters": state["parameters"],
             "z_base": state["z_base"],
             "generations": [{k: g.get(k) for k in ("generation", "stage", "level", "elite",
@@ -644,8 +757,25 @@ def report(out):
                             | {"failures": (g.get("estimate") or {}).get("failures"),
                                "estimate": (g.get("estimate") or {}).get("p")}
                             for g in state["generations"]],
-            "estimate": _fresh_estimate(out, state), "diagnostic": state.get("diagnostic"),
+            **_presented(out, state), "diagnostic": state.get("diagnostic"),
             "failures": fails}
+
+
+def _presented(out, state):
+    """The report's estimate (issue 162): the fresh stage's when the search converged; when it
+    did not, none, or the plain Monte Carlo fallback's once run, with the fresh stage's estimate
+    beside it as a diagnostic."""
+    e = _fresh_estimate(out, state)
+    if state["phase"] != "done" and not state.get("fallback"):
+        return {"estimate": e, "converged": None, "not_converged": None,
+                "diagnostic_estimate": None, "fallback": None}
+    why = not_converged(state["stop"], e)
+    if why is None:
+        return {"estimate": e, "converged": True, "not_converged": None,
+                "diagnostic_estimate": None, "fallback": None}
+    fb = state.get("fallback")
+    return {"estimate": (fb or {}).get("estimate"), "converged": False, "not_converged": why,
+            "diagnostic_estimate": e, "fallback": fb}
 
 
 def print_report(rep, file):
@@ -659,6 +789,25 @@ def print_report(rep, file):
           + (f", went and avoided {g['went_avoided']} (elite {g['elite_went_avoided']})"
              if g.get("went_avoided") is not None else ""), file=file)
     e = rep["estimate"]
+    if rep.get("converged") is False:
+        p(f"  not converged: {rep['not_converged']}; no rate from the search", file=file)
+        d = rep["diagnostic_estimate"]
+        if d:
+            mw = d.get("failure_mean_weight")
+            iv = ("none" if d.get("interval") is None
+                  else f"[{d['interval'][0]:.4g}, {d['interval'][1]:.4g}]")
+            p(f"  diagnostic, not the rate: the fresh stage's estimate {d['p']:.4g} "
+              f"({d['failures']} failures of {d['n']}"
+              + ("" if mw is None else f", failures' mean weight {mw:.3g}")
+              + f"), interval {iv} ({d['interval_method']})", file=file)
+        if e is None:
+            p("  for a rate, plain Monte Carlo: scensim-sample search next <dir> "
+              "--fallback mc <N>, then run and read its records as a stage", file=file)
+        else:
+            p(f"  the plain Monte Carlo fallback: failures {e['failures']} of {e['n']}: rate "
+              f"{e['p']:.4g}, interval [{e['interval'][0]:.4g}, {e['interval'][1]:.4g}] "
+              f"({e['interval_method']})", file=file)
+        e = None
     if e:
         iv = ("none" if e.get("interval") is None
               else f"[{e['interval'][0]:.4g}, {e['interval'][1]:.4g}]")
@@ -676,4 +825,4 @@ def print_report(rep, file):
           f"log base density {f['log_base_density']:.3f}", file=file)
 
 
-__all__ = ["init", "next_step", "report", "read_spec", "plain_estimate"]
+__all__ = ["init", "next_step", "report", "read_spec", "plain_estimate", "not_converged"]

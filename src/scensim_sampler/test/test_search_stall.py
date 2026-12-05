@@ -115,7 +115,7 @@ class Report(unittest.TestCase):
         self.assertIn("not converged", text)
         self.assertIn("diagnostic", text)
         self.assertIn("--fallback mc", text)
-        self.assertNotIn("rate ", text.split("diagnostic")[0].split("not converged")[-1])
+        self.assertNotRegex(text, r"failures \d+ of \d+: rate")   # no rate line
 
     def test_a_converged_search_presents_its_rate(self):
         d = Dir()
@@ -169,6 +169,54 @@ class Fallback(unittest.TestCase):
         with self.assertRaisesRegex(S.SearchError, "converged"):
             S.next_step(out, None, fallback=("mc", 100))
         d.close()
+
+
+class Explore(unittest.TestCase):
+    def test_an_explore_cell_whose_search_stalled_has_no_conditional(self):
+        import test_explore as TX
+        from scensim_sampler import explore as X
+        d = TX.write_dir()
+        out, st = TX.explore(d, steps=21, score=lambda r: 0.5 + 1e-12 * math.sin(
+            1e3 * r["values"]["speed"]))
+        rep = X.report(out)
+        d.close()
+        done = [c for c in rep["cells"] if c["search"] and c["search"]["phase"] == "done"]
+        self.assertTrue(done, [c["search"] for c in rep["cells"]])
+        for c in done:
+            self.assertFalse(c["search"]["converged"])
+            self.assertIn("stalled", c["search"]["not_converged"])
+            self.assertIsNone(c["conditional"])
+            self.assertIsNotNone(c["search"]["diagnostic_estimate"])
+            self.assertIn("did not converge", c["joint_why"])
+            self.assertIn("--fallback mc", c["joint_why"])
+
+
+class Cli(unittest.TestCase):
+    def test_next_takes_the_fallback_or_outcomes_and_report_says_not_converged(self):
+        from contextlib import redirect_stdout
+        from scensim_sampler.cli import main
+        d = Dir()
+        d.write("m.yaml", TAIL_MODEL)
+        out, st = run(d, spec(7, n=200), plateau())
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["search", "report", str(out)]), 0)
+        self.assertIn("not converged", buf.getvalue())
+        with self.assertRaises(SystemExit):
+            main(["search", "next", str(out)])
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["search", "next", str(out), "--fallback", "mc", "50"]), 0)
+        self.assertIn("fallback.jsonl", buf.getvalue())
+        recs = records(out / "fallback.jsonl")
+        o = out / "fb.out"
+        o.write_text("".join(json.dumps({"record": r["id"], "outcome": {"score": 1.0}}) + "\n"
+                             for r in recs))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            self.assertEqual(main(["search", "next", str(out), "--outcomes", str(o)]), 0)
+        d.close()
+        self.assertIn("the plain Monte Carlo fallback: failures 0 of 50", buf.getvalue())
 
 
 if __name__ == "__main__":

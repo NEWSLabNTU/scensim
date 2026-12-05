@@ -139,9 +139,23 @@ def search_cmd(a):
               f"{st['z_base']:.4g}); run them, then: search next {a.output} --outcomes <jsonl>")
         return 0
     if a.step == "next":
-        st = S.next_step(a.dir, a.outcomes)
+        if (a.outcomes is None) == (a.fallback is None):
+            raise SystemExit("search next: give --outcomes, or --fallback mc N (issue 162), "
+                             "not both")
+        fb = None
+        if a.fallback is not None:
+            kind, n = a.fallback
+            try:
+                fb = (kind, int(n))
+            except ValueError:
+                raise SystemExit(f"--fallback {kind} {n}: N is a count of records")
+        st = S.next_step(a.dir, a.outcomes, fallback=fb)
         g = st["generations"][-1]
-        if st["phase"] == "done":
+        if st["phase"] == "fallback":
+            print(f"search {st['id']}: the plain Monte Carlo fallback, {fb[1]} records from the "
+                  f"base: {a.dir}/{g['records']}; run them, then: search next {a.dir} "
+                  f"--outcomes <jsonl>")
+        elif st["phase"] == "done":
             S.print_report(S.report(a.dir), sys.stdout)
         else:
             prev = st["generations"][-2]
@@ -267,11 +281,15 @@ def main(argv=None):
     sn = ss.add_parser("next", help="read a generation's outcomes; draw the next (or the "
                                     "fresh stage, or finish)")
     sn.add_argument("dir")
-    sn.add_argument("--outcomes", required=True, help="a JSONL of {record, outcome: {score, "
-                                                      "error}}, every record of the stage")
+    sn.add_argument("--outcomes", help="a JSONL of {record, outcome: {score, error}}, every "
+                                       "record of the stage")
+    sn.add_argument("--fallback", nargs=2, metavar=("mc", "N"),
+                    help="for a finished search that did not converge (issue 162): draw N "
+                         "records from the base, whose plain Monte Carlo rate the report then "
+                         "gives; run them and read them with --outcomes")
     sr = ss.add_parser("report", help="the estimate and the failures found")
     sr.add_argument("dir")
-    sr.add_argument("--json", help="also write the report here (scensim.search/1)")
+    sr.add_argument("--json", help="also write the report here (scensim.search/2)")
     s.set_defaults(func=search_cmd)
     x = sub.add_parser("explore", help="the bandit over cells, K11 within each, the failure "
                                        "archive (testing framework step 8), stepped from outside")
