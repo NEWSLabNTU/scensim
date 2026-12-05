@@ -58,3 +58,5 @@ predictions are written before the run (the decisions at offset 0, the walker wi
 ## Status
 
 Diagnosed 2026-12-02 (139): not a batch fault; the runs predate issue 130.
+
+Open as #159 (2026-12-05): no seats run of cs1_town01 at current main has been recorded since. Under #74's row verdict (2026-12-05), rows 036 and 037 and the K2.3 regression's k12_0908 and k12_0909 read agree=False for this cause; each already recorded the walker's decisions disagreeing.
