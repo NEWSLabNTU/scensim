@@ -123,6 +123,9 @@ class Sampler:
         for p in self.plugins:
             self.knobs.update(p.knobs)
         self.knobs.update(knobs or {})
+        self.knob_values = self._knob_values(scenario, knobs or {})
+        # the draws read a bound knob's parameter as the record has it, under either name
+        self.knobs.update(self.knob_values)
         # latent variables (scenario-description.md 2a, gap 2): drawn, recorded under `latent`,
         # read by derived values and constraints, never passed to the scenario
         self.latent = [n for p in self.plugins for n in getattr(p, "latent", ())]
@@ -167,6 +170,39 @@ class Sampler:
         if key not in memo:
             memo[key] = CM.mass(self, cell)
         return memo[key]
+
+    def _knob_values(self, scenario, given):
+        """{parameter: value} the record takes from the knobs (scensim #156): a knob the
+        scenario binds to a parameter (scensim.knob.<knob> = param:<parameter>) that is given
+        to the sampler sets that parameter, so the draws, the record's cell and the world agree.
+        Refused: a knob given for a parameter the model draws (the draw sets it), and a model's
+        own knob default that differs from the parameter's declared default when neither a
+        given knob nor a draw sets it (the draws would read one value, the run the other)."""
+        model = {}
+        for p in self.plugins:
+            model.update(p.knobs)
+        drawn = {n for p in self.plugins for n in getattr(p, "names", ())}
+        out = {}
+        for knob, param in scenario.knobs.items():
+            by = [p.name for p in self.plugins
+                  if param in getattr(p, "names", ()) or knob in getattr(p, "names", ())]
+            if knob in given:
+                if by:
+                    raise SpecError(
+                        f"knob {knob} = {given[knob]!r} is given, but {scenario.path.name} binds "
+                        f"it to {param}, which is drawn ({', '.join(by)}): the draw sets it; "
+                        f"give the knob or draw {param}, not both (scensim #156)")
+                out[param] = scenario.cast(param, given[knob])
+            elif knob in model and param not in drawn and knob not in drawn:
+                default = scenario.parameters[param][1]
+                if scenario.cast(param, model[knob]) != scenario.cast(param, default):
+                    raise SpecError(
+                        f"the model's knob {knob} = {model[knob]!r} differs from "
+                        f"{scenario.path.name}'s default for {param}, {default!r}, which the "
+                        f"knob is bound to: the draws would read {model[knob]!r} and the run "
+                        f"{default!r}; give the knob, or make the defaults agree "
+                        f"(scensim #156)")
+        return out
 
     @classmethod
     def from_file(cls, path, model=None, proposal=None, knobs=None, anchors=None):
@@ -286,6 +322,9 @@ class Sampler:
             else:
                 raise SpecError(f"{k} is drawn, and it is neither a parameter of "
                                 f"{sc.path.name} nor one of its cell attributes")
+        # a given knob's parameter (#156): the record names the value the draws read
+        for k, v in self.knob_values.items():
+            params.setdefault(k, v)
         # the cell is computed from the values through the scenario's bindings (a bound knob, a
         # parameter, or what the scenario fixes), never labelled (093 D7)
         problems = sc.cell_problems(self.derived_ok)
