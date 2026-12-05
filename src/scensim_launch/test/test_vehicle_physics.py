@@ -91,18 +91,17 @@ def recipe_launch_args(tmp_path, recipe, *args):
     (stub / "play_launch").chmod(0o755)
     setup = tmp_path / "autoware_setup.bash"
     setup.write_text("")
-    # HOME a scratch one: the recipe checks Autoware's cached engines under ~/autoware_data
-    # (#114), which are the host's, not this test's
-    home = tmp_path / "home"
-    home.mkdir()
     env = dict(os.environ, AUTOWARE_SETUP=str(setup), SCENSIM_LOG_ROOT=str(tmp_path / "logs"),
-               PATH=f"{stub}{os.pathsep}{os.environ.get('PATH', '')}", HOME=str(home))
+               PATH=f"{stub}{os.pathsep}{os.environ.get('PATH', '')}")
     # the recipe sets its own domains; this suite's test domains (_dds_domain, 60-99) are past
     # the recipes' 0-57 check (scensim_check_domains)
     for var in ("ROS_DOMAIN_ID", "EGO_ROS_DOMAIN_ID", "SCENARIO_ROS_DOMAIN_ID", "BG_ROS_DOMAIN_ID"):
         env.pop(var, None)
     p = subprocess.run(["just", "--no-deps", "-f", os.path.join(WS, "justfile"), recipe,
-                        "autoware_overlay:=false", *args],
+                        "autoware_overlay:=false",
+                        # Autoware's data directory an empty one: the recipe checks the cached
+                        # engines there (#114), and the host's ~/autoware_data is not this test's
+                        f"data_path:={tmp_path / 'autoware_data'}", *args],
                        env=env, cwd=WS, capture_output=True, text=True, timeout=120)
     assert p.returncode == 0, p.stdout + p.stderr
     argv = out.read_text().splitlines()
