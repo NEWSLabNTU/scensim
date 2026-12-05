@@ -104,7 +104,10 @@ def test_the_project_stack_s_pilot_is_not_started_on_a_refusal(tmp_path):
             (d / "install" / "local_setup.bash").write_text("")
             (d / "install" / ".scensim_overlay_rev").write_text("a@1 ")
         out = subprocess.run(["bash", str(env_sh), str(WS), str(setup), str(d), on, "", "",
-                              "--", "echo", "PILOT_RAN"], capture_output=True, text=True,
+                              # Autoware's data directory an empty one: the host's cached
+                              # engines are not this test's (#114)
+                              "--", "echo", "PILOT_RAN", f"data_path:={tmp_path / 'data'}"],
+                             capture_output=True, text=True,
                              env=env, timeout=60)
         assert ("PILOT_RAN" in out.stdout) == ran, (on, built, out.stdout, out.stderr[-600:])
         if not ran:

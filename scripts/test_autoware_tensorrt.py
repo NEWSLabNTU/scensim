@@ -145,3 +145,9 @@ def test_the_source_step_checks_the_data_directory_it_is_given(tmp_path):
     assert r.returncode != 0 and "x.engine" in r.stderr
     # the default directory, empty here, is not what was checked
     assert str(tmp_path / "autoware_data") not in r.stderr
+
+
+def test_a_pilots_environment_checks_the_data_path_its_command_hands_autoware():
+    """autoware_env.bash passes the pilot's command (its arguments after --) to the data path
+    (scensim_tensorrt_data_path's behaviour is tested above)."""
+    assert 'scensim_tensorrt_data_path "$@"' in ENV.read_text()
