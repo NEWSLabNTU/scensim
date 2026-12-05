@@ -212,8 +212,9 @@ class Fingerprint(unittest.TestCase):
         d.write("m.yaml", TAIL_MODEL)
         out, st = run(d, spec(1, n=200), tail_score, until_done=False)
         sp = json.loads((out / S.STATE).read_text())
-        sp["fingerprint"] = dict(sp["fingerprint"], library="/elsewhere/libopenblas.so",
-                                 openblas_core="Haswell")
+        # values no real host has, so that both differ on every host (CI's runner is Haswell)
+        sp["fingerprint"] = dict(sp["fingerprint"], library="/elsewhere/libnot-a-blas.so",
+                                 openblas_core="not-a-core")
         (out / S.STATE).write_text(json.dumps(sp))
         g = st["generations"][-1]
         o = out / "g1.out"
