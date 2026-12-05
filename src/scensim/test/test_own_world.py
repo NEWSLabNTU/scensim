@@ -90,25 +90,43 @@ FIXTURES = Path(__file__).parent / "fixtures" / "world_servers"
 SHELL = Path(__file__).resolve().parents[2] / "scensim_world_protocol" / "scensim_world_server"
 
 
+def _unavailable(reason):
+    """Skip a live test that cannot run here, or fail it where the gate requires the live tests
+    (SCENSIM_TEST_REQUIRE_LIVE, issue #154: the gate host once skipped them silently)."""
+    if os.environ.get("SCENSIM_TEST_REQUIRE_LIVE"):
+        pytest.fail(f"{reason} (SCENSIM_TEST_REQUIRE_LIVE: the gate runs the live tests, never "
+                    "skips them; SCENSIM_TEST_PYDEPS names a directory holding pyzmq)")
+    pytest.skip(reason)
+
+
+def _server_env():
+    """The environment a fixture world server runs in: the protocol's Python shell (its
+    source) and SCENSIM_TEST_PYDEPS (pyzmq, when the host's Python lacks it) on PYTHONPATH."""
+    env = dict(os.environ)
+    parts = [str(SHELL)] if SHELL.is_dir() else []
+    parts += [os.environ.get("SCENSIM_TEST_PYDEPS", ""), env.get("PYTHONPATH", "")]
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, parts))
+    return env
+
+
 def _real_check():
     """scensim_world_check from the sourced workspace, and an environment whose Python finds
     the scensim_world_server shell (installed, or the protocol submodule's source); skipped
-    without either (no build of the protocol, or no pyzmq)."""
+    without either (no build of the protocol, or no pyzmq), or failed where the gate
+    requires the live tests (#154)."""
     try:
         from ament_index_python.packages import get_package_prefix
         exe = Path(get_package_prefix("scensim_world_check")) / "lib" / "scensim_world_check" \
             / "scensim_world_check"
     except Exception:  # noqa: BLE001 (not built, or no ROS)
-        pytest.skip("scensim_world_check is not in the sourced workspace")
+        _unavailable("scensim_world_check is not in the sourced workspace")
     if not exe.is_file():
-        pytest.skip(f"{exe}: not built")
-    env = dict(os.environ)
-    if SHELL.is_dir():
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(SHELL), env.get("PYTHONPATH")]))
+        _unavailable(f"{exe}: not built")
+    env = _server_env()
     probe = subprocess.run([sys.executable, "-c", "import zmq, scensim_world_server.server"],
                            env=env, capture_output=True)
     if probe.returncode != 0:
-        pytest.skip("the scensim_world_server shell or pyzmq is not importable")
+        _unavailable("the scensim_world_server shell or pyzmq is not importable")
     return [str(exe)], env
 
 
