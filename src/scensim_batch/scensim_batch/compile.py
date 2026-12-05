@@ -461,7 +461,7 @@ def _layouts(root, spath, records, project, world_knobs, map_name):
 
 
 def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None,
-                     surface_maps=None, ego="policy", project=None, map_name=None):
+                     surface_maps=None, ego="policy", project=None, map_name=None, camera=True):
     """The batch for `records` (N sample records, slot i = records[i]) of scenario `path`.
     `catalogs`: {catalog name: file or directory}, searched before the scenario's
     CatalogLocations. `surface_maps`: {name: file}, the surface maps a RoadCondition's
@@ -471,11 +471,14 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     played back, in the result's verdict.played_back. `project`: the testbench, whose
     world.knobs say which knobs are prop layouts and whose layouts and anchors place them
     (issue 245; `map_name`: the map, else the scenario's LogicFile's); without it such a knob is
-    refused as any other world knob."""
+    refused as any other world knob. `camera`: False for an ego with no camera (search_run's
+    point mass, scensim #53): the bindings only a camera reads (subset.CAMERA_INPUTS) are
+    played back, in verdict.played_back, instead of needing a slot camera."""
     if not records:
         raise CompileError(f"{path}: no records (a batch of no slots)")
     world_knobs = _world_knobs(project) if project is not None else None
-    v = subset.check(path, ego=ego, **({"world_knobs": world_knobs} if world_knobs else {}))
+    v = subset.check(path, ego=ego, camera=camera,
+                     **({"world_knobs": world_knobs} if world_knobs else {}))
     if not v.compiles:
         raise CompileError(f"{path}: {v.line()}")
     met = set(PROVIDED) | set(provides) | set(_models_provided())

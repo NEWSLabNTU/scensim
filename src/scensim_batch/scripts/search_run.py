@@ -129,7 +129,9 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     if any(d["source"] == "min_ttc" for d in behaviours) and not world_path:
         raise SystemExit("descriptor min_ttc needs the map: the world export (--world)")
     t0 = time.time()
-    c = compile_scenario(scenario, records, world)
+    # the point mass has no camera (scensim #53): the light (illumination knob, TimeOfDay)
+    # reaches no input of it, so its bindings are played back and named in run.json
+    c = compile_scenario(scenario, records, world, camera=False)
     names = [e.name for e in c.entities]
     if walker not in names:
         raise SystemExit(f"{scenario}: no entity {walker!r} (entities: {', '.join(names)})")
@@ -232,7 +234,9 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
                "outcomes": {o: ends.count(o) for o in sorted(set(ends))},
                "failed": sum(1 for x in rows if x["outcome"].get("failed")),
                "errors": sum(1 for x in rows if x["outcome"].get("error")),
-               "seconds": round(time.time() - t0, 1)}
+               "seconds": round(time.time() - t0, 1),
+               # scensim #53: the bindings the camera-less point mass plays back, by name
+               "played_back": list(c.verdict.played_back if c.verdict is not None else [])}
     if ttc:   # 092 K13 step v: a secondary output, not the failure
         mins = ttc.minimum()
         (out / "ttc.jsonl").write_text("".join(json.dumps({"slot": i, "min_ttc": v}) + "\n"
