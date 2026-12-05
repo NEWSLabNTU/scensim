@@ -119,3 +119,19 @@ def test_the_launch_file_starts_it_on_the_port_it_is_given(ws):
         log.close()
     assert r.returncode == 0, r.stdout + r.stderr + (ws / "launch.log").read_text()
     assert ": up, fake" in r.stdout
+
+
+# --- issue #154: a gate never skips these live tests ----------------------------------------
+def test_a_live_test_that_cannot_run_fails_where_the_gate_requires_it(monkeypatch):
+    monkeypatch.setenv("SCENSIM_TEST_REQUIRE_LIVE", "1")
+    with pytest.raises(pytest.fail.Exception, match="no pyzmq"):
+        _unavailable("no pyzmq")
+    monkeypatch.delenv("SCENSIM_TEST_REQUIRE_LIVE")
+    with pytest.raises(pytest.skip.Exception, match="no pyzmq"):
+        _unavailable("no pyzmq")
+
+
+def test_the_check_is_found_in_the_sourced_workspace_without_scensim_world_check(monkeypatch):
+    monkeypatch.delenv("SCENSIM_WORLD_CHECK", raising=False)
+    got = _check()
+    assert got is None or got.endswith("/lib/scensim_world_check/scensim_world_check")

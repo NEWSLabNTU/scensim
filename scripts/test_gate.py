@@ -19,6 +19,7 @@ if [ -n "${STUB_LOCK:-}" ]; then
 fi
 echo "stub env: MAKEFLAGS=${MAKEFLAGS:-} CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-} COLCON_DEFAULTS_FILE=${COLCON_DEFAULTS_FILE:-} PWD=$PWD"
 echo "stub gpu: CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES-unset}"
+echo "stub live: SCENSIM_TEST_PYDEPS=${SCENSIM_TEST_PYDEPS-unset} SCENSIM_TEST_REQUIRE_LIVE=${SCENSIM_TEST_REQUIRE_LIVE-unset}"
 [ "${STUB_FAIL:-}" = "$step" ] && { [ -n "${STUB_FIRST:-}" ] && echo "$STUB_FIRST"; echo "$step broke"; exit 3; }
 [ "${STUB_DIRTY:-}" = "$step" ] && echo dirt >> tracked.txt
 if [ "$step" = test ]; then
@@ -50,6 +51,15 @@ def repo(tmp_path):
 BLAS_OK = "echo 'OpenBLAS core: Haswell in /stub'; echo 'result: ok'"
 
 
+def pydeps(tmp_path, with_zmq=True):
+    """A stand-in for SCENSIM_TEST_PYDEPS (#154): a directory holding an importable `zmq`."""
+    d = tmp_path / ("pydeps" if with_zmq else "pydeps-empty")
+    (d / "zmq").mkdir(parents=True, exist_ok=True) if with_zmq else d.mkdir(exist_ok=True)
+    if with_zmq:
+        (d / "zmq" / "__init__.py").write_text("")
+    return str(d)
+
+
 def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, script=GATE,
          **stub_env):
     # the stub's own settings reach it through the clean environment's only door: a wrapper
@@ -59,9 +69,11 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, sc
     wrapper.chmod(0o755)
     carry = ("ISAAC_ROOT", "SCENSIM_BUILD_JOBS", "MAKEFLAGS", "CARGO_BUILD_JOBS",
              "COLCON_DEFAULTS_FILE", "CUDA_VISIBLE_DEVICES", "GATE_WRAP", "GATE_GPU",
-             "OPENBLAS_CORETYPE")
+             "OPENBLAS_CORETYPE", "SCENSIM_TEST_PYDEPS", "SCENSIM_TEST_REQUIRE_LIVE")
     env = {k: v for k, v in os.environ.items() if k not in carry}
+    env["SCENSIM_TEST_PYDEPS"] = pydeps(tmp_path)
     env.update(host or {})
+    env = {k: v for k, v in env.items() if v is not None}
     env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"),
                GATE_LOCK=str(tmp_path / "gate.lock"))
     # the BLAS check (#88): a stub in place of scripts/blas_check.py, which this repo lacks
@@ -142,7 +154,8 @@ def test_an_existing_directory_is_refused(tmp_path):
 def test_an_unknown_commit_is_refused(tmp_path):
     r, _ = repo(tmp_path)
     p = subprocess.run(["bash", str(GATE), "0" * 40], cwd=r, capture_output=True, text=True,
-                       env=dict(os.environ, SCENSIM_GATE_ROOT=str(tmp_path / "gates")))
+                       env=dict(os.environ, SCENSIM_GATE_ROOT=str(tmp_path / "gates"),
+                                SCENSIM_TEST_PYDEPS=pydeps(tmp_path)))
     assert p.returncode == 2 and "not a commit here" in p.stderr
 
 
@@ -159,7 +172,8 @@ def test_the_gate_carries_the_hosts_settings_and_names_them(tmp_path):
     assert "stub env: MAKEFLAGS=-j3 CARGO_BUILD_JOBS=4 COLCON_DEFAULTS_FILE=/c.yaml" in log
     assert "SOMETHING_ELSE" not in log
     line = p.stdout.strip().splitlines()[-1]
-    assert line.endswith("; carried .env MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE"), line
+    assert line.endswith("; carried .env MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE "
+                         "SCENSIM_TEST_PYDEPS"), line
 
 
 def test_gate_wrap_runs_every_step_under_it(tmp_path):
@@ -171,7 +185,8 @@ def test_gate_wrap_runs_every_step_under_it(tmp_path):
     p, _ = gate(r, stub, tmp_path, host={"GATE_WRAP": str(wrap)})
     assert p.returncode == 0, p.stderr
     assert [ln.split()[-1] for ln in marks.read_text().splitlines()] == ["lint", "build", "test", "check"]
-    assert p.stdout.strip().splitlines()[-1].endswith(f"; carried nothing; under {wrap}")
+    assert p.stdout.strip().splitlines()[-1].endswith(
+        f"; carried SCENSIM_TEST_PYDEPS; under {wrap}")
 
 
 # --- issue 269: a gate runs on the CPU unless GATE_GPU names a GPU ---------------------------
@@ -1040,3 +1055,34 @@ def test_a_host_without_openblas_passes_the_blas_step_and_says_so(tmp_path):
                                          "echo 'result: ok'")
     assert p.returncode == 0, p.stderr
     assert "; blas ok (not OpenBLAS); " in p.stdout.strip().splitlines()[-1]
+
+
+# --- issue #154: the live own-world tests need pyzmq, and a gate never skips them ------------
+
+def test_a_gate_without_scensim_test_pydeps_is_refused_naming_it_and_the_pip_command(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"SCENSIM_TEST_PYDEPS": None})
+    assert p.returncode == 2, p.stderr
+    assert "at pydeps:" in p.stderr and "SCENSIM_TEST_PYDEPS" in p.stderr, p.stderr
+    assert "pip install --target" in p.stderr and "pyzmq" in p.stderr, p.stderr
+    assert not d.exists()
+
+
+def test_a_scensim_test_pydeps_that_is_missing_or_lacks_pyzmq_is_refused(tmp_path):
+    r, stub = repo(tmp_path)
+    for i, bad in enumerate((str(tmp_path / "nowhere"), pydeps(tmp_path, with_zmq=False))):
+        p, d = gate(r, stub, tmp_path, dirname=f"g{i}", host={"SCENSIM_TEST_PYDEPS": bad})
+        assert p.returncode == 2, (bad, p.stderr)
+        assert "at pydeps:" in p.stderr and bad in p.stderr, p.stderr
+        assert "pip install --target" in p.stderr, p.stderr
+        assert not d.exists()
+
+
+def test_the_gate_carries_scensim_test_pydeps_and_requires_the_live_tests(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path)
+    assert p.returncode == 0, p.stderr
+    log = (d / "gate.log").read_text()
+    assert f"stub live: SCENSIM_TEST_PYDEPS={pydeps(tmp_path)} SCENSIM_TEST_REQUIRE_LIVE=1" \
+        in log, log
+    assert "SCENSIM_TEST_PYDEPS" in p.stdout.strip().splitlines()[-1]

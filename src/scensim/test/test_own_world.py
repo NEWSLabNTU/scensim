@@ -203,3 +203,20 @@ def test_the_fixture_world_despawns_an_unknown_handle_without_raising():
     r = subprocess.run([sys.executable, "-c", code, str(FIXTURES)], env=env,
                        capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == "ok", r.stderr
+
+
+# --- issue #154: a gate never skips these live tests ----------------------------------------
+def test_a_live_test_that_cannot_run_fails_where_the_gate_requires_it(monkeypatch):
+    monkeypatch.setenv("SCENSIM_TEST_REQUIRE_LIVE", "1")
+    with pytest.raises(pytest.fail.Exception, match="pyzmq is not importable"):
+        _unavailable("pyzmq is not importable")
+    monkeypatch.delenv("SCENSIM_TEST_REQUIRE_LIVE")
+    with pytest.raises(pytest.skip.Exception, match="pyzmq is not importable"):
+        _unavailable("pyzmq is not importable")
+
+
+def test_scensim_test_pydeps_reaches_the_world_servers_python(monkeypatch):
+    monkeypatch.setenv("SCENSIM_TEST_PYDEPS", "/deps/with/pyzmq")
+    monkeypatch.setenv("PYTHONPATH", "/before")
+    path = _server_env()["PYTHONPATH"].split(os.pathsep)
+    assert "/deps/with/pyzmq" in path and path[-1] == "/before"
