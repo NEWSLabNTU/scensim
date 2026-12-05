@@ -73,7 +73,7 @@ def test_no_data_directory_passes(tmp_path):
 def source(home: Path, runtime: str, trt_dir: str = ""):
     """scensim_tensorrt_source with the runtime probe stubbed, HOME at `home`."""
     return sp.run(["bash", "-c",
-                   f'source "{LIB}"; scensim_tensorrt_runtime_version() {{ echo "$1"; }}; '
+                   f'source "{LIB}"; rt="$1"; scensim_tensorrt_runtime_version() {{ echo "$rt"; }}; '
                    'scensim_tensorrt_source "$2"', "x", runtime, trt_dir],
                   capture_output=True, text=True, env={"HOME": str(home), "PATH": "/usr/bin:/bin"})
 
