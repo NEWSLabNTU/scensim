@@ -27,6 +27,8 @@ class KinematicWorld(World):
 
     def load(self, world, ground_paths, signals=(), request=None):
         self.bodies.clear()
+        # nothing here is drawn at random, so no seed applies (scensim #29)
+        return {"seed": 0, "seed_source": "none"}
 
     def spawn(self, handle, name, kind, subtype, center, dims, pose, model="",
               motion="KINEMATIC"):

@@ -28,6 +28,7 @@ def main(argv=None):
 
         def load(self, world, ground_paths, signals, request=None):
             self.poses.clear()
+            return {"seed": 0, "seed_source": "none"}   # nothing here is random
 
         def spawn(self, handle, name, kind, subtype, center, dims, pose, model="",
                   motion="KINEMATIC"):
