@@ -160,7 +160,7 @@ jobs:
           python3 scripts/check_gate_attestation.py --head "$HEAD" --base "origin/$BASE" --fetch origin \
             --event /tmp/pr.json \
             | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Docs, pins, package.xml, lane rules, ruff, rustfmt
+      - name: Docs, pins, package.xml, lane rules, rustfmt
         if: matrix.part == 'checks'
         run: |
           set -e
@@ -174,16 +174,12 @@ jobs:
           python3 -m pytest -q -p no:cacheprovider scripts/test_isaac_lane.py scripts/test_perf_rule.py \
             scripts/test_user_site_rule.py \
             --deselect scripts/test_user_site_rule.py::test_the_lanes_with_the_user_site_import_no_scipy_or_torch
-          # ruff: syntax errors and undefined names over everything, submodules included: what
-          # fails at run time, not style
-          ruff check --isolated --select E9,F63,F7,F82 --output-format github .
-          # ruff F (pyflakes: unused imports and variables, redefinitions) over this repository's
-          # own code; each submodule is linted in its own repository, so .gitmodules' paths are
-          # excluded, read here so that a new submodule cannot slip in or out of the list
-          subs=$(git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}' | paste -sd, -)
-          test -n "$subs"
-          ruff check --isolated --select F --extend-exclude "$subs" --output-format github .
           cargo +nightly fmt --check
+      - name: Lint (just lint, the gate's too; #144)
+        if: matrix.part == 'checks'
+        env:
+          RUFF_OUTPUT_FORMAT: github
+        run: just lint
       - name: clippy
         if: matrix.part == 'clippy'
         run: |

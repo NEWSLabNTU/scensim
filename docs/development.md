@@ -61,6 +61,7 @@ recipes. The ones you will use most:
 |---|---|
 | `just build` | colcon build of everything under `src/` (both workspaces' packages, see below) |
 | `just check` | `cargo +nightly fmt --check` and clippy with `-D warnings` |
+| `just lint` | ruff, as CI's `pr (checks)` job runs it: syntax errors and undefined names everywhere, pyflakes (`F`) over this repository's code, submodules excluded; that job and the gate both run it (#144) |
 | `just test` | Rust tests (cargo-nextest), the Python tests, the pin check (`scripts/check_pins.py`) and the time check (`scripts/test_sim_time.py`) |
 | `just install-hooks` | the git hooks (`scripts/hooks/`, `just setup` runs it): `pre-push` refuses a push to `main` whose commit fails the pin check (`scripts/check_pins.py --rev <the pushed commit>`), a docs-only edit included, since a `git commit -a` in a checkout whose submodules lag its pins reverts them silently; linked into the clone's hooks, so every worktree has it |
 | `just ci` | build + check + test |
@@ -234,8 +235,8 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
 - **The landing gate** (`just gate [commit:=HEAD]`, issue 191). Every change that lands is
   gated by it, whoever lands it. It makes a fresh worktree of the commit
   (`$SCENSIM_GATE_ROOT/gate-<sha8>`, a host setting, default `/var/tmp/$USER`) and runs
-  `just build`, `just test` and `just check` there from a clean environment. It carries the
-  host's settings: the calling checkout's `.env` is copied into the worktree, and of
+  `just lint`, `just build`, `just test` and `just check` there from a clean environment. It
+  carries the host's settings: the calling checkout's `.env` is copied into the worktree, and of
   `ISAAC_ROOT`, `SCENSIM_BUILD_JOBS`, `MAKEFLAGS`, `CARGO_BUILD_JOBS` and
   `COLCON_DEFAULTS_FILE`, those the caller sets are passed. Nothing else is.
   `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
@@ -256,7 +257,7 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   one line to quote when asking to land, for example:
 
   ```
-  gate ok <sha> tree <tree8> on <host> <time>: build test check clean;
+  gate ok <sha> tree <tree8> on <host> <time>: lint build test check clean;
       Isaac lane ran (942 tests); cpu-only; driver <sha8>; colcon-cargo-ros2 0.5.5;
       rustfmt <nightly>; carried .env MAKEFLAGS
   ```

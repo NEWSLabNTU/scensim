@@ -85,7 +85,7 @@ def test_a_clean_gate_passes_and_names_the_commit_and_versions(tmp_path):
                          text=True).stdout.strip()
     line = p.stdout.strip().splitlines()[-1]
     assert line.startswith(f"gate ok {sha} tree ")
-    assert "build test check clean; blas ok (Haswell); Isaac lane ran (937 tests)" in line
+    assert "lint build test check clean; blas ok (Haswell); Isaac lane ran (937 tests)" in line
     assert "colcon-cargo-ros2 " in line and "rustfmt " in line
     assert (d / "gate.txt").read_text().strip() == line
     assert "status after check: []" in (d / "gate.log").read_text()
@@ -170,7 +170,7 @@ def test_gate_wrap_runs_every_step_under_it(tmp_path):
     wrap.chmod(0o755)
     p, _ = gate(r, stub, tmp_path, host={"GATE_WRAP": str(wrap)})
     assert p.returncode == 0, p.stderr
-    assert [ln.split()[-1] for ln in marks.read_text().splitlines()] == ["build", "test", "check"]
+    assert [ln.split()[-1] for ln in marks.read_text().splitlines()] == ["lint", "build", "test", "check"]
     assert p.stdout.strip().splitlines()[-1].endswith(f"; carried nothing; under {wrap}")
 
 
