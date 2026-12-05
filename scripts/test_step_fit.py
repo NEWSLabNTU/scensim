@@ -49,8 +49,12 @@ def test_a_rising_step_fits_as_a_falling_one():
 def test_the_crossings_are_interpolated_between_frames():
     ts, ys = response(0.08, 0.06)
     f = F.fit(ts, ys, t0=1.0)
-    # a frame is 0.05 s; between-frame interpolation of a smooth curve does far better
-    assert abs(f.dead - 0.08) < 0.01 and abs(f.tau - 0.06) < 0.01
+    # interpolated, not the nearest frame: within half a frame even when tau is about a frame
+    # (0.06 s at 0.05 s frames: off by ~0.021 s); finer samples (substeps) do better
+    assert abs(f.dead - 0.08) < DT / 2 and abs(f.tau - 0.06) < DT / 2
+    ts, ys = response(0.08, 0.06, dt=DT / 16)
+    f = F.fit(ts, ys, t0=1.0)
+    assert abs(f.dead - 0.08) < 0.002 and abs(f.tau - 0.06) < 0.002
 
 
 def test_given_levels_override_the_read_ones():
