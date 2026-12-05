@@ -145,8 +145,10 @@ Notes on a checkout:
   `scripts/autoware_overlay.bash` moves). Without it `just ego-av` warns and runs stock
   Autoware, whose `blind_spot` never yields on a right turn (autoware_universe#13509).
 - **Fetch Autoware's TensorRT once** (`just setup-tensorrt`). Without it the stack runs
-  on the host's TensorRT. If that is not 10.8.0, Autoware rejects every engine it cached
-  and CenterPoint rebuilds at each start, which takes minutes.
+  on the host's TensorRT. If that is not 10.8.0, Autoware rejects every engine another
+  version built and CenterPoint rebuilds at each start, which takes minutes. An engine
+  10.8.0 built is worse: Autoware accepts it, cannot read it under another runtime and never
+  rebuilds it, so the Autoware recipes refuse to start, naming each such engine (#114).
 - **Restart the simulation side after a build.** It is long-lived and keeps running the old
   binary.
 - **The CARLA version is a Cargo feature** (`carla-0916` in both workspaces' `Cargo.toml`);
