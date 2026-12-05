@@ -61,7 +61,7 @@ fi
 # issue #154: the live own-world tests need pyzmq, which the host's Python may lack, and a gate
 # never skips them (SCENSIM_TEST_REQUIRE_LIVE below): SCENSIM_TEST_PYDEPS, a host setting, names
 # a directory holding it, and a gate without one is refused before it starts
-pydeps_fix="python3 -m pip install --target <dir> pyzmq, then set SCENSIM_TEST_PYDEPS=<dir> (a host setting, in .env)"
+pydeps_fix="set SCENSIM_TEST_PYDEPS=<dir> in .env (a host setting), then run just setup-test-deps"
 if [ -z "${SCENSIM_TEST_PYDEPS:-}" ]; then
     echo "gate FAILED $commit at pydeps: SCENSIM_TEST_PYDEPS is unset: the gate's live" \
          "own-world tests need pyzmq (#154); $pydeps_fix" >&2
