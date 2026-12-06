@@ -214,7 +214,7 @@ class ExportFileTest(unittest.TestCase):
             W.LaneletWorld.load(f)                                       # no map: no check
             f.write_text(json.dumps(dict(doc, version=99)))
             with self.assertRaisesRegex(ValueError,
-                                        f"a v99 export .*not v3 or v{map_export.VERSION}"):
+                                        f"a v99 export .*not v3, v4 or v{map_export.VERSION}"):
                 W.LaneletWorld.load(f)
             # issue 194: an export on lanelet2's centreline is refused with its cause
             f.write_text(json.dumps(dict(doc, version=2)))
