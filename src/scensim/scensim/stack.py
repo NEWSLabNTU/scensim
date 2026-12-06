@@ -63,7 +63,6 @@ from scensim import overlays as overlaysmod, vehicles as vehiclesmod, world as w
 from scensim import launcher as launchermod, timeline as timelinemod, tools as toolsmod
 from scensim import attachments as attachmentsmod, autoware as autowaremod
 from scensim import component as componentmod
-from scensim import groups as groupsmod
 from scensim import assets as assetsmod
 from scensim.config import ConfigError
 
@@ -77,7 +76,7 @@ WEATHER_PENDING, WEATHER_APPLIED, WEATHER_FAILED = "pending", "applied", "failed
 WEATHER_RETRY = 5.0       # s between set_weather attempts while the bridge does not serve it
 WEATHER_DEADLINE = 600.0  # s of attempts after the simulator is up before the stack fails
 RESPAWN_DELAY = 5.0   # as stack.launch.py's nested launches
-STOP_GRACE = 20.0     # SIGINT, then SIGTERM, then SIGKILL
+STOP_GRACE = 20.0     # the launch alone, then its group SIGTERM, then SIGKILL (#180)
 LOAD_RESTARTS = 2     # restarts of a pilot whose start did not load its composables (088, 064)
 EXITS_UNREADY = 2     # a pilot ending this often before it was ready fails the stack (089)
 # Issue 216's serial start: autoware pilots sharing a data_path whose engines would be built at
@@ -1473,18 +1472,9 @@ def check_ready(cmd, env, timeout=60, why: list = None, stop=None) -> bool:
 
 
 def _end_group(proc, grace=2.0):
-    """End a check started in its own session, its whole group, and reap it: SIGINT, then
-    SIGTERM after ``grace`` s, then SIGKILL."""
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            break
-        try:
-            proc.communicate(timeout=grace)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """End a check started in its own session, its whole group, and reap it: the process
+    first, then its group, ``grace`` s apart (``scensim.launcher.stop``, #180)."""
+    launchermod.stop([proc], grace=grace, term_wait=grace, kill_wait=grace)
     proc.communicate()
 
 
@@ -1669,42 +1659,14 @@ def exited_why(console, code, offset=0):
 
 
 def stop_processes(procs, grace=STOP_GRACE):
-    """SIGINT to every process group, then SIGTERM, then SIGKILL, waiting for all at once.
-    A group is stopped when none of it is left, not when its leader exits: `ros2 launch`
-    can exit on SIGINT before its children do (roadmap 079, step 3), and what it leaves in
-    the group gets the next signal. The leader is polled every 50 ms; the group, a scan of
-    /proc, only once its leader is gone and at most every GROUP_POLL."""
-    procs = [p for p in procs if p is not None]
-    checked = {}  # pid -> when the group was last scanned
-
-    def alive(p):
-        if p.poll() is None:
-            return True
-        now = time.time()
-        if now - checked.get(p.pid, 0.0) < GROUP_POLL:
-            return True
-        checked[p.pid] = now
-        return groupsmod.group_alive(p.pid)
-
-    live = [p for p in procs if alive(p)]
-    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, 10.0), (signal.SIGKILL, 5.0)):
-        if not live:
-            return
-        for p in live:
-            try:
-                os.killpg(p.pid, sig)
-            except (ProcessLookupError, PermissionError):
-                pass
-        checked.clear()  # after a signal, look again at once
-        deadline = time.time() + wait
-        while time.time() < deadline:
-            live = [p for p in live if alive(p)]
-            if not live:
-                return
-            time.sleep(0.05)
+    """Stop every launch at once, by ``scensim.launcher.stop`` (#180): each launch alone first,
+    SIGINT, or SIGTERM when it ignores SIGINT, then whatever is left of its group, SIGTERM,
+    then SIGKILL. A group is stopped when none of it is left, not when its leader exits:
+    `ros2 launch` can exit on SIGINT before its children do (roadmap 079, step 3). A group
+    SIGINT first, the old ladder, respawned the children of a launch that ignored SIGINT."""
+    launchermod.stop(procs, grace=grace)
 
 
-GROUP_POLL = 0.5  # s between scans of /proc for what a leader left in its group
 
 
 KEEPER_STOP_TIMEOUT = 90.0  # s: the keeper's own stop, pilots (up to 35 s) then CARLA (35 s)

@@ -133,6 +133,38 @@ def test_what_the_launch_leaves_in_its_group_gets_sigterm_then_sigkill(tmp_path)
         p.wait()
 
 
+def test_a_launch_already_gone_leaves_its_group_to_sigterm_at_once():
+    # the leader exited (and was reaped) leaving a child: no grace for a launch that is not
+    # there, its group gets SIGTERM straight away
+    code = ("import subprocess, sys\n"
+            "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n")
+    p = _start(code)
+    p.wait()
+    time.sleep(0.2)
+    assert groups.group_alive(p.pid)
+    t0 = time.time()
+    try:
+        assert launcher.stop([p], grace=30.0, term_wait=5.0, kill_wait=2.0)
+        assert time.time() - t0 < 5.0
+    finally:
+        if groups.group_alive(p.pid):
+            os.killpg(p.pid, signal.SIGKILL)
+
+
+def test_the_shell_helper_stops_alike(tmp_path):
+    p, log = _launch(tmp_path, ignore=True)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                          "scripts", "stop_launch.sh")
+    try:
+        r = subprocess.run(["bash", script, str(p.pid), "5"], timeout=30)
+        p.wait(timeout=5)
+        assert r.returncode == 0 and p.returncode == 0
+        assert log.read_text().count("started") == 1, log.read_text()
+    finally:
+        if groups.group_alive(p.pid):
+            os.killpg(p.pid, signal.SIGKILL)
+
+
 def test_a_pid_or_nothing_is_taken_too():
     p = _start(SLEEPER)
     try:
