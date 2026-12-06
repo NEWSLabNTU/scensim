@@ -107,5 +107,28 @@ class SignalsAsSSv2(unittest.TestCase):
             batch_run(bare, XOSC)
 
 
+class BulbReadersRefused(unittest.TestCase):
+    """The batch keeps a stop flag per light, not its bulbs (133, 2026-12-06): a condition that
+    reads a light's state stays refused by name; porting one brings the bulb sets back."""
+
+    def test_signal_conditions_are_refused_by_name(self):
+        import tempfile
+        from scensim_sampler import subset
+        conds = {
+            "TrafficSignalCondition": '<TrafficSignalCondition name="43763" state="red" />',
+            "TrafficSignalControllerCondition":
+                '<TrafficSignalControllerCondition trafficSignalControllerRef="main" phase="stop" />',
+        }
+        for tag, cond in conds.items():
+            text = XOSC.read_text().replace(
+                '<SimulationTimeCondition value="2.5" rule="greaterThan" />', cond)
+            with tempfile.TemporaryDirectory() as tmp:
+                x = Path(tmp) / "case.xosc"
+                x.write_text(text)
+                v = subset.check(x)
+            self.assertFalse(v.compiles, tag)
+            self.assertIn(tag, v.line(), tag)
+
+
 if __name__ == "__main__":
     unittest.main()
