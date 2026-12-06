@@ -98,3 +98,36 @@ def test_the_result_carries_the_mark_and_the_pose_sources():
     with pytest.raises(ResultError):
         RunResult("r", "passed", pose_source={"ego": "odom"}).to_json()
     assert "pilot_truth_pose" in results.DEBUG_OPTIONS
+
+
+# --- 133 (c): any pilot declaring ground_truth among its inputs, the same rule ---------------
+
+TB_LAUNCH = ("simulator: carla\nassets: []\n{purpose}pilots:\n  ego: {{kind: launch, "
+             "launch: \"scensim_launch simple.launch.py\", agent: own, vehicle: tesla_model3, "
+             "inputs: [map, ground_truth]}}\n")
+
+
+def _launch_project(host, purpose=None):
+    from test_project import make
+    return make(host["tmp"], TB_LAUNCH.format(
+        purpose=f"purpose: {purpose}\n" if purpose else ""))
+
+
+def test_a_pilot_declaring_ground_truth_is_refused_outside_a_debug_testbench(host):
+    d = _launch_project(host)
+    assert project.pilot_truth(_bound(d).spec, d)
+    with pytest.raises(stack.StackRefused) as e:
+        stack.pilot_entry(_bound(d), d, CTX)
+    assert str(e.value) == (
+        "pilots.ego (ego): inputs [ground_truth] gives the pilot the car's true pose (a debug "
+        "pilot); a run refuses it unless the testbench says purpose: debug (issue 202)")
+    from test_project import scenario_checks
+    assert [f for f in scenario_checks(d) if "inputs [ground_truth]" in f.what and not f.note]
+
+
+def test_in_a_debug_testbench_it_starts_marked(host):
+    d = _launch_project(host, purpose="debug")
+    stack.pilot_entry(_bound(d), d, CTX)
+    pilots = [{"entity": "ego", "spec": _bound(d).spec}]
+    assert run.debug_options(pilots, d) == ["pilot_truth_pose"]
+    assert run.pose_sources(pilots, d) == {}   # not a simple pilot: no pose_source of its own
