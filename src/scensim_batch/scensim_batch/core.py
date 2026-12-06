@@ -249,6 +249,7 @@ class BatchRun:
             preroll(self)     # its first step clears `first`: the sensors have read by then
         if self.defaults:
             self._reset_vehicles(mask)
+            self.vehicles.signals = self.signals     # StopAtTrafficLight reads the slot's lights
             self.job = torch.where(mask[:, None], torch.zeros_like(self.job), self.job)
             self.vjob = torch.where(mask[:, None], torch.zeros_like(self.vjob), self.vjob)
         self.clock = torch.where(mask, torch.full_like(self.clock, self.a0), self.clock)

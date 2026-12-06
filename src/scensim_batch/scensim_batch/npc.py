@@ -56,6 +56,12 @@ class Constraints:
 
 # --- the planner: LongitudinalSpeedPlanner, vectorised ------------------------------------
 
+def traffic_signals_stop_margin():
+    """StopAtTrafficLight's hard-coded stop margin (traffic_signals.STOP_MARGIN, 1.0 m)."""
+    from scensim_batch.traffic_signals import STOP_MARGIN
+    return STOP_MARGIN
+
+
 def plan_linear_jerk(target, v, a, c, dt):
     accelerating = v <= target
     down_lo = torch.maximum(-c.max_deceleration, (target - v) / dt)
@@ -264,7 +270,8 @@ class DefaultVehicles:
         self.performance = None
         self.see_around = (torch.ones_like(self.active) if see_around is None else see_around)
         self.target = torch.full_like(s0, math.nan)   # NaN: no SpeedAction yet
-        self.mode = torch.zeros_like(s0, dtype=torch.int8)   # 0 follow lane, 1 follow front, 2 move backward
+        # 0 follow lane, 1 follow front, 2 move backward, 3 stop at a traffic light
+        self.mode = torch.zeros_like(s0, dtype=torch.int8)
         # SSv2's LaneChange (behavior_tree_plugin LaneChangeAction, FORCE policy): a Hermite
         # curve per vehicle, its coefficients (a, b, c, d) x and y [N, E, 4, 2], its length
         # (HermiteCurve::getLength(100)), the arc travelled along it, the velocity forced on it,
@@ -288,6 +295,12 @@ class DefaultVehicles:
         # follow_lane_action.cpp 90-95), so the vehicle stands at its pose at speed 0; its route
         # here is a straight line from that pose, never driven (scensim issue 51)
         self.held = torch.zeros_like(self.active)
+        # 092 K2.3 signals: the slot's lights (traffic_signals.BatchSignals, BatchRun sets it),
+        # None without signals; and each vehicle's stop lines along its route, rebuilt on the
+        # host when the route is (light_distance)
+        self.signals = None
+        self._stop_for = None
+        self._stop_s = self._stop_col = self._stop_blk = None
 
     def limits(self):
         """The constraints the planner uses: `c` clamped to [0, performance], as SSv2 stores
@@ -464,6 +477,111 @@ class DefaultVehicles:
             return []
         return rp.cut(self.world.length, chain, lp[0], lp[1], horizon)
 
+    # --- StopAtTrafficLight (092 K2.3 signals) ---------------------------------------------
+
+    def _segments(self, k, d):
+        """Vehicle d's route in slot k as (s0, span, Hermite) per segment, the cubic
+        Routes.pose interpolates between its samples (a chord without `spacing`)."""
+        from scensim_batch.catmull import Hermite
+        pts = self.routes.points[k, d].tolist()
+        s_at = self.routes.s[k, d].tolist()
+        last = len(pts) - 1
+        out = []
+        for i in range(last):
+            span = s_at[i + 1] - s_at[i]
+            if span <= 0:
+                continue
+            p0, p1 = pts[i], pts[i + 1]
+            dd = [p1[j] - p0[j] for j in (0, 1)]
+            if self.routes.smooth:
+                pm, p2 = pts[max(i - 1, 0)], pts[min(i + 2, last)]
+                in0 = [(p1[j] - pm[j]) * 0.5 for j in (0, 1)]
+                in1 = [(p2[j] - p0[j]) * 0.5 for j in (0, 1)]
+                m0 = in0 if i > 0 else [2 * dd[j] - in1[j] for j in (0, 1)]
+                m1 = in1 if i + 1 < last else [2 * dd[j] - in0[j] for j in (0, 1)]
+            else:
+                m0 = m1 = dd
+            c = [(2 * p0[j] + m0[j] - 2 * p1[j] + m1[j], -3 * p0[j] - 2 * m0[j] + 3 * p1[j] - m1[j],
+                  m0[j], p0[j]) for j in (0, 1)]
+            out.append((s_at[i], span, p0, p1, c))
+        return out, Hermite
+
+    def _crossings(self, segments, hermite, line):
+        """Every s where the stop line (its closed polygon's edges) crosses the route
+        (CatmullRomSpline::getCollisionPointsIn2D, traffic_signals._collisions)."""
+        poly = [tuple(p[:2]) for p in line]
+        edges = list(zip(poly, poly[1:])) + [(poly[-1], poly[0])]
+        xs, ys = [p[0] for p in poly], [p[1] for p in poly]
+        out = set()
+        for s0, span, p0, p1, c in segments:
+            reach = span                 # a cubic between two samples stays within a span of them
+            if (max(p0[0], p1[0]) + reach < min(xs) or min(p0[0], p1[0]) - reach > max(xs)
+                    or max(p0[1], p1[1]) + reach < min(ys) or min(p0[1], p1[1]) - reach > max(ys)):
+                continue
+            h = hermite(c[0], c[1], (0.0, 0.0, 0.0, 0.0))
+            for a, b in edges:
+                out |= {s0 + u * span for u in h.collisions(a, b)}
+        return sorted(out)
+
+    def _stop_table(self):
+        """Each vehicle's stop lines along its route, for the lights on it: entries of
+        (s on the route, the light's column, its line's order); a host computation, made again
+        only when the route is (a new Routes: a re-plan, a lane change's end, a reset)."""
+        if self.routes is self._stop_for:
+            return
+        self._stop_for = self.routes
+        sig = getattr(self.world, "signals", None) if self.world is not None else None
+        n, e = self.s.shape
+        if sig is None or self.chains is None or self.signals is None:
+            self._stop_s = None
+            return
+        from scensim_batch import traffic_signals as T
+        view = {"lanelets": {str(k): {"traffic_lights": v.get("traffic_lights", [])}
+                             for k, v in self.world.lanelets.items()}, **sig}
+        col = {light: i for i, light in enumerate(self.signals.lights)}
+        rows = []
+        for k in range(n):
+            for d in range(e):
+                chain = self.chains[k][d] or []
+                lights = list(dict.fromkeys(T.lights_on_path(view, chain)))
+                ent = []
+                if lights:
+                    segs, hermite = self._segments(k, d)
+                    for light in lights:
+                        for order, line in enumerate(T.stop_lines(view, light)):
+                            for sc in self._crossings(segs, hermite, line):
+                                ent.append((sc, col[light], order))
+                rows.append(ent)
+        m = max(1, max(len(r) for r in rows))
+        S = torch.full((n * e, m), math.inf, dtype=torch.float64)
+        C = torch.zeros((n * e, m), dtype=torch.int64)
+        B = torch.zeros((n * e, m, m), dtype=torch.bool)
+        for r, ent in enumerate(rows):
+            for a, (sc, c, o) in enumerate(ent):
+                S[r, a], C[r, a] = sc, c
+                for b, (_, c2, o2) in enumerate(ent):
+                    B[r, a, b] = c2 == c and o2 < o
+        dev = self.s.device
+        self._stop_s = S.reshape(n, e, m).to(dev)
+        self._stop_col = C.reshape(n, e, m).to(dev)
+        self._stop_blk = B.reshape(n, e, m, m).to(dev)
+
+    def light_distance(self, horizon):
+        """SSv2's getDistanceToActiveTrafficLightStopLine on the subspline [s, s + horizon]
+        (traffic_signals.active_stop_line_distance) [N, E], inf where none: per light requiring
+        a stop, its first stop line (in element order) the subspline crosses, that line's first
+        crossing; the nearest over lights. No host read once the table is built."""
+        self._stop_table()
+        if self._stop_s is None:
+            return torch.full_like(self.s, math.inf)
+        n, e, m = self._stop_s.shape
+        stop = self.signals.stop.gather(1, self._stop_col.reshape(n, e * m)).reshape(n, e, m)
+        ahead = self._stop_s - self.s[:, :, None]
+        inside = (ahead >= 0) & (ahead <= horizon[:, :, None])
+        blocked = (self._stop_blk & inside[:, :, None, :]).any(-1)
+        ok = inside & ~blocked & stop
+        return torch.where(ok, ahead, torch.full_like(ahead, math.inf)).min(-1).values
+
     def front(self, others=None):
         """Distance to the front entity on each vehicle's path, inf where none: SSv2's
         getDistanceToFrontEntity (the cone, the horizon, splineDistanceToBoundingBox)."""
@@ -540,9 +658,21 @@ class DefaultVehicles:
         # hand-off is not re-tested while the stop distance shrinks under braking (seats'
         # k24_npc_stops_for_ego: re-testing it dropped the follower out for a step at step 11
         # and reset its deceleration, 0.90 m off)
+        # StopAtTrafficLight (092 K2.3 signals): the active stop line within the horizon
+        # clamp(5 v, 20, 50) (ActionNode::getHorizon). Running, it is resumed alone while it
+        # finds one (BT.CPP's non-reactive Fallback; it reads no front entity); when it fails
+        # the tree starts again at FollowLane, this frame. FollowLane fails on it after its
+        # front-entity test, and FollowFrontEntity, before StopAtTrafficLight, then runs if any
+        # front entity is on its trajectory (follow_front_entity_action.cpp 97-139).
+        h_light = torch.clamp(self.v * 5.0, 20.0, 50.0)
+        d_light = self.light_distance(h_light)
+        # reversing, every one of them fails on its empty waypoints (MoveBackward's frame)
+        light = self.see_around & (d_light <= h_light) & (self.v >= 0)
+        stopping = (self.mode == 3) & light
         running = (self.mode == 1) & torch.isfinite(d)
-        follow = self.see_around & torch.isfinite(d) & (
-            running | (d <= stop + L + FRONT_ENTITY_STOP_MARGIN))
+        follow = ~stopping & self.see_around & torch.isfinite(d) & (
+            running | (d <= stop + L + FRONT_ENTITY_STOP_MARGIN) | light)
+        at_light = light & ~follow
         stable = stop + L + FRONT_ENTITY_MARGIN
         requested = torch.where(d <= stop, torch.zeros_like(d),
                                 torch.where(d >= stable, v_front + SPEED_STEP, v_front))
@@ -562,6 +692,15 @@ class DefaultVehicles:
         backward = self.v < 0
         enter = backward & (self.mode != 2) & self.see_around
         local = torch.where(follow, requested, target)
+        # StopAtTrafficLight's target (stop_at_traffic_light_action.cpp 73-139): 0 once the
+        # rest distance d - (length / 2 + 1.0) is below the stop distance, else the current
+        # speed; the smaller of that and the input target where a SpeedAction set one
+        halt = at_light | stopping
+        rest = d_light - (L * 0.5 + traffic_signals_stop_margin())
+        t_light = torch.where(rest < stop, torch.zeros_like(self.v), self.v)
+        t_light = torch.where(torch.isnan(self.target) | (self.target > t_light), t_light,
+                              self.target)
+        local = torch.where(halt, t_light, local)
         local = torch.where(backward, target, local)
         v1, a1, j1 = dynamic_states(local, lim, self.v, self.a, dt)
         ds = (v1 + self.v) / 2.0 * dt
@@ -582,6 +721,6 @@ class DefaultVehicles:
                                      torch.where(on, j1, self.jerk))
         # a lane change is the root's other branch: the tree starts over after it
         mode = torch.where(backward, torch.full_like(self.mode, 2),
-                           follow.to(torch.int8))
+                           torch.where(halt, torch.full_like(self.mode, 3), follow.to(torch.int8)))
         self.mode = torch.where(on, mode, torch.zeros_like(mode)).to(torch.int8)
         return self.poses()
