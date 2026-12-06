@@ -40,6 +40,7 @@ from pathlib import Path
 
 from scensim import claim as claimmod
 from scensim import error_classes
+from scensim import results as resultsmod
 
 STREAM = "claim"
 RUNS = "runs.jsonl"
@@ -201,6 +202,15 @@ def _read(path, default):
         return default
 
 
+def check_draw(run_dir, result):
+    """Issue 202: a draw whose pilot drove on the car's true pose stops the claim (NotEvaluable);
+    a lost draw (no run directory) is the claim's to count."""
+    if run_dir is not None:
+        why = resultsmod.not_evaluable(run_dir, result)
+        if why:
+            resultsmod.refuse_not_evaluable([run_dir], "claim")
+
+
 def _lines(claim_dir):
     p = Path(claim_dir) / RUNS
     if not p.is_file():
@@ -266,6 +276,7 @@ def run_claim(claim_dir: Path, ctx, runner=None, draw=None, seat=None) -> str:
             sample = _read(run_dir / "sample.json", {}) if run_dir else {}
             if result is None:
                 run_dir = None
+            check_draw(run_dir, result)
             j = judge(spec, table, result, sample, scales)
             if j["outcome"] is not None:
                 _step(tests, j["outcome"], cells)
@@ -336,7 +347,7 @@ def main(argv=None, out=None) -> int:
         ctx = runmod.context(project, seat=a.seat, wait=a.wait, start=a.start_stack, out=out)
         state = run_claim(d, ctx, seat=a.seat)
     except (claimmod.ClaimRefused, error_classes.TableError, config.ConfigError,
-            runmod.Refused, runmod.NoStack) as e:
+            runmod.Refused, runmod.NoStack, resultsmod.NotEvaluable) as e:
         sys.stderr.write(f"scensim claim: {e}\n")
         return 2
     except KeyboardInterrupt:

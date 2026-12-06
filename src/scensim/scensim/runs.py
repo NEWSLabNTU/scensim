@@ -228,10 +228,15 @@ def _workspace(r) -> str:
     return "~" + ws[len(home):] if ws == home or ws.startswith(home + "/") else ws
 
 
-def verdict_text(r) -> str:
-    """A run's verdict for a listing; a debug run's says so (issue 195)."""
+def verdict_text(r, run_dir=None) -> str:
+    """A run's verdict for a listing; a debug run's says so (issue 195), and a run labelled
+    truth-fed (issue 202: LABEL-truth-fed.md beside it) too."""
     v = (r or {}).get("verdict", "(none)")
-    return f"{v} (debug)" if (r or {}).get("debug") else v
+    if (r or {}).get("debug"):
+        return f"{v} (debug)"
+    if run_dir is not None and (Path(run_dir) / results.TRUTH_FED_LABEL).is_file():
+        return f"{v} (truth-fed)"
+    return v
 
 
 def cmd_list(args, out):
@@ -239,7 +244,7 @@ def cmd_list(args, out):
     rows = [("RUN", "VERDICT", "SCENARIO", "DURATION", "WORKSPACE")]
     for d in run_dirs(root):
         r = load(d)
-        rows.append((d.name, verdict_text(r), _scenario_name(r), _duration(r),
+        rows.append((d.name, verdict_text(r, d), _scenario_name(r), _duration(r),
                      _workspace(r)))
     table(rows, out)
     return EXIT_OK
@@ -275,6 +280,8 @@ def _header(d, r, out):
     out.write(f"verdict   {r.get('verdict')}\n")
     if r.get("debug"):
         out.write(f"debug     {', '.join(r['debug'])}; {results.DEBUG_NOTE}\n")
+    if (Path(d) / results.TRUTH_FED_LABEL).is_file():
+        out.write(f"truth-fed {results.TRUTH_FED_LABEL}; {results.DEBUG_NOTE}\n")
     if r.get("reason"):
         out.write(f"reason    {r['reason']}\n")
     out.write(f"scenario  {(r.get('scenario') or {}).get('file', '-')}\n")
@@ -579,6 +586,7 @@ def cmd_fidelity(args, out):
             raise Refused(f"{p}: not a run or a directory of runs")
     if not dirs:
         raise NoRuns(" ".join(args.dirs))
+    results.refuse_not_evaluable(dirs, "runs fidelity")
     rep = sampled.fidelity(dirs)
     rows = [[p["record"][:12], p["original"], p["replay"],
              "{verdict}/{contact}/{end}".format(**p["original_outcome"]),
@@ -608,6 +616,11 @@ def cmd_coverage(args, out):
     except ImportError:
         raise Refused("runs coverage needs scensim_sampler (just build)") from None
     dirs = args.dirs or [str(runs_root(args))]
+    found = []
+    for p in map(Path, dirs):
+        found += [p] if (p / "result.json").is_file() else (
+            [c for c in sorted(p.iterdir()) if c.is_dir()] if p.is_dir() else [])
+    results.refuse_not_evaluable(found, "runs coverage")
     argv = ["coverage", *dirs, "--failure", args.failure]
     for flag, v in (("--catalogue", args.catalogue), ("-t", args.t), ("--json", args.json)):
         if v is not None:
@@ -671,7 +684,7 @@ def main(argv=None, out=None) -> int:
         return {"list": cmd_list, "show": cmd_show, "why": cmd_why, "prune": cmd_prune,
                 "summary": cmd_summary, "fidelity": cmd_fidelity,
                 "coverage": cmd_coverage}[args.cmd](args, out)
-    except Refused as e:
+    except (Refused, results.NotEvaluable) as e:
         sys.stderr.write(f"runs: {e}\n")
         return EXIT_REFUSED
     except NoRuns as e:

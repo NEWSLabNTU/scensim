@@ -27,6 +27,7 @@ from pathlib import Path
 
 from scensim import claim as claimmod
 from scensim import claim_run
+from scensim import results as resultsmod
 
 SCHEMA = "scensim.claim/1"
 VERDICTS = ("holds", "not_shown", "refuted", "void", "open")
@@ -78,8 +79,10 @@ def report(claim_dir: Path) -> dict:
     """The claim's result (schema scensim.claim/1)."""
     from scensim_sampler import claimtest   # noqa: PLC0415
     d = Path(claim_dir)
-    spec = claimmod.load_opened(d)
     lines = claim_run._lines(d)
+    # issue 202: no draw whose pilot drove on the car's true pose is counted
+    resultsmod.refuse_not_evaluable([x.get("run_dir") for x in lines], "claim")
+    spec = claimmod.load_opened(d)
     tests = _replay(spec, lines)
     state = claim_run._state(tests)
     counted = [x for x in lines if x.get("outcome") is not None]

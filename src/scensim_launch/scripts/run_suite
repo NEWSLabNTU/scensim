@@ -22,7 +22,9 @@ out SSv2's initialize timeout. With --physical-verdict, each scenario also gets 
 `carla_contact` testcase from the bridge's contact reports for its run window
 (`physical_verdict`, roadmap 021): it fails when CARLA saw the ego touch something the
 scenario did not declare in csbExpectedContacts. Exit status is 0 only if every testcase
-of every scenario passed.
+of every scenario passed. A scenario run while the ego's agent was registered as a truth_debug
+pilot ("simple_pilot (truth_debug)", issue 202) is a debug run: its summary line ends with
+[debug: pilot_truth_pose; not an evaluation], suite.json says so, and the exit status is 4.
 
 Between scenarios (roadmap 030): after each scenario run_suite asks the relay how the ego
 agent's reset went (`scensim_agent.Commander.query`), tells the agent the verdict
@@ -92,6 +94,7 @@ class ScenarioResult:
     reset: Optional[dict] = None  # the agent's reset for this scenario (relay's record)
     restarted: bool = False  # ran on an agent restarted after the previous scenario
     restart: Optional[dict] = None  # the restart done after this scenario, if any
+    debug: Optional[List[str]] = None  # issue 202: ["pilot_truth_pose"] on a truth_debug ego
 
     @property
     def passed(self) -> bool:
@@ -221,6 +224,8 @@ def summary_line(r: ScenarioResult) -> str:
                                                       else "") + "]"
     if r.restarted:
         line += " [restarted agent]"
+    if r.debug:
+        line += f" [debug: {', '.join(r.debug)}; not an evaluation]"
     bad = [c for c in r.cases if c.kind != "pass"]
     if bad:
         first = bad[0]
@@ -337,6 +342,39 @@ def query_agents(relay: str, entities: List[str], timeout: float = 5.0) -> dict:
             if len(answers) == len(entities):
                 return answers
     raise OSError("the relay closed the connection before answering")
+
+
+# Issue 202: a simple pilot on the car's true pose registers as "simple_pilot (truth_debug)";
+# a suite run on it is a debug run, never an evaluation (scensim's EXIT_DEBUG, 4).
+EXIT_DEBUG = 4
+
+
+def truth_fed_agent(name: Optional[str]) -> bool:
+    return "(truth_debug)" in (name or "")
+
+
+def agent_name(relay: str, entity: str, timeout: float = 5.0) -> Optional[str]:
+    """The registered agent's name for ``entity`` (the relay's query reply), or None."""
+    host, port = relay_address(relay)
+    with socket.create_connection((host, port), timeout=timeout) as s:
+        s.settimeout(timeout)
+        f = s.makefile("rw")
+        for m in ({"type": "register", "role": "commander", "agent": "run_suite"},
+                  {"type": "query", "id": 1, "entity": entity}):
+            f.write(json.dumps({**m, "v": 1}) + "\n")
+        f.flush()
+        for line in f:
+            m = json.loads(line)
+            if m.get("type") == "reply" and m.get("id") == 1:
+                return m.get("agent") if m.get("registered") else None
+    return None
+
+
+def exit_status(passed: int, total: int, debug: bool) -> int:
+    """0 when every scenario passed, 1 otherwise; a debug suite's is EXIT_DEBUG whatever."""
+    if debug:
+        return EXIT_DEBUG
+    return 0 if passed == total else 1
 
 
 def preflight(scenario: Path, relay: str, ego_entity: str = "ego") -> Optional[str]:
@@ -654,13 +692,18 @@ class Ladder:
         return record
 
 
-def write_suite_json(results: List[ScenarioResult], path: Path) -> None:
+def write_suite_json(results: List[ScenarioResult], path: Path,
+                     debug: Optional[List[str]] = None) -> None:
     rows = [{"stem": r.stem, "path": str(r.path), "passed": r.passed,
              "seconds": round(r.seconds, 1), "reset": r.reset, "restarted": r.restarted,
              "restart": r.restart,
              "cases": [{"name": c.name, "kind": c.kind, "message": c.message}
-                       for c in r.cases]} for r in results]
-    path.write_text(json.dumps({"scenarios": rows}, indent=1) + "\n")
+                       for c in r.cases], **({"debug": r.debug} if r.debug else {})}
+            for r in results]
+    doc = {"scenarios": rows}
+    if debug:
+        doc = {"debug": list(debug), **doc}
+    path.write_text(json.dumps(doc, indent=1) + "\n")
 
 
 def _physical_verdict():
@@ -781,10 +824,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         for i, (scenario, stem) in enumerate(zip(scenarios, stems), 1):
             print(f"[run_suite] ({i}/{len(scenarios)}) {stem}: {scenario}", flush=True)
+            truth_fed = False
+            if not args.no_preflight:
+                try:
+                    truth_fed = truth_fed_agent(agent_name(args.relay, args.ego_entity))
+                except (OSError, ValueError):
+                    truth_fed = False   # the pre-flight names an unreachable relay itself
             r = run_one(scenario, stem, results_dir, args.extra,
                         args.timeout_per_scenario, env,
                         relay=None if args.no_preflight else args.relay,
                         ego_entity=args.ego_entity)
+            if truth_fed:
+                r.debug = ["pilot_truth_pose"]
             if pv is not None:
                 add_physical_verdict(r, contacts_dir, args.min_impulse, pv)
             if ladder is not None and r.preflight_error is None:
@@ -798,15 +849,19 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(summary_line(r), flush=True)
             # Written after every scenario, so an interrupted suite still leaves a verdict.
             build_suite_xml(results).write(suite_path, encoding="utf-8", xml_declaration=True)
-            write_suite_json(results, results_dir / "suite.json")
+            write_suite_json(results, results_dir / "suite.json",
+                             debug=["pilot_truth_pose"] if any(x.debug for x in results)
+                             else None)
     except KeyboardInterrupt:
         print("[run_suite] interrupted", file=sys.stderr)
         build_suite_xml(results).write(suite_path, encoding="utf-8", xml_declaration=True)
         return 130
 
     passed = sum(r.passed for r in results)
-    print(f"[run_suite] {passed}/{len(results)} scenario(s) passed; {suite_path}", flush=True)
-    return 0 if passed == len(results) else 1
+    debug = any(r.debug for r in results)
+    print(f"[run_suite] {passed}/{len(results)} scenario(s) passed; {suite_path}"
+          + (" [debug: pilot_truth_pose; not an evaluation]" if debug else ""), flush=True)
+    return exit_status(passed, len(results), debug)
 
 
 if __name__ == "__main__":
