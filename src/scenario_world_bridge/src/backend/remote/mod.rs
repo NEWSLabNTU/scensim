@@ -1976,6 +1976,8 @@ impl SimBackend for RemoteBackend {
                         gate_misses: c.gate_misses,
                         malformed: c.malformed,
                         stale: c.stale,
+                        foreign: 0,
+                        owner_changes: 0,
                     });
                 }
                 // the server's tick start and return, CLOCK_MONOTONIC (issue 135 step 3)
