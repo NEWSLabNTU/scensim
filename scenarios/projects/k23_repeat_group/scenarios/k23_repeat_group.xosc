@@ -1,0 +1,83 @@
+<?xml version="1.0"?>
+<!--
+	Issue 190 (roadmap 092 K2.3): a ManeuverGroup of 3 executions and state conditions on its
+	maneuver. SSv2's ManeuverGroup::start (maneuver_group.cpp 53-60) puts each maneuver back
+	through startTransition on every execution; StoryboardElementStateCondition latches
+	(storyboard_element_state_condition.cpp). On Town01's westbound lane, nothing moves:
+	- `rep` (3 executions, actor `car`): m1's e1 and m3's e3 hold car at 0 once t > 1 s; m2's e2
+	  starts on m3's startTransition (SSv2 fires it at the group's start, before m2's events run);
+	- `watch`: one event per (m1's state, edge): startTransition, runningState, endTransition and
+	  completeState, each with conditionEdge none, rising and falling;
+	- success at t > 4 s.
+	The ego is held at rest (isEgo: the batch's ego, SSv2's default vehicle).
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-12-06T00:00:00+00:00" description="Issue 190: state conditions on a maneuver of a repeated ManeuverGroup" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<CatalogLocations />
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<Vehicle name="ego" vehicleCategory="car">
+				<BoundingBox><Center x="1.5" y="0.0" z="0.9" /><Dimensions width="2.1" height="1.8" length="4.5" /></BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name="ego"><Properties><Property name="isEgo" value="true" /></Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="car">
+			<Vehicle name="car" vehicleCategory="car">
+				<BoundingBox><Center x="1.5" y="0.0" z="0.9" /><Dimensions width="2.1" height="1.8" length="4.5" /></BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="ego">
+					<PrivateAction><TeleportAction><Position><WorldPosition x="330.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" /></Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction><SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" /><SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+				<Private entityRef="car">
+					<PrivateAction><TeleportAction><Position><WorldPosition x="290.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" /></Position></TeleportAction></PrivateAction>
+					<PrivateAction><LongitudinalAction><SpeedAction><SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" /><SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="k23_repeat_group">
+			<Act name="k23_act">
+				<ManeuverGroup maximumExecutionCount="3" name="rep">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="car" /></Actors>
+					<Maneuver name="m1"><Event name="e1" priority="parallel" maximumExecutionCount="1"><Action name="e1_hold"><PrivateAction><LongitudinalAction><SpeedAction><SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" /><SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction></Action><StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="1.0" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event></Maneuver><Maneuver name="m2"><Event name="e2" priority="parallel" maximumExecutionCount="1"><Action name="e2_hold"><PrivateAction><LongitudinalAction><SpeedAction><SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" /><SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m3" state="startTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event></Maneuver><Maneuver name="m3"><Event name="e3" priority="parallel" maximumExecutionCount="1"><Action name="e3_hold"><PrivateAction><LongitudinalAction><SpeedAction><SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" /><SpeedActionTarget><AbsoluteTargetSpeed value="0" /></SpeedActionTarget></SpeedAction></LongitudinalAction></PrivateAction></Action><StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="1.0" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event></Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="watch">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="car" /></Actors>
+					<Maneuver name="w"><Event name="w_startTransition_none" priority="parallel" maximumExecutionCount="1"><Action name="w_startTransition_none_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="startTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_startTransition_rising" priority="parallel" maximumExecutionCount="1"><Action name="w_startTransition_rising_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="rising"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="startTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_startTransition_falling" priority="parallel" maximumExecutionCount="1"><Action name="w_startTransition_falling_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="falling"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="startTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_runningState_none" priority="parallel" maximumExecutionCount="1"><Action name="w_runningState_none_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="runningState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_runningState_rising" priority="parallel" maximumExecutionCount="1"><Action name="w_runningState_rising_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="rising"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="runningState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_runningState_falling" priority="parallel" maximumExecutionCount="1"><Action name="w_runningState_falling_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="falling"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="runningState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_endTransition_none" priority="parallel" maximumExecutionCount="1"><Action name="w_endTransition_none_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="endTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_endTransition_rising" priority="parallel" maximumExecutionCount="1"><Action name="w_endTransition_rising_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="rising"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="endTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_endTransition_falling" priority="parallel" maximumExecutionCount="1"><Action name="w_endTransition_falling_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="falling"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="endTransition" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_completeState_none" priority="parallel" maximumExecutionCount="1"><Action name="w_completeState_none_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="completeState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_completeState_rising" priority="parallel" maximumExecutionCount="1"><Action name="w_completeState_rising_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="rising"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="completeState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event><Event name="w_completeState_falling" priority="parallel" maximumExecutionCount="1"><Action name="w_completeState_falling_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="s" delay="0" conditionEdge="falling"><ByValueCondition><StoryboardElementStateCondition storyboardElementType="maneuver" storyboardElementRef="m1" state="completeState" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event></Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="end_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="end_conditions">
+						<Event name="time_up" priority="parallel" maximumExecutionCount="1"><Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action><StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="4.0" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger></Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger><ConditionGroup><Condition name="start" delay="0" conditionEdge="none"><ByValueCondition>
+					<SimulationTimeCondition value="0" rule="greaterThan" />
+				</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>
