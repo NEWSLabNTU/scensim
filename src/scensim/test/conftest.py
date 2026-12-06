@@ -190,6 +190,8 @@ def carla_serving(monkeypatch):
         return simulator.FREE, None
 
     def decide(carla, mode=None, probe_fn=nothing_serves, launch=None):
+        if probe_fn is simulator.probe:   # stack.plan passes the real one by default
+            probe_fn = nothing_serves
         if mode is None and not (carla or {}).get("root") and \
                 (carla or {}).get("start", "auto") == "auto":
             mode = "external"
