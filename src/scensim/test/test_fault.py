@@ -132,3 +132,24 @@ def test_a_fault_that_never_reached_the_relay_is_refused_too():
 
 def test_no_attempt_no_block():
     assert fault.check([], []) == (None, None)
+
+
+# --- R7: CS4's example names a sensor the car has ----------------------------------------------
+
+# tesla_model3's sensor ids (sim_vehicle_spec vehicles/tesla_model3.yaml), the names acb's and
+# aib's fault gates answer to
+MODEL3_SENSORS = {"top", "camera6", "imu", "gnss"}
+
+
+def test_the_cs4_example_faults_a_sensor_the_model3_has():
+    import pathlib
+    import re
+    import xml.etree.ElementTree as ET
+    xosc = (pathlib.Path(__file__).resolve().parents[2]
+            / "scensim_sampler/examples/cases/cs4_lidar_dropout_cutin.xosc")
+    root = ET.parse(xosc).getroot()
+    params = {p.get("name"): p.get("value") for p in root.iter("ParameterDeclaration")}
+    (action,) = [a for a in root.iter("CustomCommandAction") if a.get("type") == "scensim.fault"]
+    words = re.sub(r"\$(\w+)", lambda m: params[m.group(1)], action.text).split()
+    f = fault.parse(words)
+    assert f["sensor"] in MODEL3_SENSORS, f
