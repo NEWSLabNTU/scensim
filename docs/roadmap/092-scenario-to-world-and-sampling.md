@@ -3642,3 +3642,17 @@ context.jsonl of town01_motorbike_body and town01_truck_pass (gap/), town01_npc_
 town01_traffic_light, town01_two_av, town01_simulator_autopilot, goal_stop, tsukuba_lap, the
 s5_v10 set and the c170/c6b fixtures; the batch's truth outcomes (`--truth-out`, K11b) for O1;
 a cs1_town01 seats run at current main (planned with T9's acceptance runs, issue 240).
+
+## K2.3: AssignRouteAction, part A: default vehicles keep a planned route (2026-12-06, 241)
+
+The plan, reviewed by 133: `~/nas/home/2026-12-06 K2.3 assign route plan (241)/PLAN.md`.
+Part A ports SSv2's RoutePlanner for default vehicles (`scensim_batch.route_planner`;
+batch-executor.md section 15). A planned route is kept through the batch's re-plans, so
+AcquirePositionAction drives lanelet2's route through a junction: t1, t2 and the Init form's
+i3, formerly expected failures or refusals. Part B is next: AssignRouteAction on default
+vehicles, in Init and the story. A pedestrian stays refused by name. The seats acceptance is a
+new Town01 k24_agreement scenario, with predictions first, run on gpu1 in queue order.
+
+Open: the ego's route polyline is the chords between its waypoints, because no world
+implements `route_through`. That is a separate item, later (133).
+

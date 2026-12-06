@@ -342,20 +342,22 @@ class LaneletWorld:
             out.append(self._route(xi, yi, hi, float(length), int(points)))
         return torch.tensor(out, dtype=torch.float64).reshape(*shape, int(points), 2)
 
-    def route_chain(self, x, y, yaw, length, points, lanes=None):
+    def route_chain(self, x, y, yaw, length, points, lanes=None, ids=None):
         """One pose's route as `route`'s ([points, 2], a list) and the lanelets it follows.
         `lanes`: match the pose only on these (a route's own lanelets: SSv2 canonicalizes an
         entity's pose against its route's lanelets, so a pose where junction lanelets overlap
-        stays on the one it is driving)."""
+        stays on the one it is driving). `ids`: the lanelets to follow from the pose's (a
+        planned route, scensim_batch.route_planner), else the default followers."""
         return self._route(float(x), float(y), float(yaw), float(length), int(points),
-                           lanes=lanes, chain=True)
+                           lanes=lanes, chain=True, ids=ids)
 
-    def _route(self, x, y, yaw, length, points, lanes=None, chain=False):
+    def _route(self, x, y, yaw, length, points, lanes=None, chain=False, ids=None):
         lp = self.lanelet_pose(x, y, yaw, lanes=lanes)
         if lp is None:
             raise ValueError(f"({x:.2f}, {y:.2f}, yaw {yaw:.3f}) is on no lanelet: no route")
         lane, s0, _ = lp
-        ids = self.following(lane, s0 + length)
+        if ids is None or not ids or ids[0] != lane:
+            ids = self.following(lane, s0 + length)
         pts = []
         for k in ids:
             for q in self.lanelets[k]["centerline"]:

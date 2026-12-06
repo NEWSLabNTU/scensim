@@ -521,6 +521,11 @@ class BatchRun:
         old.lc = old.lc & ~m         # a reset slot's lane changes end with it
         for k in torch.nonzero(mask).flatten().tolist():
             old.lc_to_lane[k] = [None] * len(old.lc_to_lane[k])
+            # a reset slot's routes start again: its lanelets and no plan (092 K2.3 part A)
+            if old.chains is not None and fresh.chains is not None:
+                old.chains[k] = fresh.chains[k]
+            if old.plans is not None:
+                old.plans[k] = [None] * len(old.plans[k])
 
     def _held_route(self, x, y, yaw):
         """A held vehicle's route (issue 51): a straight line from its pose along its heading,
