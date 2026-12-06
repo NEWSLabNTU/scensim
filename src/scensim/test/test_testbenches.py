@@ -355,7 +355,6 @@ def test_the_foreground_stack_names_the_testbench_never_its_work_directory(ws):
 
 
 def test_ctrl_c_stops_the_foreground_stack_by_its_process_group(monkeypatch):
-    import signal as sig
     sent = []
 
     class Proc:
@@ -367,10 +366,15 @@ def test_ctrl_c_stops_the_foreground_stack_by_its_process_group(monkeypatch):
             if Proc.calls == 1:
                 raise KeyboardInterrupt()
             return 0
-    monkeypatch.setattr(stack_cli.os, "killpg", lambda pgid, s: sent.append((pgid, s)))
+    # #180: Ctrl-C stops the launch alone first, then its group, by scensim.launcher.stop;
+    # never the real one here, which would signal whatever holds pid 4242 on this host
+    monkeypatch.setattr(stack_cli.launchermod, "stop",
+                        lambda procs, **kw: sent.append([p.pid for p in procs]) or True)
+    monkeypatch.setattr(stack_cli.os, "killpg",
+                        lambda pgid, s: pytest.fail(f"killpg({pgid}, {s}) outside the stop"))
     out = io.StringIO()
     rc = stack_cli.run_foreground(["x"], {}, out, popen=lambda *a, **k: Proc())
-    assert rc == 130 and sent == [(4242, sig.SIGINT)]
+    assert rc == 130 and sent == [[4242]]
     assert "stopping (Ctrl-C)" in out.getvalue()
 
 
