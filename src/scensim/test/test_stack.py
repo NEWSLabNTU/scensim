@@ -1648,3 +1648,36 @@ def test_the_keeper_stops_within_seconds_while_a_check_runs(where, maps_hub):
               (p.stack_dir / "events.jsonl").read_text().splitlines()]
     assert "stack.stopping" in events and events[-1] == "stack.stop"
 
+
+
+def test_a_lockstep_pilot_turns_carlas_tick_gate_on(where, maps_hub):
+    """scensim #201: a pilot in lockstep follows the gate through acb, as an attachment does."""
+    d = make(where)
+    (d / "testbench.yaml").write_text(MULTI.replace(
+        "lead: {kind: carla_basic}",
+        "lead: {kind: simple, vehicle: tesla_model3, lifetime: run, lockstep: true}"))
+    p = stack.plan(project_arg=str(d))
+    gate = f"127.0.0.1:{p.seat.ssv2_port + 6}"
+    assert p.env["SCENSIM_TICK_GATE"] == gate and p.record["tick_gate"] == gate
+
+
+def test_a_lockstep_pilot_entry_carries_both_sides_args(tmp_path):
+    from scensim import lockstep
+    b = stack.Bound("ego", "ego", {"kind": "simple", "vehicle": "tesla_model3",
+                                   "lifetime": "run", "lockstep": True})
+    e = stack.pilot_entry(b, tmp_path, {"seed": 0, "run_dir": str(tmp_path),
+                                        "tick_gate": "127.0.0.1:5561"})
+    assert "lockstep" not in e                       # not a launch argument of its own
+    a = e["args"]
+    assert a["tick_gate"] == "127.0.0.1:5561"
+    assert a["lockstep"] == "true"
+    assert float(a["lockstep_input_wait_ms"]) == lockstep.PILOT_INPUT_WAIT_MS
+    assert float(a["lockstep_control_wait_ms"]) == lockstep.ACB_CONTROL_WAIT_MS
+    assert a["lockstep_log"] == str(tmp_path / "lockstep-pilot-ego.jsonl")
+    assert a["lockstep_log_path"] == str(tmp_path / "lockstep-acb-ego.jsonl")
+
+
+def test_a_lockstep_pilot_without_a_gate_is_refused(tmp_path):
+    b = stack.Bound("ego", "ego", {"kind": "simple", "lifetime": "run", "lockstep": True})
+    with pytest.raises(stack.StackRefused, match="lockstep needs the world server's tick gate"):
+        stack.pilot_entry(b, tmp_path, {"seed": 0, "run_dir": str(tmp_path)})

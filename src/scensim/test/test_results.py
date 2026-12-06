@@ -321,3 +321,15 @@ def test_commands_block_is_validated_and_command_lag_is_an_error_kind():
     assert "commands" not in RunResult("r", "passed").to_dict()
     with pytest.raises(ResultError):
         RunResult("r", "passed", commands={"ok": "yes", "entities": {}}).to_json()
+
+
+def test_a_pilots_lockstep_block_is_validated_and_pilot_lag_is_an_error_kind():
+    """scensim #201: pilots.<entity>.lockstep, and pilot_lag for a run with a miss."""
+    block = {"frames": 120, "misses": 0, "input_misses": 0,
+             "wait_ms": {"p50": 3.1, "p95": 9.0, "max": 14.2}}
+    ok = RunResult("r", "error", error={"kind": "pilot_lag", "message": "m"},
+                   pilots={"ego": {"kind": "simple", "lockstep": block}})
+    assert RunResult.from_json(ok.to_json()) == ok
+    with pytest.raises(ResultError, match="pilots.ego.lockstep.misses"):
+        RunResult("r", "passed", pilots={"ego": {"kind": "simple", "lockstep": {
+            **block, "misses": "none"}}}).to_json()

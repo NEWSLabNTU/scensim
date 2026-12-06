@@ -72,6 +72,14 @@ EXTRA = {
     "description": ("", "a URDF of the car to publish; empty: the car's Autoware description "
                         "packages through pilot_vehicle.xacro (an own car: the stack's, "
                         "generated from its spec)"),
+    # scensim #201: the pilot in lockstep (scensim.lockstep); the stack gives all of these
+    "lockstep": ("false", "true: one command per frame on the frame's inputs, stamped with "
+                          "its odometry's stamp; acb applies it before answering the tick gate"),
+    "lockstep_input_wait_ms": ("300", "in lockstep, how long a frame waits for its inputs"),
+    "lockstep_log": ("", "in lockstep, the pilot's per-command log (JSON lines)"),
+    "tick_gate": ("", "in lockstep, the world server's tick gate, for acb (vehicle side)"),
+    "lockstep_control_wait_ms": ("600", "in lockstep, acb's wait for a frame's control"),
+    "lockstep_log_path": ("", "in lockstep, acb's per-frame log (JSON lines)"),
 }
 
 
@@ -107,6 +115,10 @@ def agent_config(values):
         config["route"] = values["route"]
     if values.get("spec"):
         config["spec"] = values["spec"]
+    if values.get("lockstep") == "true":
+        config["lockstep"] = True
+        config["lockstep_input_wait_ms"] = float(values.get("lockstep_input_wait_ms") or 300)
+        config["lockstep_log"] = values.get("lockstep_log") or ""
     return config
 
 

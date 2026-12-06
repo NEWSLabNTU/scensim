@@ -64,6 +64,7 @@ from scensim import crashloop, launcher as launchermod, signals as signalsmod, w
 from scensim import attachments as attachmentsmod, knobs as knobsmod, sampled as sampledmod
 from scensim import requirements as reqmod, truth as truthmod
 from scensim import anchors as anchorsmod
+from scensim import lockstep as lockstepmod
 from scensim import pilot_maps as pilotmapsmod
 from scensim import seed_scheme as seedschememod
 from scensim_sampler.bindings import written
@@ -2019,7 +2020,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     sub = {"run_dir": str(run_dir), "seed": spec.seed if spec.seed is not None else 0,
            "run_id": run_id, "params": spec.parameters, "map_path": rec.get("map_path") or "",
            "workspaces": rec.get("workspaces") or {},
-           "scenario_domain": (rec.get("domains") or {}).get("scenario")}
+           "scenario_domain": (rec.get("domains") or {}).get("scenario"),
+           "tick_gate": rec.get("tick_gate")}   # a pilot in lockstep follows it (#201)
     run_pilots = []
     for p in pilots:
         if p.get("lifetime") != "run":
@@ -2390,6 +2392,16 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         tried, faultmod.ledger(rec, [t["entity"] for t in tried], run_id) if tried else [])
     if why:
         infra.append(why)
+    # scensim #201: a pilot in lockstep, its frames read from acb's and its own logs; a miss is
+    # a pilot_lag error run
+    lockstep_blocks = {}
+    for p, _entry in run_pilots:
+        if (p.get("spec") or {}).get("lockstep") is True:
+            block = lockstepmod.summary(run_dir, p["entity"])
+            lockstep_blocks[p["entity"]] = block
+            lag = lockstepmod.lag_message(p["entity"], block)
+            if lag:
+                infra.append(results.Infra("pilot_lag", lag))
     # scensim #29: what the run's Initialize sent and its world applied; a run that ended before
     # SSv2 initialized leaves its seed pending, so it is cleared for the next run
     if seed_sent:
@@ -2580,7 +2592,10 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                               # how far its launch had loaded at the run's end (issue 065), so an
                               # audit needs no stack logs; None for a pilot with no console
                               "composables": timeline.composables_state(
-                                  pilot_console(rec, p, logs))} for p in pilots},
+                                  pilot_console(rec, p, logs)),
+                              **({"lockstep": lockstep_blocks[p["entity"]]}
+                                 if lockstep_blocks.get(p["entity"]) is not None else {})}
+                for p in pilots},
         provenance=prov, sample=sample_block, replay=replay_block,
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,

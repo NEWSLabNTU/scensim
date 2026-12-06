@@ -51,9 +51,11 @@ STACK_ERROR = "stack.error"
 # commands, or an entity passed to another follower (a leftover attachment, scensim #178).
 # `fault_refused`: a scenario's sensor fault (scensim.fault) was refused or never reached the
 # relay, so the scenario did not happen as written (scensim #198).
+# `pilot_lag`: a pilot in lockstep missed a frame, its control not applied before the frame was
+# answered or computed on late inputs (scensim #201, scensim.lockstep).
 ERROR_KINDS = ("stack", "pilot", "ssv2", "scenario", "knob_refused", "knob_mismatch",
                "attachment", "clock_lag", "knob_profile", "command_lag", "command_foreign",
-               "fault_refused")
+               "fault_refused", "pilot_lag")
 
 
 class Infra(str):
@@ -304,6 +306,16 @@ def problems(d) -> list:
             out.append(f"pilots.{name}: expected an object")
         elif "kind" in p and not isinstance(p["kind"], str):
             out.append(f"pilots.{name}.kind: expected a string")
+        if isinstance(p, dict) and p.get("lockstep") is not None:
+            ls = p["lockstep"]
+            if not isinstance(ls, dict):
+                out.append(f"pilots.{name}.lockstep: expected an object")
+            else:
+                for k in ("frames", "misses", "input_misses"):
+                    if not isinstance(ls.get(k), int) or isinstance(ls.get(k), bool):
+                        out.append(f"pilots.{name}.lockstep.{k}: expected an integer")
+                if not isinstance(ls.get("wait_ms"), dict):
+                    out.append(f"pilots.{name}.lockstep.wait_ms: expected an object")
 
     obj("provenance")
     if "sample" in d:
