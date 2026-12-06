@@ -141,6 +141,17 @@ class AutopilotPort:
     def cooperate_auto(self, module, enable):
         raise NotImplementedError
 
+    #: whether the vehicle side serves sensor faults (scensim #198): the agent offers
+    #: `sensor_fault` only then
+    sensor_faults_offered = False
+    #: set by the agent: called (fault_id, sensor, affected) when the vehicle side says a
+    #: fault ended
+    on_sensor_fault_done = None
+
+    def sensor_fault(self, fault_id, kind, sensor, duration_s):
+        """The vehicle side's answer: {applied, reason, onset_sim_ns, end_sim_ns}."""
+        raise NotImplementedError
+
     def close(self):
         pass
 
@@ -232,6 +243,7 @@ class AutowareAgent(scensim_agent.Agent):
         self.stopped = False
         self.detail = ""
         self._last_engage = -math.inf
+        self.port.on_sensor_fault_done = self.sensor_fault_done   # scensim #198
         self._thread = None
         if self.cfg["step_period"] > 0:
             self._thread = threading.Thread(target=self._run, daemon=True)
@@ -432,11 +444,22 @@ class AutowareAgent(scensim_agent.Agent):
         if not ok:
             raise scensim_agent.Failed(message)
 
+    def on_sensor_fault(self, fault_id, kind, sensor, duration_s):
+        """A sensor fault for the vehicle side (scensim #198), through the port's fault
+        service."""
+        if not self.port.sensor_faults_offered:
+            raise scensim_agent.Failed("the vehicle side serves no sensor faults "
+                                       "(/scensim/vehicle/fault)")
+        return self.port.sensor_fault(fault_id, kind, sensor, duration_s)
+
     def capabilities(self):
-        """RTC only when this Autoware offers its services."""
+        """RTC only when this Autoware offers its services; sensor_fault only when the
+        vehicle side serves faults."""
         caps = super().capabilities()
         if not self.port.snapshot().rtc:
             caps = [c for c in caps if c not in (P.COOPERATE, P.COOPERATE_AUTO)]
+        if not self.port.sensor_faults_offered:
+            caps = [c for c in caps if c != P.SENSOR_FAULT]
         return caps
 
     def close(self, timeout=1.0):
