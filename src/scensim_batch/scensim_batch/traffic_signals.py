@@ -116,3 +116,162 @@ class SignalState:
 
     def requires_stop(self, light):
         return requires_stop(self.bulbs(light))
+
+
+# --- the interpreter's side: TrafficSignalState, Phase, TrafficSignalController, TrafficSignals
+# (openscenario_interpreter syntax/traffic_signal_state.cpp, phase.cpp,
+# traffic_signal_controller.cpp, traffic_signals.cpp, traffic_signal_controller_action.cpp)
+
+class SignalSemanticError(ValueError):
+    """SSv2's SemanticError for traffic signals."""
+
+
+_CHANNEL = re.compile(r"^(conventional|v2i)(_detected)?$")
+_LEXICAL_ID = re.compile(r"^[+-]?[0-9]+$")
+
+
+class TrafficSignalState:
+    """A phase's state, or an action's: `trafficSignalId` is '<id>' or '<id> <channel>' with
+    channel conventional or v2i, optionally _detected. Only the conventional ground truth reaches an
+    NPC (entity_manager.hpp 200), so the others are kept and change nothing here."""
+
+    def __init__(self, traffic_signal_id, state):
+        parts = traffic_signal_id.split()
+        if traffic_signal_id[:1].isspace():   # boost::split keeps an empty first token
+            parts = [""] + parts
+        if not parts or not _LEXICAL_ID.match(parts[0]):
+            raise ValueError(f"TrafficSignalState: Invalid traffic signal ID '{parts[0] if parts else ''}'. "
+                             "Expected a numeric lanelet ID.")
+        self.id = int(parts[0])
+        self.channel, self.detected = "conventional", False
+        if len(parts) == 2:
+            m = _CHANNEL.match(parts[1])
+            if not m:
+                raise ValueError(f"TrafficSignalState: Invalid traffic signal channel type '{parts[1]}'. "
+                                 "Expected 'conventional', 'conventional_detected', 'v2i', or 'v2i_detected'.")
+            self.channel, self.detected = m.group(1), m.group(2) is not None
+        elif len(parts) > 2:
+            raise ValueError(f"TrafficSignalState: trafficSignalId '{traffic_signal_id}' has invalid format. "
+                             "Expected format: '<id>' or '<id> <channel_type>'.")
+        if not self.detected and "unknown" in state:
+            raise ValueError(f"TrafficSignalState: The state '{state}' contains 'unknown' which is not "
+                             "allowed for ground truth traffic lights. 'unknown' is reserved for traffic "
+                             "light perception simulation.")
+        self.state = state
+
+    @property
+    def ground_truth(self):
+        return self.channel == "conventional" and not self.detected
+
+    def clear(self, signal_state):
+        if self.ground_truth:
+            signal_state.clear(self.id)
+
+    def apply(self, signal_state):
+        if self.ground_truth:
+            signal_state.add(self.id, self.state)
+
+
+class Phase:
+    def __init__(self, name, duration=float("inf"), states=()):
+        self.name, self.duration = name, float(duration)
+        self.states = [s if isinstance(s, TrafficSignalState) else TrafficSignalState(*s) for s in states]
+
+    def clear_states(self, signal_state):
+        for s in self.states:
+            s.clear(signal_state)
+
+    def evaluate(self, signal_state):
+        self.clear_states(signal_state)       # every one first: two states of one id add up
+        for s in self.states:
+            s.apply(signal_state)
+
+
+DBL_MIN = 2.2250738585072014e-308   # std::numeric_limits<double>::min(): the first phase start
+
+
+class Controller:
+    def __init__(self, name, phases, delay=float("nan"), reference=""):
+        self.name, self.phases, self.delay, self.reference = name, list(phases), float(delay), reference
+        if self.delay < 0:
+            raise SignalSyntaxError(f'TrafficSignalController "{name}": delay must not be a negative number')
+        if self.delay == self.delay and not reference:
+            raise SignalSyntaxError(f'TrafficSignalController "{name}": If delay is set, reference is required')
+        if reference and self.delay != self.delay:
+            raise SignalSyntaxError(f'TrafficSignalController "{name}": If reference is set, delay is required')
+        self.current = None            # an index into phases; None is SSv2's end()
+        self.started_at = DBL_MIN
+        self.begin_at = None           # change_to_begin_time
+        self.observers = []
+
+    def cycle_time(self):
+        """std::accumulate(..., 0, ...): an int accumulator, each partial sum truncated."""
+        total = 0
+        for p in self.phases:
+            if p.duration != p.duration or abs(p.duration) == float("inf"):
+                raise SignalSemanticError(f'TrafficSignalController "{self.name}": phase "{p.name}" is '
+                                          "unbounded; SSv2's int cycle time of it is undefined (C++ int of "
+                                          "inf), so a referenced pair with it is refused")
+            total = int(total + p.duration)
+        return total
+
+    def change_to(self, nxt, now, signal_state):
+        if nxt == 0:
+            for o in self.observers:
+                o.begin_at = now + o.delay
+        if self.current is not None:
+            self.phases[self.current].clear_states(signal_state)
+        self.started_at = now
+        self.current = nxt if nxt < len(self.phases) else None
+        if self.current is not None:
+            self.phases[self.current].evaluate(signal_state)
+
+    def change_to_name(self, phase, now, signal_state):
+        for k, p in enumerate(self.phases):
+            if p.name == phase:
+                return self.change_to(k, now, signal_state)
+        raise SignalSyntaxError(f'"{phase}" is not declared in TrafficSignalController "{self.name}"')
+
+    def _should_begin(self, now):
+        if not self.reference:
+            return self.current is None
+        if self.begin_at is not None and self.begin_at < now:
+            self.begin_at = None
+            return True
+        return False
+
+    def _exceeded(self, now):
+        return self.current is not None and self.phases[self.current].duration <= now - self.started_at
+
+    def evaluate(self, now, signal_state):
+        if self._should_begin(now):
+            self.change_to(0, now, signal_state)
+        elif self._exceeded(now):
+            self.change_to(self.current + 1, now, signal_state)
+
+
+class TrafficSignals:
+    """RoadNetwork's TrafficSignals: its controllers in declaration order, each evaluated once a
+    frame before the Storyboard (ScenarioDefinition::evaluate)."""
+
+    def __init__(self, controllers, signal_state):
+        self.controllers = list(controllers)
+        self.by_name = {c.name: c for c in self.controllers}
+        self.state = signal_state
+        for c in self.controllers:
+            if c.reference:
+                if c.reference not in self.by_name:
+                    raise SignalSyntaxError(f"{c.reference} is not declared in the TrafficSignals.")
+                ref = self.by_name[c.reference]
+                if c.cycle_time() != ref.cycle_time():
+                    raise SignalSemanticError(f"The cycle time of {c.name}({c.cycle_time()} sec) and "
+                                              f"{c.reference}({ref.cycle_time()} sec) is different")
+                ref.observers.append(c)
+
+    def evaluate(self, now):
+        for c in self.controllers:
+            c.evaluate(now, self.state)
+
+    def jump(self, controller, phase, now):
+        """TrafficSignalControllerAction: the named phase, now."""
+        self.by_name[controller].change_to_name(phase, now, self.state)
