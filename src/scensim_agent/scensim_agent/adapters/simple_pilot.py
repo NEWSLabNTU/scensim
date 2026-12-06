@@ -639,9 +639,9 @@ class RosWorld:
         with self._lock:
             self._speed = (float(msg.longitudinal_velocity), self.now())
             if self.filter is not None:
-                self.filter.velocity(self._seconds(msg.header.stamp),
-                                     float(msg.longitudinal_velocity),
-                                     float(msg.lateral_velocity), float(msg.heading_rate))
+                self.filter.velocity_ns(_stamp_ns(msg.header.stamp),
+                                        float(msg.longitudinal_velocity),
+                                        float(msg.lateral_velocity), float(msg.heading_rate))
         if self.filter is not None and self.trigger is not None:
             # on its sensors the pose of frame k is the filter's with k's velocity report in
             # (#201's lockstep waits for it; truth_debug's comes in _on_odom)
@@ -699,15 +699,15 @@ class RosWorld:
         var = (max(c[0], c[4]) if msg.position_covariance_type != 0 and max(c[0], c[4]) > 0
                else FIX_VARIANCE_UNKNOWN)
         with self._lock:
-            self.filter.fix(self._seconds(msg.header.stamp), x, y, z, var)
+            self.filter.fix_ns(_stamp_ns(msg.header.stamp), x, y, z, var)
 
     def _on_ins(self, msg):
         o = msg.orientation
         q = o.orientation
         sd = float(o.rmse_rotation_z)
         with self._lock:
-            self.filter.heading(self._seconds(msg.header.stamp), yaw_of((q.x, q.y, q.z, q.w)),
-                                sd * sd if sd > 0 else 1e-10)
+            self.filter.heading_ns(_stamp_ns(msg.header.stamp), yaw_of((q.x, q.y, q.z, q.w)),
+                                   sd * sd if sd > 0 else 1e-10)
 
     def forget_pose(self):
         """A new episode: the pose starts again from the next fix and heading."""
@@ -833,11 +833,9 @@ class RosWorld:
                 # before it, not /clock's, which may still be the previous frame's
                 now = frame[0] * 1e-9
                 with self._lock:
-                    e = self.filter.estimate_frame(now)
-                self.folded_ns = {} if e is None else {
-                    "gnss": None if e.fix_stamp is None else int(round(e.fix_stamp * 1e9)),
-                    "ins": (None if e.heading_stamp is None
-                            else int(round(e.heading_stamp * 1e9)))}
+                    e = self.filter.estimate_frame_ns(frame[0])
+                self.folded_ns = {} if e is None else {"gnss": e.fix_stamp_ns,
+                                                       "ins": e.heading_stamp_ns}
             else:
                 now = self.now()
                 with self._lock:
@@ -875,6 +873,9 @@ class RosWorld:
                     "inputs_ns": {**{n: t.latest(n) for n in (t.CLOCK, *t.inputs)},
                                   # on its sensors: the fix and heading the pose folded in
                                   **getattr(self, "folded_ns", {})},
+                    # inputs older than the filter's history, dropped (#218: would show here)
+                    **({"filter_dropped": self.filter.dropped}
+                       if getattr(self, "filter", None) is not None else {}),
                     "steer": cmd.steer, "accel": cmd.accel, "velocity": cmd.velocity,
                     **self.log_fields}) + "\n")
         c = m["Control"]()
