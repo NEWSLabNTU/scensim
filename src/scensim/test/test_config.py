@@ -153,3 +153,12 @@ def test_the_world_bind_is_a_host_setting_on_loopback_by_default(dirs):
     """issue 261: the CARLA world server binds 127.0.0.1 unless the host says otherwise."""
     assert config.DEFAULTS["world"] == {"bind": "127.0.0.1"}
     assert config.host_settings()["world"]["bind"] == "127.0.0.1"
+
+
+def test_the_relay_and_tick_gate_binds_are_host_settings_on_loopback_by_default(dirs):
+    """scensim #179: the relay's agent port and CARLA's tick gate bind 127.0.0.1 unless the host
+    says otherwise, as world.bind."""
+    assert config.DEFAULTS["relay"] == {"bind": "127.0.0.1"}
+    assert config.DEFAULTS["tick_gate"] == {"bind": "127.0.0.1"}
+    s = config.host_settings()
+    assert s["relay"]["bind"] == "127.0.0.1" and s["tick_gate"]["bind"] == "127.0.0.1"

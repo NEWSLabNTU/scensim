@@ -65,6 +65,16 @@ DEFAULTS = {
     # protocol has no authentication: a trusted, isolated LAN only, never a routed or shared
     # network (docs/reference/host-settings.md)
     "world": {"bind": "127.0.0.1"},
+    # relay.bind: the host the agent relay's port binds (scensim #179). 127.0.0.1: this host
+    # only. Another address lets a vehicle agent or an autopilot on another machine register
+    # (an agent's --relay is then tcp://<this host>:<port>). The agent protocol has no
+    # authentication: a trusted, isolated LAN only; the relay logs a WARN.
+    "relay": {"bind": "127.0.0.1"},
+    # tick_gate.bind: the host CARLA's tick gate (UDP) binds when a testbench's attachment
+    # needs it (scensim #179). 127.0.0.1 unless a follower outside this host's network
+    # namespace (ns-3, a harness) must reach it; no authentication, and the world server logs
+    # a WARN.
+    "tick_gate": {"bind": "127.0.0.1"},
     # the autoware pilot's environment, as `just ego-av` builds it (roadmap 077, G1); empty
     # paths: the workspace's own third_party/ builds, when there
     "autoware": {"setup": "/opt/autoware/1.5.0/setup.bash", "overlay": "",
