@@ -38,6 +38,11 @@ import torch
 
 from . import map_export
 
+# lanelet2's RoutingCostDistance lane-change cost in its defaultRoutingCosts (m)
+LANE_CHANGE_COST = 10.0
+# SSv2's longitudinalDistance matches two lanelets across a lane change within this (m)
+LANE_CHANGE_MATCHING = 10.0
+
 from .catmull import (  # noqa: F401 - the spline geometry, torch-free (issue 166)
     TOL, EPS, MATCHING_DISTANCE, NEARBY_DISTANCE, NEARBY_COUNT, YAW_THRESHOLD, _approx, _filter,
     _linear, _quadratic, _monic_cubic, _cubic, Hermite, _catmull_curves, Spline, _seg_dist,
@@ -165,6 +170,116 @@ class LaneletWorld:
         while path[-1] != a:
             path.append(prev[path[-1]])
         return path[::-1]
+
+    # --- the lane graph with lane changes (092 K2.3, RelativeClearanceCondition) ---------
+
+    def route_lc(self, from_lane, to_lane):
+        """lanelet2's shortest path with lane changes, as SSv2's getRoute(from, to, routing
+        cost 0, allow_lane_change true) (lanelet_wrapper.hpp:85-103): cost 0 of lanelet2's
+        defaultRoutingCosts is RoutingCostDistance(10.) (RoutingCost.h:122-124), a following
+        step costing (length(from) + length(to)) / 2 (approximatedLength2d, the export's
+        routing_length) and a lane change (to the export's left or right, lanelet2's
+        lane-changeable neighbour) LANE_CHANGE_COST. [] when there is none, [from_lane] when
+        they are the same. Cached: the map is fixed."""
+        a, b = int(from_lane), int(to_lane)
+        if a == b:
+            return [a]
+        key = (a, b)
+        cache = self.__dict__.setdefault("_routes_lc", {})
+        if key in cache:
+            return list(cache[key])
+        dist, prev, todo = {a: 0.0}, {}, [(0.0, a)]
+        while todo:
+            d, u = heapq.heappop(todo)
+            if u == b:
+                break
+            if d > dist[u]:
+                continue
+            v = self.lanelets[u]
+            steps = [(f, (self.routing_length(u) + self.routing_length(f)) / 2.0)
+                     for f in v.get("following") or []]
+            steps += [(n, LANE_CHANGE_COST) for n in (v.get("left"), v.get("right"))
+                      if n is not None]
+            for n, c in steps:
+                nd = d + c
+                if n not in dist or nd < dist[n]:
+                    dist[n], prev[n] = nd, u
+                    heapq.heappush(todo, (nd, n))
+        path = []
+        if b in dist:
+            path = [b]
+            while path[-1] != a:
+                path.append(prev[path[-1]])
+            path.reverse()
+        cache[key] = tuple(path)
+        return path
+
+    def lane_changes(self, from_lane, to_lane):
+        """SSv2's countLaneChanges (lane_change.cpp:75-102): (left, right) along route_lc, a
+        step to a follower counting neither; None when there is no route."""
+        route = self.route_lc(from_lane, to_lane)
+        if not route:
+            return None
+        left = right = 0
+        for p, c in zip(route, route[1:]):
+            v = self.lanelets[p]
+            if c in (v.get("following") or []):
+                continue
+            if c == v.get("left"):
+                left += 1
+            elif c == v.get("right"):
+                right += 1
+        return left, right
+
+    def longitudinal_distance(self, from_pose, to_pose):
+        """SSv2's lanelet_wrapper::distance::longitudinalDistance (distance.cpp:67-136) with
+        lane changes allowed, one way: `from_pose` and `to_pose` are (lane, s); the route's
+        lanelet lengths (SSv2's centre line) less from.s plus to.s, a lane-change step adding
+        the s where one lanelet's start (else its middle) matches the other within 10 m
+        instead of a length; None when there is no route, no match, or the total is
+        negative."""
+        (fa, fs), (ta, ts) = from_pose, to_pose
+        route = self.route_lc(fa, ta)
+        if not route:
+            return None
+        acc = 0.0
+        for cur, nxt in zip(route, route[1:]):
+            if nxt in (self.lanelets[cur].get("following") or []):
+                acc += self.length(cur)
+                continue
+            sc, sn = self.spline(cur), self.spline(nxt)
+            mid = min(sc.length, sn.length) * 0.5
+
+            def match(on, of, s):
+                x, y, _ = of.point(s)
+                return on.s_value(x, y, of.yaw(s), LANE_CHANGE_MATCHING)
+            for got, sign, base in ((match(sc, sn, 0.0), 1.0, 0.0),
+                                    (match(sn, sc, 0.0), -1.0, 0.0),
+                                    (match(sc, sn, mid), 1.0, mid),
+                                    (match(sn, sc, mid), -1.0, mid)):
+                if got is not None:
+                    acc += sign * (got - base)
+                    break
+            else:
+                return None
+        d = acc - float(fs) + float(ts)
+        return d if d >= 0.0 else None
+
+    def relative_s(self, from_pose, to_pose):
+        """SSv2's utils::distance::longitudinalDistance (utils/distance.cpp:54-84, no adjacent
+        lanelet, no opposite lanes): forward and backward, the smaller magnitude, signed
+        (negative when backward wins); NaN when neither. SSv2 first moves `to` to an
+        alternative lanelet pose on the shortest route when it has one (a pose past a
+        lanelet's end); a pose from lanelet_pose is within its lanelet and has none."""
+        f = self.longitudinal_distance(from_pose, to_pose)
+        b = self.longitudinal_distance(to_pose, from_pose)
+        if f is not None and b is not None:
+            return -b if f > b else f
+        if f is not None:
+            return f
+        if b is not None:
+            return -b
+        return math.nan
 
     def following(self, lane, distance, include_self=True):
         """SSv2's followingLanelets(lane, distance): the straight follower first, else the
