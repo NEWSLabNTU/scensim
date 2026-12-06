@@ -33,6 +33,7 @@ import json
 import os
 import signal
 import sys
+import threading
 from pathlib import Path
 
 DEFAULT_STEP_TIME = 0.05
@@ -203,8 +204,51 @@ def frame_of(msg, offsets) -> dict:
             "npc_logic_started": bool(msg.npc_logic_started), "entities": ents}
 
 
-def main(argv=None) -> int:
+def stop_on_signals(signals=(signal.SIGTERM, signal.SIGINT)) -> threading.Event:
+    """An event that SIGTERM or SIGINT sets (#175). The handler only sets it: calling
+    rclpy.try_shutdown() from the handler raced the executor, which then raised
+    ExternalShutdownException or an RCLError creating its wait set on the dead context, and the
+    attachment exited 1 at every few stops."""
+    stop = threading.Event()
+    for s in signals:
+        signal.signal(s, lambda *_: stop.set())
+    return stop
+
+
+def spin_until(spin_once, stopped) -> None:
+    """Call `spin_once` until `stopped()`; a signal lands between two calls."""
+    while not stopped():
+        spin_once()
+
+
+def run_node(build, ready=None, period: float = 0.1) -> int:
+    """Run the node `build(rclpy)` makes until SIGTERM or SIGINT, then shut rclpy down from
+    this thread, and return 0 (#175). rclpy installs no signal handler of its own, so nothing
+    but this loop ends the context."""
     import rclpy
+    from rclpy.executors import SingleThreadedExecutor
+    from rclpy.signals import SignalHandlerOptions
+
+    stop = stop_on_signals()
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    node = executor = None
+    try:
+        node = build(rclpy)
+        executor = SingleThreadedExecutor()
+        executor.add_node(node)
+        if ready:
+            ready()
+        spin_until(lambda: executor.spin_once(timeout_sec=period), stop.is_set)
+    finally:
+        if executor is not None:
+            executor.shutdown()
+        if node is not None:
+            node.destroy_node()
+        rclpy.try_shutdown()
+    return 0
+
+
+def main(argv=None) -> int:
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from rclpy.qos import DurabilityPolicy
     from scensim_interfaces.msg import TruthEntities, TruthFrame
@@ -215,9 +259,9 @@ def main(argv=None) -> int:
     out_dir = Path(env.get("SCENSIM_ATTACHMENT_DIR") or ".")
     out_dir.mkdir(parents=True, exist_ok=True)
     step = float(env.get("SCENSIM_STEP_TIME") or DEFAULT_STEP_TIME)
-    with CommandGate() as gate, open(out_dir / DECISIONS, "a") as decisions:
-        runner = Runner(models, ego, gate, decisions, step)
-        rclpy.init()
+    runner = None
+
+    def build_node(rclpy):
         node = rclpy.create_node("scensim_behaviour_seats")
         topic = env.get("SCENSIM_TRUTH_TOPIC") or TRUTH_TOPIC
         offsets = {}
@@ -228,15 +272,11 @@ def main(argv=None) -> int:
         node.create_subscription(TruthFrame, topic,
                                  lambda m: runner.on_frame(frame_of(m, offsets)),
                                  QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE))
-        signal.signal(signal.SIGTERM, lambda *_: rclpy.try_shutdown())
-        try:
-            rclpy.spin(node)
-        except KeyboardInterrupt:
-            pass
-        finally:
-            node.destroy_node()
-            rclpy.try_shutdown()
-    return 0
+        return node
+
+    with CommandGate() as gate, open(out_dir / DECISIONS, "a") as decisions:
+        runner = Runner(models, ego, gate, decisions, step)
+        return run_node(build_node)
 
 
 if __name__ == "__main__":

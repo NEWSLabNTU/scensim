@@ -4,7 +4,7 @@
 # "pilot <entity> ..." messages are classed before the table (scensim.error_classes): pilot
 # for the entity under test, harness for any other. Change the version with any rule change
 # that reclasses a reason.
-version: 1
+version: 2
 rules:
   # the pilot under test: Autoware's state or operation-mode service
   - {match: 'Autoware state to transition to \w+, but time is up', class: pilot}
@@ -15,5 +15,8 @@ rules:
   - {match: 'Spawn entity "[^"]+" resulted in failure', class: harness}
   - {match: 'The preprocessor refused', class: harness}
   - {match: '^lockstep: ', class: harness}
+  # version 2 (#175): a required attachment's non-zero exit when scensim stops it (the run had
+  # ended; killed at the stop timeout too). One that ended before the run did is not matched.
+  - {match: '^attachment \S+ \(required\) exited -?\d+ when stopped', class: harness}
   # named, but no cause given: a failure of the claim, attributed to no one
   - {match: 'The simulation has timed out', class: unattributed}
