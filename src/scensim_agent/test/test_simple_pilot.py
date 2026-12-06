@@ -377,3 +377,74 @@ def test_vehicle_geometry_overrides_and_spec(tmp_path):
     assert (wb, steer) == (2.8, 0.6)
     wb, _, _ = vehicle_geometry({"vehicle": ""})
     assert wb == pytest.approx(3.005)
+
+
+# --- issue 202: the pose from the car's own sensors ----------------------------------------
+
+def test_the_pose_source_defaults_to_the_cars_sensors():
+    assert DEFAULTS["pose_source"] == "sensors"
+
+
+@pytest.mark.parametrize("cfg, words", [
+    ({"pose_source": "odom"}, "pose_source 'odom': sensors or truth_debug"),
+    ({"odom_topic": "/carla/ground_truth/odom"},
+     "odom_topic is the true pose: it is read only with pose_source: truth_debug"),
+])
+def test_a_pose_source_that_is_not_one_is_refused(cfg, words):
+    with pytest.raises(ValueError) as e:
+        SimplePilotAgent({"world": "fake", "fake_realtime": False, **cfg})
+    assert words in str(e.value)
+
+
+@needs_lanelet2
+def test_agent_drives_to_arrived_on_its_sensors(tmp_path):
+    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False, "gnss_seed": 5,
+                              "map_path": str(_write_local_map(tmp_path))})
+    try:
+        world = agent.world
+        assert world.pose_source == "sensors"
+        world.advance(0.05)
+        agent.on_reset(Episode(pose=pose_dict(5.0, 0.0, 0.0, 0.0)))
+        agent.on_goal(pose_dict(*GOAL_END[:2], 0.0, GOAL_END[2]), [])
+        worst, differs = 0.0, False
+        for _ in range(int(90 / 0.05)):
+            world.advance(0.05)
+            st, truth = world.state(), world.truth()
+            if st is not None:
+                worst = max(worst, math.hypot(st.x - truth.x, st.y - truth.y))
+                differs |= (st.x, st.y) != (truth.x, truth.y)
+            if agent.phase == P.ARRIVED:
+                break
+        assert agent.phase == P.ARRIVED
+        assert differs and worst < 0.15, worst
+        truth = world.truth()
+        assert math.hypot(truth.x - GOAL_END[0], truth.y - GOAL_END[1]) < 1.5
+    finally:
+        agent.close()
+
+
+def test_truth_debug_reads_the_truth_and_says_so(caplog):
+    caplog.set_level("WARNING")
+    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False,
+                              "pose_source": "truth_debug"})
+    try:
+        assert agent.name == "simple_pilot (truth_debug)"
+        agent.world.advance(0.05)
+        st, truth = agent.world.state(), agent.world.truth()
+        assert (st.x, st.y, st.yaw) == (truth.x, truth.y, truth.yaw)
+        assert any("pose_source truth_debug: a DEBUG pilot: it drives on the car's TRUE pose"
+                   in r.getMessage() for r in caplog.records)
+    finally:
+        agent.close()
+
+
+def test_reset_waits_for_the_sensors_pose():
+    import scensim_agent
+    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False, "pose_timeout": 0.2,
+                              "fake_gnss": False})
+    try:
+        with pytest.raises(scensim_agent.Failed) as e:
+            agent.on_reset(Episode(pose=None))
+        assert "no pose from the car's sensors (GNSS fix and heading)" in str(e.value)
+    finally:
+        agent.close()
