@@ -9,7 +9,7 @@
     <ParameterDeclaration name="cutter_speed" parameterType="double" value="18"/>
     <ParameterDeclaration name="gap" parameterType="double" value="12"/>
     <ParameterDeclaration name="lateral_time" parameterType="double" value="2.5"/>
-    <ParameterDeclaration name="fault_sensor" parameterType="string" value="lidar_top"/>
+    <ParameterDeclaration name="fault_sensor" parameterType="string" value="top"/>
     <ParameterDeclaration name="fault_duration" parameterType="double" value="1.5"/>
   </ParameterDeclarations>
   <CatalogLocations/>

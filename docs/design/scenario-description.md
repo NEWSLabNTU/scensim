@@ -195,7 +195,7 @@ asset.
 
 **Logical.** These are R1's cut-in parameters (lateral speed, gap, speeds), plus:
 
-- `fault_sensor` (`lidar_top`);
+- `fault_sensor` (`top`, the spec's id for the top lidar);
 - `fault_onset`, relative to the cut-in's start;
 - `fault_duration`.
 
