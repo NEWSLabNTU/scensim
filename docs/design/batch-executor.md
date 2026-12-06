@@ -1087,9 +1087,10 @@ host, like the lane change. Plan, reviewed by 133, and status:
     lateral count with real lane changes. Only the hand-built graphs check it, against
     lanelet2. A seats row on a town with adjacent lanes needs Epic CARLA and a town change,
     and runs only with 133's go.
-  - FollowTrajectory's `lanelet_distance` routes on centre-line lengths, not lanelet2's
-    `approximatedLength2d` (its docstring says so). Moving it onto `route_lc` is a separate
-    change with its own check.
+  - FollowTrajectory's `lanelet_distance` routes on `route_lc` too since #188
+    (`follow_trajectory.lanelet_route`): one router, lanelet2's costs. On Town01, 0.87 % of
+    lanelet pairs route differently on centre-line costs; no seats row changed. A polyline
+    world, which has no `routing_length`, still routes on its centre lines.
 
 ## 15. Default vehicles keep a planned route (092 K2.3, AssignRouteAction part A; built 2026-12-06)
 

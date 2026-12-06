@@ -14,4 +14,4 @@ What it does and its limits: [batch-executor.md section 14](../../design/batch-e
   run, which is queued.
 - Named gap: Town01 has no lane-change neighbours, so a real lane count is checked only on the
   hand-built graphs, against lanelet2. A row on a town with adjacent lanes needs 133's go.
-- Follow-up: #188, FollowTrajectory's route cost.
+- Follow-up: #188, FollowTrajectory's route cost: done, on `route_lc`.
