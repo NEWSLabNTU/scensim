@@ -2681,7 +2681,7 @@ def debug_options(pilots, project=None) -> list:
            and any((p.get("spec") or {}).get(o) is True for p in pilots or ())]
     if any(stackmod.aeb_truth_debug(p.get("spec"), project) for p in pilots or ()):
         out.append("aeb_ttc_truth_debug")
-    if any(stackmod.pose_truth_debug(p.get("spec"), project) for p in pilots or ()):
+    if any(projectmod.pilot_truth(p.get("spec"), project) for p in pilots or ()):
         out.append("pilot_truth_pose")
     return out
 

@@ -562,8 +562,24 @@ def debug_purpose(project) -> bool:
         return False
 
 
-POSE_TRUTH_REFUSAL = ("pose_source truth_debug drives on the car's true pose (a debug pilot); "
-                      "a run refuses it unless the testbench says purpose: debug (issue 202)")
+POSE_TRUTH_TAIL = (" (a debug pilot); a run refuses it unless the testbench says purpose: "
+                   "debug (issue 202)")
+POSE_TRUTH_REFUSAL = "pose_source truth_debug drives on the car's true pose" + POSE_TRUTH_TAIL
+
+
+def truth_reason(spec, project):
+    """Issue 202: how a pilot would get the car's true pose (a simple pilot's pose_source
+    truth_debug; any pilot's inputs [ground_truth], 133's ruling (c)), or None."""
+    if pose_truth_debug(spec, project):
+        return "pose_source truth_debug drives on the car's true pose"
+    if "ground_truth" in ((spec or {}).get("inputs") or []):
+        return "inputs [ground_truth] gives the pilot the car's true pose"
+    return None
+
+
+def pilot_truth(spec, project) -> bool:
+    """Issue 202: the pilot gets the car's true pose (truth_reason)."""
+    return truth_reason(spec, project) is not None
 
 
 def pose_truth_findings(settings: dict, project: Path) -> list:
@@ -576,15 +592,16 @@ def pose_truth_findings(settings: dict, project: Path) -> list:
         if source not in (None, "sensors", "truth_debug"):
             out.append(Finding(config.PROJECT_FILE, f"pilots.{name}: pose_source {source}: "
                                "sensors or truth_debug", "pose_source: sensors (the default)"))
-        elif source == "truth_debug":
+        elif isinstance(p, dict) and truth_reason(p, project):
+            why = truth_reason(p, project)
             if debug:
                 out.append(Finding(config.PROJECT_FILE, (
-                    f"pilots.{name}: pose_source truth_debug drives on the car's true pose: a "
-                    f"debug pilot, its runs marked debug, never an evaluation"),
-                    "pose_source: sensors for an evaluation", note=True))
+                    f"pilots.{name}: {why}: a debug pilot, its runs marked debug, never an "
+                    f"evaluation"), "the car's own sensors for an evaluation", note=True))
             else:
-                out.append(Finding(config.PROJECT_FILE, f"pilots.{name}: {POSE_TRUTH_REFUSAL}",
-                                   "pose_source: sensors (the default), or purpose: debug"))
+                out.append(Finding(config.PROJECT_FILE, f"pilots.{name}: {why}{POSE_TRUTH_TAIL}",
+                                   "the car's own sensors (a simple pilot's default), or "
+                                   "purpose: debug"))
     return out
 
 

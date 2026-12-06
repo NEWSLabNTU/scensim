@@ -8,7 +8,7 @@ assets:
   - dataset: carla-town-autoware-maps
     take: [Town01, Town02, Town03, Town05, Town10]
 pilots:
-  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, ground_truth]}
+  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, sensors]}
 logging:
   keep: {passed: result, failed: full, error: full}
 default: smoke   # the suite `scensim run t9_acceptance` runs: the scenario once, at its default

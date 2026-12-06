@@ -1,5 +1,8 @@
 # isaac_t2/launch_own: roadmap 077 T2 on Isaac Sim, the launch_own cell. A user's own launch file as the driver, registering the ego itself (agent: own).
 # One short run, before a merge that touches the stack, the pilots or a world server.
+# purpose: debug: this cell tests the pilot kind's plumbing, not driving; its simple_pilot drives on
+# the true pose (pose_source truth_debug, inputs [ground_truth]), so its runs are marked debug (issue 202).
+purpose: debug
 simulator: isaac
 assets:
   - dataset: carla-town-autoware-maps
