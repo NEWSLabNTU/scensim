@@ -642,6 +642,10 @@ class RosWorld:
                 self.filter.velocity(self._seconds(msg.header.stamp),
                                      float(msg.longitudinal_velocity),
                                      float(msg.lateral_velocity), float(msg.heading_rate))
+        if self.filter is not None and self.trigger is not None:
+            # on its sensors the pose of frame k is the filter's with k's velocity report in
+            # (#201's lockstep waits for it; truth_debug's comes in _on_odom)
+            self.trigger.seen("pose", _stamp_ns(msg.header.stamp))
 
     # -- the pose from the car's sensors (issue 202) ----------------------------------------
     filter = None
