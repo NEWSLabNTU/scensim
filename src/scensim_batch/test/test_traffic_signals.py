@@ -218,5 +218,87 @@ class Channels(unittest.TestCase):
             T.TrafficSignalState("10 v2i x", "red")
 
 
+def bulb_export(bulbs=True):
+    """Three straight 30 m lanelets along x (1, 2, 3); element 100 on lanelet 2, its stop line
+    across x = 50, its light 10 (with a bulb naming it when `bulbs`); element 101 on lanelet 3,
+    light 11, stop line at x = 80, its bulb naming 11."""
+    lane = lambda: {"traffic_lights": []}
+    lanelets = {"1": lane(), "2": dict(lane(), traffic_lights=[100]), "3": dict(lane(), traffic_lights=[101])}
+    return {"light_ways": [10, 11], "lanelets": lanelets, "traffic_lights": {
+        "100": {"lights": [10], "stop_line": [[50.0, -2.0, 0.0], [50.0, 2.0, 0.0]],
+                "bulbs": [{"id": 20, "traffic_light_id": 10}] if bulbs else []},
+        "101": {"lights": [11], "stop_line": [[80.0, -2.0, 0.0], [80.0, 2.0, 0.0]],
+                "bulbs": [{"id": 21, "traffic_light_id": 11}]}}}
+
+
+def straight(n=46, step=2.0):
+    from scensim_batch.catmull import Spline
+    return Spline([(i * step, 0.0, 0.0) for i in range(n)])     # 0 to 90 m along x
+
+
+class StopLine(unittest.TestCase):
+    """traffic_lights_base.cpp 173-195 (getDistanceToActiveTrafficLightStopLine) on a
+    CatmullRomSubspline from s to s + horizon (stop_at_traffic_light_action.cpp 55-71)."""
+
+    def test_lights_on_path_need_a_bulb_naming_the_light(self):
+        self.assertEqual(T.lights_on_path(bulb_export(), [1, 2, 3]), [10, 11])
+        self.assertEqual(T.lights_on_path(bulb_export(bulbs=False), [1, 2, 3]), [11])
+
+    def test_the_distance_is_to_the_nearest_stop_line_of_a_light_requiring_a_stop(self):
+        ex = bulb_export()
+        st = T.SignalState(ex)
+        sp = straight()
+        self.assertIsNone(T.active_stop_line_distance(ex, st, [1, 2, 3], sp, 10.0, 50.0))
+        st.set(11, "red")
+        self.assertAlmostEqual(T.active_stop_line_distance(ex, st, [1, 2, 3], sp, 40.0, 50.0), 40.0, places=6)
+        st.set(10, "yellow")
+        self.assertAlmostEqual(T.active_stop_line_distance(ex, st, [1, 2, 3], sp, 10.0, 50.0), 40.0, places=6)
+        st.set(10, "yellow flashing")
+        self.assertIsNone(T.active_stop_line_distance(ex, st, [1, 2, 3], sp, 10.0, 50.0))  # 80 is past 60
+
+    def test_only_within_the_subspline_inclusive(self):
+        ex = bulb_export()
+        st = T.SignalState(ex)
+        st.set(10, "red")
+        sp = straight()
+        self.assertAlmostEqual(T.active_stop_line_distance(ex, st, [2], sp, 30.0, 20.0 + 1e-6), 20.0, places=5)
+        self.assertIsNone(T.active_stop_line_distance(ex, st, [2], sp, 29.0, 20.0))
+        self.assertIsNone(T.active_stop_line_distance(ex, st, [2], sp, 50.5, 20.0))    # behind
+
+    def test_no_bulbs_no_light_red_or_not(self):
+        ex = bulb_export(bulbs=False)
+        st = T.SignalState(ex)
+        st.set(10, "red")
+        self.assertIsNone(T.active_stop_line_distance(ex, st, [1, 2], straight(), 10.0, 50.0))
+
+    def test_the_horizon(self):
+        self.assertEqual(T.horizon(1.0), 20.0)
+        self.assertEqual(T.horizon(6.0), 30.0)
+        self.assertEqual(T.horizon(20.0), 50.0)
+
+
+class StopAtTrafficLightSpeed(unittest.TestCase):
+    """stop_at_traffic_light_action.cpp 73-139: rest = d - (length / 2 + 1.0); 0 when rest is
+    below the stop distance, else the current speed; the smaller of that and the kept target."""
+
+    def test_far_holds_the_current_speed(self):
+        self.assertEqual(T.stop_target(d=40.0, v=8.0, length=4.0, stop_distance=10.0, target=None), 8.0)
+
+    def test_near_stops(self):
+        # rest 40 - 3 = 37 < 38
+        self.assertEqual(T.stop_target(d=40.0, v=8.0, length=4.0, stop_distance=38.0, target=None), 0.0)
+        self.assertEqual(T.stop_target(d=40.0, v=8.0, length=4.0, stop_distance=37.0, target=None), 8.0)
+
+    def test_the_kept_target_wins_when_lower(self):
+        self.assertEqual(T.stop_target(d=40.0, v=8.0, length=4.0, stop_distance=10.0, target=5.0), 5.0)
+        self.assertEqual(T.stop_target(d=40.0, v=8.0, length=4.0, stop_distance=10.0, target=9.0), 8.0)
+
+    def test_follow_lane_fails_within_the_horizon(self):
+        self.assertTrue(T.follow_lane_yields(40.0, 50.0))
+        self.assertTrue(T.follow_lane_yields(50.0, 50.0))
+        self.assertFalse(T.follow_lane_yields(50.1, 50.0))
+        self.assertFalse(T.follow_lane_yields(None, 50.0))
+
+
 if __name__ == "__main__":
     unittest.main()
