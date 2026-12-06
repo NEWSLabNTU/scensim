@@ -22,7 +22,10 @@ def driver(context):
     os.makedirs(out, exist_ok=True)
     config = os.path.join(out, "own_driver.json")
     with open(config, "w") as f:
-        json.dump({"map_path": arg["map_path"], "sim": arg["sim"] or "isaac"}, f)
+        # the true pose, in this purpose: debug testbench only (issue 202): a launch of its own
+        # publishes no robot_state_publisher for the GNSS antenna's mount
+        json.dump({"map_path": arg["map_path"], "sim": arg["sim"] or "isaac",
+                   "pose_source": "truth_debug"}, f)
     return [ExecuteProcess(cmd=["ros2", "run", "scensim_agent", "simple_pilot", "--relay", arg["relay"],
                                 "--entity", arg["entity"], "--config", config],
                            output="screen", respawn=True, respawn_delay=5.0)]
