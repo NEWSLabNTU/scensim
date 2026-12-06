@@ -587,6 +587,20 @@ class SchemaThree(unittest.TestCase):
         trace = gt.load_trace(lines(old))
         self.assertTrue(all(f.commands.stale == 0 for f in trace.frames))
 
+    def test_command_counts_read_foreign_and_owner_changes(self):
+        # scensim #178: the gate counts commands refused as foreign and owner changes;
+        # additive within schema 3, so a file without them reads 0
+        new = copy.deepcopy(SAMPLE3)
+        for r in new:
+            if r["type"] == "frame":
+                r["commands"] |= {"foreign": r["frame"], "owner_changes": 1}
+        trace = gt.load_trace(lines(new))
+        for f in trace.frames:
+            self.assertEqual((f.commands.foreign, f.commands.owner_changes), (f.frame, 1))
+        trace = gt.load_trace(lines(SAMPLE3))
+        self.assertTrue(all((f.commands.foreign, f.commands.owner_changes) == (0, 0)
+                            for f in trace.frames))
+
     def test_an_unknown_command_count_is_refused(self):
         bad = copy.deepcopy(SAMPLE3)
         next(r for r in bad if r["type"] == "frame")["commands"]["late"] = 1

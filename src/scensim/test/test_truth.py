@@ -238,6 +238,23 @@ def test_commands_a_schema_3_file_without_stale_reads_it_as_0(tmp_path):
     assert truth.commands(traces, lockstep=True)["stale"] == 0
 
 
+def test_commands_foreign_or_an_owner_change_fails_lockstep_and_is_a_record_free(tmp_path):
+    # scensim #178: a follower that does not own the walker sent it commands (task 6 r3b's
+    # leftover attachments), or the walker passed to another follower: under lockstep the run
+    # was not driven by its own model alone
+    base = {"unknown_entity": 0, "gate_misses": 0, "malformed": 0, "stale": 0}
+    traces = _commanded_trace(tmp_path / "f", [0, 101, 102, 103], base | {"foreign": 3})
+    c = truth.commands(traces, lockstep=True)
+    assert not c["ok"] and (c["foreign"], c["owner_changes"]) == (3, 0)
+    assert truth.commands(traces, lockstep=False)["ok"]
+    traces = _commanded_trace(tmp_path / "o", [0, 101, 102, 103], base | {"owner_changes": 1})
+    c = truth.commands(traces, lockstep=True)
+    assert not c["ok"] and c["owner_changes"] == 1
+    traces = _commanded_trace(tmp_path / "clean", [0, 101, 102, 103], base)
+    c = truth.commands(traces, lockstep=True)
+    assert c["ok"] and (c["foreign"], c["owner_changes"]) == (0, 0)
+
+
 def test_commands_a_lost_command_fails_lockstep(tmp_path):
     c = truth.commands(_commanded_trace(tmp_path, [0, 101, 0, 103]), lockstep=True)
     assert not c["ok"] and c["entities"]["walker"]["lost_frames"] == 1
@@ -272,6 +289,14 @@ def test_command_check_names_the_lag_and_stays_silent_when_nothing_ran(tmp_path)
     block, why = run.command_check(bad, lock)
     assert not block["ok"]
     assert "1 unmatched" in why and "gate misses 1" in why and "unknown entities 1" in why
+    assert why.kind == "command_lag"
+    # scensim #178: foreign commands are their own kind, named with the counts
+    foreign = _commanded_trace(tmp_path / "foreign", [0, 101, 102],
+                               {"unknown_entity": 0, "gate_misses": 0, "malformed": 0,
+                                "foreign": 4, "owner_changes": 1})
+    block, why = run.command_check(foreign, lock)
+    assert not block["ok"] and why.kind == "command_foreign"
+    assert "4 foreign" in why and "1 owner change" in why
     # frames ran but no commanded entity was moved: the lag is unknown
     write(tmp_path / "none", [EP | {"schema": 3}, entity("ego", "ego", 0),
                               frame(1, {"ego": (0, 0, 0)}), END | {"frame": 1, "frames": 1}])
