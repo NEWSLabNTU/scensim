@@ -197,3 +197,27 @@ def test_the_shell_helper_is_not_fooled_by_processes_that_come_and_go(tmp_path):
     finally:
         os.killpg(churn.pid, signal.SIGKILL)
         churn.wait()
+
+
+def test_the_shell_helper_takes_a_scan_it_cannot_read_as_alive(tmp_path):
+    # fail safe: when its /proc scan errors (here an awk that always fails), the script must
+    # not take the group for gone and exit 0 unsignalled; it escalates to the group's SIGTERM
+    # and SIGKILL and, seeing nothing it can trust, exits 1
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                          "scripts", "stop_launch.sh")
+    bad = tmp_path / "bin"
+    bad.mkdir()
+    (bad / "awk").write_text("#!/bin/sh\nexit 2\n")
+    (bad / "awk").chmod(0o755)
+    env = dict(os.environ, PATH=f"{bad}:{os.environ['PATH']}")
+    p = _start(SLEEPER, ignore=True)
+    try:
+        _wait_status(p)
+        r = subprocess.run(["bash", script, str(p.pid), "1"], env=env, timeout=40)
+        p.wait(timeout=5)
+        assert r.returncode == 1
+        assert p.returncode == -signal.SIGTERM
+    finally:
+        if groups.group_alive(p.pid):
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
