@@ -765,3 +765,35 @@ def test_a_group_with_a_live_member_is_alive_issue_153():
     finally:
         p.kill()
         p.wait()
+
+
+# --- issue 202: no truth-fed run in a reference ------------------------------------------------
+
+NOT_EVALUABLE = Path(__file__).resolve().parents[1] / "src" / "scensim" / "test" / "data" / \
+    "not_evaluable"
+
+
+def test_t3s_copy_of_the_check_answers_as_scensims_fixtures_say():
+    import json
+    expected = json.loads((NOT_EVALUABLE / "expected.json").read_text())
+    for name, want in expected.items():
+        if not name.startswith("_"):
+            assert t3.not_evaluable(NOT_EVALUABLE / name) == want, name
+
+
+def test_a_reference_refuses_results_with_a_truth_fed_run(tmp_path):
+    import shutil
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    for name in ("clean", "label"):
+        shutil.copytree(NOT_EVALUABLE / name, runs / name)
+    for name in ("clean", "label"):
+        (runs / name / "result.json").write_text(
+            '{"schema": "swb.result/1", "run_id": "%s", "verdict": "passed", '
+            '"provenance": {"swb": "abc"}}\n' % name)
+    prov = t3.results_provenance([{"run_id": "clean", "scenario": "a"},
+                                  {"run_id": "label", "scenario": "b"}], runs)
+    assert prov["truth_fed"] == {"label": t3.not_evaluable(runs / "label")}
+    commit, problem = t3.results_commit(prov)
+    assert commit is None and problem == (
+        "a truth-fed run (its pilot drove on the car's true pose, issue 202): label")

@@ -746,3 +746,37 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TruthFedRun(unittest.TestCase):
+    """Issue 202: the oracle refuses a trace of a run whose simple pilot drove on the car's
+    true pose (its result's mark, or a LABEL-truth-fed.md, up to two directories above the
+    trace): exit 3, no findings written."""
+
+    def _run(self, mark):
+        t = Path(tempfile.mkdtemp())
+        run = t / "run"
+        (run / "gap").mkdir(parents=True)
+        trace = run / "gap" / "trace.jsonl"
+        trace.write_text("")
+        if mark == "label":
+            (run / "LABEL-truth-fed.md").write_text("# Truth-fed\n")
+        elif mark == "result":
+            (run / "result.json").write_text(json.dumps(
+                {"verdict": "passed", "pose_source": {"ego": "truth_debug"}}))
+        return trace, t / "findings.json"
+
+    def test_a_labelled_run_is_refused(self):
+        for mark in ("label", "result"):
+            trace, out = self._run(mark)
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()):
+                import contextlib
+                with contextlib.redirect_stderr(err):
+                    code = go.main([str(trace), "--out", str(out)])
+            self.assertEqual(code, 3, mark)
+            self.assertFalse(out.exists())
+            self.assertIn("drove on the car's true pose", err.getvalue())
+
+    def test_the_lookup_stops_two_directories_up(self):
+        self.assertEqual(go.truth_fed_run(Path("/nonexistent/a/b/trace.jsonl")), None)
