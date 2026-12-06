@@ -3,7 +3,9 @@
 scensim starts it as `python3 pilots/simple_cmd.py --relay <url> --entity ego --seed <n> [--run-dir <dir>]`.
 A command pilot is not told the map, so this takes the project's own Town01 (assets/maps/Town01,
 linked by `assets fetch`) and runs scensim_agent's simple_pilot on it, on the true pose
-(`inputs: [ground_truth]` turns Isaac's /ground_truth/odom on).
+(`pose_source: truth_debug`; `inputs: [ground_truth]` turns Isaac's /ground_truth/odom on, in
+this purpose: debug testbench only: a command pilot has no robot_state_publisher for the GNSS
+antenna's mount, issue 202).
 """
 import json
 import os
@@ -21,7 +23,8 @@ def main(argv):
         os.makedirs(out, exist_ok=True)
     config = os.path.join(out, "simple_cmd.json")
     with open(config, "w") as f:
-        json.dump({"map_path": str(PROJECT / "assets" / "maps" / "Town01"), "sim": "isaac"}, f)
+        json.dump({"map_path": str(PROJECT / "assets" / "maps" / "Town01"), "sim": "isaac",
+                   "pose_source": "truth_debug"}, f)
     os.execvp("ros2", ["ros2", "run", "scensim_agent", "simple_pilot", *argv, "--config", config])
 
 
