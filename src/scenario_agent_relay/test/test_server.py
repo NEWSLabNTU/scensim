@@ -364,3 +364,18 @@ def test_a_registration_whose_optional_fields_are_null(server):
         assert reply["registered"] is True and "spec_hash" not in reply
         commander.close()
     agent.close()
+
+
+def test_a_query_names_the_registered_agent(server):
+    """Issue 202: run_suite tells a debug pilot ("simple_pilot (truth_debug)") by its name."""
+    agent = FakeAgent(server.port, entity="ego")
+    commander = FakeCommander(server.port)
+    commander.send(P.query(1, "ego"))
+    reply = commander.recv()
+    assert reply["registered"] is True and reply["agent"] == "fake"
+    commander.send(P.query(2, "nobody"))
+    assert "agent" not in commander.recv()
+    with pytest.raises(P.ProtocolError, match="agent is a string"):
+        P.validate({**P.reply(3), "agent": 7})
+    agent.close()
+    commander.close()

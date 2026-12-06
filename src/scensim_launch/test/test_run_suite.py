@@ -434,3 +434,34 @@ class RestartLadder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TruthFedSuite(unittest.TestCase):
+    """Issue 202: a suite whose ego agent registered as a truth_debug pilot is a debug run:
+    every summary line says so, suite.json carries it, and the exit status is 4 on a pass."""
+
+    def test_the_agents_name_marks_the_run(self):
+        self.assertTrue(rs.truth_fed_agent("simple_pilot (truth_debug)"))
+        self.assertTrue(rs.truth_fed_agent("simple_pilot (truth_debug) aeb_ttc (lidar)"))
+        self.assertFalse(rs.truth_fed_agent("simple_pilot"))
+        self.assertFalse(rs.truth_fed_agent(""))
+
+    def test_a_debug_runs_summary_line_ends_with_the_mark(self):
+        r = rs.ScenarioResult(stem="s", path=Path("s.xosc"), output=Path("o"), seconds=1.0)
+        r.debug = ["pilot_truth_pose"]
+        self.assertTrue(rs.summary_line(r).endswith(
+            "[debug: pilot_truth_pose; not an evaluation]"))
+
+    def test_the_exit_status_of_a_debug_suite_is_4(self):
+        self.assertEqual(rs.exit_status(passed=3, total=3, debug=True), 4)
+        self.assertEqual(rs.exit_status(passed=3, total=3, debug=False), 0)
+        self.assertEqual(rs.exit_status(passed=2, total=3, debug=False), 1)
+        self.assertEqual(rs.exit_status(passed=2, total=3, debug=True), 4)
+
+    def test_suite_json_carries_the_mark(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "suite.json"
+            rs.write_suite_json([], p, debug=["pilot_truth_pose"])
+            self.assertEqual(json.loads(p.read_text())["debug"], ["pilot_truth_pose"])
+            rs.write_suite_json([], p)
+            self.assertNotIn("debug", json.loads(p.read_text()))
