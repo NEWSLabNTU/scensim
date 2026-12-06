@@ -19,11 +19,12 @@ grace=${2:-15}
 pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
 [ -n "$pgid" ] || pgid=$pid
 # anything left in the group, zombies excluded (scensim.groups.group_alive's rule, issue 153):
-# /proc/<pid>/stat after the command's ") " is state, ppid, pgrp, ...
+# /proc/<pid>/stat after the command's ") " is state, ppid, pgrp, ... Read through cat: a
+# process that exits between the glob and the read is a missing file, which cat skips and
+# awk would abort on (exit 2, "gone", and nothing stopped)
 alive() {
-    awk -v g="$pgid" '{ sub(/.*\) /, ""); split($0, f, " ") }
-        f[1] != "Z" && f[3] == g { found = 1; exit } END { exit !found }' \
-        /proc/[0-9]*/stat 2>/dev/null
+    cat /proc/[0-9]*/stat 2>/dev/null | awk -v g="$pgid" '{ sub(/.*\) /, ""); split($0, f, " ") }
+        f[1] != "Z" && f[3] == g { found = 1 } END { exit !found }'
 }
 wait_gone() {
     local end=$(( $(date +%s) + $1 ))
