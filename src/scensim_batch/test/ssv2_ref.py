@@ -77,3 +77,61 @@ def front_distance(ds, gap_len_self, len_other, corner_laterals, width_self, cx_
     if min(corner_laterals) <= 0 <= max(corner_laterals):
         return gap + gap_len_self / 2
     return None
+
+
+# --- RelativeClearanceCondition (092 K2.3) -----------------------------------------------------
+# openscenario_interpreter src/syntax/relative_clearance_condition.cpp, transcribed per pair in
+# plain floats over a world with SSv2's lane graph (world_lanelet.LaneletWorld): the reference
+# the batch's branch is tested against. An entity is a dict {x, y, yaw, length, cx}; None is
+# an entity not added (its pose is unknown: s is NaN, the pair is clear).
+
+def _ref_wrap(a):
+    import math
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def clearance_blocks(world, trig, other, forward, backward, free_space, ranges):
+    """Whether `other` blocks the triggering entity's clearance (cpp 85-141): both the lateral
+    check (cpp 90-111) and the longitudinal one (cpp 113-136) hold."""
+    import math
+    tlp = world.lanelet_pose(trig["x"], trig["y"], trig["yaw"])
+    olp = None if other is None else world.lanelet_pose(other["x"], other["y"], other["yaw"])
+    # is_back (cpp 87-89): |the canonicalized lanelet pose's rpy.z| > pi/2; NaN without one
+    rel = math.nan if tlp is None else _ref_wrap(trig["yaw"] - world.spline(tlp[0]).yaw(tlp[1]))
+    is_back = abs(rel) > math.pi / 2
+    # lateral: every lane without ranges; else countLaneChanges, any exception false
+    if not ranges:
+        lat = True
+    elif tlp is None or olp is None:
+        lat = False
+    else:
+        lc = world.lane_changes(tlp[0], olp[0])
+        if lc is None:
+            lat = False
+        else:
+            v = lc[0] - lc[1]
+            if is_back:
+                v = -v
+            lat = any((lo is None or lo <= v) and (hi is None or hi >= v) for lo, hi in ranges)
+    # longitudinal: the relative lane position's s, NaN when either has no lanelet pose
+    if tlp is None or olp is None:
+        s = math.nan
+    else:
+        s = world.relative_s((tlp[0], tlp[1]), (olp[0], olp[1]))
+        if free_space and not math.isnan(s):
+            front = lambda e: abs(e["cx"] + e["length"] / 2)   # noqa: E731
+            rear = lambda e: abs(e["cx"] - e["length"] / 2)    # noqa: E731
+            if s > 0:
+                s -= front(trig) + rear(other)
+            elif s < 0:
+                s += rear(trig) + front(other)
+    if is_back:
+        s = -s
+    lon = abs(s) <= backward if s < 0 else s <= forward
+    return lat and lon
+
+
+def relative_clearance(world, trig, others, forward, backward, free_space, ranges):
+    """One triggering entity's clearance: no target blocks it (cpp 143-203, std::all_of)."""
+    return all(not clearance_blocks(world, trig, o, forward, backward, free_space, ranges)
+               for o in others)
