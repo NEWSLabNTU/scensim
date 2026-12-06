@@ -1,5 +1,10 @@
 # Sensor faults: `scensim.fault` (design, not built)
 
+**Ruling (the user, 2026-12-06, through 133):** scope B, dropout on CARLA, Isaac and the
+batch (section 7). Background-AV faults are in the acceptance (section 5, item 8). Actuator
+faults are a follow-up (section 8, #196). The implementation plan follows in
+`sensor-faults-plan.md`.
+
 A scenario can say that one of the ego's sensors fails for a while: CS4 in
 `scenario-description.md` drops the top lidar for 1.5 s as a car cuts in. Today nothing
 happens. The sampler and the compilable subset accept the command, SSv2 runs it as a
@@ -162,6 +167,10 @@ On CARLA, with CS4's scenario (sensor `top`, 1.5 s):
 7. Batch, when in scope: the compiled CS4 runs. `sensor_ok["top"]` is False for exactly the
    steps from onset to end, and the onset step matches seats' `onset_frame` on the same sample.
 
+8. A background AV (an entity with its own agent and acb, `just bg-av`): items 1-3 for a
+   `top` dropout on it, in a scenario that has both the ego and the AV. The ego's sensors show
+   no gap, and the record names the AV.
+
 What Autoware does with a lost lidar (its diagnostics, an MRM) is what a campaign measures. It
 is not part of acceptance.
 
@@ -189,9 +198,9 @@ through scensim, the relay, the agent and acb. No aib, no ECU, no batch; the bat
 refusing. Acceptance items 1-4. About 1000 lines over scensim and acb, two PRs, roughly 3-4
 days with gates and the seats runs. It answers CS4 on the simulator the campaigns use.
 
-**B. Dropout on both simulators and the batch (my pick).** A, plus aib's gate, the ECU's
+**B. Dropout on both simulators and the batch (my pick; ruled).** A, plus aib's gate, the ECU's
 per-channel valid with `ecu.*` faults, and the batch mask with declared sensors. Acceptance
-items 1-4, 6 and 7. About 2000 lines over scensim, acb, aib and ecu, four or five PRs, roughly
+items 1-4 and 6-8. About 2000 lines over scensim, acb, aib and ecu, four or five PRs, roughly
 7-9 days. CS4's own claim, the same fault on seats and in the batch, holds only from B. And
 the batch mask is where a fault becomes something a search can sample over thousands of
 slots. One kind, done everywhere, is worth more than three kinds on one simulator.
@@ -201,9 +210,9 @@ slots. One kind, done everywhere, is worth more than three kinds on one simulato
 needs its own acceptance runs, and nothing asks for them yet. They are better as a follow-up
 when a campaign does.
 
-## 8. Open questions for the user
+## 8. Ruled questions
 
-- Background AVs: the path works for any entity with an agent. Should acceptance cover a
-  fault on a background AV too, or only the ego?
+- Background AVs: the path works for any entity with an agent. Acceptance covers a fault on
+  one (section 5, item 8).
 - Actuator faults (a stuck throttle, a brake losing pressure) would follow the same path to
-  the ECU. Out of every option here. A later document if wanted.
+  the ECU. They are a follow-up, outside scope B: #196.
