@@ -144,9 +144,12 @@ inputs have arrived. acb then applies the command when it arrives, and the world
 tick races that. So the same scenario replayed lands the ego's first throttle on frame 0 or 1.
 With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: run`):
 
-- **The pilot** computes once per frame. A new odometry stamp names the frame. The pilot waits
-  up to 300 ms for the frame's velocity report and lidar, then stamps its command with the
-  odometry's stamp, to the nanosecond.
+- **The pilot** computes once per frame. A new stamp on acb's velocity report names the frame:
+  acb publishes the report every frame, stamped with the frame, so the frame does not depend
+  on where the pilot's pose comes from. The pilot waits up to 300 ms for the frame's pose and
+  lidar, then stamps its command with the frame's stamp, to the nanosecond. A pose source
+  takes part by stamping each pose with the frame it answers; one that does not is a late
+  input on every frame.
 - **acb follows the tick gate.** It joins with `HELLO` on the pilot's first command. For each
   frame k it waits up to 600 ms for the command stamped with k's stamp. It applies the command
   with a synchronous batch, so CARLA holds it before `DONE k`, and the gate holds tick k + 1

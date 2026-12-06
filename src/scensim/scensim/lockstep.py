@@ -7,7 +7,8 @@ With ``pilots.<entity>.lockstep: true`` (CARLA, the ``simple`` kind, ``lifetime:
   pilot stamped with that frame, applies it synchronously, then answers the gate, which holds
   the next tick until then (acb_bridge's ``tick_gate``, ``pilot_lockstep.rs``);
 - the pilot computes once per frame on the frame's inputs, waiting up to
-  ``PILOT_INPUT_WAIT_MS`` for them, and stamps its command with the frame's odometry stamp
+  ``PILOT_INPUT_WAIT_MS`` for them, and stamps its command with the frame's stamp, named by
+  acb's velocity report, whatever the pose source
   (scensim_agent's simple_pilot, ``lockstep``).
 
 The waits are ordered, each inside the next: the pilot's input wait < acb's control wait <

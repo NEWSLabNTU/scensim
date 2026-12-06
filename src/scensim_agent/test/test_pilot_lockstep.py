@@ -1,8 +1,9 @@
 """simple_pilot in lockstep (scensim #201 part a): one command per frame, on that frame's inputs,
 stamped with that frame's stamp, which acb matches exactly before it answers the tick gate.
 
-`FrameTrigger` is the pure part: a new odometry stamp names the frame; the frame is computed
-once its other inputs (the velocity report, aeb_ttc's lidar) carry a stamp at least that
+`FrameTrigger` is the pure part: a new stamp on acb's velocity report names the frame (acb
+publishes it every frame, stamped with the frame, whatever the pilot's pose source); the frame
+is computed once its other inputs (the pose, aeb_ttc's lidar) carry a stamp at least that
 frame's, or when the bound runs out, the late inputs named as misses."""
 
 import threading
@@ -16,34 +17,42 @@ K = 1_000_050_000_000
 K1 = 1_000_100_000_000
 
 
+def test_the_frame_is_named_by_the_velocity_report_not_the_pose():
+    t = FrameTrigger(["pose"], wait_s=1.0)
+    t.seen("pose", K)
+    assert t.next_frame(timeout=0.05) is None       # a pose names no frame
+    t.seen("velocity", K)
+    assert t.next_frame(timeout=1.0) == (K, [])
+
+
 def test_a_frame_is_computed_once_its_inputs_are_in():
-    t = FrameTrigger(["velocity"], wait_s=1.0)
-    t.seen("odom", K)
+    t = FrameTrigger(["pose"], wait_s=1.0)
+    t.seen("velocity", K)
     out = []
     th = threading.Thread(target=lambda: out.append(t.next_frame(timeout=2.0)))
     th.start()
     time.sleep(0.05)
-    assert not out                                   # the velocity report for K is not here
-    t.seen("velocity", K)
+    assert not out                                   # the pose for K is not here
+    t.seen("pose", K)
     th.join(2.0)
     assert out == [(K, [])]
 
 
 def test_each_frame_once():
     t = FrameTrigger([], wait_s=1.0)
-    t.seen("odom", K)
+    t.seen("velocity", K)
     assert t.next_frame(timeout=1.0) == (K, [])
     assert t.next_frame(timeout=0.05) is None       # no new frame: nothing to compute
-    t.seen("odom", K)                               # the same frame again
+    t.seen("velocity", K)                           # the same frame again
     assert t.next_frame(timeout=0.05) is None
-    t.seen("odom", K1)
+    t.seen("velocity", K1)
     assert t.next_frame(timeout=1.0) == (K1, [])
 
 
 def test_a_late_input_is_a_named_miss_after_the_bound():
-    t = FrameTrigger(["velocity", "lidar"], wait_s=0.05)
-    t.seen("odom", K)
+    t = FrameTrigger(["pose", "lidar"], wait_s=0.05)
     t.seen("velocity", K)
+    t.seen("pose", K)
     t.seen("lidar", K - 50_000_000)                 # the previous frame's cloud
     start = time.monotonic()
     assert t.next_frame(timeout=1.0) == (K, ["lidar"])
