@@ -203,7 +203,7 @@ Setup:
 | P4 | nothing else is touched | IMU, GNSS and velocity_status have no gap longer than their own period in the window |
 | P5 | it repeats | 3 runs give the same `onset_frame` and `affected` = 30 |
 | P6 | refusals are loud | an unknown sensor (`lidar_top`) gives `fault_refused`, whose reason lists `top`, `camera6`, `imu` and `gnss`. A fault on an entity without an agent also gives `fault_refused`. Each takes 1 run |
-| P7 | Isaac | P1, P3 and P5 on Isaac's Town01 (run on 139, which holds that world): 3 runs, plus one `ecu.wheel_speed.fl` dropout whose ECU telemetry shows fl invalid for exactly 30 steps |
+| P7 | Isaac | P1, P3 and P5 on Isaac's Town01 (run on 139, which holds that world): 3 runs, plus one `ecu.wheel_speed.fl` dropout whose ECU telemetry shows fl invalid for exactly 360 steps (aib's ECU steps at 240 Hz, so 1.5 s is 360 of its steps, not 30 lidar frames) |
 | P8 | background AV | in `town01_two_av` with a `top` dropout on the AV: P1, P3 and P5 hold on the AV's topics (its domain), and the ego's `top` has no gap |
 | P9 | batch parity | for 3 samples of CS4 run on both, `sensor_ok["top"]` turns False on the step equal to the `onset_frame` seats gives that sample |
 
