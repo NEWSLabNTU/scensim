@@ -21,6 +21,8 @@ MESSAGES = [
     P.command(7, P.TELEPORTED, pose=POSE),
     P.command(8, P.COOPERATE, module="INTERSECTION", command="ACTIVATE", uuid="00" * 16),
     P.command(9, P.COOPERATE_AUTO, module="CROSSWALK", enable=True),
+    P.command(10, P.SENSOR_FAULT, id="r1-f1", kind="sensor_dropout", sensor="top",
+              duration_s=1.5),
     P.reply(1),
     P.reply(2, P.UNSUPPORTED, "no RTC"),
     P.state(P.DRIVING),

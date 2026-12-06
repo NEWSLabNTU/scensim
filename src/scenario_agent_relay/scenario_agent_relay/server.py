@@ -5,6 +5,7 @@ against a fake agent on localhost.
 """
 
 import itertools
+import json
 import logging
 import socket
 import threading
@@ -16,6 +17,7 @@ from .mapping import given
 
 # A commander's command_for waits this long for the agent's reply unless it names its own
 # timeout, which is capped at COMMANDER_MAX_TIMEOUT.
+LEDGER_MAX = 256   # sensor faults kept per entity (scensim #198)
 COMMANDER_TIMEOUT = 9.0
 COMMANDER_MAX_TIMEOUT = 30.0
 
@@ -82,7 +84,9 @@ class AgentSession:
         """(True, "") if the agent can take `name`, else (False, why)."""
         if name in P.V2_COMMANDS and self.version < 2:
             return False, f"the agent speaks protocol v{self.version}; {name} needs v2"
-        if name in (P.RESET, P.RESTART) and name not in self.capabilities:
+        # sensor_fault too (scensim #198): an agent that predates it would take it for a
+        # protocol error and close its connection
+        if name in (P.RESET, P.RESTART, P.SENSOR_FAULT) and name not in self.capabilities:
             return False, f"the agent does not offer {name}"
         return True, ""
 
@@ -200,6 +204,10 @@ class AgentServer:
         self._standing = {}  # entity -> {"goal": args or None, "speed": args or None}
         self._lost = {}      # entity -> (why its goal is gone, wall time it went)
         self._phases = {}    # entity -> the last phase its agent reported
+        # scensim #198: every sensor fault a commander asked for, by entity, refused ones
+        # included, completed by the agent's sensor_faults_done; a query returns it (the run's
+        # record). The last LEDGER_MAX per entity are kept.
+        self._sensor_faults = {}   # entity -> [entry]
         # issue 047: called (entity, name, seq) between a command's reply and its note; a
         # test holds a thread there to replay the race deterministically
         self._before_note = None
@@ -454,6 +462,8 @@ class AgentServer:
                             self._phases[session.entity] = message.get("phase")
                         if message.get("capabilities"):
                             session.capabilities = list(message["capabilities"])
+                        if message.get("sensor_faults_done"):
+                            self._faults_done(session.entity, message["sensor_faults_done"])
                         self.on_state(session.entity, message, session.last_received)
                     elif kind == P.REPLY:
                         session._on_reply(message)
@@ -515,7 +525,9 @@ class AgentServer:
             if session is None:
                 commander.send(P.reply(message["id"], P.FAILED, "no agent registered for "
                                        f"entity {entity!r}", registered=False,
-                                       supervised=supervised))
+                                       supervised=supervised,
+                                       # a run's agent may be gone when the run reads it
+                                       sensor_faults=self.sensor_faults(entity) or None))
             else:
                 commander.send(P.reply(message["id"], P.OK, "", session.state,
                                        registered=True,
@@ -523,7 +535,8 @@ class AgentServer:
                                               if commander.version >= 2 else None),
                                        supervised=supervised, spec_hash=session.spec_hash,
                                        lost=self.lost(entity),
-                                       lost_at=self.lost_at(entity)))
+                                       lost_at=self.lost_at(entity),
+                                       sensor_faults=self.sensor_faults(entity) or None))
         elif kind == P.COMMAND_FOR:
             # Its own thread: a slow agent must not hold up the commander's other requests.
             threading.Thread(target=self._command_for, args=(commander, message),
@@ -540,12 +553,53 @@ class AgentServer:
         status, text = self.command(entity, name, timeout, **given(message, "args", {}))
         if status is None:  # no agent, no answer, or the connection dropped
             status = P.FAILED
+        if name == P.SENSOR_FAULT:
+            self._fault_asked(entity, message["args"], status, text)
         session = self.session(entity)
         self.log.info(f"commander {commander.agent or '?'}: {name} for {entity!r} -> "
                       f"{status}" + (f": {text}" if text else ""))
         commander.send(P.reply(message["id"], status, text,
                                session.state if session is not None else None,
                                registered=session is not None))
+
+    # -- sensor faults (scensim #198) -------------------------------------------------------
+    def _fault_asked(self, entity, args, status, text):
+        entry = {k: args[k] for k in ("id", "kind", "sensor", "duration_s")}
+        if status == P.OK:
+            try:
+                window = json.loads(text)
+                entry.update(status="applied", reason="",
+                             onset_sim_ns=int(window["onset_sim_ns"]),
+                             end_sim_ns=int(window["end_sim_ns"]))
+            except (ValueError, KeyError, TypeError):
+                entry.update(status="refused",
+                             reason=f"the agent's answer is not a window: {text!r}")
+        elif status == P.UNSUPPORTED:
+            entry.update(status="refused", reason=f"the agent of {entity!r} does not offer "
+                                                  f"sensor_fault ({text})")
+        else:
+            entry.update(status="refused", reason=text or "no answer")
+        self.log.info(f"sensor fault {entry['id']} for {entity!r} on {entry['sensor']}: "
+                      f"{entry['status']}" + (f" ({entry['reason']})" if entry["reason"] else ""))
+        with self._lock:
+            ledger = self._sensor_faults.setdefault(entity, [])
+            ledger.append(entry)
+            del ledger[:-LEDGER_MAX]
+
+    def _faults_done(self, entity, done):
+        with self._lock:
+            by_id = {e["id"]: e for e in self._sensor_faults.get(entity, [])}
+            for d in done:
+                e = by_id.get(d["id"])
+                if e is not None and "affected" not in e:
+                    e["affected"] = d["affected"]
+                    self.log.info(f"sensor fault {d['id']} for {entity!r} ended: "
+                                  f"{d['affected']} held back")
+
+    def sensor_faults(self, entity):
+        """The entity's sensor fault ledger (copies)."""
+        with self._lock:
+            return [dict(e) for e in self._sensor_faults.get(entity, [])]
 
     def _reject(self, sock, reason):
         try:
