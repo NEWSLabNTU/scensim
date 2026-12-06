@@ -77,7 +77,7 @@ match one.
 | `args` | all | launch arguments for the pilot's launch (Autoware's profile, your launch); substitutions apply |
 | `lifetime` | all | `stack` (default): started with the stack, serves every run; `run`: started afresh for each run |
 | `ready` | all | a command that exits 0 when the pilot is ready; default `autoware`: `ego_ready`, the others: started is ready |
-| `inputs` | all | what the pilot uses, recorded in results: `sensors`, `map`, `ground_truth` |
+| `inputs` | all | what the pilot uses, recorded in results: `sensors`, `map`, `ground_truth`. `ground_truth` gives the pilot the car's true pose (on Isaac the stack turns it on): only a `purpose: debug` testbench allows it, and its runs are marked debug ([Localization](#localization)) |
 | `direct_localization` | the ego | `true`: the vehicle side publishes the true pose as the pose estimator's output, and an `autoware` pilot (profile `scensim` only) runs without NDT. For debugging only: every run of such a stack is marked a debug run and never counts as an evaluation ([Localization](#localization)) |
 | `lockstep` | `simple`, on CARLA, `lifetime: run` | `true`: the pilot's commands are frame-synchronous with the tick (scensim #201). The pilot computes once per frame on that frame's inputs and stamps its command with the frame's stamp, which acb's velocity report names, whatever the pose source. acb applies the command stamped for each frame before it answers the world server's tick gate, which holds the next tick until then. It needs one CARLA tick per SSv2 step and the waits in order: the pilot's 300 ms < acb's 600 ms < the gate's `tick_gate_timeout_ms`. A missed frame makes the run an error run (`pilot_lag`), and the result gets `pilots.<entity>.lockstep` ([Time and ticking](../design/time-and-ticking.md#pilots-in-lockstep-scensim-201)) |
 | `rviz` | all | `true`: open RViz for this pilot |
@@ -101,7 +101,8 @@ own switches for the same thing (`truth_pose_estimate`, the retired
 The `simple` pilot localizes from the car's own sensors in the same way: the GNSS fix, the
 receiver's heading and the car's velocity report, fused in a small filter. Its `args` (or its
 config file) may set `pose_source: truth_debug`, which drives on the simulator's true pose
-instead. A testbench refuses such a pilot unless it says `purpose: debug`; there, each run is
+instead. A testbench refuses such a pilot, and any pilot whose `inputs` name `ground_truth`,
+unless it says `purpose: debug`; there, each run is
 marked (`debug: [pilot_truth_pose]` and `pose_source` in `result.json`, exit code 4). Every
 run with a `simple` pilot records its `pose_source`. Runs from before this rule, whose simple
 pilot always drove on the true pose, carry a `LABEL-truth-fed.md`, and the tools that cite runs
