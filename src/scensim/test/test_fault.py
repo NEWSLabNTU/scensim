@@ -1,6 +1,5 @@
 """scensim #198, plan tasks R1 and R5: `scensim.fault`, the command SSv2's
 CustomCommandAction runs, and the environment a run gives SSv2 for it."""
-import json
 
 import pytest
 
