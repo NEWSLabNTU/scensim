@@ -188,10 +188,14 @@ def stop(procs, grace=LEADER_GRACE, term_wait=TERM_WAIT, kill_wait=KILL_WAIT) ->
     pids = [getattr(p, "pid", p) for p in procs]
 
     def left():
+        # the group first, then the poll (issue 216): group_alive excludes zombies, so a leader
+        # that exits between the two leaves its group "gone"; polled after, it is reaped then,
+        # and its returncode is set before stop() returns
+        live = [pid for pid in pids if groups.group_alive(pid)]
         for p in procs:
             if hasattr(p, "poll"):
-                p.poll()   # reap the leader, so a zombie leader does not count
-        return [pid for pid in pids if groups.group_alive(pid)]
+                p.poll()   # reap the leader
+        return live
 
     def wait(live, seconds):
         deadline = time.time() + seconds
