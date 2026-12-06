@@ -6,7 +6,7 @@ is not (Isaac's Python):
 
 The file (`FORMAT`, version `VERSION`) is JSON:
 
-    {"format": "scensim-batch-lanelet-map", "version": 4,
+    {"format": "scensim-batch-lanelet-map", "version": 5,
      "centerline": "ssv2-fine-2.0", "use_custom_centerline": true,
      "map": "<the map directory's name>", "map_sha256": "<map_digest(map dir)>",
      "frame": "map",
@@ -27,9 +27,21 @@ The file (`FORMAT`, version `VERSION`) is JSON:
          "adjacent_right": <id> | null,
          "speed_limit": 13.89,             # m/s, lanelet2's (Germany, vehicle; 50 km/h untagged)
          "speed_limit_tagged": true,
-         "routing_length": 72.3}}}         # lanelet2's routing cost of the lanelet:
+         "routing_length": 72.3,           # lanelet2's routing cost of the lanelet:
                                            # geometry::approximatedLength2d, the left bound's
                                            # 2D length over every tenth point (not the centre)
+         "traffic_lights": [<id>, ...]}},  # its traffic-light regulatory elements, in order
+     "light_ways": [<id>, ...],            # the `type=traffic_light` linestrings (the lights)
+     "traffic_lights": {"<id>": {          # each traffic-light regulatory element:
+         "lights": [<id>, ...],            # its `refers` (the lights)
+         "stop_line": [[x, y, z], ...],    # its first `ref_line` (lanelet2's stopLine()), or null
+         "bulbs": [{"id": <id>, "traffic_light_id": <id> | null}, ...]}}}
+                                           # its `light_bulbs`, each with its traffic_light_id
+                                           # read as lanelet2's asId (null when not an id)
+
+SSv2 finds the lights on a route only through the bulbs' `traffic_light_id`
+(lanelet_wrapper/traffic_lights.cpp trafficLightIdsOnPath), so a map whose elements have no
+`light_bulbs` (Town01's) has no light on any route, and SSv2's NPCs never stop for one there.
 
 The routing graph is lanelet2's for Germany's vehicle rules, as SSv2's VEHICLE graph. A
 lanelet's length and every query on its centreline are the adapter's (world_lanelet.py: SSv2's
@@ -44,13 +56,15 @@ import argparse
 import hashlib
 import json
 import math
+import re
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 FORMAT = "scensim-batch-lanelet-map"
-VERSION = 4     # 2: `following`/`previous` in SSv2's order (a graph on the map as parsed);
-                # 3: SSv2's own centreline (issue 194); 4: `routing_length` (lanelet2's cost)
+VERSION = 5     # 2: `following`/`previous` in SSv2's order (a graph on the map as parsed);
+                # 3: SSv2's own centreline (issue 194); 4: `routing_length` (lanelet2's cost);
+                # 5: the traffic-light regulatory elements (092 K2.3 signals)
 LINE = "ssv2-fine-2.0"          # the centre points' source: SSv2's generateFineCenterline, 2 m
 USE_CUSTOM_CENTERLINE = True    # scenario_test_runner's launch default, which scensim keeps
 RESOLUTION = 2.0                # m, LaneletLoader::overwriteLaneletsCenterline's
@@ -132,6 +146,60 @@ def custom_centerlines(osm):
             el.clear()
     return out
 
+TRAFFIC_LIGHT_ROLES = ("refers", "ref_line", "light_bulbs")
+_ID = re.compile(r"^[+-]?[0-9]+$")
+
+
+def _as_id(value):
+    """lanelet2's Attribute::asId: the value as an integer id, None when it is not one."""
+    v = value.strip()
+    return int(v) if _ID.match(v) else None
+
+
+def traffic_light_relations(osm):
+    """The traffic-light regulatory elements of an OSM file, as the autoware extension's
+    AutowareTrafficLight reads them: per element (`subtype=traffic_light`) its members by role in
+    file order; per lanelet its such elements in member order; the `type=traffic_light`
+    linestrings; and each bulb linestring's traffic_light_id (`_as_id`)."""
+    ways, relations = {}, {}
+    for _, el in ET.iterparse(str(osm), events=("end",)):
+        if el.tag in ("way", "relation"):
+            tags = {t.get("k"): t.get("v") for t in el.iter("tag")}
+            members = [(m.get("type"), int(m.get("ref")), m.get("role")) for m in el.iter("member")]
+            (ways if el.tag == "way" else relations)[int(el.get("id"))] = (tags, members)
+            el.clear()
+        elif el.tag == "node":
+            el.clear()
+    elements = {}
+    for rid, (tags, members) in relations.items():
+        if tags.get("type") == "regulatory_element" and tags.get("subtype") == "traffic_light":
+            elements[rid] = {role: [ref for _, ref, r in members if r == role] for role in TRAFFIC_LIGHT_ROLES}
+    lanelet_elements = {}
+    for rid, (tags, members) in relations.items():
+        if tags.get("type") == "lanelet":
+            mine = [ref for t, ref, r in members if r == "regulatory_element" and ref in elements]
+            if mine:
+                lanelet_elements[rid] = mine
+    bulbs = {b for e in elements.values() for b in e["light_bulbs"]}
+    bulb_light = {b: (_as_id(ways[b][0]["traffic_light_id"])
+                      if b in ways and "traffic_light_id" in ways[b][0] else None) for b in sorted(bulbs)}
+    light_ways = sorted(w for w, (tags, _) in ways.items() if tags.get("type") == "traffic_light")
+    return {"elements": elements, "lanelet_elements": lanelet_elements, "light_ways": light_ways,
+            "bulb_light": bulb_light}
+
+
+def lights_on_path(relations, lanelet_ids):
+    """SSv2's trafficLightIdsOnPath: per lanelet in order, per traffic-light element on it, per
+    bulb with a traffic_light_id, that id (duplicates kept, as SSv2's vector keeps them)."""
+    out = []
+    for ll in lanelet_ids:
+        for rid in relations["lanelet_elements"].get(ll, []):
+            for b in relations["elements"][rid]["light_bulbs"]:
+                if relations["bulb_light"].get(b) is not None:
+                    out.append(relations["bulb_light"][b])
+    return out
+
+
 DIGEST_FILES = ("lanelet2_map.osm", "map_projector_info.yaml")
 
 
@@ -204,6 +272,7 @@ def export(map_dir):
     lmap, rules, graph = load_map(d)
     tmap, tgraph = topology_graph(d)
     custom = custom_centerlines(d / "lanelet2_map.osm")
+    signals = traffic_light_relations(d / "lanelet2_map.osm")
     out = {}
     for ll in sorted(lmap.laneletLayer, key=lambda x: x.id):
         attrs = ll.attributes
@@ -227,10 +296,21 @@ def export(map_dir):
             "speed_limit": limit,
             "speed_limit_tagged": tagged,
             "routing_length": float(lanelet2.geometry.approximatedLength2d(ll)),
+            "traffic_lights": signals["lanelet_elements"].get(int(ll.id), []),
+        }
+    traffic_lights = {}
+    for rid, e in sorted(signals["elements"].items()):
+        line = e["ref_line"][0] if e["ref_line"] else None
+        traffic_lights[str(rid)] = {
+            "lights": e["refers"],
+            "stop_line": None if line is None else [[float(p.x), float(p.y), float(p.z)]
+                                                    for p in lmap.lineStringLayer[line]],
+            "bulbs": [{"id": b, "traffic_light_id": signals["bulb_light"][b]} for b in e["light_bulbs"]],
         }
     return {"format": FORMAT, "version": VERSION, "centerline": LINE,
             "use_custom_centerline": USE_CUSTOM_CENTERLINE, "map": d.resolve().name,
-            "map_sha256": map_digest(d), "frame": "map", "lanelets": out}
+            "map_sha256": map_digest(d), "frame": "map", "lanelets": out,
+            "light_ways": signals["light_ways"], "traffic_lights": traffic_lights}
 
 
 def main(argv=None):

@@ -74,12 +74,12 @@ class LaneletWorld:
             raise ValueError(f"{path}: exported with lanelet2's centreline (v{doc['version']}); "
                              "SSv2 uses its own 2 m line (issue 194): export it again "
                              "(python3 -m scensim_batch.map_export)")
-        if (doc.get("version") not in (3, map_export.VERSION)
+        if (doc.get("version") not in (3, 4, map_export.VERSION)
                 or doc.get("centerline") != map_export.LINE
                 or doc.get("use_custom_centerline") != map_export.USE_CUSTOM_CENTERLINE):
             raise ValueError(f"{path}: a v{doc.get('version')} export with centre line "
                              f"{doc.get('centerline')!r} (use_custom_centerline "
-                             f"{doc.get('use_custom_centerline')}), not v3 or "
+                             f"{doc.get('use_custom_centerline')}), not v3, v4 or "
                              f"v{map_export.VERSION} {map_export.LINE!r} "
                              f"({map_export.USE_CUSTOM_CENTERLINE}): export it again "
                              "(python3 -m scensim_batch.map_export)")
