@@ -34,6 +34,7 @@ every stack pilot is). A run refuses a stack whose fingerprint is not the testbe
 | `junit.xml` | result | SSv2's verdict as JUnit |
 | `scenario.xosc` | result | with a layout or zone knob bound: the run's copy of the scenario with the layout's props and the zones' `scensim.zone.<id>.<field>` properties, the file SSv2 ran (`resolved.yaml`'s `scenario.copy` names it and its sha256, and lists the zones it set) |
 | `timeline.jsonl` | result | one event per line, by wall time (below) |
+| `scensim_fault.jsonl` | result | with a `scensim.fault` action: one line per call, as `scensim.fault` saw it (`id`, `entity`, `kind`, `sensor`, `duration_s`, `exit`, `message`); `faults` below reads it |
 | `judges/<name>.json` | result | each judge's record |
 | `attachments/<name>/` | standard | each attachment's console and what it wrote ([attachments](project-file.md#attachments)) |
 | `contacts/` | result | the bridge's contact report for each ego run of the scenario (CARLA's collision sensor), unless `world.contact_report_dir` is set |
@@ -160,6 +161,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `command_lag` | under lockstep, a commanded entity's commands were not the previous frame's at every frame (`commands` below) |
 | `command_foreign` | under lockstep, a process other than the run's attachments sent commands for a commanded entity, or an entity passed to another sender: a leftover attachment, say (`commands` below; scensim #178) |
 | `knob_profile` | a knob profile the world did not follow within its tolerance, or whose read-back the gap trace lacks |
+| `fault_refused` | a sensor fault the scenario asked for did not happen: the vehicle side or the relay refused it, or the call never reached the relay (`faults` below; scensim #198) |
 
 `debug` is present on a debug run only: the debug options its stack had, today
 `["direct_localization"]` (the autopilot was given the true pose). Its verdict is judged as any
@@ -193,6 +195,17 @@ error run: `command_foreign` for a foreign sender or an owner change, else `comm
 attachment that legitimately restarts mid-run also changes the owner (its new process says
 `HELLO` from a new port), so it ends the run this way too, visibly rather than silently. Free
 running, these are a record and `ok` is true.
+
+`faults` is present when the scenario ran a `scensim.fault` action
+([sensor faults](../design/sensor-faults.md)): one entry per call, in order, with the call's
+`id` (`<run_id>-<8 hex>`), `entity`, `kind`, `sensor` and `duration_s`, its `status`
+(`applied` or `refused`, with `reason`), and for an applied one the window the vehicle side
+gave, `onset_sim_ns` and `end_sim_ns`: what is stamped in `(onset, end]` was held back.
+`affected`, the count held back, comes when the vehicle side reports the fault over, one second
+of sim time past its end; a fault that ends within that second of the scenario's end has none.
+The run reads the calls from `scensim_fault.jsonl` and their outcome from the relay's ledger. A
+refused fault, or a call the relay never saw (`scensim.fault` could not reach it, say), makes
+the run an error run, `fault_refused`: the scenario did not happen as written.
 
 ## The timeline
 

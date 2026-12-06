@@ -1,9 +1,23 @@
-# Sensor faults: `scensim.fault` (design, not built)
+# Sensor faults: `scensim.fault` (seats built; the batch pending)
 
 **Ruling (the user, 2026-12-06, through 133):** scope B, dropout on CARLA, Isaac and the
 batch (section 7). Background-AV faults are in the acceptance (section 5, item 8). Actuator
 faults are a follow-up (section 8, #196). The implementation plan follows in
 `sensor-faults-plan.md`.
+
+**Built (#198).** On seats, `sensor_dropout` runs end to end on CARLA (acb) and Isaac (aib,
+with the ECU's own sensors through sim_vehicle_ecu's degraded mode); the record is
+`result.json`'s `faults` ([results and logs](../reference/results-and-logs.md#resultjson)).
+The batch (PR 7) still refuses the command. Where the build departs from this design:
+
+- No `faults.jsonl` from the relay. `scensim.fault` appends each call to
+  `scensim_fault.jsonl` in the run directory, the relay keeps a ledger in memory (the last 256
+  per entity), and the run queries it after SSv2 ends. A call the relay never saw is found by
+  comparing the two.
+- No `onset_frame` and no `params`: the record has `onset_sim_ns` and `end_sim_ns`, from which
+  the frame follows at the world's step, and `duration_s`.
+- The sensor names are the spec's ids, which carla_sensors.yaml now carries as `id`
+  (sim_vehicle_spec #5), so acb reads the same names aib does.
 
 A scenario can say that one of the ego's sensors fails for a while: CS4 in
 `scenario-description.md` drops the top lidar for 1.5 s as a car cuts in. Today nothing
