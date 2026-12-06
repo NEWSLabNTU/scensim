@@ -128,7 +128,7 @@ pilots:
   ego:
     kind: simple
     vehicle: tesla_model3
-    args: {max_speed_kmh: "30"}      # also: config (a file of its settings), pose_source
+    args: {max_speed_kmh: "30"}   # also: config (a file of its settings), pose_source
 ```
 
 It follows the lanes from where the car is to the scenario's goal, keeps the speed limits
