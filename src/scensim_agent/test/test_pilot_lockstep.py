@@ -146,13 +146,13 @@ def test_on_its_sensors_the_velocity_report_brings_the_frames_pose():
     w._lock = threading.Lock()
     w.now = lambda: 0.0
     folded = []
-    real = w.filter.velocity
-    w.filter.velocity = lambda *a: (folded.append(a[0]), real(*a))
+    real = w.filter.velocity_ns
+    w.filter.velocity_ns = lambda *a: (folded.append(a[0]), real(*a))
     stamp = SimpleNamespace(sec=K // 1_000_000_000, nanosec=K % 1_000_000_000)
     w._on_velocity(SimpleNamespace(header=SimpleNamespace(stamp=stamp),
                                    longitudinal_velocity=1.0, lateral_velocity=0.0,
                                    heading_rate=0.0))
-    assert folded == [pytest.approx(K * 1e-9)]
+    assert folded == [K]                            # the stamp's exact ns (#218)
     start = time.monotonic()
     assert w.trigger.next_frame(timeout=1.0) == (K, [])
     assert time.monotonic() - start < 0.2           # not the bound: the pose was on time
