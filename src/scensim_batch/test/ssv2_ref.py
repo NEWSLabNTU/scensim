@@ -135,3 +135,94 @@ def relative_clearance(world, trig, others, forward, backward, free_space, range
     """One triggering entity's clearance: no target blocks it (cpp 143-203, std::all_of)."""
     return all(not clearance_blocks(world, trig, o, forward, backward, free_space, ranges)
                for o in others)
+
+
+# --- RoutePlanner (092 K2.3, AssignRouteAction / AcquirePositionAction on default vehicles) ----
+# traffic_simulator src/behavior/route_planner.cpp, transcribed per tick over a world with
+# SSv2's lane graph (LaneletWorld: lane_path is routeFromGraph without lane changes, following is
+# the default followingLanelets, length the lanelet's): the reference the batch's lookahead is
+# tested against. A waypoint and an entity pose are (lanelet, s).
+
+class RoutePlannerRef:
+    def __init__(self):
+        self.queue = []          # waypoint_queue_
+        self.route = None        # route_: None (nullopt) or a list of lanelet ids, maybe []
+
+    def set_waypoints(self, waypoints):
+        """setWaypoints (25-38): replaces the queue; route_ is kept."""
+        self.queue = [(int(w[0]), float(w[1])) for w in waypoints]
+
+    def _cancel_route(self):
+        self.queue, self.route = [], None
+
+    def _cancel_waypoint(self, pose):
+        """cancelWaypoint (72-86): pop every front on the entity's lanelet; empty: cancelRoute."""
+        while True:
+            if not self.queue:
+                self._cancel_route()
+                return
+            if self.queue[0][0] == pose[0]:
+                self.queue.pop(0)
+                continue
+            return
+
+    def _update_route(self, world, pose):
+        """updateRoute (106-136)."""
+        front = self.queue[0]
+        if front[0] == pose[0] and front[1] <= pose[1]:      # LaneletPose operator<=
+            self._cancel_waypoint(pose)
+            if not self.queue:
+                self._cancel_route()
+                return
+        if self.route is None or pose[0] not in self.route:
+            self.route = world.lane_path(pose[0], self.queue[0][0])
+
+    def route_lanelets(self, world, pose, horizon):
+        """getRouteLanelets (40-64)."""
+        if self.queue:
+            self._update_route(world, pose)
+        if self.route is None:
+            return world.following(pose[0], horizon)
+        if pose[0] in self.route:
+            return _following_on_route(world, pose[0], self.route, horizon)
+        self._cancel_waypoint(pose)
+        return world.following(pose[0], horizon)
+
+
+def _following_on_route(world, lane, route, horizon):
+    """lanelet_wrapper route.cpp followingLanelets(current, route, horizon, include current): the
+    route from `lane` on, lanelet by lanelet until past `horizon` (each one's length, the current
+    one's not counted), then the default followers of the route's last lanelet for the rest."""
+    out, total, found = [], 0.0, False
+    for c in route:
+        if found:
+            out.append(c)
+            total += world.length(c)
+            if total > horizon:
+                break
+        elif c == lane:
+            found = True
+            out.append(c)
+    if total <= horizon:
+        out += world.following(route[-1], horizon - total, include_self=False)
+    return out
+
+
+def drive_lanelets(world, planner, pose, distance, ds=0.25, horizon=300.0):
+    """The lanelets a vehicle on `pose` drives over `distance`, asking `planner` every tick of
+    `ds` metres, as SSv2's FollowLane does each frame: the next lanelet at a lanelet's end is the
+    one after it in the planner's route lanelets."""
+    lane, s = int(pose[0]), float(pose[1])
+    seen, travelled = [lane], 0.0
+    while travelled < distance:
+        route = planner.route_lanelets(world, (lane, s), horizon)
+        s += ds
+        travelled += ds
+        if s >= world.length(lane):
+            i = route.index(lane) if lane in route else -1
+            if i < 0 or i + 1 >= len(route):
+                break
+            s -= world.length(lane)
+            lane = route[i + 1]
+            seen.append(lane)
+    return seen
