@@ -155,6 +155,21 @@ class CommanderSession:
                 pass
 
 
+def exposure_warning(host, port):
+    """The WARN for an agent port bound beyond this host (scensim #179), or None on loopback.
+    The agent protocol has no authentication: any host that reaches the port can register as
+    an entity's agent or command one."""
+    import ipaddress
+    try:
+        loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        loopback = False
+    if loopback:
+        return None
+    return (f"relay.bind {host}:{port}: served beyond this host, without authentication; "
+            "use it only on a trusted, isolated network")
+
+
 class AgentServer:
     """Accepts agents, keeps one session per entity, relays commands and state.
 
@@ -163,10 +178,11 @@ class AgentServer:
     the server's threads.
     """
 
-    def __init__(self, host="0.0.0.0", port=5560, on_state=None, on_presence=None,
+    def __init__(self, host="127.0.0.1", port=5560, on_state=None, on_presence=None,
                  peer_timeout=P.PEER_TIMEOUT, heartbeat_period=P.HEARTBEAT_PERIOD,
                  logger=None, versions=P.VERSIONS):
-        self.host = host
+        # empty (a launch argument passed through unset) is loopback: bind("") is every interface
+        self.host = (host or "").strip() or "127.0.0.1"
         self.port = port
         self.on_state = on_state or (lambda *a: None)
         self.on_presence = on_presence or (lambda *a: None)
@@ -197,12 +213,16 @@ class AgentServer:
 
     # -- lifecycle --------------------------------------------------------------------
     def start(self):
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        family = socket.AF_INET6 if ":" in self.host else socket.AF_INET
+        listener = socket.socket(family, socket.SOCK_STREAM)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((self.host, self.port))
         listener.listen(8)
         listener.settimeout(0.5)
         self.port = listener.getsockname()[1]  # resolves port 0 in tests
+        warning = exposure_warning(self.host, self.port)
+        if warning:
+            self.log.warning(warning)
         self._listener = listener
         for target in (self._accept_loop, self._heartbeat_loop):
             thread = threading.Thread(target=target, daemon=True)
