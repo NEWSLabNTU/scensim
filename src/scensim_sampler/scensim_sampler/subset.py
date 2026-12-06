@@ -537,6 +537,16 @@ def check(path, ego="policy", world_knobs=None, camera=True):
                     for q in c.iter("Property")):
                 egos.add(pr.get("entityRef"))
     v.egos, v.ego_mode = egos, ego
+    # scensim #194: a storyboardElementRef SSv2's interpreter cannot resolve from the referring
+    # element's scopes is refused by SSv2 itself, so the scenario runs nowhere
+    sb_el = root.find("Storyboard")
+    if sb_el is not None:
+        from . import scope   # noqa: PLC0415
+        for where, ref, why in scope.check(sb_el):
+            if str(ref).startswith("$"):
+                continue        # a parameter: resolved when its value is known
+            v.add(UNIMPLEMENTED, f"/OpenSCENARIO{where}", f"storyboardElementRef {ref!r}",
+                  f"SSv2 refuses it: {why} (resolved from the referring element's scopes)")
     declared = {pd.get("name"): pd.get("value")
                 for pd in root.findall("ParameterDeclarations/ParameterDeclaration")}
     values = distribution_values(path)

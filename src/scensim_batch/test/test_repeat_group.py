@@ -39,27 +39,36 @@ class Checker(unittest.TestCase):
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class QualifiedReference(unittest.TestCase):
     """SSv2 resolves `prefix::name` through the frames the prefixes name (scope.cpp
-    lookupFrame): the watcher's `rep::m1` is maneuver m1 of ManeuverGroup rep."""
+    lookupFrame), from the element whose trigger holds the condition (scensim #194): the
+    watcher's `rep::m1` is maneuver m1 of ManeuverGroup rep."""
 
     def board(self, groups):
+        """Act `a` with `groups` [(name, maneuvers)] and a watcher group `w` whose maneuver
+        `wm` holds event `we`, the condition's frame."""
         from scensim_batch.storyboard import Node, Storyboard
         mgs = [Node("maneuverGroup", g, [Node("maneuver", m) for m in ms]) for g, ms in groups]
+        we = Node("event", "we")
+        mgs.append(Node("maneuverGroup", "w", [Node("maneuver", "wm", [we])]))
         act = Node("act", "a", mgs)
-        return Storyboard(Node("storyboard", "storyboard", [Node("story", "s", [act])]), 1, {})
+        sb = Storyboard(Node("storyboard", "storyboard", [Node("story", "s", [act])]), 1, {})
+        return sb, we
 
     def test_a_prefix_names_the_enclosing_elements(self):
-        sb = self.board([("rep", ["m1"]), ("other", ["m1"])])
+        from scensim_batch.storyboard import StoryboardError
+        sb, we = self.board([("rep", ["m1"]), ("other", ["m1"])])
         rep = sb.by_name("maneuverGroup", "rep")
-        self.assertIs(sb.by_ref("maneuver", "rep::m1").parent, rep)
-        self.assertEqual(sb.by_ref("maneuver", "a::other::m1").parent.name, "other")
-        self.assertIsNone(sb.by_ref("maneuver", "nope::m1"))
-        self.assertIsNone(sb.by_ref("maneuver", "a::m1"))
+        self.assertIs(sb.resolve("rep::m1", we).parent, rep)
+        self.assertEqual(sb.resolve("a::other::m1", we).parent.name, "other")
+        for ref in ("nope::m1", "a::m1", "m1"):     # SSv2's preprocessor refuses each
+            with self.assertRaisesRegex(StoryboardError, "No such variable named"):
+                sb.resolve(ref, we)
 
     def test_two_matches_are_refused_as_ssv2_does(self):
+        # two unnamed groups (unnamed frames, which resolvePrefix descends) each hold mm
         from scensim_batch.storyboard import StoryboardError
-        sb = self.board([("g", ["m"]), ("g", ["m"])])
+        sb, we = self.board([("", ["mm"]), ("", ["mm"])])
         with self.assertRaisesRegex(StoryboardError, "multiple StoryboardElements"):
-            sb.by_ref("maneuver", "g::m")
+            sb.resolve("mm::e", we)
 
 
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")

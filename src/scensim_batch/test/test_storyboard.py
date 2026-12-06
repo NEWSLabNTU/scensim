@@ -407,10 +407,12 @@ class Episodes(unittest.TestCase):
 
     def test_a_state_condition_latches_and_an_event_reruns_its_actions(self):
         # e1 runs three times (edge none: each tick its trigger holds), stepping the lead's
-        # speed; e2 starts on e1's action's startTransition (latched: seen once, true for good)
+        # speed; e2 starts on e1's action's startTransition (latched: seen once, true for good).
+        # The action is e1::e1_a: from e2's frame SSv2 does not see another event's actions by
+        # their bare name (scensim #194)
         trig_e2 = ('<StartTrigger><ConditionGroup><Condition name="s" delay="0" '
                    'conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition '
-                   'storyboardElementType="action" storyboardElementRef="e1_a" '
+                   'storyboardElementType="action" storyboardElementRef="e1::e1_a" '
                    'state="startTransition"/></ByValueCondition></Condition></ConditionGroup>'
                    '</StartTrigger>')
         p = case(story(event("e1", speed(7.0), time_trigger(0.5, "none"), count=3),
