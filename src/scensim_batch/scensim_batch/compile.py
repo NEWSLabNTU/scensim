@@ -58,6 +58,9 @@ class Entity:
                               # False): SSv2's see_around = not isBlind
     jerk_range: tuple = (-math.inf, math.inf)   # its controller's (minJerk, maxJerk): SSv2's
                               # out-of-range job (add_entity_action.cpp 96)
+    max_speed: float = None   # a default vehicle's controller maxSpeed (None: absent, SSv2's
+                              # 50): its behaviour's max_speed and velocity limit
+                              # (simulator_core.hpp 357-381); 0 for a static entity (092 K2.3)
 
 
 @dataclass
@@ -513,11 +516,14 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         elif _model_of(obj) is not None:
             role = "model"         # a behaviour model drives it (092 K10)
         elif kind == "vehicle" and all(
-                {p.get("name") for p in c.findall(".//Property")} <= DEFAULT_PROPERTIES
+                {p.get("name") for p in c.findall(".//Property")}
+                <= DEFAULT_PROPERTIES | STATIC_PROPERTIES
                 for c in obj.iter("Controller")):
             # no controller, or one that sets nothing (an empty Properties) or only isBlind and
             # the jerk range: SSv2's default vehicle behaviour, as its interpreter gives such an
-            # entity (092 K2.4; isBlind: batch-executor.md section 12; minJerk/maxJerk: issue 220)
+            # entity (092 K2.4; isBlind: batch-executor.md section 12; minJerk/maxJerk: issue 220);
+            # a static entity's scensim.static and maxSpeed 0 too: SSv2 ignores the first and
+            # holds the car by the second, a default vehicle that never moves (092 K2.3)
             role = "default"
         elif kind == "pedestrian" and all(not c.findall(".//Property")
                                            for c in obj.iter("Controller")):
@@ -530,7 +536,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         ent = Entity(name, role, kind, length, width, height, cx, cy,
                      performance=_performance(obj))
         if role == "default":
-            ent.blind, ent.jerk_range = _default_controller(obj, where, P)
+            ent.blind, ent.jerk_range, ent.max_speed = _default_controller(obj, where, P)
         if role == "model":
             ent.model = _model_spec(obj, name, where, P, records)
         entities.append(ent)
@@ -756,12 +762,18 @@ def road_condition(env, where, P, surface_maps, bases):
 
 
 DEFAULT_PROPERTIES = {"isBlind", "minJerk", "maxJerk"}
+# a static entity's (092 K2.3): scensim_sampler.subset requires maxSpeed 0 beside scensim.static
+STATIC_PROPERTIES = {subset.STATIC, "maxSpeed"}
 
 
 def _default_controller(obj, where, P):
     """A default vehicle's controller properties: isBlind per slot (SSv2's see_around = not
-    isBlind, simulator_core.hpp 369) and (minJerk, maxJerk) for SSv2's out-of-range job
-    (simulator_core.hpp 671-682: -inf and inf when absent)."""
+    isBlind, simulator_core.hpp 369), (minJerk, maxJerk) for SSv2's out-of-range job
+    (simulator_core.hpp 671-682: -inf and inf when absent) and maxSpeed (None when absent).
+
+    maxSpeed is SSv2's velocity limit and behaviour max_speed (simulator_core.hpp 357-381).
+    Only a static entity's 0 is compiled, the value k23_static holds to seats; another, or
+    maxSpeed without scensim.static, is refused by name (not compiled yet)."""
     props = {p.get("name"): p.get("value") for c in obj.iter("Controller")
              for p in c.findall(".//Property")}
     blind = None
@@ -778,7 +790,17 @@ def _default_controller(obj, where, P):
             raise CompileError(f"{where}: {name} {props[name]!r}: a number, the same in every "
                                "slot (not compiled yet otherwise)")
         jerk.append(_number(next(iter(vals))))
-    return blind, tuple(jerk)
+    max_speed = None
+    if "maxSpeed" in props:
+        vals = {v for v in P.value(props["maxSpeed"], f"{where}/ObjectController/.../maxSpeed")}
+        static = subset._true(props.get(subset.STATIC))
+        if not static or len(vals) != 1 or _number(next(iter(vals))) != 0.0:
+            raise CompileError(f"{where}: controller maxSpeed {props['maxSpeed']!r}"
+                               f"{'' if static else ' without ' + subset.STATIC}: only a "
+                               f"static entity's 0 is compiled (092 K2.3; not compiled yet "
+                               f"otherwise)")
+        max_speed = 0.0
+    return blind, tuple(jerk), max_speed
 
 
 def _model_init_action(pa, sp, where, ref):

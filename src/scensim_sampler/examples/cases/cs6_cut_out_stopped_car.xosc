@@ -42,7 +42,7 @@
         <Property name="isBlind" value="true"/></Properties></Controller></ObjectController>
     </ScenarioObject>
     <!-- stopped: never moves (scensim.static, scenario-description.md 2a gap 4; SSv2's maxSpeed 0
-         holds it on seats, a batch makes it a prop). Its category is the sample's (car, truck,
+         holds it on seats, and the batch runs it as a default vehicle at maxSpeed 0). Its category is the sample's (car, truck,
          motorbike) -->
     <ScenarioObject name="stopped">
       <Vehicle name="stopped_vehicle" vehicleCategory="$stopped_kind"><Properties/></Vehicle>

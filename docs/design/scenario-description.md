@@ -368,8 +368,10 @@ with the rule this note now proposes:
    prop in a batch, with a vehicle's class and box. The checker classifies it batch; any motion
    action on it is refused. *Built* (092 K8): the same controller must carry SSv2's own
    `maxSpeed = 0`, which SSv2 applies at spawn as the entity's speed limit, so seats holds it
-   at rest with nothing of ours (a static entity without it is refused, naming the fix); the
-   batch side is executor pending until scensim_batch compiles it as a prop. CS6's stopped car
+   at rest with nothing of ours (a static entity without it is refused, naming the fix). The
+   batch runs it the same way, as its default vehicle at `maxSpeed` 0 rather than a prop, so
+   a follower stops behind it and every condition reads it as seats does (092 K2.3). CS6's
+   stopped car
    is static.
 5. **A blind entity.** SSv2's `isBlind` controller property (the entity ignores others) is what
    makes a scripted cut-out keep its speed. *Rule:* the subset lists `isBlind`. A vehicle that is

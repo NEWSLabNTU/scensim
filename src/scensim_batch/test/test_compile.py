@@ -165,7 +165,9 @@ class Compile(unittest.TestCase):
             p.write_text(empty.replace("<Properties/>",
                                        '<Properties><Property name="maxSpeed" value="5"/>'
                                        '</Properties>'))
-            with self.assertRaisesRegex(self.C.CompileError, "with a controller"):
+            # a controller maxSpeed is compiled only as a static entity's 0 (092 K2.3)
+            with self.assertRaisesRegex(self.C.CompileError,
+                                        "maxSpeed '5' without scensim.static"):
                 self.C.compile_scenario(p, [rec()], StraightWorld())
 
     def test_catalog_entry_missing_or_parameterised_is_refused(self):
