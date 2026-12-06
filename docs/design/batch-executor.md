@@ -1049,3 +1049,47 @@ on all 363 frames (718-1080), with a largest step of 0.375 m. It is present from
 and absent from 1081. i6 needed issues 226 (completion stamping), 230 (lane-change routes), 231
 (the SSv2 fork's lanelet transition), 233 (an added entity in its own tick) and 234 (the
 lane-following refusal after the completing evaluation).
+
+## 14. RelativeClearanceCondition (092 K2.3's remainder; built 2026-12-06)
+
+The batch runs SSv2's RelativeClearanceCondition (openscenario_interpreter
+`relative_clearance_condition.cpp`) on the world adapter's lane graph. It runs per slot on the
+host, like the lane change. Plan and review: `~/nas/home/2026-12-06 K2.3 relative clearance plan
+(241)/PLAN.md` (133).
+
+- **The graph.** `LaneletWorld.route_lc` is lanelet2's shortest path at routing cost 0 with lane
+  changes. That is `RoutingCostDistance(10.)` of lanelet2's `defaultRoutingCosts`: a following
+  step costs the mean of both lanelets' `approximatedLength2d` (the export's `routing_length`),
+  and a change to `left`/`right` costs 10 m. `lane_changes` is SSv2's `countLaneChanges`.
+  `longitudinal_distance` is lanelet_wrapper's one-way distance, with FollowTrajectory's
+  lane-change s (`follow_trajectory._lane_change_s`, issue 230). `relative_s` takes the
+  shorter of forward and backward, signed, NaN when neither. On hand-built maps, `route_lc`
+  equals lanelet2's own router on every lanelet pair, a 10 m tie included (`test_lane_graph`).
+- **The rule** (`storyboard.clearance_blocks`), per triggering entity and target. A target
+  blocks only when both checks hold:
+  - Lateral: with no `RelativeLaneRange`, every lane counts. Otherwise the lane changes along
+    the route, left minus right, must fall in a range. A target with no route forward is out
+    of every range.
+  - Longitudinal: the relative s must be within `distanceForward` ahead or
+    `distanceBackward` behind. With `freeSpace`, the s first loses the boxes' front and rear
+    edge distances.
+  - Both are negated when the trigger faces against its lane.
+  - With no `EntityRef`, the targets are every entity but the triggering ones. An entity not
+    present, no lanelet pose, or no route either way (NaN) is clear.
+  - `oppositeLanes` is read and ignored, as SSv2 does.
+  - The batch rule equals a scalar transcription of the C++ (`test/ssv2_ref.py`) on 600 random
+    pairs and on each quirk by name (`test_relative_clearance`).
+- **Refused by name:**
+  - a world adapter without the lane graph;
+  - a map with `road_shoulder` lanelets. The export's graph is lanelet2 Germany/Vehicle; SSv2
+    routes on VEHICLE_WITH_ROAD_SHOULDER. The two agree on maps without shoulders, Town01
+    among them.
+- **Limits:**
+  - Town01 has no lane-change neighbours, so a seats acceptance on Town01 never exercises the
+    lateral count with real lane changes. Only the hand-built graphs check it, against
+    lanelet2. A seats row on a town with adjacent lanes needs Epic CARLA and a town change,
+    and runs only with 133's go.
+  - FollowTrajectory's `lanelet_distance` routes on centre-line lengths, not lanelet2's
+    `approximatedLength2d` (its docstring says so). Moving it onto `route_lc` is a separate
+    change with its own check.
+
