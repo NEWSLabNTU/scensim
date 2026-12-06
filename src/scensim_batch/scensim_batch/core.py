@@ -145,6 +145,9 @@ class BatchRun:
         self.vehicles = None
         self.first = None
         self.storyboard = compiled.storyboard
+        # RoadNetwork's TrafficSignals and the lights the signal actions set, per slot (092 K2.3;
+        # traffic_signals.BatchSignals), None for a scenario without them
+        self.signals = getattr(compiled, "signals", None)
         # the road condition in force per slot (092 K2.3, batch-executor.md section 11, R1): an
         # engine with physics takes it to its wheels (`applies_road`); until it does, a run that
         # sets one is refused there rather than run on the dry road unsaid. A played-back ego
@@ -261,6 +264,8 @@ class BatchRun:
             self._oor_seen = self._oor_seen & ~mask
         if self.storyboard is not None:
             self.storyboard.reset(mask)
+        if self.signals is not None:     # before Init's actions, which may set lights
+            self.signals.reset(mask)
         # No storyboard evaluation here: SSv2's first is a step after startNpcLogic (its tick
         # then has no time yet and starts the controllers), at scenario time dt, which the
         # first step's after_physics makes (092 K2.4: the batch evaluated at 0 too, a step
@@ -295,6 +300,11 @@ class BatchRun:
         if sb is None:
             self.obs["route"] = self.route.update(self.obs)
             return
+        if evaluate and self.signals is not None:
+            # SSv2's ScenarioDefinition::evaluate: the RoadNetwork's controllers, then the
+            # Storyboard, each frame
+            live = sb.outcome == 0
+            self.signals.evaluate(self.ctx.t, live if mask is None else (live & mask))
         if evaluate and mask is not None:
             keep = sb.outcome.clone()
             sb.outcome = torch.where(mask, sb.outcome, torch.full_like(sb.outcome, -1))

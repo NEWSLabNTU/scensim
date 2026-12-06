@@ -45,7 +45,8 @@ def town01_world():
     if not doc["map_sha256"].startswith(TOWN01_SHA256):
         raise AssertionError(f"{d}: map {doc['map_sha256'][:12]}, not the fixture's "
                              f"{TOWN01_SHA256}")
-    return world_lanelet.LaneletWorld(doc["lanelets"], doc["map"], doc["map_sha256"]), None
+    return world_lanelet.LaneletWorld(doc["lanelets"], doc["map"], doc["map_sha256"],
+                                      signals=world_lanelet.signals_of(doc)), None
 
 
 def yaw_error(a, b):

@@ -48,10 +48,20 @@ from .catmull import (  # noqa: F401 - the spline geometry, torch-free (issue 16
 
 # --- the world ---------------------------------------------------------------------------------
 
+def signals_of(doc):
+    """An export's traffic lights (v5: `light_ways`, `traffic_lights`), what
+    traffic_signals.SignalState reads; None for an export older than v5, which has none."""
+    if "traffic_lights" not in doc:
+        return None
+    return {"light_ways": doc.get("light_ways", []), "traffic_lights": doc["traffic_lights"]}
+
+
 class LaneletWorld:
-    def __init__(self, lanelets, name="", sha256=None):
+    def __init__(self, lanelets, name="", sha256=None, signals=None):
         self.lanelets = {int(k): v for k, v in lanelets.items()}
         self.name, self.sha256 = name, sha256
+        # the map's traffic lights (signals_of), None where the export has none (before v5)
+        self.signals = signals
         self._splines = {}
         self._polys = {}
         self._boxes = []     # (xmin, ymin, xmax, ymax, id): the nearby search's prefilter
@@ -88,7 +98,7 @@ class LaneletWorld:
             raise ValueError(f"{path}: exported from map {doc['map']} {doc['map_sha256'][:12]}, "
                              f"not the map in use ({want[:12]}): export it again "
                              "(python3 -m scensim_batch.map_export)")
-        return cls(doc["lanelets"], doc["map"], doc["map_sha256"])
+        return cls(doc["lanelets"], doc["map"], doc["map_sha256"], signals=signals_of(doc))
 
     @classmethod
     def from_polylines(cls, centerlines, following=None, speed_limit=30.0, width=None):

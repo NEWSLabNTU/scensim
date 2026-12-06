@@ -88,6 +88,8 @@ class Compiled:
                                      # (092 section 13; BatchRun.present, BatchRun.added)
     layouts: list = None             # N lists of {knob, layout, sha256}: each slot's prop layouts
                                      # (issue 245); [] where it binds none
+    signals: object = None           # traffic_signals.BatchSignals: RoadNetwork's TrafficSignals
+                                     # and the lights the signal actions set (092 K2.3); None: none
 
     def index(self, name):
         return [e.name for e in self.entities].index(name)
@@ -658,6 +660,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             info.absent_able.add(k)
     info.surface_maps = surface_maps
     info.init_routes = init_routes
+    info.signals = traffic_signals(root, P, world, n, device)
+    info.init_el = root.find("Storyboard/Init")
     info.road_bases = [m for _, m in road_init] if road_init else None
     sb_el = root.find("Storyboard")
     try:
@@ -687,7 +691,59 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
                     records=list(records), goal_waypoints=goal, road_init=road_init,
                     road_used=road_used or info.road_used,
                     present0=None if present0 is None else present0.to(device),
-                    layouts=slot_layouts)
+                    layouts=slot_layouts, signals=info.signals)
+
+
+def _fixed(P, text, where):
+    """An attribute every slot reads the same: a signal's id, state, name or time is compiled
+    in. One that differs between slots is refused by name."""
+    vals = [str(v) for v in P.value(text, where)]
+    if any(v != vals[0] for v in vals):
+        raise CompileError(f"{where}: {text!r} differs between slots (batch executor pending: "
+                           "a traffic signal's attributes are compiled in)")
+    return vals[0]
+
+
+def traffic_signals(root, P, world, n, device=None):
+    """RoadNetwork's TrafficSignals, compiled for the slots (traffic_signals.BatchSignals), or
+    None for a scenario with no controller and no signal action. The map export must carry the
+    lights (v5): an older one is refused, naming the export to make again."""
+    from . import traffic_signals as T
+    ctrls = root.findall("RoadNetwork/TrafficSignals/TrafficSignalController")
+    actions = root.findall(".//TrafficSignalAction")
+    if not ctrls and not actions:
+        return None
+    export = getattr(world, "signals", None)
+    if export is None:
+        raise CompileError("RoadNetwork/TrafficSignals or a TrafficSignalAction: the map export "
+                           "has no traffic lights (a v5 export carries them: python3 -m "
+                           "scensim_batch.map_export)")
+    controllers = []
+    try:
+        for c in ctrls:
+            name = _fixed(P, c.get("name", ""), "TrafficSignalController/@name")
+            here = f"RoadNetwork/TrafficSignals/TrafficSignalController[@name='{name}']"
+            phases = []
+            for ph in c.findall("Phase"):
+                pname = _fixed(P, ph.get("name", ""), here + "/Phase/@name")
+                pw = f"{here}/Phase[@name='{pname}']"
+                states = [T.TrafficSignalState(_fixed(P, st.get("trafficSignalId", ""), pw),
+                                               _fixed(P, st.get("state", ""), pw))
+                          for st in ph.findall("TrafficSignalState")]
+                for st in states:            # SSv2 resolves every channel's id: a bad one errs
+                    T.SignalState(export).lights(st.id)
+                dur = ph.get("duration")
+                phases.append(T.Phase(pname, float(_fixed(P, dur, pw + "/@duration"))
+                                      if dur is not None else float("inf"), states))
+            delay = c.get("delay")
+            controllers.append(T.Controller(
+                name, phases,
+                float(_fixed(P, delay, here + "/@delay")) if delay is not None else float("nan"),
+                _fixed(P, c.get("reference", ""), here + "/@reference") if c.get("reference")
+                else ""))
+        return T.BatchSignals(controllers, export, n, device)
+    except (ValueError, T.SignalSemanticError) as e:
+        raise CompileError(f"RoadNetwork/TrafficSignals: {e}") from None
 
 
 def _knob_roads(spath, records, world_knobs, surface_maps):
@@ -833,6 +889,8 @@ class _StoryInfo:
         self.added_only = set()     # those only a story's AddEntityAction places
         self.add_pose = {}          # entity column -> its AddEntityAction's (x, y, yaw) [N]
         self.init_routes = []       # compile sets them: Init's AcquirePositionActions
+        self.signals = None         # compile sets it: traffic_signals.BatchSignals, or None
+        self.init_el = None         # compile sets it: the Storyboard's Init (its GlobalActions)
 
     def index(self, name, where):
         if name not in self.names:
