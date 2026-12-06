@@ -178,7 +178,7 @@ class RoutingLength(unittest.TestCase):
         if not (d / "lanelet2_map.osm").is_file():
             self.skipTest(f"{d} is not in the dataset cache")
         doc = M.export(d)
-        self.assertEqual(doc["version"], 4)
+        self.assertEqual(doc["version"], M.VERSION)
         lmap, _, _ = load_map(d)
         for k, v in doc["lanelets"].items():
             ll = lmap.laneletLayer[int(k)]
@@ -190,6 +190,96 @@ class RoutingLength(unittest.TestCase):
         self.assertAlmostEqual(v["routing_length"], 273.92, delta=0.01)
         centre = sum(math.dist(a[:2], b[:2]) for a, b in zip(v["centerline"], v["centerline"][1:]))
         self.assertGreater(v["routing_length"] - centre, 200.0)
+
+
+SIGNAL_OSM = """<osm>
+<node id="1" lat="0" lon="0"/><node id="2" lat="0" lon="0"/>
+<way id="10"><nd ref="1"/><nd ref="2"/><tag k="type" v="traffic_light"/><tag k="subtype" v="red_yellow_green"/></way>
+<way id="11"><nd ref="1"/><nd ref="2"/><tag k="type" v="traffic_light"/></way>
+<way id="20"><nd ref="1"/><nd ref="2"/><tag k="type" v="light_bulbs"/><tag k="traffic_light_id" v="10"/></way>
+<way id="21"><nd ref="1"/><nd ref="2"/><tag k="type" v="light_bulbs"/><tag k="traffic_light_id" v="x10"/></way>
+<way id="30"><nd ref="1"/><nd ref="2"/><tag k="type" v="stop_line"/></way>
+<way id="31"><nd ref="1"/><nd ref="2"/></way>
+<relation id="100"><member type="way" ref="10" role="refers"/><member type="way" ref="11" role="refers"/>
+  <member type="way" ref="30" role="ref_line"/><member type="way" ref="31" role="ref_line"/>
+  <member type="way" ref="20" role="light_bulbs"/><member type="way" ref="21" role="light_bulbs"/>
+  <tag k="type" v="regulatory_element"/><tag k="subtype" v="traffic_light"/></relation>
+<relation id="101"><member type="way" ref="11" role="refers"/><member type="way" ref="31" role="ref_line"/>
+  <tag k="type" v="regulatory_element"/><tag k="subtype" v="traffic_light"/></relation>
+<relation id="102"><member type="way" ref="30" role="ref_line"/>
+  <tag k="type" v="regulatory_element"/><tag k="subtype" v="traffic_sign"/></relation>
+<relation id="500"><member type="way" ref="31" role="left"/><member type="way" ref="30" role="right"/>
+  <member type="relation" ref="102" role="regulatory_element"/>
+  <member type="relation" ref="101" role="regulatory_element"/>
+  <member type="relation" ref="100" role="regulatory_element"/>
+  <tag k="type" v="lanelet"/></relation>
+<relation id="501"><member type="way" ref="31" role="left"/><member type="way" ref="30" role="right"/>
+  <tag k="type" v="lanelet"/></relation>
+</osm>"""
+
+
+class TrafficLights(unittest.TestCase):
+    """092 K2.3 signals: the traffic-light regulatory elements as SSv2 reads them through the
+    autoware extension (AutowareTrafficLight: refers, ref_line, light_bulbs; a bulb's
+    traffic_light_id read by asId)."""
+
+    def parsed(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "lanelet2_map.osm"
+            p.write_text(SIGNAL_OSM)
+            return M.traffic_light_relations(p)
+
+    def test_elements_keep_their_members_in_order(self):
+        r = self.parsed()
+        self.assertEqual(r["elements"][100], {"refers": [10, 11], "ref_line": [30, 31],
+                                              "light_bulbs": [20, 21]})
+        self.assertEqual(r["elements"][101], {"refers": [11], "ref_line": [31], "light_bulbs": []})
+        self.assertNotIn(102, r["elements"])            # a traffic sign is not a light
+
+    def test_a_lanelet_lists_its_traffic_light_elements_in_member_order(self):
+        r = self.parsed()
+        self.assertEqual(r["lanelet_elements"], {500: [101, 100]})
+
+    def test_the_lights_are_the_traffic_light_ways(self):
+        self.assertEqual(self.parsed()["light_ways"], [10, 11])
+
+    def test_a_bulbs_traffic_light_id_is_an_id_or_none(self):
+        self.assertEqual(self.parsed()["bulb_light"], {20: 10, 21: None})
+
+    def test_lights_on_path_need_bulbs_with_an_id(self):
+        r = self.parsed()
+        self.assertEqual(M.lights_on_path(r, [500]), [10])     # 101 has no bulbs; 21's id is no id
+        self.assertEqual(M.lights_on_path(r, [501]), [])
+
+    def test_the_format_is_version_5(self):
+        self.assertEqual(M.VERSION, 5)
+
+    def test_town01s_lights_have_no_bulbs(self):
+        """The no-bulbs finding (2026-12-06): the dataset's Town01 has 29 elements, each with a
+        light and a stop line, and no light_bulbs, so SSv2's lights on any route are none."""
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_follow_trajectory import TOWN01_DATASET
+        try:
+            import lanelet2  # noqa: F401
+            from scensim import assets, config
+        except ImportError as e:
+            self.skipTest(f"no lanelet2 or scensim here ({e})")
+        name, commit, town = TOWN01_DATASET
+        cache = Path(config.host_settings()["cache"]).expanduser()
+        d = assets.commit_dir(cache, f"{assets.DEFAULT_NAMESPACE}/{name}", commit) / town
+        if not (d / "lanelet2_map.osm").is_file():
+            self.skipTest(f"{d} is not in the dataset cache")
+        doc = M.export(d)
+        self.assertEqual(doc["version"], 5)
+        tl = doc["traffic_lights"]
+        self.assertEqual(len(tl), 29)
+        self.assertTrue(all(len(e["lights"]) == 1 and e["stop_line"] for e in tl.values()))
+        self.assertEqual(sum(len(e["bulbs"]) for e in tl.values()), 0)
+        on_lanelets = {e for v in doc["lanelets"].values() for e in v["traffic_lights"]}
+        self.assertEqual(on_lanelets, {int(k) for k in tl})    # every element is on a lanelet
+        r = M.traffic_light_relations(d / "lanelet2_map.osm")
+        self.assertEqual(M.lights_on_path(r, [int(k) for k in doc["lanelets"]]), [])
 
 
 if __name__ == "__main__":
