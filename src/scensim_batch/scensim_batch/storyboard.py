@@ -808,11 +808,6 @@ class GoalAction(Instant):
 
 
 GOAL_OFF_LANE = "Goal of the vehicle entity should be on lane."   # vehicle_entity.cpp 198
-ROUTE_PLAN_NOT_PORTED = ("its route to the goal leaves the default followers at a junction "
-                         "(SSv2 drives the route lanelet2 plans; keeping such a plan through the "
-                         "batch's route replanning is not ported yet, roadmap 092)")
-
-
 class NpcRouteAction(Instant):
     """SSv2's AcquirePositionAction on default vehicles (roadmap 092, K2.3's remainder). It ends
     as it starts (acquire_position_action.hpp 42-46). At its start, per slot, SSv2 matches the
@@ -821,10 +816,9 @@ class NpcRouteAction(Instant):
     waypoint, one off every lanelet none (vehicle_entity.cpp 178-200). The route is lanelet2's
     shortest path without lane changes (world.lane_path); past its end, and on arrival, the
     default followers. Here: the off-lane goal ends the slot, outcome error, with SSv2's
-    message; a route that is the default followers anyway (the goal on them, or unreachable
-    without a lane change, or the vehicle off every lanelet) changes nothing, as in SSv2; a
-    route that turns off them at a junction ends the slot as not ported (ROUTE_PLAN_NOT_PORTED)
-    until the plan is kept through the route replanning. `goal`: (x [N], y [N], yaw [N])."""
+    message; otherwise each vehicle on a lanelet gets the waypoint (DefaultVehicles.assign:
+    SSv2's RoutePlanner, scensim_batch.route_planner, its route kept through re-plans).
+    `goal`: (x [N], y [N], yaw [N])."""
     host = True
 
     def __init__(self, n, cols, ents, names, goal):
@@ -844,31 +838,10 @@ class NpcRouteAction(Instant):
                 sb.end_slot(one, "error", f"AcquirePositionAction on {self.names[0]!r}: "
                                           f"{GOAL_OFF_LANE}")
                 continue
-            for d, i, name in zip(self.cols, self.ents, self.names):
-                why = self._turns_off(run, world, k, d, i, int(g[0]))
-                if why:
-                    sb.end_slot(one, "error", f"AcquirePositionAction on {name!r}: {why}")
-                    break
-
-    @staticmethod
-    def _turns_off(run, world, k, d, i, goal_lane):
-        x, y, yaw = (float(run.obs[q][k, i]) for q in ("x", "y", "yaw"))
-        chains = getattr(run.vehicles, "chains", None)
-        lanes = chains[k][d] if chains is not None else None
-        lp = world.lanelet_pose(x, y, yaw, lanes=lanes) if lanes else None
-        lp = lp if lp is not None else world.lanelet_pose(x, y, yaw)
-        if lp is None:
-            return None                 # off every lanelet: no waypoint (vehicle_entity.cpp 184)
-        try:
-            path = world.lane_path(lp[0], goal_lane)
-        except ValueError as e:         # an export without lanelet2's routing cost
-            return str(e)
-        if len(path) <= 1:
-            return None                 # the goal's lanelet, or no route: the defaults
-        defaults = world.following(lp[0], sum(world.length(q) for q in path[1:]) - 1e-6)
-        if defaults[:len(path)] == path:
-            return None
-        return f"{ROUTE_PLAN_NOT_PORTED}: lanelet2's {path}, the defaults {defaults[:len(path)]}"
+            veh = run.vehicles
+            for d, i in zip(self.cols, self.ents):
+                x, y, yaw = (float(run.obs[q][k, i]) for q in ("x", "y", "yaw"))
+                veh.assign(k, d, [(int(g[0]), float(g[1]))], x, y, yaw)
 
 
 DEFAULT_LANECHANGE_DISTANCE = 20.0   # lane_change::Parameter::default_lanechange_distance
