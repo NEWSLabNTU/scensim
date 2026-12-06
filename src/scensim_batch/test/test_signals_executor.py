@@ -20,16 +20,14 @@ from test_follow_trajectory import town01_world  # noqa: E402
 from test_follow_trajectory_executor import cmds  # noqa: E402
 
 XOSC = HERE / "data" / "signals.xosc"
-# both rows stay executor pending until the default vehicle stops for a light (step 4 in the
-# batch): until then a test names them as provided
 SIGNAL_ROWS = ("TrafficSignalStateAction", "TrafficSignalControllerAction")
 
 
 def batch_run(world, xosc, n=1):
-    """test_blind.batch_run with the signal rows provided."""
+    """test_blind.batch_run for n slots."""
     from scensim_batch import compile as C, core, playback
     from sim_vehicle_ecu import batch as ecu_batch
-    c = C.compile_scenario(xosc, [{}] * n, world, catalogs=CATALOGS, provides=SIGNAL_ROWS)
+    c = C.compile_scenario(xosc, [{}] * n, world, catalogs=CATALOGS)
     comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1] * n)
     run = core.BatchRun(c, world, playback.TruthPlayback([EGO] * n, n=n), comp,
                         start_frames=START_FRAMES, step_time=DT)
@@ -105,6 +103,15 @@ class SignalsAsSSv2(unittest.TestCase):
         bare = world_lanelet.LaneletWorld(self.world.lanelets, self.world.name, self.world.sha256)
         with self.assertRaisesRegex(C.CompileError, "traffic lights"):
             batch_run(bare, XOSC)
+
+
+class Rows(unittest.TestCase):
+    def test_both_signal_rows_run_in_the_batch(self):
+        from scensim_sampler import subset
+        from scensim_batch.storyboard import IMPLEMENTED
+        for row in SIGNAL_ROWS:
+            self.assertNotIn(row, subset.EXECUTOR_PENDING)
+            self.assertIn(row, IMPLEMENTED)
 
 
 class BulbReadersRefused(unittest.TestCase):

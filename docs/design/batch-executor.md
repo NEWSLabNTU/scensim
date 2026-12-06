@@ -1134,3 +1134,51 @@ carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
   - The ego's route polyline is still the chords between its waypoints (no
     `route_through`): open, a separate item (133).
 
+## 16. Traffic signals and StopAtTrafficLight (092 K2.3; built 2026-12-06)
+
+The batch runs RoadNetwork's TrafficSignals, TrafficSignalStateAction and
+TrafficSignalControllerAction, and the default vehicle's StopAtTrafficLight, as SSv2 does at
+scensim's pin. The plan, its SSv2 sources and its progress are in
+`docs/roadmap/092-k23/traffic-signals.md`. The scalar port (`traffic_signals.py`) is the
+reference, and every torch form is held to it on the CPU.
+
+- **The map.** A v5 map export carries each traffic-light regulatory element: its lights, its
+  stop line, its bulbs. A scenario with signals on an older export is refused, naming the
+  export to make again. SSv2 finds a route's lights only through bulbs that name a light
+  (`trafficLightIdsOnPath`), so a map without bulbs leaves every NPC driving through, red or
+  not. The carla-town-autoware-maps dataset gives every map bulbs from v2026.12b.
+- **The state per slot.** `BatchSignals` keeps one stop flag per light per slot, `stop` [N, L].
+  The flag is SSv2's own rule (`isRequiredStopTrafficLightState`): the light holds red solidOn
+  circle or yellow solidOn circle, an exact lookup, so arrows never count. Adding bulbs ORs the
+  flag and clearing drops it, so set, add and clear stay exact. The flag is all an NPC reads.
+  **A condition that reads a light's bulbs (TrafficSignalCondition,
+  TrafficSignalControllerCondition) stays refused by name; porting one brings back bulb sets
+  per light** (133, 2026-12-06).
+- **The controllers.** Per controller and slot: its phase (-1 for SSv2's end()), the time it
+  started, the referenced begin time. They keep SSv2's order and quirks: the `<=` advance, the
+  frame with no phase at a cycle's end, a referenced controller starting strictly after its
+  delay, the phase change clearing before it adds, and the int accumulator of cycle times
+  (each partial sum truncated). BatchRun evaluates them every frame before the storyboard
+  (ScenarioDefinition::evaluate), for live slots, and resets them with the slot before Init's
+  actions. V2I and detected states are accepted and change nothing, as for SSv2's NPCs.
+- **The actions.** Both are Instants, in the story and in Init. Ids, states, controller and
+  phase names are compiled in; an unknown one, or one that differs between slots, is refused
+  when the scenario compiles.
+- **StopAtTrafficLight** (`npc.DefaultVehicles`, mode 3), in vehicle_entity_behavior.xml's
+  order. FollowLane fails, with see_around, when the active stop line is within the horizon,
+  `clamp(5 v, 20, 50)` m, after its front-entity test. FollowFrontEntity then runs if any front
+  entity is on its trajectory. Otherwise StopAtTrafficLight runs:
+  - its target is 0 once `d - (length / 2 + 1.0)` is below the stop distance, else the
+    current speed, and the smaller of that and a SpeedAction's target;
+  - BT.CPP resumes it alone while it finds the stop line, and it reads no front entity;
+  - when it fails, the tree starts again at FollowLane in the same frame;
+  - reversing, every one of them fails.
+- **Sync-free steps.** A vehicle's stop lines along its route are found on the host only when
+  its route is built (a new `Routes`: a re-plan, a lane change's end, a reset). Each is kept as
+  (s, the light's column, the line's order), with a mask of the earlier lines of the same light.
+  A step gathers the slot's stop flags. It keeps the crossings in `[s, s + horizon]` that no
+  earlier line of their light has there, the scalar's first line per light, and takes the
+  nearest. The crossings are on the batch route's own cubic, the curve `Routes.pose` drives.
+- **Not ported.** The V2I predictions (no NPC reads them). A pedestrian's response to lights:
+  SSv2's pedestrian tree has no StopAtTrafficLight. The ego's response: its pilot reads lights
+  through its own stack.

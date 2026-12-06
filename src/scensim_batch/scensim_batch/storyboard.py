@@ -53,6 +53,7 @@ SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStat
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
 exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
 AddEntityAction DeleteEntityAction
+TrafficSignalStateAction TrafficSignalControllerAction
 """.split())
 # the ego's routing, compiled into the slot's route goal (the policy's task), not executed;
 # a default vehicle's AcquirePositionAction runs, in the story or in Init (NpcRouteAction,

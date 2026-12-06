@@ -131,8 +131,7 @@ EXECUTOR_PENDING_REASON = "batch executor pending (scensim_batch does not run it
 EXECUTOR_PENDING = frozenset("""
 AssignRouteAction
 RoadCondition
-TrafficSignalControllerAction
-TrafficSignalStateAction scensim.fault
+scensim.fault
 """.split())
 
 # The ego's routing under --ego policy is the policy's task, not an action the batch executes:
