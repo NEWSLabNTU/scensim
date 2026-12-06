@@ -45,6 +45,16 @@
 
 ### Interface changes
 
+- **Breaking: the `simple` pilot localizes from the car's own sensors** (#202). It fuses the
+  GNSS fix, the receiver's heading and the velocity report, which both vehicle sides publish,
+  and no longer reads the simulator's true pose. `pose_source: truth_debug` (its `args` or its
+  config file) drives on the true pose as before, only in a testbench that says
+  `purpose: debug` (a new top-level key); such runs are marked `pilot_truth_pose` and exit 4.
+  On Isaac the stack no longer turns the ground truth on for a `simple` pilot. `odom_topic`
+  without `pose_source: truth_debug` is refused. Earlier runs of a `simple` pilot are labelled
+  `LABEL-truth-fed.md` (`scripts/label_truth_fed.py`), and the tools that cite runs refuse them.
+  The relay's reply to a query now names the registered agent (`agent`).
+
 - **Breaking: every port a stack opens binds 127.0.0.1 by default** (#179; the user approved
   the design, `docs/design/network-exposure.md`). None of them has authentication.
   - **A vehicle agent or autopilot on another host no longer reaches the relay** until the

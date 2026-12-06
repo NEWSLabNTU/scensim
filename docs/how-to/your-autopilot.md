@@ -128,13 +128,13 @@ pilots:
   ego:
     kind: simple
     vehicle: tesla_model3
-    args: {max_speed_kmh: "30"}      # also: odom_topic, config (a file of its settings)
+    args: {max_speed_kmh: "30"}      # also: config (a file of its settings), pose_source
 ```
 
 It follows the lanes from where the car is to the scenario's goal, keeps the speed limits
 and slows for curves, and stops at the goal; it ignores traffic lights and other road
-users. On Isaac Sim it drives on the world server's ground truth, which the stack turns on
-for it. The [simple_drive](../../src/scensim_examples/projects/simple_drive/) example testbench
+users. It localizes from the car's GNSS, its heading and its velocity report, as a car with an
+RTK receiver does, on CARLA and Isaac Sim alike. The [simple_drive](../../src/scensim_examples/projects/simple_drive/) example testbench
 runs it on Town01.
 
 ## A launch file
