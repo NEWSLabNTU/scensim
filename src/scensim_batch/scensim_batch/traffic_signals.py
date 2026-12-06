@@ -275,3 +275,81 @@ class TrafficSignals:
     def jump(self, controller, phase, now):
         """TrafficSignalControllerAction: the named phase, now."""
         self.by_name[controller].change_to_name(phase, now, self.state)
+
+
+# --- the default vehicle's StopAtTrafficLight (behavior_tree_plugin) -------------------------
+
+STOP_MARGIN = 1.0   # stop_at_traffic_light_action.cpp 79-82: "hard coded parameter!! 1.0 is a stop margin"
+
+
+def horizon(v):
+    """ActionNode::getHorizon: clamp(5 v, 20, 50) m."""
+    return min(max(v * 5.0, 20.0), 50.0)
+
+
+def lights_on_path(export, lanelet_ids):
+    """trafficLightIdsOnPath on an export: per route lanelet, per traffic-light element on it,
+    per bulb naming a light, that light."""
+    out = []
+    tls = export.get("traffic_lights", {})
+    for ll in lanelet_ids:
+        for rid in export["lanelets"].get(str(ll), {}).get("traffic_lights", []):
+            for b in tls[str(rid)]["bulbs"]:
+                if b["traffic_light_id"] is not None:
+                    out.append(b["traffic_light_id"])
+    return out
+
+
+def stop_lines(export, light):
+    """trafficLightStopLinesPoints(light): the stop lines of the elements whose bulbs name the
+    light (toAutowareTrafficLights), in the export's element order."""
+    out = []
+    for rid in sorted(export.get("traffic_lights", {}), key=int):
+        e = export["traffic_lights"][rid]
+        if any(b["traffic_light_id"] == light for b in e["bulbs"]) and e["stop_line"]:
+            out.append(e["stop_line"])
+    return out
+
+
+def _collisions(spline, polygon):
+    """CatmullRomSpline::getCollisionPointsIn2D(polygon): every s where the closed polygon's
+    edges cross the spline (catmull.Spline.collision_s, all of them)."""
+    poly = [tuple(p[:2]) for p in polygon]
+    edges = list(zip(poly, poly[1:])) + [(poly[-1], poly[0])]
+    out, acc = set(), 0.0
+    for c in spline.curves:
+        for a, b in edges:
+            out |= {acc + t * c.length for t in c.collisions(a, b)}
+        acc += c.length
+    return out
+
+
+def active_stop_line_distance(export, signal_state, route_lanelets, spline, s, horizon_m):
+    """getDistanceToActiveTrafficLightStopLine on the subspline [s, s + horizon]: for each light
+    on the route that requires a stop, the first of its stop lines the subspline crosses (its
+    collision s - s, the subspline's inclusive range), the nearest over lights; None if none."""
+    best = None
+    for light in lights_on_path(export, route_lanelets):
+        if not signal_state.requires_stop(light):
+            continue
+        for line in stop_lines(export, light):
+            inside = sorted(x for x in _collisions(spline, line) if s <= x <= s + horizon_m)
+            if inside:
+                d = inside[0] - s
+                if best is None or d < best:
+                    best = d
+                break
+    return best
+
+
+def follow_lane_yields(d, horizon_m):
+    """FollowLaneAction fails (see_around) when an active stop line is within the horizon."""
+    return d is not None and d <= horizon_m
+
+
+def stop_target(d, v, length, stop_distance, target):
+    """StopAtTrafficLightAction's target speed: 0 when the rest distance is below the stop
+    distance, else the current speed; then the smaller of that and the kept target."""
+    rest = d - (length * 0.5 + STOP_MARGIN)
+    t = 0.0 if rest < stop_distance else v
+    return t if target is None or target > t else target
