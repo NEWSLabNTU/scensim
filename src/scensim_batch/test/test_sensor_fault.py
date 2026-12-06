@@ -229,5 +229,107 @@ class Policy(unittest.TestCase):
             P.AebTtc(run_of(c), c.index("cutter"))
 
 
+class Spy:
+    """A component that keeps the sensor dict each step hands it."""
+
+    def __init__(self, inner):
+        self.inner, self.seen = inner, []
+
+    def __getattr__(self, k):
+        return getattr(self.inner, k)
+
+    def step_batch(self, commands, sensors, dt):
+        self.seen.append(sensors)
+        return self.inner.step_batch(commands, sensors, dt)
+
+
+def model3():
+    """sim_vehicle_ecu's own test car (its test/test_calibration.py), or None."""
+    import importlib.util
+    import sim_vehicle_ecu
+    f = Path(sim_vehicle_ecu.__file__).resolve().parents[1] / "test" / "test_calibration.py"
+    if not f.exists():
+        return None
+    spec = importlib.util.spec_from_file_location("ecu_test_calibration", f)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.MODEL3
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class EcuChannels(unittest.TestCase):
+    """B4: an `ecu.*` fault clears the ECU's per-channel valid (valid_wheels [N, 4], valid_imu
+    [N]) for the readings stamped in (onset, onset + duration]: a reading the component takes
+    before physics step j is the state of step j - 1, so the steps are the window's
+    observations' successors, round(d / dt) of them."""
+
+    def channels(self, sensor, recs=({"values": {}}, {"values": {"fault_duration": 0.8}}),
+                 component=None, steps=200):
+        c = compiled(cs4(f"sensor_dropout entity=ego sensor={sensor} "
+                         "duration=$fault_duration"), recs)
+        n = c.n
+        spy = Spy(component if component is not None
+                  else ecu_batch.load_batch(Accel, {}, {}, [1] * n))
+        run = run_of(c, spy)
+        run.reset()
+        start = [None] * n
+        for k in range(1, steps + 1):
+            run.step(cmds(n, 0.0), DT)
+            for s in range(n):
+                if start[s] is None and int(started(c)[s]) > 0:
+                    start[s] = k
+        out = []
+        for s in range(n):
+            wheels = [[j + 1 for j, d in enumerate(spy.seen)
+                       if not np.asarray(d.get("valid_wheels", np.ones((n, 4), bool)))[s, w]]
+                      for w in range(4)]
+            imu = [j + 1 for j, d in enumerate(spy.seen)
+                   if not np.asarray(d.get("valid_imu", np.ones(n, bool)))[s]]
+            out.append((start[s], wheels, imu))
+        self.assertTrue(all(bool(np.all(np.asarray(d["valid"]))) for d in spy.seen[1:]))
+        return out, spy
+
+    def test_a_wheel_channel_is_invalid_for_exactly_the_window(self):
+        out, _ = self.channels("ecu.wheel_speed.fl")
+        for s, d in ((0, 1.5), (1, 0.8)):
+            start, wheels, imu = out[s]
+            self.assertIsNotNone(start)
+            self.assertEqual(wheels[0], list(range(start + 2, start + 2 + round(d / DT))), s)
+            self.assertEqual(wheels[1:], [[], [], []])
+            self.assertEqual(imu, [])
+
+    def test_the_imu_channel(self):
+        out, _ = self.channels("ecu.imu", recs=({"values": {}},))
+        start, wheels, imu = out[0]
+        self.assertEqual(imu, list(range(start + 2, start + 32)))
+        self.assertEqual(wheels, [[], [], [], []])
+
+    def test_rr_is_the_fourth_wheel(self):
+        out, _ = self.channels("ecu.wheel_speed.rr", recs=({"values": {}},))
+        start, wheels, _ = out[0]
+        self.assertEqual(wheels[:3], [[], [], []])
+        self.assertEqual(len(wheels[3]), 30)
+
+    def test_the_ecus_degraded_mode_follows_the_channel(self):
+        car = model3()
+        if car is None:
+            self.skipTest("sim_vehicle_ecu's test car is not beside its package")
+        ev = ecu_batch.load_batch("ev", car, None, [1, 2])
+        degraded = []
+
+        class Watch(Spy):
+            def step_batch(self, commands, sensors, dt):
+                act = Spy.step_batch(self, commands, sensors, dt)
+                degraded.append((np.asarray(self.inner.debug["degraded_abs_off_0"]).copy(),
+                                 np.asarray(self.inner.debug["degraded_esc_off"]).copy()))
+                return act
+
+        out, spy = self.channels("ecu.wheel_speed.fl", component=Watch(ev))
+        for s in range(2):
+            start, wheels, _ = out[s]
+            self.assertEqual([j + 1 for j, (a, _) in enumerate(degraded) if a[s]], wheels[0])
+            self.assertEqual([j + 1 for j, (_, e) in enumerate(degraded) if e[s]], wheels[0])
+
+
 if __name__ == "__main__":
     unittest.main()
