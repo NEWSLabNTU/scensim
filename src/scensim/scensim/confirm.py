@@ -138,14 +138,34 @@ def _ranked_elites(ranking, arch):
     return ids, mass
 
 
+def _anchored(record, where: Path):
+    """`record` with a relative scenario path that names a file beside its record file
+    (`where`, explore's ``../../cells/<cell>.xosc``) made absolute, after its sha256 is checked
+    (#174). The plan keeps a copy of the record elsewhere, so a path relative to where it was
+    read is lost at replay. The id does not cover the path (scensim_sampler.record_id). A path
+    not found there is kept: replay looks in the project and the cwd."""
+    sc = record.get("scenario")
+    if not isinstance(sc, dict) or not sc.get("path") or Path(sc["path"]).is_absolute():
+        return record
+    f = where / sc["path"]
+    if not f.is_file():
+        return record
+    got = _sha(f)
+    if got != sc.get("sha256"):
+        raise ConfirmRefused(f"record {record.get('id')}: its scenario {f} has sha256 {got}, "
+                             f"the record names {sc.get('sha256')}")
+    return {**record, "scenario": {**sc, "path": str(f.resolve())}}
+
+
 def _records(paths):
-    """{id: record} over record files (.jsonl, or .json of one record)."""
+    """{id: record} over record files (.jsonl, or .json of one record), each relative scenario
+    path anchored at its file (#174)."""
     out = {}
     for p in paths:
         p = Path(p)
         rows = _jsonl(p) if p.suffix == ".jsonl" else [json.loads(p.read_text())]
         for r in rows:
-            out[r["id"]] = r
+            out[r["id"]] = _anchored(r, p.parent)
     return out
 
 
