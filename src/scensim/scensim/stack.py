@@ -1010,6 +1010,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
         "agent_port": str(s.relay_port),
         "world_port": str(s.world_port),
         "world_bind": str((host.get("world") or {}).get("bind") or ""),
+        "relay_bind": str((host.get("relay") or {}).get("bind") or "127.0.0.1"),
         "carla_host": str(carla.get("host") or ""),
         "carla_port": str(carla.get("port") or ""),
         "log_dir": str(proc),
@@ -1040,10 +1041,12 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
     if (psettings.get("logging") or {}).get("truth_topic") or attached:
         side["truth_topic"] = "true"
     # an attachment in lockstep follows the world's ticks: the CARLA world server's tick gate,
-    # on the seat's SSv2 port + TICK_GATE_OFFSET (UDP), set through its environment
+    # on the seat's SSv2 port + TICK_GATE_OFFSET (UDP), set through its environment, on the
+    # host's tick_gate.bind (loopback by default; scensim #179)
     tick_gate = None
     if attachmentsmod.gate_wanted(attached) and sim == "carla":
-        tick_gate = f"127.0.0.1:{s.ssv2_port + seatmod.TICK_GATE_OFFSET}"
+        gate_host = str((host.get("tick_gate") or {}).get("bind") or "127.0.0.1")
+        tick_gate = f"{gate_host}:{s.ssv2_port + seatmod.TICK_GATE_OFFSET}"
         env["SCENSIM_TICK_GATE"] = tick_gate
     if episode_dirs[episodesmod.CONTACTS]:
         side["contact_report_dir"] = episode_dirs[episodesmod.CONTACTS]

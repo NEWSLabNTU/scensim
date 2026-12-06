@@ -463,6 +463,7 @@ def _stack(context):
 
     # --- simulation side
     side = {"world_endpoint": endpoint, "ssv2_port": ssv2_port, "agent_port": agent_port,
+            "agent_host": get("relay_bind") or "127.0.0.1",
             "vehicle_catalogs": get("vehicle_catalogs"), **timeouts,
             **named_args(get("side_args"), "side_args")}
     side_launch = os.path.join(scensim, "launch", "simulation.launch.xml")
@@ -600,6 +601,7 @@ def generate_launch_description():
         arg("scenario_domain", default_value=_env("SCENARIO_ROS_DOMAIN_ID", "9"), description="ROS domain of the bridge, relay and SSv2 (0-57, not ego_domain); default SCENARIO_ROS_DOMAIN_ID, else 9"),
         arg("ssv2_port", default_value=_env("SSV2_PORT", "5555"), description="SSv2's ZMQ port on the bridge; default SSV2_PORT, else 5555"),
         arg("agent_port", default_value=_env("AGENT_PORT", "5560"), description="the agent relay's TCP port; default AGENT_PORT, else 5560"),
+        arg("relay_bind", default_value=_env("RELAY_BIND", ""), description="the host the agent relay's port binds (host setting relay.bind); empty: RELAY_BIND, else 127.0.0.1. Another address serves the agent protocol, which has no authentication, beyond this host (the relay logs a WARN)"),
         arg("world_port", default_value="", description="the world server's port; empty: WORLD_PORT (CARLA, else 5591) or ISAAC_PORT (Isaac, else 5590)"),
         arg("world_bind", default_value=_env("WORLD_BIND", ""), description="the host the world server (CARLA or Isaac) binds (host setting world.bind); empty: WORLD_BIND, else 127.0.0.1. Another address serves the world protocol, which has no authentication, beyond this host"),
         arg("carla_host", default_value=_env("CARLA_HOST", ""), description="CARLA's RPC host; default CARLA_HOST, else the world server's own default"),

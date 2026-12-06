@@ -1575,6 +1575,31 @@ def test_a_lockstep_attachment_turns_carlas_tick_gate_on(where, maps_hub):
     assert "SCENSIM_TICK_GATE" not in p.env and "tick_gate" not in p.record
 
 
+def _host_yaml(where, **extra):
+    tmp = where["tmp"]
+    (tmp / "system" / "host.yaml").write_text(yaml.safe_dump(
+        {"seat_locks": str(tmp / "locks"), "logs": str(tmp / "logs"), "seat": 2, **extra}))
+
+
+def test_the_tick_gate_binds_the_hosts_tick_gate_bind(where, maps_hub):
+    """scensim #179: the stack binds the gate on tick_gate.bind (loopback by default), never
+    overwriting the host's choice with 127.0.0.1."""
+    _host_yaml(where, tick_gate={"bind": "10.4.0.5"})
+    d = make(where)
+    (d / "testbench.yaml").write_text(MULTI + "attachments:\n  - {name: ns3, run: [ns3-gw], lockstep: true}\n")
+    p = stack.plan(project_arg=str(d))
+    gate = f"10.4.0.5:{p.seat.ssv2_port + 6}"
+    assert p.env["SCENSIM_TICK_GATE"] == gate and p.record["tick_gate"] == gate
+
+
+def test_the_relay_binds_the_hosts_relay_bind(where, maps_hub):
+    """scensim #179: relay.bind reaches the stack launch (relay_bind), loopback by default."""
+    d = make(where)
+    assert stack.plan(project_arg=str(d)).launch_args["relay_bind"] == "127.0.0.1"
+    _host_yaml(where, relay={"bind": "10.4.0.5"})
+    assert stack.plan(project_arg=str(d)).launch_args["relay_bind"] == "10.4.0.5"
+
+
 # --- issue 218, part 2: the keeper's stop does not wait for a readiness check -----------------
 
 def test_a_readiness_check_ends_when_the_stop_comes(tmp_path):
