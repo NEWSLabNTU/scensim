@@ -141,38 +141,70 @@ KILL_WAIT = 5.0       # s after the group's SIGKILL
 
 def sigint_ignored(pid) -> bool:
     """Whether ``pid`` has SIGINT ignored (its /proc status SigIgn, bit 2): a launch started as
-    a script's background job (`cmd &`) inherits that, and `ros2 launch` keeps it (#180)."""
+    a script's background job (`cmd &`) inherits that, and `ros2 launch` keeps it (#180).
+    False for a process that is gone."""
+    try:
+        with open(f"/proc/{int(pid)}/status") as f:
+            for line in f:
+                if line.startswith("SigIgn:"):
+                    return bool(int(line.split()[1], 16) & 0x2)
+    except (OSError, ValueError):
+        pass
     return False
 
 
 def first_signal(pid):
     """The signal a launch is stopped with: SIGINT, its Ctrl-C, unless it ignores SIGINT; then
-    SIGTERM, which a launch shuts down on the same way."""
+    SIGTERM, which a launch shuts down on the same way (ros2 launch, play_launch; rclcpp and
+    rclpy nodes, and scensim's Rust servers, take both)."""
     import signal
-    return signal.SIGINT
+    return signal.SIGTERM if sigint_ignored(pid) else signal.SIGINT
 
 
 def stop(procs, grace=LEADER_GRACE, term_wait=TERM_WAIT, kill_wait=KILL_WAIT) -> bool:
     """Stop each launch (a ``subprocess.Popen`` or a pid, the leader of its own process group)
-    as #180 rules: the launch alone first, then its group. True when every group is gone."""
+    as #180 rules, all at once. First the launch alone, by ``first_signal``: it stops its own
+    children and does not respawn them, where a group SIGINT reaches the children of a launch
+    that ignores SIGINT and that launch respawns them. Its group is stopped when none of it is
+    left, not when the launch exits, so the launch gets ``grace`` s. Whatever is left in a
+    group then gets the group's SIGTERM (``term_wait`` s), then its SIGKILL (``kill_wait``).
+    True when every group is gone. A wrapper in front of a launch must ``exec`` it, so that
+    the pid is the launch's own (scensim's autoware_env.bash and overlay_env.bash do; the
+    play_launch command's Python wrapper passes the signal on)."""
     import os
     import signal
     import time
     from scensim import groups
-    pids = [getattr(p, "pid", p) for p in procs if p is not None]
-    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, term_wait),
-                      (signal.SIGKILL, kill_wait)):
-        for pid in pids:
+    procs = [p for p in procs if p is not None]
+    pids = [getattr(p, "pid", p) for p in procs]
+
+    def left():
+        for p in procs:
+            if hasattr(p, "poll"):
+                p.poll()   # reap the leader, so a zombie leader does not count
+        return [pid for pid in pids if groups.group_alive(pid)]
+
+    def wait(live, seconds):
+        deadline = time.time() + seconds
+        while live and time.time() < deadline:
+            time.sleep(0.05)
+            live = left()
+        return live
+
+    live = left()
+    for pid in live:
+        try:
+            os.kill(pid, first_signal(pid))   # the launch alone
+        except (ProcessLookupError, PermissionError):
+            pass
+    live = wait(live, grace)
+    for sig, seconds in ((signal.SIGTERM, term_wait), (signal.SIGKILL, kill_wait)):
+        if not live:
+            return True
+        for pid in live:
             try:
                 os.killpg(pid, sig)
             except (ProcessLookupError, PermissionError):
                 pass
-        deadline = time.time() + wait
-        while time.time() < deadline:
-            for p in procs:
-                if hasattr(p, "poll"):
-                    p.poll()
-            if not any(groups.group_alive(pid) for pid in pids):
-                return True
-            time.sleep(0.05)
-    return not any(groups.group_alive(pid) for pid in pids)
+        live = wait(live, seconds)
+    return not live
