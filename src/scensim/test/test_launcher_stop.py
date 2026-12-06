@@ -172,3 +172,28 @@ def test_a_pid_or_nothing_is_taken_too():
         assert launcher.stop([p.pid, None], grace=2.0, term_wait=1.0, kill_wait=1.0)
     finally:
         p.wait()
+
+
+def test_the_shell_helper_is_not_fooled_by_processes_that_come_and_go(tmp_path):
+    # its group scan once ran awk over /proc/[0-9]*/stat: a process that exited between the
+    # glob and the read aborted awk, the scan said "gone", and the script exited 0 with the
+    # launch untouched (the #180 gate on b109f4c3)
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                          "scripts", "stop_launch.sh")
+    churn = subprocess.Popen(["bash", "-c", "while :; do /bin/true & /bin/true & wait; done"],
+                             start_new_session=True)
+    try:
+        for _ in range(5):
+            p = _start(SLEEPER, ignore=True)
+            try:
+                _wait_status(p)
+                r = subprocess.run(["bash", script, str(p.pid), "5"], timeout=30)
+                p.wait(timeout=5)
+                assert r.returncode == 0
+            finally:
+                if groups.group_alive(p.pid):
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+    finally:
+        os.killpg(churn.pid, signal.SIGKILL)
+        churn.wait()
