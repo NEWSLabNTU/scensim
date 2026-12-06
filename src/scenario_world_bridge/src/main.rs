@@ -75,7 +75,7 @@ fn main() -> Result<()> {
 
     tracing::info!("scenario bridge starting");
     tracing::info!("  World server: {}", config.world.endpoint);
-    tracing::info!("  SSv2:   tcp://*:{ssv2_port}");
+    tracing::info!("  SSv2:   {}", zmq_server::ssv2_endpoint(ssv2_port));
     tracing::info!("  Config: {}", config_file.display());
     tracing::info!("  Ego role_name: {}", config.ego.role_name);
     if let Some(dir) = &state_dir {

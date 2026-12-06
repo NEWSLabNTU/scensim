@@ -36,6 +36,13 @@ pub struct ZmqServer {
     sessions: Sessions,
 }
 
+/// SSv2's endpoint on `port`: loopback only (scensim #179). SSv2 always dials localhost
+/// (traffic_simulator's `simulator_host`), and the port has no authentication, so it is never
+/// served beyond this host.
+pub fn ssv2_endpoint(port: u16) -> String {
+    format!("tcp://127.0.0.1:{port}")
+}
+
 impl ZmqServer {
     pub fn new(
         ctx: &zmq::Context,
@@ -43,7 +50,7 @@ impl ZmqServer {
         coordinator: Coordinator,
         world_commands: Option<mpsc::Receiver<WorldCommand>>,
     ) -> eyre::Result<Self> {
-        Self::bind(ctx, &format!("tcp://*:{port}"), coordinator, world_commands)
+        Self::bind(ctx, &ssv2_endpoint(port), coordinator, world_commands)
     }
 
     /// The server on `endpoint` (the tests bind an inproc one).
@@ -712,6 +719,23 @@ fn encode_error_response(variant: Option<u32>, description: &str) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ssv2_is_served_on_loopback_only() {
+        // scensim #179: SSv2 always dials localhost, and the port has no authentication
+        assert_eq!(super::ssv2_endpoint(5555), "tcp://127.0.0.1:5555");
+        let ctx = zmq::Context::new();
+        let fake = FakeBackend::default();
+        let server = ZmqServer::new(&ctx, 0, Coordinator::new(Box::new(fake)), None).unwrap();
+        let bound = server
+            .socket
+            .as_ref()
+            .unwrap()
+            .get_last_endpoint()
+            .unwrap()
+            .unwrap();
+        assert!(bound.starts_with("tcp://127.0.0.1:"), "{bound}");
+    }
 
     #[test]
     fn a_drain_ends_when_idle_or_at_its_limit() {
