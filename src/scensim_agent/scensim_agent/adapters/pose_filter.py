@@ -26,6 +26,8 @@ import math
 from dataclasses import dataclass
 
 HEADING_PAIR_S = 0.2   # s: a heading this close to a fix starts the filter with it
+# inputs with the same stamp apply in this order, whatever order they arrived in (#218)
+RANK = {"velocity": 0, "heading": 1, "fix": 2}
 
 
 def _wrap(a):
@@ -42,6 +44,8 @@ class Estimate:
     stamp: float      # s: the newest input the estimate includes
     sigma_xy: float   # m: the position's 1-sigma (the larger axis' variance's root)
     sigma_yaw: float  # rad
+    fix_stamp: float = None      # s: the newest fix folded in
+    heading_stamp: float = None  # s: the newest heading folded in
 
 
 class _State:
@@ -69,6 +73,11 @@ class _State:
         s.init, s.init_source, s.heading = self.init, self.init_source, self.heading
         s.track, s.last_fix, s.restarts = list(self.track), self.last_fix, self.restarts
         return s
+
+
+def _key(ev):
+    """Stamp order; at one stamp velocity, then heading, then fix (RANK); then arrival."""
+    return (ev[0], RANK[ev[2]], ev[1])
 
 
 class PoseFilter:
@@ -115,10 +124,10 @@ class PoseFilter:
             return
         ev = (t, self._seq, kind, data)
         self._seq += 1
-        if self._events and t < self._events[-1][0]:
+        if self._events and _key(ev) < _key(self._events[-1]):
             self.replays += 1
             self._events.append(ev)
-            self._events.sort(key=lambda e: (e[0], e[1]))
+            self._events.sort(key=_key)
             self._cache = None
         else:
             self._events.append(ev)
@@ -147,11 +156,28 @@ class PoseFilter:
         s = self._current()
         if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_s:
             return None
-        s = s.copy()
+        return self._estimate(s.copy(), t)
+
+    def estimate_frame(self, t):
+        """Under lockstep (#218), frame t's pose: the velocity reports stamped up to t and the
+        fixes and headings stamped before t, in stamp order, whatever order they arrived in, so
+        that a frame computed before or after its own fix arrived gives the same pose. None as
+        estimate() gives it."""
+        s = self._anchor.copy()
+        for ev in self._events:
+            if ev[0] > t or (ev[0] == t and ev[2] != "velocity"):
+                continue
+            self._apply(s, ev)
+        if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_s:
+            return None
+        return self._estimate(s, t)
+
+    def _estimate(self, s, t):
         if s.t is not None and t > s.t:
             self._predict(s, t)
         return Estimate(s.X[0], s.X[1], s.z, s.X[2], s.u[0], s.t,
-                        math.sqrt(max(s.P[0][0], s.P[1][1])), math.sqrt(s.P[2][2]))
+                        math.sqrt(max(s.P[0][0], s.P[1][1])), math.sqrt(s.P[2][2]),
+                        s.last_fix, None if s.heading is None else s.heading[0])
 
     def _current(self):
         if self._cache is None:
