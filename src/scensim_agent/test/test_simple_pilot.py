@@ -460,3 +460,24 @@ def test_reset_waits_for_the_sensors_pose():
         assert "no pose from the car's sensors (GNSS fix and heading)" in str(e.value)
     finally:
         agent.close()
+
+
+def test_pose_log_records_the_estimate_at_each_tick(tmp_path):
+    """Issue 202's acceptance: the pilot's estimate, by simulation time, to set against the
+    truth afterwards (the judge's, never the pilot's)."""
+    import json
+    log = tmp_path / "pose.jsonl"
+    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False, "gnss_seed": 3,
+                              "pose_log": str(log)})
+    try:
+        for _ in range(10):
+            agent.world.advance(0.05)
+    finally:
+        agent.close()
+    lines = [json.loads(x) for x in log.read_text().splitlines()]
+    assert len(lines) >= 9 and all(set(x) == {"t", "x", "y", "yaw", "v"} for x in lines)
+    assert lines[-1]["t"] == pytest.approx(0.5)
+    assert not (tmp_path / "other.jsonl").exists()
+    off = SimplePilotAgent({"world": "fake", "fake_realtime": False})
+    off.world.advance(0.05)
+    off.close()
