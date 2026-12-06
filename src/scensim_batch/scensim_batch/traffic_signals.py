@@ -77,6 +77,11 @@ def parse_state(states):
 
 
 def requires_stop(bulbs):
+    """SSv2's isRequiredStopTrafficLightState (traffic_simulator traffic_lights_base.cpp 34-43):
+    the light contains red solidOn circle or yellow solidOn circle. `contains` is a lookup of
+    the exact (colour, status, shape) in the light's std::set<Bulb> (traffic_light.hpp 466-471,
+    ordered by the packed hash, 250-260), so an arrow never counts: a red left arrow alone does
+    not require a stop, and a green arrow beside a red circle does not lift one."""
     return bool(STOP_BULBS & bulbs)
 
 

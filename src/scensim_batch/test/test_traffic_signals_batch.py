@@ -87,6 +87,16 @@ class Batch(unittest.TestCase):
             ])
         self.check(n=4, steps=200, dt=0.05, start=[0, 1, 9, 33], events=events)
 
+    def test_arrow_states_keep_ssv2s_stop_rule(self):
+        # the flag is requires_stop of the state's bulbs: a red circle with a green arrow stops,
+        # a red arrow alone does not; an add of an arrow to a red light keeps it stopping
+        b = T.BatchSignals(controllers(), EXPORT, 3)
+        go = torch.tensor([True, False, False])
+        b.set("12", "red, green left", go)
+        b.set("12", "red left", torch.tensor([False, True, False]))
+        b.set("12", "red right, yellow up", torch.tensor([False, False, True]))
+        self.assertEqual(b.stop[:, LIGHTS.index(12)].tolist(), [True, False, False])
+
     def test_reset_restarts_a_slot_alone(self):
         b = T.BatchSignals(controllers(), EXPORT, 2)
         b.reset(torch.tensor([True, True]))

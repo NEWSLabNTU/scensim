@@ -55,6 +55,16 @@ class States(unittest.TestCase):
             self.assertFalse(T.requires_stop(T.parse_state(s)), s)
         self.assertTrue(T.requires_stop(T.parse_state("green left, amber")))
 
+    def test_arrows_never_count_only_the_exact_circle(self):
+        # SSv2's contains(Color, Status, Shape) is an exact lookup (traffic_light.hpp 466-471)
+        self.assertTrue(T.requires_stop(T.parse_state("red, green left")))
+        self.assertTrue(T.requires_stop(T.parse_state("red, green right, green up")))
+        self.assertTrue(T.requires_stop(T.parse_state("amber, green left")))
+        self.assertFalse(T.requires_stop(T.parse_state("red left")))
+        self.assertFalse(T.requires_stop(T.parse_state("red right, yellow up")))
+        self.assertFalse(T.requires_stop(T.parse_state("green, red cross")))
+        self.assertFalse(T.requires_stop(T.parse_state("red flashing, green left")))
+
 
 EXPORT = {"light_ways": [10, 11, 12],
           "traffic_lights": {"100": {"lights": [10, 11], "stop_line": None, "bulbs": []},
