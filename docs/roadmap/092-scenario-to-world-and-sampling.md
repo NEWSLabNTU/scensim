@@ -3559,9 +3559,9 @@ and the CPU stays the reference. Seats runs come only after their predictions ar
 
 ### The Town01 finding (to confirm first)
 
-Town01's map (`data/carla-autoware-bridge/Town01/lanelet2_map.osm`) has 36 traffic-light regulatory
-elements, each with `refers` (the light) and `ref_line` (the stop line), and **no `light_bulbs`
-member**. The `.orig` file has none either.
+Town01's map in scensim's dataset (`carla-town-autoware-maps` df499322, the one seats loads) has 29
+traffic-light regulatory elements, each with `refers` (the light) and `ref_line` (the stop line),
+and **no `light_bulbs` member**. carla-scenario-bridge's older copy (36 elements) has none either.
 
 If that holds, `trafficLightIdsOnPath` is empty on every Town01 route. Then SSv2's default vehicle
 never stops for a light on Town01, whatever the state. The batch's faithful port then changes no
@@ -3577,8 +3577,8 @@ is covered by the same code.
 ### The steps
 
 0. **The no-bulbs finding, confirmed (2026-12-06).** lanelet2 with the autoware extension
-   (1.5.0) on Town01's map:
-   - 36 AutowareTrafficLight elements on 36 lanelets, each with a light and a stop line;
+   (1.5.0) on Town01's map (the dataset's, sha256 a85836f5...):
+   - 29 AutowareTrafficLight elements on 29 lanelets, each with a light and a stop line;
    - 0 `light_bulbs` members;
    - `trafficLightIdsOnPath` over the whole map is empty.
 
