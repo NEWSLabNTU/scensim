@@ -461,8 +461,11 @@ class Episodes(unittest.TestCase):
         """scensim #198 B1: scensim.fault runs in the batch (a per-slot mask, test_sensor_fault);
         the checker no longer lists it as a condition the executor does not meet."""
         from scensim_batch import compile as C
+        class LaneWorld(StraightWorld):     # CS4's trigger is in lane coordinates
+            def lane_st(self, x, y):
+                return x, y
         c = C.compile_scenario(CASES / "cs4_lidar_dropout_cutin.xosc", [{"values": {}}],
-                               StraightWorld(), provides=NIGHT)
+                               LaneWorld(), provides=NIGHT)
         self.assertEqual(c.storyboard.fault_sensors(), ("top",))
         from scensim_sampler import subset
         v = subset.check(CASES / "cs4_lidar_dropout_cutin.xosc")
