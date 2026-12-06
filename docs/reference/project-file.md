@@ -44,6 +44,7 @@ ssv2: {}                                # SSv2's run settings for every run
 | `world` | the simulation side's settings: weather, NPC motion, contact reports, config files ([World](#world)) |
 | `carla` | CARLA: the quality and arguments the stack starts it with ([CARLA](#carla)) |
 | `isaac` | Isaac: the world server's options ([Isaac](#isaac)) |
+| `purpose` | `evaluation` (default) or `debug`. Only a `debug` testbench may run a pilot on the car's true pose (a `simple` pilot's `pose_source: truth_debug`); its runs are marked debug and never count as an evaluation ([Localization](#localization)) |
 | `ssv2` | SSv2's run settings, the default for every run ([Run settings](#run-settings)) |
 
 ### Assets
@@ -96,6 +97,16 @@ exception is `direct_localization`, a debugging aid whose runs are marked (`debu
 `result.json`, exit code 4) so that they cannot pass as an evaluation. The vehicle sides'
 own switches for the same thing (`truth_pose_estimate`, the retired
 `publish_direct_localization` and `seed_localization_on_attach`) are refused as `args`.
+
+The `simple` pilot localizes from the car's own sensors in the same way: the GNSS fix, the
+receiver's heading and the car's velocity report, fused in a small filter. Its `args` (or its
+config file) may set `pose_source: truth_debug`, which drives on the simulator's true pose
+instead. A testbench refuses such a pilot unless it says `purpose: debug`; there, each run is
+marked (`debug: [pilot_truth_pose]` and `pose_source` in `result.json`, exit code 4). Every
+run with a `simple` pilot records its `pose_source`. Runs from before this rule, whose simple
+pilot always drove on the true pose, carry a `LABEL-truth-fed.md`, and the tools that cite runs
+(`scensim runs coverage` and `fidelity`, `scensim confirm`, `scensim claim`, `scensim search`)
+refuse them, naming each.
 
 The car's GNSS receiver has an error model, RTK-like by default: white noise of 0.02 m
 horizontally and 0.04 m vertically per fix, and no bias. A pilot's `args` set it with
