@@ -2399,7 +2399,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         if (p.get("spec") or {}).get("lockstep") is True:
             block = lockstepmod.summary(run_dir, p["entity"])
             lockstep_blocks[p["entity"]] = block
-            lag = lockstepmod.lag_message(p["entity"], block)
+            lag = lockstepmod.lag_message(p["entity"], block, initialized=ssv2 is not None)
             if lag:
                 infra.append(results.Infra("pilot_lag", lag))
     # scensim #29: what the run's Initialize sent and its world applied; a run that ended before

@@ -636,8 +636,9 @@ def lockstep_world(settings: dict, project) -> list:
         ticks = lockstepmod.ticks_per_step(frame_rate, ws)
         if ticks != 1:
             out.append(Finding(pf, f"{where}: lockstep needs one CARLA tick per SSv2 step, not "
-                               f"{ticks} ({frame_rate:g} Hz frames on "
-                               f"{ws['carla_tick_seconds']:g} s ticks): the gate waits once "
+                               f"{ticks} ({frame_rate:g} Hz frames, carla_tick_seconds "
+                               f"{ws['carla_tick_seconds']}, substeps {ws['substeps']:g}): "
+                               "the gate waits once "
                                "per step, so a substep's tick would go ahead unanswered",
                                "carla_tick_seconds equal to 1 / ssv2.frame_rate", refused=True))
         why = lockstepmod.order_problem(ws)

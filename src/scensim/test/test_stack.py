@@ -1677,6 +1677,22 @@ def test_a_lockstep_pilot_entry_carries_both_sides_args(tmp_path):
     assert a["lockstep_log_path"] == str(tmp_path / "lockstep-acb-ego.jsonl")
 
 
+def test_a_stack_refuses_a_lockstep_pilot_whose_waits_are_out_of_order(where, maps_hub):
+    """118's 9: the stack, not only `project check`, refuses lockstep against a gate timeout
+    inside acb's wait, and against more than one CARLA tick per step."""
+    d = make(where)
+    (d / "config").mkdir()
+    pilot = "lead: {kind: simple, vehicle: tesla_model3, lifetime: run, lockstep: true}"
+    for text, why in (("carla_tick_seconds: 0.05\ntick_gate_timeout_ms: 500\n", "out of order"),
+                      ("substeps: 2\n", "one CARLA tick per SSv2 step")):
+        (d / "config" / "carla.yaml").write_text(text)
+        (d / "testbench.yaml").write_text(
+            MULTI.replace("lead: {kind: carla_basic}", pilot)
+            + "world:\n  world_config_file: config/carla.yaml\n")
+        with pytest.raises(stack.StackRefused, match=why):
+            stack.plan(project_arg=str(d))
+
+
 def test_a_lockstep_pilot_without_a_gate_is_refused(tmp_path):
     b = stack.Bound("ego", "ego", {"kind": "simple", "lifetime": "run", "lockstep": True})
     with pytest.raises(stack.StackRefused, match="lockstep needs the world server's tick gate"):
