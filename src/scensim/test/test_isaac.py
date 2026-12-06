@@ -127,3 +127,47 @@ def test_project_check_and_the_stack_refuse_up_front(host, maps_hub, monkeypatch
     assert len(found) == 1 and "autoware_perception_msgs" in found[0].what
     with pytest.raises(stack.StackRefused, match="autoware_perception_msgs is not built"):
         stack.plan(project_arg=str(d))
+
+
+# --- scensim #198: sim_vehicle_interfaces, built from the workspace's own install ------------
+
+def fake_interfaces(tmp, monkeypatch):
+    """sim_vehicle_interfaces installed in a workspace (colcon's per-package prefix), with
+    its Fault service, on AMENT_PREFIX_PATH after aib's prefix."""
+    prefix = tmp / "ws" / "install" / "sim_vehicle_interfaces"
+    (prefix / "share" / "sim_vehicle_interfaces").mkdir(parents=True)
+    (prefix / "share" / "sim_vehicle_interfaces" / "package.xml").write_text("")
+    srv = prefix / "local" / "lib" / "python3.10" / "dist-packages" / "sim_vehicle_interfaces" / "srv"
+    srv.mkdir(parents=True)
+    (srv / "_fault.py").write_text("")
+    (prefix / "lib").mkdir()
+    for ts in ("generator_c", "typesupport_c", "typesupport_fastrtps_c",
+               "typesupport_introspection_c"):
+        (prefix / "lib" / f"libsim_vehicle_interfaces__rosidl_{ts}.so").write_text("")
+    monkeypatch.setenv("AMENT_PREFIX_PATH",
+                       os.environ["AMENT_PREFIX_PATH"] + os.pathsep + str(prefix))
+    return prefix
+
+
+def test_the_workspaces_interfaces_unbuilt_for_isaac_are_a_warning(tmp_path, monkeypatch):
+    root, setup = fake_isaac(tmp_path, monkeypatch)
+    fake_interfaces(tmp_path, monkeypatch)
+    [f] = isaac.findings(host_of(root, setup))
+    assert "sim_vehicle_interfaces" in str(f) and "sensor faults" in str(f)
+    assert not f.refused   # aib serves no fault without it, and a fault run says so
+
+
+def test_build_builds_the_interfaces_from_their_own_prefix(tmp_path, monkeypatch):
+    root, setup = fake_isaac(tmp_path, monkeypatch, built=PKGS[:2])
+    prefix = fake_interfaces(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(isaac.subprocess, "call", lambda argv, env: calls.append((argv, env)) or 0)
+    assert isaac.build(host_of(root, setup)) == 0
+    assert [(a[2:], e["AUTOWARE_PREFIX"]) for a, e in calls] == [
+        (["autoware_perception_msgs"], str(setup.parent)),
+        (["sim_vehicle_interfaces"], str(prefix))]
+
+
+def test_without_the_interfaces_installed_nothing_is_asked(tmp_path, monkeypatch):
+    root, setup = fake_isaac(tmp_path, monkeypatch)
+    assert isaac.findings(host_of(root, setup)) == []
