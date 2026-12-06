@@ -384,8 +384,10 @@ class Episodes(unittest.TestCase):
         # an ended slot's time stands
         self.assertAlmostEqual(float(run.ctx.t[0]), first_past(1.0))
 
-    def test_a_state_condition_on_a_repeating_groups_maneuver_is_refused(self):
-        # SSv2 restarts a ManeuverGroup's maneuvers on each execution; the port does not (243)
+    def test_a_state_condition_on_a_repeating_groups_maneuver_runs(self):
+        # SSv2 restarts a ManeuverGroup's maneuvers on each execution, and so does the port
+        # (issue 190). Here e2 waits for its own maneuver's completeState, which needs e2: as on
+        # SSv2, it never starts and the group never ends its first execution
         trig = ('<StartTrigger><ConditionGroup><Condition name="s" delay="0" '
                 'conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition '
                 'storyboardElementType="maneuver" storyboardElementRef="m" '
@@ -394,9 +396,14 @@ class Episodes(unittest.TestCase):
         p = case(story(event("e1", speed(7.0), time_trigger(0.5)), event("e2", speed(9.0), trig)))
         p.write_text(p.read_text().replace('name="mg" maximumExecutionCount="1"',
                                            'name="mg" maximumExecutionCount="2"'))
-        # the subset check (243, K8) refuses it first, else the storyboard compiler
-        with self.assertRaisesRegex(Exception, "ManeuverGroup of (2|more than one) execution"):
-            self.build(p, [{"values": {}}])
+        c, run = self.build(p, [{"values": {}}])
+        run.reset()
+        sb = run.storyboard
+        for _ in range(30):
+            run.step(cmds(1, 0.0), DT)
+        self.assertEqual(int(sb.count[id(sb.by_name("event", "e1"))][0]), 1)
+        self.assertEqual(int(sb.count[id(sb.by_name("event", "e2"))][0]), 0)
+        self.assertEqual(int(sb.count[id(sb.by_name("maneuverGroup", "mg"))][0]), 1)
 
     def test_a_state_condition_latches_and_an_event_reruns_its_actions(self):
         # e1 runs three times (edge none: each tick its trigger holds), stepping the lead's

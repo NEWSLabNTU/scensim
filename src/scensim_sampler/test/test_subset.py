@@ -195,13 +195,13 @@ class Static(unittest.TestCase):
                 self.assertIn("SSv2's default controller: " + subset.DEFAULT_REASON, v.conditions)
                 self.assertFalse([c for c in v.conditions if "blind" in c])
 
-    def test_a_state_condition_on_a_repeating_groups_maneuver_is_executor_pending(self):
-        """SSv2's ManeuverGroup::start restarts its maneuvers on every execution; the batch does
-        not, so a state condition on such a maneuver is executor pending (as its compiler)."""
+    def test_a_state_condition_on_a_repeating_groups_maneuver_compiles(self):
+        """SSv2's ManeuverGroup::start restarts its maneuvers on every execution, and the batch
+        does the same (issue 190): a state condition on such a maneuver is not pending."""
         import re
         cond = ('<StoryboardElementStateCondition storyboardElementType="maneuver" '
                 'storyboardElementRef="{m}" state="completeState"/>')
-        for count, pending in (("1", False), ("2", True), ("$reps", True)):
+        for count, pending in (("1", False), ("2", False), ("$reps", False)):
             def edit(s, count=count):
                 s = s.replace('<ManeuverGroup name="cut_out" maximumExecutionCount="1">',
                               f'<ManeuverGroup name="cut_out" maximumExecutionCount="{count}">')
