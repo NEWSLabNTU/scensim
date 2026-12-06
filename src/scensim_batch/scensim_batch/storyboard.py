@@ -879,7 +879,6 @@ class SignalControllerAction(Instant):
 def signal_action(n, signals, el, where, P):
     """An InfrastructureAction's TrafficSignalAction, compiled, or the refusal by name."""
     from .compile import CompileError, _fixed
-    from . import traffic_signals as T
     tsa = el.find("TrafficSignalAction")
     kind = next(iter(tsa), None) if tsa is not None else None
     try:
