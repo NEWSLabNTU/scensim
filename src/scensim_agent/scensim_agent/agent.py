@@ -49,6 +49,7 @@ _OPTIONAL_HOOKS = {
     "on_restart": (P.RESTART,),
     "on_cooperate": (P.COOPERATE,),
     "on_cooperate_auto": (P.COOPERATE_AUTO,),
+    "on_sensor_fault": (P.SENSOR_FAULT,),
 }
 
 
@@ -115,6 +116,21 @@ class Agent:
         """RTC auto mode for `module`."""
         raise NotImplementedError
 
+    def on_sensor_fault(self, fault_id, kind, sensor, duration_s):
+        """A sensor fault for the vehicle side (capability `sensor_fault`, scensim #198):
+        return {applied, reason, onset_sim_ns, end_sim_ns}. Report its end with
+        `sensor_fault_done`."""
+        raise NotImplementedError
+
+    def sensor_fault_done(self, fault_id, sensor, affected):
+        """A sensor fault ended, `affected` messages held back: in the next state (the relay
+        completes its ledger with it). The last 32 are kept."""
+        with self._lock:
+            done = self._state.setdefault("sensor_faults_done", [])
+            done.append({"id": fault_id, "sensor": sensor, "affected": int(affected)})
+            del done[:-32]
+        self._on_report()
+
     def close(self):
         """The agent is done (shutdown, or the end of `scensim-agent check`): release what it
         holds. Optional."""
@@ -147,7 +163,11 @@ class Agent:
     def state_message(self) -> dict:
         with self._lock:
             state = dict(self._state)
-        return P.state(capabilities=self.capabilities(), **state)
+        done = state.pop("sensor_faults_done", None)
+        message = P.state(capabilities=self.capabilities(), **state)
+        if done:
+            message["sensor_faults_done"] = [dict(d) for d in done]
+        return message
 
     # -- introspection ----------------------------------------------------------------------
     def overrides(self, hook) -> bool:

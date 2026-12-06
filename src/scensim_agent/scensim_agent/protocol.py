@@ -58,9 +58,12 @@ COOPERATE_AUTO = "cooperate_auto"  # optional (RTC)
 RESET = "reset"  # capability: a scenario boundary, instead of stop + clear_goal + teleported
 EPISODE_END = "episode_end"  # an event: the scenario's verdict
 RESTART = "restart"  # capability: restart the autopilot in place, then re-register
+# scensim #198: a sensor fault for the entity's vehicle side (capability; reply OK with its
+# window as JSON, FAILED with the reason); an ended one rides in the state, sensor_faults_done
+SENSOR_FAULT = "sensor_fault"
 
 REQUIRED_COMMANDS = (SET_GOAL, CLEAR_GOAL, SET_SPEED_LIMIT, STOP, TELEPORTED)
-OPTIONAL_COMMANDS = (COOPERATE, COOPERATE_AUTO)
+OPTIONAL_COMMANDS = (COOPERATE, COOPERATE_AUTO, SENSOR_FAULT)
 V2_COMMANDS = (RESET, EPISODE_END, RESTART)
 COMMANDS = REQUIRED_COMMANDS + OPTIONAL_COMMANDS + V2_COMMANDS
 
@@ -250,9 +253,28 @@ def validate(message: dict) -> None:
         rtc = message.get("rtc_status")
         if rtc is not None and not isinstance(rtc, list):
             raise ProtocolError("state: rtc_status is a list")
+        done = message.get("sensor_faults_done")
+        if done is not None:
+            if not isinstance(done, list):
+                raise ProtocolError("state: sensor_faults_done is a list")
+            for d in done:
+                if not (isinstance(d, dict) and isinstance(d.get("id"), str)
+                        and isinstance(d.get("sensor"), str)
+                        and isinstance(d.get("affected"), int)
+                        and not isinstance(d.get("affected"), bool)):
+                    raise ProtocolError("state: a sensor_faults_done entry is {id, sensor, "
+                                        "affected}")
 
 
 def _validate_args(command, args):
+    if command == SENSOR_FAULT:
+        for key in ("id", "kind", "sensor"):
+            if not (isinstance(args.get(key), str) and args[key]):
+                raise ProtocolError(f"sensor_fault: {key} is a non-empty string")
+        d = args.get("duration_s")
+        if not isinstance(d, (int, float)) or isinstance(d, bool) or not d > 0 \
+                or not math.isfinite(d):
+            raise ProtocolError("sensor_fault: duration_s is a positive number of seconds")
     if command == SET_GOAL:
         validate_pose(args.get("goal"), "set_goal.goal")
         for i, waypoint in enumerate(args.get("waypoints", [])):
@@ -341,8 +363,10 @@ def command(command_id, name, **args):
 
 
 def reply(command_id, status=OK, message="", state=None, registered=None, reset=None,
-          supervised=None, spec_hash=None, lost=None, lost_at=None):
+          supervised=None, spec_hash=None, lost=None, lost_at=None, sensor_faults=None):
     body = {"type": REPLY, "id": command_id, "status": status, "message": message}
+    if sensor_faults:
+        body["sensor_faults"] = sensor_faults   # a query's: the entity's ledger (scensim #198)
     if lost:
         body["lost"] = lost   # a query's: the entity's goal is gone for good (G32)
         if lost_at is not None:

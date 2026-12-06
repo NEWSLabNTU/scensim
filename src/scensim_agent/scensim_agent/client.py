@@ -7,6 +7,7 @@ it produced pushed before its reply. Standard library only.
 """
 
 import inspect
+import json
 import logging
 import queue
 import socket
@@ -255,6 +256,13 @@ class Client:
             a.on_cooperate(args["module"], args["command"], args.get("uuid"))
         elif name == P.COOPERATE_AUTO:
             a.on_cooperate_auto(args["module"], args["enable"])
+        elif name == P.SENSOR_FAULT:
+            ans = a.on_sensor_fault(args["id"], args["kind"], args["sensor"],
+                                    float(args["duration_s"]))
+            if not ans.get("applied"):
+                raise Failed(ans.get("reason") or "the vehicle side refused the fault")
+            return json.dumps({"onset_sim_ns": int(ans["onset_sim_ns"]),
+                               "end_sim_ns": int(ans["end_sim_ns"])})
         else:
             raise NotImplementedError
         return ""
