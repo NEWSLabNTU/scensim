@@ -151,7 +151,7 @@ requirements: [no_contact, ttc_min]
 p0: 0.05
 test: zero_failure
 run_seed: 7
-reason_table: {version: 1}
+reason_table: {version: 2}
 scales: {no_contact: 1.0, ttc_min: 1.5}
 system:
   pilot: {kind: autoware, overlays: null, autoware_overlay: null, component: null}
