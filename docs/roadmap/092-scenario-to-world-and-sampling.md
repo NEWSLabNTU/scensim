@@ -3477,7 +3477,7 @@ Seats runs come after the code, with predictions written first: i1's lead in iso
 incident without its other events), against its gap trace, for the turn and the timing.
 
 
-## K2.3's remainder: TrafficSignalStateAction, TrafficSignalControllerAction and StopAtTrafficLight (plan, 2026-12-06, 139; no code yet)
+## K2.3's remainder: TrafficSignalStateAction, TrafficSignalControllerAction and StopAtTrafficLight (plan, 2026-12-06, 139; approved by 133)
 
 133 assigned it on 2026-12-06. This section reads SSv2's source (scenario_simulator_v2 f8f3a1a4, the
 pin), names what the batch needs, and orders the steps. Each port is scalar first and then batched,
@@ -3517,8 +3517,16 @@ and the CPU stays the reference. Seats runs come only after their predictions ar
     enters its first phase, strictly after (`<`).
   - Entering a phase first clears the previous phase's states, then its own, then adds its own
     (`phase.cpp` 30-46): "add", so two states for one id combine.
-  - `cycleTime()` sums the durations into an int (`std::accumulate(..., 0, ...)`), which truncates
-    them. Only the V2I predictions read it, never an NPC: noted, not ported.
+  - `cycleTime()` sums the durations into an int (`std::accumulate(..., 0, ...)`): each partial
+    sum is truncated, so 2.5 + 2.5 gives 4.
+    - It is reachable from a compiled scenario. At load, a controller with `reference` must have
+      the referenced controller's cycle time, compared on those truncated sums
+      (`traffic_signals.cpp` 46-63, a semantic error otherwise).
+    - So two cycles SSv2 calls equal may differ (5.0 and 4.6 both give 4), and the delayed
+      controller then drifts against its reference.
+    - **Ported for parity** (133, 2026-12-06: quirks included, each with a named test). compile
+      accepts or refuses a referenced pair exactly as SSv2 does, and the drift follows. Its other
+      reader, the V2I predictions, is not ported.
 - **TrafficSignalControllerAction** `trafficSignalControllerRef` `phase` jumps the controller to the
   named phase now (`changePhaseTo`, the same clear-then-add). It is accomplished and ends
   immediately. An unknown phase is a syntax error.
@@ -3560,7 +3568,7 @@ never stops for a light on Town01, whatever the state. The batch's faithful port
 NPC's driving there. The actions only have to compile and complete on their tick, as in K2.4's
 table (both rows ego-only).
 
-Step 1 confirms this on the CPU, before any seats run, with the lanelet2 map loaded as SSv2 loads
+Step 0 confirms this on the CPU, before any seats run, with the lanelet2 map loaded as SSv2 loads
 it (the autoware extension's `lightBulbs()`). Whether to give Town01's lights bulbs (a map change,
 which seats, the ego and the CARLA export share) is **the user's decision**, raised with the
 result. The plan below works either way: the port reads the bulbs as SSv2 does, so a map with them
@@ -3568,6 +3576,15 @@ is covered by the same code.
 
 ### The steps
 
+0. **The no-bulbs finding, confirmed (2026-12-06).** lanelet2 with the autoware extension
+   (1.5.0) on Town01's map:
+   - 36 AutowareTrafficLight elements on 36 lanelets, each with a light and a stop line;
+   - 0 `light_bulbs` members;
+   - `trafficLightIdsOnPath` over the whole map is empty.
+
+   So on seats Town01's NPCs never stop for a light, by SSv2's source path (above). Autoware's
+   traffic-light module and its map-based detector read `refers` and `ref_line`, not the bulbs.
+   The user rules whether Town01's lights get bulbs; the map is untouched until then.
 1. **map_export v5** (CPU, with tests). Per traffic-light regulatory element:
    - its id;
    - its `refers` light ids;
@@ -3578,7 +3595,6 @@ is covered by the same code.
    - The oracle test: on Town01, the export's lights-on-path equals lanelet2's, through the
      extension, for every lanelet (empty everywhere, if step 0's reading holds).
    - A small fixture map with bulbs (a test file, not Town01) gives the non-empty case.
-   - Step 0, within it: report the Town01 count to 133 and, through 133, to the user.
 2. **The state model, scalar** (`scensim_batch.traffic_signals`, new). The bulb grammar and
    defaults, `requires_stop`, and the id resolution (a light or a regulatory element), each tested
    against SSv2's own test cases (traffic_simulator `test_traffic_lights_internal_common.cpp`
@@ -3625,7 +3641,7 @@ is covered by the same code.
    - The GPU run goes into 241's gpu1 queue after its existing items.
 
 **Not ported, named:**
-- the V2I predictions (`updatePredictions`) and the `cycleTime` truncation, since no NPC reads them;
+- the V2I predictions (`updatePredictions`): no NPC reads them;
 - a pedestrian's response to lights (`pedestrian_entity_behavior.xml` has no StopAtTrafficLight);
 - the ego's response: an ego pilot reads lights through its own stack.
 
