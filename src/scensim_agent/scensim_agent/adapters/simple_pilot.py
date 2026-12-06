@@ -62,6 +62,8 @@ Config (JSON or YAML, all optional):
                                    # the points) | auto: lanelet, direct in the fake world
                                    # without a map
     world: ros                     # fake: a kinematic car and no ROS (scensim-agent check, tests)
+    pose_log: ""                   # a JSONL file of the pose it drives on, each tick: {t, x, y,
+                                   # yaw, v} (an acceptance's record; empty: none)
     gnss_seed: null                # fake: the fake receiver's noise seed
     fake_gnss: true                # fake: the fake receiver on
     fake_realtime: true            # the fake car ticks itself (false: the caller advances it)
@@ -78,6 +80,7 @@ stop, IDLE on clear_goal. A goal with no route (off the map, unreachable) fails 
 with the reason.
 """
 
+import json
 import math
 import sys
 import threading
@@ -99,6 +102,7 @@ DEFAULTS = {
     "gnss_frame": "gnss_link",
     "gnss_seed": None,          # the fake receiver's noise seed (world: fake)
     "fake_gnss": True,          # the fake world's receiver on (false: no fix ever)
+    "pose_log": "",             # a JSONL file: the pose the pilot drives on, each tick
     "vehicle": "tesla_model3",
     "spec": "",
     "wheel_base": None,
@@ -930,6 +934,9 @@ class SimplePilotAgent(scensim_agent.Agent):
         self._last = None  # the world's clock at the last tick
         self._last_pose = 0.0
         self._stale_logged = False
+        # issue 202's acceptance: the estimate by simulation time, for the judge to set against
+        # the truth afterwards
+        self._pose_log = open(self.cfg["pose_log"], "a") if self.cfg["pose_log"] else None
         self.world.on_tick = self._tick
         self.log.info(f"wheel base {self.wheel_base:.3f} m, steering up to "
                       f"{math.degrees(self.max_steer):.0f} deg")
@@ -940,6 +947,11 @@ class SimplePilotAgent(scensim_agent.Agent):
             dt = 0.0 if self._last is None else max(now - self._last, 0.0)
             self._last = now
             st = self.world.state()
+            if self._pose_log is not None and st is not None:
+                self._pose_log.write(json.dumps({"t": round(now, 4), "x": round(st.x, 4),
+                                                 "y": round(st.y, 4), "yaw": round(st.yaw, 5),
+                                                 "v": round(st.v, 3)}) + "\n")
+                self._pose_log.flush()
             if st is None or now - st.stamp > POSE_STALE:
                 if not self._stale_logged and self.mode == "drive":
                     self.log.warning("no fresh pose: holding")
@@ -1070,6 +1082,9 @@ class SimplePilotAgent(scensim_agent.Agent):
 
     def close(self):
         self.world.close()
+        if self._pose_log is not None:
+            self._pose_log.close()
+            self._pose_log = None
 
 
 def main(argv=None):
