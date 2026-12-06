@@ -666,7 +666,7 @@ two-av-direct *args: _require-carla
     # The play_launch serving web port $1, if any (stacks are told apart by their port).
     stack_on_port() {
         for p in $(pgrep -x play_launch); do
-            tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--web-addr [0-9.]*:$1 " \
+            tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--web-addr [^ ]*:$1 " \
                 && { echo "$p"; return 0; }
         done
         return 1
@@ -871,7 +871,7 @@ demo-tour-direct *args: _require-carla
 
     stack_on_port() {
         for p in $(pgrep -x play_launch); do
-            tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--web-addr [0-9.]*:$1 " \
+            tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--web-addr [^ ]*:$1 " \
                 && { echo "$p"; return 0; }
         done
         return 1
@@ -1115,7 +1115,7 @@ run *args:
     for kind in ego agent scenario; do scensim_log_dir "{{project}}" "$kind" > /dev/null; done
     log_dir=$(scensim_log_dir "{{project}}" bridge)
     # no /diagnostics recording: nothing reads diagnostics.csv, about 0.5 GB an hour (077 G59)
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:$((SCENSIM_WEB_PORT + 4)) \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:$((SCENSIM_WEB_PORT + 4)) \
         --log-dir "$log_dir" \
         scensim_launch "$sim.launch.xml" "${args[@]}"
 
@@ -1190,7 +1190,7 @@ isaac-world *args:
     # Built from this checkout's scensim_isaac_world; a moved checkout points it here again.
     export SCENSIM_ISAAC_DIR="{{project}}/src/scensim_isaac_world"
     log_dir=$(scensim_log_dir "{{project}}" isaac)
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:$((SCENSIM_WEB_PORT + 5)) --log-dir "$log_dir" \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:$((SCENSIM_WEB_PORT + 5)) --log-dir "$log_dir" \
         scensim_isaac_world scensim_isaac_world.launch.xml "${args[@]}"
 
 # Is a world server up? One probe Hello (it changes nothing on the server): its simulator,
@@ -1648,7 +1648,7 @@ ego-av *args: _require-carla
     # container_mode:=observable: on rmw_zenoh_cpp every process is a zenoh peer and the
     # peers mesh, so isolated's ~200 processes cost far more than observable's ~80 (one per
     # container); observable gives up reloading one crashed composable alone.
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:$((SCENSIM_WEB_PORT + 2)) \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:$((SCENSIM_WEB_PORT + 2)) \
         --container-mode "$container_mode" --composable-respawn on-crash \
         --log-dir "$log_dir" \
         $play_launch_args \
@@ -1712,7 +1712,7 @@ ego-isaac *args:
         extra_launch:="$(ros2 pkg prefix scensim_launch)/share/scensim_launch/launch/vehicle_agent.launch.xml" \
         -- "${given[@]}"
     log_dir=$(scensim_log_dir "{{project}}" ego)
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:$((SCENSIM_WEB_PORT + 2)) \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:$((SCENSIM_WEB_PORT + 2)) \
         --container-mode "$container_mode" --composable-respawn on-crash \
         --log-dir "$log_dir" \
         $play_launch_args \
@@ -1790,7 +1790,7 @@ bg-av *args: _require-carla
         release_ack_endpoint:="tcp://127.0.0.1:$(({{ssv2_port}} + 2))" \
         -- "${given[@]}"
     log_dir=$(scensim_log_dir "{{project}}" "bg-$entity")
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:"$web_port" \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:"$web_port" \
         --container-mode isolated --composable-respawn on-crash \
         --load-node-timeout 120 \
         --load-total-budget 180 \
@@ -1954,7 +1954,7 @@ scenario-direct scenario_file *args:
     log_dir=$(scensim_log_dir "{{project}}" scenario)
     # Marked as the scenario starts, so an interrupted run counts too (G64).
     ego_used_mark_all "$separate"
-    exec play_launch launch --disable-diagnostics --web-addr 0.0.0.0:$((SCENSIM_WEB_PORT + 1)) \
+    exec play_launch launch --disable-diagnostics --web-addr ${SCENSIM_WEB_HOST:-127.0.0.1}:$((SCENSIM_WEB_PORT + 1)) \
         --log-dir "$log_dir" \
         scensim_launch scenario.launch.xml \
         scenario:="$(realpath "{{scenario_file}}")" \

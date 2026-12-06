@@ -83,7 +83,10 @@ recipes. The ones you will use most:
 
 The `just` recipes use [play_launch](https://pypi.org/project/play-launch/) (per-node logs
 under `play_log/<kind>/<time>/`, a web UI per stack); everything they start is also startable
-with plain `ros2 launch`, as the README shows.
+with plain `ros2 launch`, as the README shows. The web UIs listen on 127.0.0.1: a web UI can
+start, stop and read nodes without authentication, so `SCENSIM_WEB_HOST=<address>` (a host
+setting) opens them to the network, on a trusted, isolated LAN only; an ssh tunnel
+(`ssh -L 8084:127.0.0.1:8084 <host>`) is the other way in (#179).
 
 Project settings (map, rviz, vehicle and launch choices, scenario output) are recipe
 arguments, `name:=value` as for a launch file; host settings (ports, displays, install and
