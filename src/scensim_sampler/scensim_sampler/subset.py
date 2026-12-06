@@ -355,8 +355,9 @@ DEFAULT_REASON = ("a batched model of SSv2's default traffic behaviour (lane fol
                   "stopping for obstacles)")
 BLIND_REASON = ("a batched model of SSv2's lane following alone (isBlind: see_around off, "
                 "nothing that reads other entities)")
-STATIC_REASON = ("a static prop per slot, with the entity's class and box; no behaviour model "
-                 "(on seats SSv2 holds it at maxSpeed 0)")
+STATIC_REASON = ("SSv2's default vehicle at its controller's maxSpeed 0, as seats runs it "
+                 "(velocity limit and behaviour max_speed 0): it never moves, and other "
+                 "vehicles and conditions read it as any vehicle (092 K2.3)")
 
 
 def _true(value):
@@ -613,7 +614,6 @@ def check(path, ego="policy", world_knobs=None, camera=True):
             v.static.add(obj.get("name"))
             v.add(BATCH, where + "/ObjectController", f"a static entity ({STATIC})",
                   STATIC_REASON)
-            v.add(CONDITIONAL, where + "/ObjectController", STATIC, EXECUTOR_PENDING_REASON)
             continue
         for c in obj.iter("Controller"):
             props = {p.get("name"): p.get("value") for p in c.iter("Property")}

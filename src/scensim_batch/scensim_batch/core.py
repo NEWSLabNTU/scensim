@@ -445,10 +445,21 @@ class BatchRun:
             ref_v = (prev or self.obs)["v"].to(veh.v.dtype).gather(1, self.vjob_ref)
             veh.target = torch.where(k3, ref_v + self.vjob_delta, veh.target)
 
+    def _controller_constraint(self, k, like):
+        """Each default vehicle's constraint `k` as its controller sets it at its spawn
+        (applyAssignControllerAction, simulator_core.hpp 357-381): DynamicConstraints' default,
+        but max_speed where the controller gives maxSpeed (a static entity's 0, 092 K2.3)."""
+        val = npc.DEFAULT_CONSTRAINTS[k]
+        if k != "max_speed":
+            return torch.full_like(like, val)
+        ms = [self.c.entities[i].max_speed for i in self.defaults]
+        return torch.tensor([val if s is None else s for s in ms], dtype=like.dtype,
+                            device=like.device).expand_as(like).clone()
+
     def _reset_constraints(self, m):
         veh = self.vehicles
-        for k, val in npc.DEFAULT_CONSTRAINTS.items():
-            setattr(veh.c, k, torch.where(m, torch.full_like(getattr(veh.c, k), val),
+        for k in npc.DEFAULT_CONSTRAINTS:
+            setattr(veh.c, k, torch.where(m, self._controller_constraint(k, getattr(veh.c, k)),
                                           getattr(veh.c, k)))
 
     def _reset_vehicles(self, mask):
@@ -506,6 +517,7 @@ class BatchRun:
         fresh.performance = npc.Constraints(**{
             k: torch.tensor([p.get(k, math.inf) for p in perf], dtype=torch.float64)
             .expand(c.n, len(d)).clone() for k in npc.DEFAULT_CONSTRAINTS})
+        fresh.c.max_speed = self._controller_constraint("max_speed", fresh.c.max_speed)
         fresh.held = held
         if self.vehicles is None:
             self.vehicles = fresh
