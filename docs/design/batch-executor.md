@@ -309,11 +309,12 @@ each point):
   end (back to standby while executions remain), complete, re-dispatched within one tick; a
   stop transition overrides and evaluates every child. An overriding Event overrides every
   event of its maneuver, itself included (its stopTransition fires), and restarts its actions.
-  One difference no condition can see today: SSv2's ManeuverGroup::start sends every
-  maneuver to its startTransition, complete ones included, so a group's second execution
-  re-runs its (already complete) maneuvers, emitting their transitions and counting their
-  executions; the batch leaves them complete. Its state-condition latches are one-way and
-  set by the first execution, so nothing reads the difference (243).
+  ManeuverGroup::start sends every maneuver to its startTransition before the group runs
+  any of them, complete ones included, so a group's second execution reruns its (already
+  complete) maneuvers in its one tick, emitting their transitions and counting their
+  executions, and reruns no event; the batch does the same (issue 190). Before it, the batch
+  started each maneuver as the group reached it, so a condition on a later sibling's
+  startTransition fired a tick late, even in a group of one execution.
 - `Condition::update_condition`: each evaluation appends (time, value); the value used is the
   newest entry at least `delay` old; an edge compares it with the one before. A start trigger
   appends only while its element is in standby. The test checks the batched form against a
@@ -618,14 +619,11 @@ after a check, starts both on the lazy run as on the eager). Then none (`test_de
 before, 0 after). Still synced as before: a lane change's curve, its end and its route, a route
 goal's route (all on the host), and a partial reset (its indices).
 
-A gap of the port, found here and not of the lazy ticks: SSv2's ManeuverGroup::start restarts
-its maneuvers (startTransition) on each of the group's executions; the port restarts only an
-event's actions (Event::start), so a maneuver of a group of more than one execution stays
-COMPLETE. Its events are not restarted either way (an event is restarted only from its own
-STANDBY), so the vehicles run the same, but the maneuvers' states differ, and a
-StoryboardElementStateCondition on such a maneuver would fire on SSv2's second execution and
-not here (243): the compiler refuses one ("batch executor pending"). No study scenario repeats
-a group.
+A gap of the port, found here and closed by issue 190: SSv2's ManeuverGroup::start
+restarts its maneuvers (startTransition) on each of the group's executions, before it runs
+them. The port now does the same (`Storyboard._start`), so a maneuver's transitions and
+execution count follow SSv2's; its events are not restarted either way, so the vehicles
+run the same.
 
 At 4 cars the resident path is no faster than the CPU path (184 against 65 ms a step, the GPU
 contended): every masked step is a kernel launch. Its case is a large N, which P2 measures.
