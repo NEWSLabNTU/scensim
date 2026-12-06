@@ -60,7 +60,7 @@
           </CustomCommandAction></UserDefinedAction></Action>
           <StartTrigger><ConditionGroup><Condition name="fault" delay="0" conditionEdge="rising">
             <ByValueCondition><StoryboardElementStateCondition storyboardElementType="action"
-                storyboardElementRef="cut_in" state="startTransition"/></ByValueCondition>
+                storyboardElementRef="cut_in::cut_in::cut_in::cut_in" state="startTransition"/></ByValueCondition>
           </Condition></ConditionGroup></StartTrigger>
         </Event></Maneuver>
       </ManeuverGroup>

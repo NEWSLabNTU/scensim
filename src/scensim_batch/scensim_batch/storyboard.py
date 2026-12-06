@@ -310,6 +310,15 @@ class Context:
 
 # --- the storyboard -------------------------------------------------------------------------
 
+class _Frame:
+    """The element a trigger's conditions resolve their storyboardElementRef in (scensim
+    #194): its node once compiled, and each condition's resolved element."""
+
+    def __init__(self):
+        self.node = None
+        self.cells = {}
+
+
 class Node:
     def __init__(self, kind, name, children=(), start=None, stop=None, max_exec=1,
                  priority=None, action=None):
@@ -409,30 +418,18 @@ class Storyboard:
                 return x
         return None
 
-    def by_ref(self, kind, ref):
-        """A StoryboardElementStateCondition's element: `name`, or `prefix::...::name`, which
-        SSv2 resolves through the frames the prefixes name (scope.cpp lookupFrame): the element
-        whose enclosing elements are the prefixes, innermost last (rep::m1, maneuver m1 of
-        ManeuverGroup rep). An unqualified name is the first element of that name, as before.
-        None when nothing matches; more than one match is SSv2's SyntaxError."""
-        *pre, name = ref.split("::")
-        if not pre:
-            return self.by_name(kind, name)
-        hits = []
-        for x in self.nodes:
-            if x.kind != kind or x.name != name:
-                continue
-            up = x.parent
-            for p in reversed(pre):
-                if up is None or up.name != p:
-                    break
-                up = up.parent
-            else:
-                hits.append(x)
-        if len(hits) > 1:
-            raise StoryboardError(f"there are multiple StoryboardElements that can be referenced "
-                                  f"by the name {ref!r}")
-        return hits[0] if hits else None
+    def resolve(self, ref, frame):
+        """A StoryboardElementStateCondition's element: `ref` resolved from `frame`, the node
+        whose trigger holds the condition (an event, an act or the storyboard), as SSv2
+        resolves it (scensim_sampler.scope, scensim #194): outward through the enclosing
+        elements, never into a sibling's; a prefixed name through the frames it names. The
+        nearest element of that name, whatever its kind. StoryboardError with SSv2's words
+        where SSv2's preprocessor refuses it."""
+        from scensim_sampler import scope
+        try:
+            return scope.resolve(ref, frame)
+        except scope.ScopeError as e:
+            raise StoryboardError(str(e)) from None
 
     def conditions(self):
         out = []
@@ -1330,7 +1327,8 @@ class _Compiler:
         self.i = info
         self.n = info.n
         self.latches = {}
-        self.pending_latches = []        # (Latch, kind, name, state, where), bound at the end
+        self.pending_latches = []        # (Latch, ref, state, where, frame), bound at the end
+        self._frame = None               # the element whose trigger is being compiled (#194)
         self.names = {}
         self.params = {}                 # name -> [N] int64: those a story's ParameterAction sets
 
@@ -1369,8 +1367,10 @@ class _Compiler:
     def storyboard(self, el):
         self._set_parameters(el)
         stories = [self.story(s, "/Storyboard") for s in el.findall("Story")]
+        fr = self._frame = _Frame()
         stop = self.trigger(el.find("StopTrigger"), "/Storyboard/StopTrigger")
-        root = Node("storyboard", "storyboard", stories, stop=stop)
+        self._frame = None
+        root = fr.node = Node("storyboard", "storyboard", stories, stop=stop)
         sb = Storyboard(root, self.n, self.latches)
         sb.params = self.params             # the same dict the conditions read
         sb.params0 = {k: v.clone() for k, v in self.params.items()}
@@ -1387,10 +1387,12 @@ class _Compiler:
                 sb.init_actions.append(signal_action(
                     self.n, i.signals, ia,
                     f"/Storyboard/Init/Actions/GlobalAction[{k + 1}]/InfrastructureAction", i.P))
-        for latch, kind, name, state, where in self.pending_latches:
-            x = sb.by_ref(kind, name)
-            if x is None:
-                raise StoryboardError(f"{where}: no {kind} named {name!r}")
+        for latch, ref, state, where, frame in self.pending_latches:
+            try:
+                x = sb.resolve(ref, frame.node)
+            except StoryboardError as e:
+                raise StoryboardError(f"{where}: storyboardElementRef {ref!r}: {e}") from None
+            frame.cells[id(latch)][0] = x
             self.latches.setdefault((id(x), state), []).append(latch)
         return sb
 
@@ -1404,9 +1406,13 @@ class _Compiler:
     def act(self, el, where):
         here = f"{where}/Act[@name='{el.get('name')}']"
         mgs = [self.maneuver_group(m, here) for m in el.findall("ManeuverGroup")]
+        prev, fr = self._frame, _Frame()
+        self._frame = fr
         start = self.trigger(el.find("StartTrigger"), here + "/StartTrigger")
         stop = self.trigger(el.find("StopTrigger"), here + "/StopTrigger")
-        return Node("act", el.get("name"), mgs, start=start, stop=stop)
+        self._frame = prev
+        fr.node = Node("act", el.get("name"), mgs, start=start, stop=stop)
+        return fr.node
 
     def maneuver_group(self, el, where):
         here = f"{where}/ManeuverGroup[@name='{el.get('name')}']"
@@ -1433,9 +1439,14 @@ class _Compiler:
         if pr not in ("override", "parallel"):
             raise _pending(here, f"priority {pr!r} (SSv2: skip is unimplemented)")
         acts = [self.action(a, here, actors) for a in el.findall("Action")]
+        prev, fr = self._frame, _Frame()
+        self._frame = fr
         start = self.trigger(el.find("StartTrigger"), here + "/StartTrigger")
-        return Node("event", el.get("name"), acts, start=start,
-                    max_exec=self.int_(el.get("maximumExecutionCount", "1"), here), priority=pr)
+        self._frame = prev
+        fr.node = Node("event", el.get("name"), acts, start=start,
+                       max_exec=self.int_(el.get("maximumExecutionCount", "1"), here),
+                       priority=pr)
+        return fr.node
 
     def action(self, el, where, actors):
         here = f"{where}/Action[@name='{el.get('name')}']"
@@ -1944,20 +1955,26 @@ class _Compiler:
                 raise StoryboardError(f"{here}: rule {rule!r} on a string parameter")
             return lambda ctx: res     # a parameter is fixed for the slot (no mid-run set)
         if c.tag == "StoryboardElementStateCondition":
-            kind = c.get("storyboardElementType")
             state = c.get("state")
             if state not in STATES and state not in TRANSITIONS:
                 raise _pending(here, f"state {state!r}")
             latch = Latch(self.n)
-            self.pending_latches.append((latch, kind, c.get("storyboardElementRef"), state,
-                                         here))
+            frame = self._frame
+            if frame is None:
+                raise _pending(here, "a StoryboardElementStateCondition outside an Event's, an "
+                                     "Act's or the Storyboard's trigger")
+            # the element, resolved once at the end from this frame (scensim #194); SSv2's
+            # lookup takes the nearest element of that name whatever its kind (`kind`, the
+            # scenario's storyboardElementType, is not part of the lookup)
+            cell = frame.cells[id(latch)] = [None]
+            self.pending_latches.append((latch, c.get("storyboardElementRef"), state, here,
+                                         frame))
             code = STATES.get(state)
 
-            def fn(ctx, latch=latch, code=code, kind=kind, ref=c.get("storyboardElementRef")):
+            def fn(ctx, latch=latch, code=code, cell=cell):
                 sb = ctx.storyboard
                 if code is not None:
-                    x = sb.by_ref(kind, ref)
-                    latch.seen = latch.seen | (sb.state[id(x)] == code)
+                    latch.seen = latch.seen | (sb.state[id(cell[0])] == code)
                 return latch.seen
             return fn
         raise _pending(here, c.tag)
