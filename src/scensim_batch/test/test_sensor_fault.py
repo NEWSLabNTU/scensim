@@ -158,5 +158,76 @@ class Window(unittest.TestCase):
         self.assertNotIn("sensor_ok", obs)
 
 
+def aeb_steps(mask_of, steps=200):
+    """aeb_ttc on a walker standing 30 m ahead of an ego at 10 m/s (test_pointmass's), its
+    `top` masked at the steps `mask_of(k, braking)` says; [(k, ttc, acceleration)]."""
+    from types import SimpleNamespace as NS
+    from scensim_batch import pointmass as P
+    ent = lambda length, width: NS(cx=0.0, length=length, width=width)   # noqa: E731
+    run = NS(ego=0, c=NS(n=1, entities=[ent(4.0, 2.0), ent(0.4, 0.5)]))
+    aeb = P.AebTtc(run, 1)
+    x, v, out = 0.0, 10.0, []
+    t = lambda q: torch.tensor(q, dtype=torch.float64)   # noqa: E731
+    for k in range(steps):
+        obs = {"x": t([[x, 30.0]]), "y": t([[0.0, 0.0]]), "yaw": t([[0.0, 0.0]]),
+               "v": t([[v, 0.0]]),
+               "sensor_ok": {"top": torch.tensor([not mask_of(k, bool(aeb.braking[0]))])}}
+        a = float(aeb(obs)["acceleration"][0])
+        out.append((k, (30.0 - 0.2 - 2.0 - x) / v if v > 0 else None, a))
+        v = max(0.0, v + a * DT)
+        x += v * DT
+    return out
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class Policy(unittest.TestCase):
+    """B3: aeb_ttc perceives the walker through `top`. While `top` is masked it keeps its
+    braking latch and starts no new brake; a policy is refused, by name, on a run whose scenario
+    faults an ego sensor it does not declare (at bind time: the compile does not know the
+    policy)."""
+
+    def test_aeb_ttc_declares_top(self):
+        from scensim_batch import pointmass as P
+        self.assertEqual(P.AebTtc.sensors, ("top",))
+
+    def test_no_new_brake_while_top_is_masked(self):
+        from scensim_batch import pointmass as P
+        free = aeb_steps(lambda k, b: False)
+        first = next(k for k, _, a in free if a < 0)
+        late = first + 5
+        held = aeb_steps(lambda k, b: k < late)
+        for k, ttc, a in held[:late]:
+            self.assertEqual(a, 0.0, (k, ttc))
+        self.assertLess(held[first][1], P.TTC)      # it would have braked there
+        self.assertEqual(held[late][2], -P.DECEL)   # and brakes on the first step it sees
+
+    def test_the_latch_holds_while_top_is_masked(self):
+        from scensim_batch import pointmass as P
+        out = aeb_steps(lambda k, braking: braking)  # masked from the step after it brakes
+        first = next(k for k, _, a in out if a < 0)
+        moving = [a for k, ttc, a in out[first:] if ttc is not None]
+        self.assertTrue(moving and all(a == -P.DECEL for a in moving))
+
+    def test_a_run_that_faults_top_binds_aeb_ttc(self):
+        from scensim_batch import pointmass as P
+        c = compiled()
+        P.AebTtc(run_of(c), c.index("cutter"))
+
+    def test_a_fault_on_a_sensor_the_policy_does_not_declare_is_refused_by_name(self):
+        from scensim_batch import faults, pointmass as P
+        c = compiled(recs=({"values": {"fault_sensor": "camera6"}},))
+        with self.assertRaisesRegex(faults.PolicySensorError,
+                                    r"aeb_ttc.*'camera6'.*top.*velocity, steering, ecu\."):
+            P.AebTtc(run_of(c), c.index("cutter"))
+        with self.assertRaisesRegex(faults.PolicySensorError, r"blind.*'top'"):
+            faults.check_policy(run_of(compiled()), "blind", ())
+
+    def test_reports_and_ecu_channels_need_no_declaration(self):
+        from scensim_batch import pointmass as P
+        for sensor in ("velocity", "steering", "ecu.imu", "ecu.wheel_speed.rr"):
+            c = compiled(recs=({"values": {"fault_sensor": sensor}},))
+            P.AebTtc(run_of(c), c.index("cutter"))
+
+
 if __name__ == "__main__":
     unittest.main()
