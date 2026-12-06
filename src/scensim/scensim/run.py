@@ -2289,7 +2289,10 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             # from before SSv2 starts: a crash as the scenario begins is the run's too
             crashes = {p["entity"]: RunCrashWatch(pilot_console(rec, p, logs)) for p in pilots}
             try:
-                ssv2 = _start(ssv2_argv, env, logs / "scenario" / "console.log", cwd=str(project))
+                # scensim.fault, which a CustomCommandAction runs, reaches the relay (#198)
+                from scensim import fault as faultmod   # noqa: PLC0415
+                ssv2 = _start(ssv2_argv, {**env, **faultmod.ssv2_env(rec, run_id)},
+                              logs / "scenario" / "console.log", cwd=str(project))
             except OSError as e:
                 ssv2 = None
                 infra.append(results.Infra("ssv2", f"SSv2 did not start: {e}"))
