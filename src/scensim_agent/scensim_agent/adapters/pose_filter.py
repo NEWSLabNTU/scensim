@@ -26,6 +26,14 @@ import math
 from dataclasses import dataclass
 
 HEADING_PAIR_S = 0.2   # s: a heading this close to a fix starts the filter with it
+NS = 1_000_000_000
+# Every stamp is kept as integer nanoseconds (#201's rule; #218: a float made as sec + ns * 1e-9
+# and one made as (sec * 1e9 + ns) * 1e-9 differ in the last bit for about a third of frame
+# stamps). The *_ns methods take a ROS stamp's exact ns; the others take seconds, rounded.
+
+
+def _ns(t):
+    return int(round(float(t) * NS))
 # inputs with the same stamp apply in this order, whatever order they arrived in (#218)
 RANK = {"velocity": 0, "heading": 1, "fix": 2}
 
@@ -46,6 +54,8 @@ class Estimate:
     sigma_yaw: float  # rad
     fix_stamp: float = None      # s: the newest fix folded in
     heading_stamp: float = None  # s: the newest heading folded in
+    fix_stamp_ns: int = None
+    heading_stamp_ns: int = None
 
 
 class _State:
@@ -85,7 +95,7 @@ class PoseFilter:
                  q_xy=0.05 ** 2, q_yaw=0.01 ** 2, motion_init_m=2.0, motion_init_speed=1.0,
                  jump_m=3.0):
         self.lever, self.mount_yaw = tuple(float(v) for v in lever), float(mount_yaw)
-        self.history_s, self.fix_stale_s = float(history_s), float(fix_stale_s)
+        self.history_ns, self.fix_stale_ns = _ns(history_s), _ns(fix_stale_s)
         self.q_xy, self.q_yaw = float(q_xy), float(q_yaw)
         self.motion_init_m, self.motion_init_speed = float(motion_init_m), float(motion_init_speed)
         self.jump_m = float(jump_m)
@@ -107,18 +117,27 @@ class PoseFilter:
 
     # -- inputs ----------------------------------------------------------------------------
     def velocity(self, t, v, v_lat, yaw_rate):
-        self._add(t, "velocity", (float(v), float(v_lat), float(yaw_rate)))
+        self.velocity_ns(_ns(t), v, v_lat, yaw_rate)
 
     def fix(self, t, x, y, z, var_xy):
         """The antenna's map position (gnss_projector) and its horizontal variance (m^2)."""
-        self._add(t, "fix", (float(x), float(y), float(z), max(float(var_xy), 1e-8)))
+        self.fix_ns(_ns(t), x, y, z, var_xy)
 
     def heading(self, t, yaw, var):
         """gnss_link's yaw in the map and its variance (rad^2)."""
-        self._add(t, "heading", (float(yaw), max(float(var), 1e-10)))
+        self.heading_ns(_ns(t), yaw, var)
+
+    def velocity_ns(self, t_ns, v, v_lat, yaw_rate):
+        self._add(t_ns, "velocity", (float(v), float(v_lat), float(yaw_rate)))
+
+    def fix_ns(self, t_ns, x, y, z, var_xy):
+        self._add(t_ns, "fix", (float(x), float(y), float(z), max(float(var_xy), 1e-8)))
+
+    def heading_ns(self, t_ns, yaw, var):
+        self._add(t_ns, "heading", (float(yaw), max(float(var), 1e-10)))
 
     def _add(self, t, kind, data):
-        t = float(t)
+        t = int(t)
         if self._anchor.t is not None and t < self._anchor.t:
             self.dropped += 1
             return
@@ -134,7 +153,7 @@ class PoseFilter:
             if self._cache is not None:
                 self._apply(self._cache, ev)
         newest = self._events[-1][0]
-        while self._events and self._events[0][0] < newest - self.history_s:
+        while self._events and self._events[0][0] < newest - self.history_ns:
             self._apply(self._anchor, self._events.pop(0))
 
     # -- the estimate ----------------------------------------------------------------------
@@ -151,14 +170,21 @@ class PoseFilter:
         return self._current().restarts
 
     def estimate(self, t):
-        """The pose at time `t` (the last velocity held from the newest input), or None: not
-        started yet, or no fix for fix_stale_s."""
+        """The pose at time `t` in seconds (the last velocity held from the newest input), or
+        None: not started yet, or no fix for fix_stale_s."""
+        return self.estimate_ns(_ns(t))
+
+    def estimate_ns(self, t):
         s = self._current()
-        if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_s:
+        if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_ns:
             return None
         return self._estimate(s.copy(), t)
 
     def estimate_frame(self, t):
+        """estimate_frame_ns of a time in seconds."""
+        return self.estimate_frame_ns(_ns(t))
+
+    def estimate_frame_ns(self, t):
         """Under lockstep (#218), frame t's pose: the velocity reports stamped up to t and the
         fixes and headings stamped before t, in stamp order, whatever order they arrived in, so
         that a frame computed before or after its own fix arrived gives the same pose. None as
@@ -168,16 +194,18 @@ class PoseFilter:
             if ev[0] > t or (ev[0] == t and ev[2] != "velocity"):
                 continue
             self._apply(s, ev)
-        if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_s:
+        if not s.init or s.last_fix is None or t - s.last_fix > self.fix_stale_ns:
             return None
         return self._estimate(s, t)
 
     def _estimate(self, s, t):
         if s.t is not None and t > s.t:
             self._predict(s, t)
-        return Estimate(s.X[0], s.X[1], s.z, s.X[2], s.u[0], s.t,
+        h = None if s.heading is None else s.heading[0]
+        return Estimate(s.X[0], s.X[1], s.z, s.X[2], s.u[0], s.t / NS,
                         math.sqrt(max(s.P[0][0], s.P[1][1])), math.sqrt(s.P[2][2]),
-                        s.last_fix, None if s.heading is None else s.heading[0])
+                        None if s.last_fix is None else s.last_fix / NS,
+                        None if h is None else h / NS, s.last_fix, h)
 
     def _current(self):
         if self._cache is None:
@@ -204,7 +232,7 @@ class PoseFilter:
             self._on_fix(s, t, *data)
 
     def _predict(self, s, t):
-        dt = t - s.t
+        dt = (t - s.t) / NS
         if dt <= 0:
             return
         v, vl, w = s.u
@@ -249,10 +277,10 @@ class PoseFilter:
                 s.init, s.restarts, s.track = False, s.restarts + 1, []
         if not s.init:
             h = s.heading
-            if h is not None and abs(t - h[0]) <= HEADING_PAIR_S:
+            if h is not None and abs(t - h[0]) <= _ns(HEADING_PAIR_S):
                 self._start(s, t, ax, ay, az, h[1], var, h[2], "ins")
                 return
-            s.track = [p for p in s.track if t - p[0] <= 3.0] + [(t, ax, ay)]
+            s.track = [p for p in s.track if t - p[0] <= 3 * NS] + [(t, ax, ay)]
             t0, x0, y0 = s.track[0]
             if abs(s.u[0]) >= self.motion_init_speed and \
                     math.hypot(ax - x0, ay - y0) >= self.motion_init_m:
