@@ -70,7 +70,7 @@ class RelayNode(Node):
     def __init__(self):
         super().__init__("scenario_agent_relay")
         self.declare_parameter("entity", "ego")
-        self.declare_parameter("agent_host", "0.0.0.0")
+        self.declare_parameter("agent_host", "127.0.0.1")
         self.declare_parameter("agent_port", 5560)
         self.declare_parameter("agent_timeout", P.PEER_TIMEOUT)
         self.declare_parameter("publish_rate", 10.0)

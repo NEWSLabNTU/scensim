@@ -8,7 +8,7 @@
        docs/design/user-workflow.md, "The agent protocol (I3)". -->
   <arg name="entity" default="ego" description="SSv2 entity whose agent this relay serves" />
   <arg name="agent_port" default="5560" description="TCP port agents connect to" />
-  <arg name="agent_host" default="0.0.0.0" description="address to listen on" />
+  <arg name="agent_host" default="127.0.0.1" description="address to listen on: loopback unless a host setting (relay.bind) opens it; another address is served without authentication and logs a WARN (scensim #179)" />
   <arg name="agent_timeout" default="3.0" description="seconds of silence before an agent counts as gone" />
 
   <node pkg="scenario_agent_relay" exec="relay" name="scenario_agent_relay" output="screen"
