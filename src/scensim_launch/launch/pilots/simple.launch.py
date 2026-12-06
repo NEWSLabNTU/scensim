@@ -74,7 +74,7 @@ EXTRA = {
                         "generated from its spec)"),
     # scensim #201: the pilot in lockstep (scensim.lockstep); the stack gives all of these
     "lockstep": ("false", "true: one command per frame on the frame's inputs, stamped with "
-                          "its odometry's stamp; acb applies it before answering the tick gate"),
+                          "the frame's stamp; acb applies it before answering the tick gate"),
     "lockstep_input_wait_ms": ("300", "in lockstep, how long a frame waits for its inputs"),
     "lockstep_log": ("", "in lockstep, the pilot's per-command log (JSON lines)"),
     "tick_gate": ("", "in lockstep, the world server's tick gate, for acb (vehicle side)"),

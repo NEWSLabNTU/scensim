@@ -53,10 +53,11 @@ Config (JSON or YAML, all optional):
     world: ros                     # fake: a kinematic car and no ROS (scensim-agent check, tests)
     fake_realtime: true            # the fake car ticks itself (false: the caller advances it)
     lockstep: false                # true: one command per frame, on that frame's inputs,
-                                   # stamped with its odometry's stamp (scensim #201; acb
+                                   # stamped with the frame's stamp, acb's velocity report
+                                   # naming the frame, whatever the pose source (#201; acb
                                    # applies it before answering the tick gate); rate_hz is
                                    # refused with it, the rate is the frame rate
-    lockstep_input_wait_ms: 300    # how long a frame waits for its velocity report and lidar
+    lockstep_input_wait_ms: 300    # how long a frame waits for its pose and lidar
     lockstep_log: ""               # one JSON line per command in lockstep, empty for none
 
 Phases: IDLE after a reset, DRIVING once a goal has a route, ARRIVED at the goal, STOPPED on
@@ -377,10 +378,13 @@ class FakeWorld:
 
 
 class FrameTrigger:
-    """Lockstep's clock (scensim #201): a new odometry stamp names a frame; the frame is
-    computed once, when every other input named in `inputs` carries a stamp at least the
-    frame's, or when `wait_s` has run out, the late ones then named as misses. Stamps are
-    integer nanoseconds, the header's, never a float."""
+    """Lockstep's clock (scensim #201): a new stamp on acb's velocity report names a frame
+    (acb publishes it once per frame, stamped with the frame, whatever the pose comes from);
+    the frame is computed once, when every other input named in `inputs` (the pose, a
+    lidar) carries a stamp at least the frame's, or when `wait_s` has run out, the late ones
+    then named as misses. Stamps are integer nanoseconds, the header's, never a float."""
+
+    CLOCK = "velocity"
 
     def __init__(self, inputs, wait_s, clock=time.monotonic):
         self.inputs = tuple(inputs)
@@ -401,7 +405,7 @@ class FrameTrigger:
             return self._latest.get(name)
 
     def _new_frame(self):
-        k = self._latest.get("odom")
+        k = self._latest.get(self.CLOCK)
         return k is not None and (self._done is None or k > self._done)
 
     def next_frame(self, timeout=None):
@@ -409,7 +413,7 @@ class FrameTrigger:
         with self._cv:
             if not self._cv.wait_for(self._new_frame, timeout=timeout):
                 return None
-            k = self._latest["odom"]
+            k = self._latest[self.CLOCK]
             deadline = self.clock() + self.wait_s
 
             def ready():
@@ -478,7 +482,7 @@ class RosWorld:
         self.log_fields = {}     # lockstep: the agent's state for this command's log line
         self._lock_log = None
         if cfg.get("lockstep"):
-            inputs = ["velocity"] + (["lidar"] if aeb is not None and aeb.source == "lidar"
+            inputs = ["pose"] + (["lidar"] if aeb is not None and aeb.source == "lidar"
                                      else [])
             self.trigger = FrameTrigger(inputs, float(cfg["lockstep_input_wait_ms"]) / 1e3)
             if cfg.get("lockstep_log"):
@@ -507,9 +511,9 @@ class RosWorld:
         self._stopping = threading.Event()
         if self.trigger is not None:
             threading.Thread(target=self._frames, daemon=True).start()
-            log.info(f"pose from {self.topic}; lockstep: one command per frame on the frame's "
-                     f"{', '.join(['odometry', *self.trigger.inputs])}, stamped with its "
-                     f"odometry's stamp (waiting up to {self.trigger.wait_s * 1e3:.0f} ms; "
+            log.info(f"pose from {self.topic}; lockstep: one command per frame named by acb's "
+                     f"velocity report, on its {', '.join(self.trigger.inputs)}, stamped "
+                     f"with the frame's stamp (waiting up to {self.trigger.wait_s * 1e3:.0f} ms; "
                      "scensim #201)")
         else:
             log.info(f"pose from {self.topic}; commands at {rate:.0f} Hz of "
@@ -536,7 +540,7 @@ class RosWorld:
 
     def _on_odom(self, msg):
         if self.trigger is not None:
-            self.trigger.seen("odom", _stamp_ns(msg.header.stamp))
+            self.trigger.seen("pose", _stamp_ns(msg.header.stamp))
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         tw = msg.twist.twist.linear
         with self._lock:
@@ -679,7 +683,8 @@ class RosWorld:
         m = self.m
         stamp = self.node.get_clock().now().to_msg()
         if self.trigger is not None and self.frame is not None:
-            # the frame's own stamp, the odometry's to the nanosecond: acb matches it exactly
+            # the frame's own stamp, the velocity report's to the nanosecond: acb matches it
+            # exactly
             from builtin_interfaces.msg import Time
             k = self.frame[0]
             stamp = Time(sec=k // 1_000_000_000, nanosec=k % 1_000_000_000)
@@ -688,7 +693,7 @@ class RosWorld:
                 t = self.trigger
                 self._lock_log.write(json.dumps({
                     "frame_ns": k, "late": self.frame[1],
-                    "inputs_ns": {n: t.latest(n) for n in ("odom", *t.inputs)},
+                    "inputs_ns": {n: t.latest(n) for n in (t.CLOCK, *t.inputs)},
                     "steer": cmd.steer, "accel": cmd.accel, "velocity": cmd.velocity,
                     **self.log_fields}) + "\n")
         c = m["Control"]()
