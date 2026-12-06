@@ -24,8 +24,11 @@ VERDICTS = (PASSED, FAILED, ERROR)
 
 # Issue 195: options that make a run a debug run, never an evaluation (`debug` in the result);
 # `direct_localization` gives the autopilot the truth pose; `aeb_ttc_truth_debug` (092 E1b row
-# 2) a simple pilot's aeb_ttc the walker's true box.
-DEBUG_OPTIONS = ("direct_localization", "aeb_ttc_truth_debug")
+# 2) a simple pilot's aeb_ttc the walker's true box; `pilot_truth_pose` (issue 202) a simple
+# pilot's pose the car's true pose (pose_source truth_debug, only in a purpose: debug testbench).
+DEBUG_OPTIONS = ("direct_localization", "aeb_ttc_truth_debug", "pilot_truth_pose")
+# issue 202: where a simple pilot's pose came from (the result's `pose_source`)
+POSE_SOURCES = ("sensors", "truth_debug")
 DEBUG_NOTE = "not an evaluation"
 
 COLLISION_VEHICLE = "collision.vehicle"
@@ -162,12 +165,16 @@ class RunResult:
     # duration_s, entity, status: applied|refused|done, reason?, onset_sim_ns?, end_sim_ns?,
     # affected?}]; absent from runs that asked for none
     faults: list = None
+    # issue 202, additive: each simple pilot's pose source, {entity: sensors | truth_debug};
+    # absent from runs with no simple pilot
+    pose_source: dict = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
-                  "commands", "debug", "requirements", "world_seed", "leftovers", "faults"):
+                  "commands", "debug", "requirements", "world_seed", "leftovers", "faults",
+                  "pose_source"):
             if d.get(k) is None:
                 d.pop(k)
         return {"schema": d.pop("schema"), **d}
@@ -211,7 +218,7 @@ class RunResult:
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
         "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers",
-        "faults")
+        "faults", "pose_source")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
@@ -243,6 +250,9 @@ def problems(d) -> list:
     if "debug" in d and not (isinstance(d["debug"], list) and d["debug"]
                              and all(o in DEBUG_OPTIONS for o in d["debug"])):
         out.append(f"debug: expected a non-empty list of {', '.join(DEBUG_OPTIONS)}")
+    if "pose_source" in d and not (isinstance(d["pose_source"], dict) and d["pose_source"]
+                                   and all(v in POSE_SOURCES for v in d["pose_source"].values())):
+        out.append(f"pose_source: expected {{entity: {' | '.join(POSE_SOURCES)}}}")
     if "reason" in d and not isinstance(d["reason"], str):
         out.append("reason: expected a string")
     elif "\n" in d.get("reason", ""):
