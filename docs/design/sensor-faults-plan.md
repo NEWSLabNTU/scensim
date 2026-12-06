@@ -19,7 +19,27 @@ package `sim_vehicle_interfaces` (`srv/Fault.srv`).
   `std_msgs/String` topics carrying JSON (`/scensim/vehicle/fault`,
   `/scensim/vehicle/fault_answer`), matched by a request id. That fallback needs no new
   package, but it is weaker typing. The spike decides between them and is recorded in this
-  section before task A1.
+  section before task S1.
+
+**Spike result (2026-12-06): the rosidl package works in both workspaces. No fallback.**
+
+- acb: `sim_vehicle_interfaces` was placed in `deps/autoware_sim_vehicle`, and acb_bridge
+  gained `sim_vehicle_interfaces = "*"` and a `<depend>`. acb's `just build` from a clean
+  environment built all 23 packages in 2 min 23 s, and colcon-cargo-ros2 generated the crate.
+  A test that uses `sim_vehicle_interfaces::srv::fault::{Fault_Request, Fault_Response}` and
+  `rclrs::Service<sim_vehicle_interfaces::srv::Fault>` compiled and passed.
+- aib: colcon built the package in aib's workspace, and the system Python 3.10 imports
+  `Fault`. aib's node runs in Isaac's Python 3.12, so the bindings must also be rebuilt by
+  `scripts/build_msgs.sh`, as vesc_msgs is. That failed at first:
+  `fatal error: sim_vehicle_interfaces/srv/detail/fault__struct.h: No such file or directory`.
+  The script adds only `$PREFIX/include/*_msgs` to the include path. With `*_interfaces`
+  added as well, it built. In Isaac 3.12.14 with its bundled rclpy, a service server and a
+  client then completed a real round trip (`applied True`, end - onset = 1.5 s).
+- So PR 4 (aib) gains task **I0**: `build_msgs.sh` includes `$PREFIX/include/*_interfaces`,
+  and aib's Isaac setup builds `sim_vehicle_interfaces` for Isaac's Python next to
+  Autoware's message packages, so that `isaac_vehicle` can import it.
+- S1 also sets `cmake_minimum_required(VERSION 3.10)`: 3.8 draws a CMake deprecation
+  warning.
 
 `Fault.srv`:
 
@@ -78,6 +98,9 @@ The vehicle side publishes it on `/scensim/vehicle/fault_done` (`std_msgs/String
 
 ### autoware_isaac_bridge (PR 4, after PRs 1 and 2; aib's pins of autoware_sim_vehicle and sim_vehicle_ecu move here)
 
+- **I0.** `scripts/build_msgs.sh` adds `$PREFIX/include/*_interfaces` to its include path,
+  and the Isaac setup builds `sim_vehicle_interfaces` for Isaac's Python (spike, section 0).
+  Red: building it fails on the missing header.
 - **I1. Red:** a test of `aib.fault.FaultGate`, the same behaviour as C1. Here `ecu.*` is
   accepted.
 - **I2. Green:** the gate in `Ego.publish` (`isaac/ego.py` 128-146) around `publish_status`
