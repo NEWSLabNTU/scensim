@@ -130,7 +130,6 @@ for _t in ("LaneOffsetAction", "LaneOffsetActionDynamics", "LaneOffsetTarget",
 EXECUTOR_PENDING_REASON = "batch executor pending (scensim_batch does not run it yet)"
 EXECUTOR_PENDING = frozenset("""
 RoadCondition
-scensim.fault
 """.split())
 
 # The ego's routing under --ego policy is the policy's task, not an action the batch executes:

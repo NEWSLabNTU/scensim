@@ -177,6 +177,13 @@ class BatchRun:
         self._sb = sbmod
         self.ctx = sbmod.Context(self)
         self.ctx.storyboard = self.storyboard
+        # the sensors the scenario faults (scensim #198, scensim_batch.faults): each one's
+        # window per slot; None for a scenario without a fault (no sensor_ok, no ECU channels)
+        fsensors = self.storyboard.fault_sensors() if self.storyboard is not None else ()
+        self.faults = None
+        if fsensors:
+            from . import faults as fmod
+            self.faults = fmod.SlotFaults(compiled.n, fsensors)
         nd = len(self.defaults)
         self.job = torch.zeros(compiled.n, nd, dtype=torch.int8)    # SSv2's LINEAR_ACCELERATION
         self.job_target = torch.zeros(compiled.n, nd, dtype=torch.float64)
@@ -241,6 +248,8 @@ class BatchRun:
         e = self.ego
         self.present = torch.where(mask[:, None], self.present0, self.present)
         self.added = torch.where(mask[:, None], self.present0, self.added)
+        if self.faults is not None:       # a reset slot's faults end (before any pre-roll)
+            self.faults.reset(mask)
         self.backend.reset(mask, c.x[:, e], c.y[:, e], c.yaw[:, e], c.speed[:, e])
         torch_component = getattr(self.component, "array_api_in_use", "numpy") == "torch"
         self.component.reset_batch(mask if torch_component else mask.cpu().numpy())
@@ -314,6 +323,9 @@ class BatchRun:
         elif evaluate:
             sb.tick(self.ctx)
         self.obs["route"] = self.route.update(self.obs)
+        if self.faults is not None:
+            # what the policy may see of this observation, stamped ctx.t (scensim #198)
+            self.obs["sensor_ok"] = self.faults.observed(self.ctx.t)
         self.obs["outcome"] = sb.outcome.clone()
         self.obs["storyboard_complete"] = sb.complete.clone()
         self.obs["storyboard_stopped"] = sb.stopped.clone()
@@ -570,6 +582,11 @@ class BatchRun:
         out = {"wheel_speeds": conv(st["wheel_speeds"]), "yaw_rate": conv(st["yaw_rate"]),
                "accel_x": conv(st["accel_x"]), "accel_y": conv(st["accel_y"]),
                "valid": valid}
+        ecu = self.faults.ecu(self.ctx.t) if self.faults is not None else None
+        if ecu is not None:
+            # an ecu.* fault (scensim #198): the channel missing for the readings stamped in
+            # its window; this reading is the state at ctx.t, the last step's
+            out["valid_wheels"], out["valid_imu"] = (conv(ecu[0]), conv(ecu[1]))
         truth = tuple(getattr(self.component, "truth", ()))
         if truth:
             avail = {"speed": st["v"], "yaw": st["yaw"], "yaw_rate": st["yaw_rate"],

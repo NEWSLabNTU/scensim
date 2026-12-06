@@ -23,6 +23,16 @@ try:
 except ImportError:
     torch = None
 
+if torch is not None:
+    class LaneWorld(StraightWorld):
+        """test_core's straight world with lane coordinates (s along x, t across): CS4's
+        cut-in trigger is a RelativeDistanceCondition in lane coordinates, which the batch
+        runs only on a world adapter with lane_st."""
+
+        def lane_st(self, x, y):
+            return x, y
+
+
 CS4 = HERE.parents[1] / "scensim_sampler" / "examples" / "cases" / "cs4_lidar_dropout_cutin.xosc"
 NIGHT = ("world knob illumination=night",)
 
@@ -42,7 +52,7 @@ def cs4(line=None):
 
 def compiled(path=CS4, recs=({"values": {}},)):
     from scensim_batch import compile as C
-    return C.compile_scenario(path, list(recs), StraightWorld(), provides=NIGHT)
+    return C.compile_scenario(path, list(recs), LaneWorld(), provides=NIGHT)
 
 
 @unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
@@ -59,17 +69,17 @@ class Compiles(unittest.TestCase):
         self.assertEqual(c.storyboard.fault_sensors(), ("top",))
 
     def test_a_sensor_that_differs_between_slots_is_refused_by_name(self):
-        from scensim_batch.storyboard import StoryboardError
+        from scensim_batch.compile import CompileError as StoryboardError  # wraps it
         with self.assertRaisesRegex(StoryboardError, r"sensor=\$fault_sensor.*'top'.*'imu'"):
             compiled(recs=({"values": {}}, {"values": {"fault_sensor": "imu"}}))
 
     def test_a_fault_on_another_entity_than_the_ego_is_refused_by_name(self):
-        from scensim_batch.storyboard import StoryboardError
+        from scensim_batch.compile import CompileError as StoryboardError  # wraps it
         with self.assertRaisesRegex(StoryboardError, r"entity=cutter.*the ego"):
             compiled(cs4("sensor_dropout entity=cutter sensor=top duration=1"))
 
     def test_a_line_seats_refuses_is_refused_in_its_words(self):
-        from scensim_batch.storyboard import StoryboardError
+        from scensim_batch.compile import CompileError as StoryboardError  # wraps it
         with self.assertRaisesRegex(StoryboardError, "sensor_dropout needs duration="):
             compiled(cs4("sensor_dropout entity=ego sensor=top"))
         with self.assertRaisesRegex(StoryboardError, "duration=-1.0: a positive number"):
@@ -77,7 +87,7 @@ class Compiles(unittest.TestCase):
                      ({"values": {"fault_duration": -1.0}},))
 
     def test_an_unknown_ecu_channel_is_refused_naming_the_known_ones(self):
-        from scensim_batch.storyboard import StoryboardError
+        from scensim_batch.compile import CompileError as StoryboardError  # wraps it
         with self.assertRaisesRegex(StoryboardError, r"ecu.wheel_speed.xx.*ecu.wheel_speed.fl.*"
                                                      r"ecu.imu"):
             compiled(cs4("sensor_dropout entity=ego sensor=ecu.wheel_speed.xx duration=1"))
@@ -87,7 +97,7 @@ def run_of(c, component=None):
     from scensim_batch import core
     comp = component if component is not None else ecu_batch.load_batch(Accel, {}, {},
                                                                          [1] * c.n)
-    return core.BatchRun(c, StraightWorld(), PointMass(c.n), comp, route_length=2000.0)
+    return core.BatchRun(c, LaneWorld(), PointMass(c.n), comp, route_length=2000.0)
 
 
 def started(c):
@@ -132,7 +142,7 @@ class Window(unittest.TestCase):
 
     def test_a_step_that_does_not_add_up_exactly_still_gives_the_count(self):
         dt = 1 / 60          # sums of it are not exact in a double
-        start, masked = self.window(dt, ({"values": {}},), 400)
+        start, masked = self.window(dt, ({"values": {}},), 500)
         self.assertEqual(masked[0], list(range(start[0] + 1, start[0] + 91)))
 
     def test_a_reset_clears_the_slots_fault(self):

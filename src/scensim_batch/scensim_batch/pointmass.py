@@ -140,8 +140,13 @@ class AebTtc:
     """aeb_ttc over a BatchRun's observation: one acceleration per slot a step."""
 
     name = "aeb_ttc"
+    # the sensors it perceives the walker through (scensim #198): while the run masks `top`
+    # (obs["sensor_ok"]["top"] False) it keeps its last decision and starts no new one
+    sensors = ("top",)
 
     def __init__(self, run, walker, ttc_s=TTC, decel=DECEL):
+        from .faults import check_policy
+        check_policy(run, self.name, self.sensors)
         c = run.c
         self.run, self.ego, self.walker = run, run.ego, walker
         self.ttc_s, self.decel = ttc_s, decel
@@ -162,6 +167,10 @@ class AebTtc:
                *(np.full(n, float(b)) for b in self.ebox))
         walker = (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
                   *(np.full(n, float(b)) for b in self.wbox))
-        self.braking |= ttc(ego, walker, v) < self.ttc_s
+        ok = (obs.get("sensor_ok") or {}).get("top")
+        seen = (np.ones(n, bool) if ok is None
+                else np.asarray(ok.detach().cpu().numpy() if hasattr(ok, "detach") else ok,
+                                bool))
+        self.braking |= (ttc(ego, walker, v) < self.ttc_s) & seen
         a = np.where(self.braking & (v > 0), -self.decel, 0.0)
         return commands(a)
