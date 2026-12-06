@@ -2576,6 +2576,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         error=results.error_block(verdict, infra, reason), clock=clock_block,
         commands=commands_block, debug=debug_options(pilots, project) or None,
         world_seed=world_seed_block, leftovers=leftovers,
+        pose_source=pose_sources(pilots, project) or None,
         requirements=requirements_block(
             spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
             else None) if junit.is_file() else None)
@@ -2664,10 +2665,23 @@ def wait_pilots_ready(ctx: Context):
 def debug_options(pilots, project=None) -> list:
     """The debug options (results.DEBUG_OPTIONS) any of a stack's pilots has (issue 195; a
     truth_debug aeb_ttc pilot, 092 E1b row 2)."""
-    out = [o for o in results.DEBUG_OPTIONS if o != "aeb_ttc_truth_debug"
+    out = [o for o in results.DEBUG_OPTIONS if o not in ("aeb_ttc_truth_debug",
+                                                          "pilot_truth_pose")
            and any((p.get("spec") or {}).get(o) is True for p in pilots or ())]
     if any(stackmod.aeb_truth_debug(p.get("spec"), project) for p in pilots or ()):
         out.append("aeb_ttc_truth_debug")
+    if any(stackmod.pose_truth_debug(p.get("spec"), project) for p in pilots or ()):
+        out.append("pilot_truth_pose")
+    return out
+
+
+def pose_sources(pilots, project=None) -> dict:
+    """Issue 202: each simple pilot's pose source, {entity: sensors | truth_debug}."""
+    out = {}
+    for p in pilots or ():
+        source = projectmod.pose_source(p.get("spec"), project)
+        if source is not None:
+            out[p.get("entity") or "ego"] = source
     return out
 
 
