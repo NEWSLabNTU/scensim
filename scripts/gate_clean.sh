@@ -1,6 +1,7 @@
 #!/bin/bash
 # Remove a gate's worktree (issue 191) once its commit has landed. `just gate-clean` runs it:
 #
+#     scripts/gate_clean.sh list   (#205: every gate tree with its result, age and size)
 #     scripts/gate_clean.sh <commit> [notag:=true|false] [unlanded:=true|false] [dir:=<path>]
 #                           [dry_run:=true|false]
 #
@@ -33,6 +34,45 @@ set -euo pipefail
 usage="usage: scripts/gate_clean.sh <commit> [notag:=true|false] [unlanded:=true|false] [dir:=<path>] [dry_run:=true|false]"
 commit=${1:?$usage}
 shift
+# `list` (#205): every gate tree under the gate root, one line each, removing nothing:
+#     gate-<sha8>  <ok|FAILED|none>  <age>d  <size>  removable: <why> | kept: <why>
+# age from gate.txt (or the tree when it has none); "removable" is this script's own dry run
+# (with unlanded:=true for a FAILED tree or one with no result: no pull request waits on it)
+if [ "$commit" = list ]; then
+    [ $# = 0 ] || { echo "gate-clean list takes no arguments"; echo "$usage"; exit 2; }
+    root="${SCENSIM_GATE_ROOT:-/var/tmp/${USER:-$(id -un)}}"
+    shopt -s nullglob
+    trees=("$root"/gate-*/)
+    [ ${#trees[@]} -gt 0 ] || { echo "no gate trees under $root"; exit 0; }
+    now=$(date +%s)
+    for d in "${trees[@]}"; do
+        d=${d%/}
+        head=$(git -C "$d" rev-parse --verify --quiet HEAD 2>/dev/null || true)
+        [ -n "$head" ] || { printf '%s  none  ?  ?  kept: not a git worktree\n' "$(basename "$d")"; continue; }
+        res=none
+        stamp=$d
+        if [ -f "$d/gate.txt" ]; then
+            stamp=$d/gate.txt
+            case $(sed -n 1p "$d/gate.txt") in
+                "gate ok "*) res=ok ;;
+                "gate FAILED "*) res=FAILED ;;
+            esac
+        fi
+        age=$(( (now - $(stat -c %Y "$stamp")) / 86400 ))
+        size=$(du -sh "$d" 2>/dev/null | cut -f1)
+        extra=()
+        [ "$res" = ok ] || extra=(unlanded:=true)
+        out=$(bash "${BASH_SOURCE[0]}" "$head" "dir:=$d" "${extra[@]}" dry_run:=true 2>&1 || true)
+        if grep -q '^dry run: would remove' <<< "$out"; then
+            why=$(sed -n '2,$p' <<< "$out" | { grep -v '^dry run: ' || true; } | tail -1)
+            verdict="removable${why:+: $why}"
+        else
+            verdict="kept: $(tail -1 <<< "$out")"
+        fi
+        printf '%s  %s  %sd  %s  %s\n' "$(basename "$d")" "$res" "$age" "$size" "$verdict"
+    done
+    exit 0
+fi
 notag=""
 unlanded=""
 dry=""
