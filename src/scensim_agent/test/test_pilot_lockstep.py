@@ -120,3 +120,38 @@ def test_an_error_in_a_frame_is_logged_and_the_frames_go_on():
     assert len(seen) == 2                          # the frame after the error was computed
     assert w.frame_errors == 1
     assert w.log.errors and "boom" in w.log.errors[0]
+
+
+def test_a_velocity_then_pose_at_the_same_frame_is_on_time():
+    """#202 with #201: the trigger's own contract for the sensors path, velocity and then the
+    pose of the same frame k (139's case)."""
+    t = FrameTrigger(["pose"], wait_s=1.0)
+    t.seen("velocity", K)
+    t.seen("pose", K)
+    assert t.next_frame(timeout=1.0) == (K, [])
+
+
+def test_on_its_sensors_the_velocity_report_brings_the_frames_pose():
+    """#202 with #201: on its sensors the pilot's pose for frame k is the filter's once that
+    frame's velocity report is folded in, so _on_velocity marks the pose seen at k after the
+    filter took it; without that every lockstep frame waited out the bound with the pose late."""
+    from types import SimpleNamespace
+
+    from scensim_agent.adapters.pose_filter import PoseFilter
+    from scensim_agent.adapters.simple_pilot import RosWorld
+    w = RosWorld.__new__(RosWorld)
+    w.trigger = FrameTrigger(["pose"], wait_s=0.3)
+    w.filter = PoseFilter()
+    w._lock = threading.Lock()
+    w.now = lambda: 0.0
+    folded = []
+    real = w.filter.velocity
+    w.filter.velocity = lambda *a: (folded.append(a[0]), real(*a))
+    stamp = SimpleNamespace(sec=K // 1_000_000_000, nanosec=K % 1_000_000_000)
+    w._on_velocity(SimpleNamespace(header=SimpleNamespace(stamp=stamp),
+                                   longitudinal_velocity=1.0, lateral_velocity=0.0,
+                                   heading_rate=0.0))
+    assert folded == [pytest.approx(K * 1e-9)]
+    start = time.monotonic()
+    assert w.trigger.next_frame(timeout=1.0) == (K, [])
+    assert time.monotonic() - start < 0.2           # not the bound: the pose was on time
