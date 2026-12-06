@@ -45,3 +45,15 @@ written (SCORE-190.md):
 Paired one frame later, every element and every event's first frame agree, except `time_up`,
 whose `SimulationTimeCondition > 4` sits exactly on a frame boundary and starts a frame
 earlier on SSv2. That is a time-accumulation difference: #195.
+
+v1's failures were mine, in the pairing rule and in counts SSv2 does not publish, and a
+match found after the fact is no acceptance. So predictions v2 were fixed on the NAS before a
+fresh run (expected-190-v2.md and its amendment):
+
+- the pairing fixed in advance (SSv2's snapshot at t pairs the batch's tick at t - 0.05);
+- `time_up` named as the expected #195 mismatch;
+- only the counts SSv2 publishes.
+
+The amendment came before the run: the gate requires a shipped ego from the catalog, so the
+ego became the catalog's tesla_model3, still held at rest. Run r5 (CPU, same fork) scored v2
+as written: P1 to P5 all PASS (SCORE-190-v2.md). v1's result on r4 stands beside it.
