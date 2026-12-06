@@ -158,6 +158,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `attachment` | a required attachment failed |
 | `clock_lag` | a paced run fell behind wall time by more than its budget |
 | `command_lag` | under lockstep, a commanded entity's commands were not the previous frame's at every frame (`commands` below) |
+| `command_foreign` | under lockstep, a process other than the run's attachments sent commands for a commanded entity, or an entity passed to another sender: a leftover attachment, say (`commands` below; scensim #178) |
 | `knob_profile` | a knob profile the world did not follow within its tolerance, or whose read-back the gap trace lacks |
 
 `debug` is present on a debug run only: the debug options its stack had, today
@@ -181,11 +182,15 @@ NPCs, which carry no command: a model waits for them, as SSv2's own NPCs do),
 first command with none), `unmatched_frames` (commands answering a frame the truth does not
 have) and `lag_frames: {p50, p95, max}`, the frames from the truth frame a command answered to
 the frame it moved the entity in. Then the world server's counts since the world loaded:
-`unknown_entity`, `gate_misses`, `malformed`, and `stale` (commands dropped as older than the
-entity's body or the run; a record, never a failure). `ok` holds under lockstep when every
+`unknown_entity`, `gate_misses`, `malformed`, `stale` (commands dropped as older than the
+entity's body or the run; a record, never a failure), `foreign` (commands refused because
+another sender owns the entity) and `owner_changes` (times an entity passed to another sender).
+An entity's owner is the sender whose `HELLO` came last, normally the run's own attachment. The
+world server's log names every refused sender. `ok` holds under lockstep when every
 frame after an entity's first command has lag 1, with at most one uncommanded frame and no lost
-or unmatched frame; otherwise the run is an error run (`command_lag`). Free running, the lag is
-a record and `ok` is true.
+or unmatched frame, and nothing is foreign and no entity changed owner. Otherwise the run is an
+error run: `command_foreign` for a foreign sender or an owner change, else `command_lag`. Free
+running, these are a record and `ok` is true.
 
 ## The timeline
 

@@ -46,9 +46,11 @@ STACK_ERROR = "stack.error"
 # (093 D7); `attachment`: a required attachment failed; `clock_lag`: a paced run fell behind
 # wall time by more than its budget; `knob_profile`: a knob profile the world did not follow
 # within its tolerance, or whose read-back the gap trace lacks (092 K9); `command_lag`: under
-# lockstep, a commanded entity moved by a command other than the previous frame's (092 K12).
+# lockstep, a commanded entity moved by a command other than the previous frame's (092 K12);
+# `command_foreign`: under lockstep, a follower that does not own a commanded entity sent it
+# commands, or an entity passed to another follower (a leftover attachment, scensim #178).
 ERROR_KINDS = ("stack", "pilot", "ssv2", "scenario", "knob_refused", "knob_mismatch",
-               "attachment", "clock_lag", "knob_profile", "command_lag")
+               "attachment", "clock_lag", "knob_profile", "command_lag", "command_foreign")
 
 
 class Infra(str):
@@ -340,8 +342,9 @@ def problems(d) -> list:
         for k in ("unknown_entity", "gate_misses", "malformed"):
             if not _is_int(cm.get(k)):
                 out.append(f"commands.{k}: expected an integer")
-        if "stale" in cm and not _is_int(cm["stale"]):
-            out.append("commands.stale: expected an integer")
+        for k in ("stale", "foreign", "owner_changes"):
+            if k in cm and not _is_int(cm[k]):
+                out.append(f"commands.{k}: expected an integer")
     if "clock" in d:
         ck = obj("clock")
         if ck.get("mode") not in ("lockstep", "paced"):

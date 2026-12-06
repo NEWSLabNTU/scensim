@@ -221,11 +221,15 @@ def commands(traces, lockstep=True) -> dict:
     NPCs do (issue 163). From the
     world server's counts, the commands naming an unknown entity, the gate's misses, the
     dropped datagrams and the commands dropped as stale (each episode's last frame; ``stale``
-    is a record, outside ``ok``: a leak to see, never a failure). Under lockstep ``ok`` holds when every frame
-    after an entity's first has lag 1 (its first frame precedes any answer): else the run is an
-    error run (``command_lag``). Free-running, the lag is a record and ``ok`` is true."""
+    is a record, outside ``ok``: a leak to see, never a failure), and the commands the gate
+    refused because another follower owns their entity (``foreign``) and the times an owned
+    entity passed to another follower (``owner_changes``; scensim #178). Under lockstep ``ok``
+    holds when every frame after an entity's first has lag 1 (its first frame precedes any
+    answer) and nothing was foreign or changed owner: else the run is an error run
+    (``command_lag``, or ``command_foreign`` for the latter). Free-running, the lag and the
+    foreign counts are a record and ``ok`` is true."""
     per, counts, seen = {}, {"unknown_entity": 0, "gate_misses": 0, "malformed": 0,
-                             "stale": 0}, False
+                             "stale": 0, "foreign": 0, "owner_changes": 0}, False
     for t in traces:
         models = [n for n, h in t.entities.items() if h.role == "model"]
         by_sim = {f.sim_frame: f.frame for f in t.frames if f.sim_frame is not None}
@@ -270,6 +274,8 @@ def commands(traces, lockstep=True) -> dict:
                          or any(x != 1 for x in lags)):
             ok = False
         out["entities"][n] = rec
+    if lockstep and (counts["foreign"] or counts["owner_changes"]):
+        ok = False
     out.update(counts)
     out["ok"] = ok
     return out

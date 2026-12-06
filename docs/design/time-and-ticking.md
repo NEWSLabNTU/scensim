@@ -120,8 +120,16 @@ record outside `commands.ok`). The floors are the frame an entity's body was spa
 destroyed at, and, for every entity, the last step's frame when a new world or run clears the
 gate, so a previous run's last acknowledgement, read after the clear, never moves or counts
 against the new run. A step whose frame is below a floor (the world's frames started again)
-resets that floor, logged. Before each tick
-the world server integrates each commanded entity's newest command, as the batch does
+resets that floor, logged. Each entity has one owner (scensim #178): of the followers that sent
+it commands, the one whose `HELLO` came last. The run's attachment says `HELLO` when it starts.
+A leftover attachment of an earlier run said its `HELLO` before that, or joined by `DONE`
+alone. Only the owner's command moves the entity, whatever order the datagrams arrive in. The
+others are refused, counted (`foreign`) and logged at `WARN` with both sources. An entity that
+passes to another owner, such as a leftover that says `HELLO` again, is counted
+(`owner_changes`) and logged too. Under lockstep either makes the run an error run
+(`command_foreign`). Task 6 r3b's leftovers commanded every run's walker this way, unseen,
+before the rule. Before each tick
+the world server integrates each commanded entity's newest command from its owner, as the batch does
 (`scensim_batch.core.Models`), and poses it with physics off. `scensim.attachments.CommandGate`
 is the follower's side.
 

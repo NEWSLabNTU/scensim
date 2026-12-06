@@ -210,14 +210,19 @@ class CommandCounts:
     entity it does not command (each entity and frame once), frames its tick gate ticked on
     without an acknowledgement, datagrams it dropped whole, and commands it dropped as stale
     (answering a frame at or before a floor: an earlier body's or run's; additive within schema
-    3, 0 where a file lacks it)."""
+    3, 0 where a file lacks it), commands it refused because another follower owns their entity
+    (`foreign`) and the times an owned entity passed to another follower (`owner_changes`; both
+    scensim #178, additive within schema 3, 0 where a file lacks them)."""
     unknown_entity: int
     gate_misses: int
     malformed: int
     stale: int = 0
+    foreign: int = 0
+    owner_changes: int = 0
 
 
-COMMAND_COUNT_KEYS = ("unknown_entity", "gate_misses", "malformed", "stale")
+COMMAND_COUNT_KEYS = ("unknown_entity", "gate_misses", "malformed", "stale", "foreign",
+                      "owner_changes")
 COMMAND_COUNT_REQUIRED = ("unknown_entity", "gate_misses", "malformed")
 
 
@@ -565,7 +570,7 @@ def _frame(ln, known):
         if (not isinstance(counts, dict) or not set(COMMAND_COUNT_REQUIRED) <= set(counts)
                 or not set(counts) <= set(COMMAND_COUNT_KEYS)):
             raise ln.error("commands", f"expected an object of {', '.join(COMMAND_COUNT_KEYS)} "
-                                       f"(stale optional), got {counts!r}")
+                                       f"(stale, foreign and owner_changes optional), got {counts!r}")
         counts = CommandCounts(*(ln.integer(counts.get(k, 0), f"commands.{k}", minimum=0)
                                  for k in COMMAND_COUNT_KEYS))
     ticks = [ln.int_(o, key, minimum=0) if ln.schema >= 3 and o.get(key) is not None else None
