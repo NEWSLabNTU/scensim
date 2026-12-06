@@ -260,3 +260,56 @@ def test_this_repos_gate_writes_what_the_check_looks_for():
     """If gate.sh's line changes shape, the check must change with it, or it waves every
     driverless line through."""
     assert att.DRIVER_CODE in (ROOT / "scripts" / "gate.sh").read_text()
+
+
+# --- #210: one classifier with the queue lane (scripts/ci_docs_only.py) ---
+
+def test_a_top_level_markdown_only_pr_needs_no_line(repo):
+    """README.md (#206's one table row) is documentation to the queue lane: no gate either."""
+    head = repo.commit("readme", {"README.md": "# r\n\na row\n"})
+    r = repo.check(head, "A row in the README.")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "docs only" in r.stdout
+
+
+def test_a_template_only_pr_needs_no_line(repo):
+    head = repo.commit("tmpl", {".github/pull_request_template.md": "Gate line here.\n",
+                                ".github/ISSUE_TEMPLATE/bug.md": "What broke?\n"})
+    r = repo.check(head, "Templates.")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "docs only" in r.stdout
+
+
+def test_a_readme_change_beside_the_gated_code_keeps_it(repo):
+    gated = repo.commit("pr", {"src/a.py": A_FIX})
+    head = repo.commit("pr", {"README.md": "# r\n\nmentions a19\n"})
+    r = repo.check(head, line(gated))
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "attested" in r.stdout
+
+
+def test_a_document_a_test_reads_needs_a_gate(repo):
+    """docs/ files a test reads are not docs-only to the queue lane (ci_docs_only), so here
+    either: changing one alone needs a line, and the line must be for that change."""
+    repo.write("src/pkg/test/test_doc.py",
+               'from pathlib import Path\nROOT = Path(__file__).parents[3]\n'
+               'TEXT = (ROOT / "docs/read.md").read_text()\n')
+    repo.write("docs/read.md", "v1\n")
+    repo.git("add", "-A")
+    repo.git("commit", "-qm", "a test reads docs/read.md")
+    head = repo.commit("readdoc", {"docs/read.md": "v2\n"})
+    r = repo.check(head, "Only a document.")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "docs only" not in r.stdout
+    other = repo.commit("other", {"docs/read.md": "v3\n"})
+    r = repo.check(head, line(other))
+    assert r.returncode == 1, "a gate of another version of the read document attests nothing"
+    r = repo.check(head, line(head))
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_a_package_readme_is_code(repo):
+    """A package's README ships: not documentation (ci_docs_only)."""
+    head = repo.commit("pkg", {"src/pkg/README.md": "usage\n"})
+    r = repo.check(head, "A package README.")
+    assert r.returncode == 1, r.stdout + r.stderr
