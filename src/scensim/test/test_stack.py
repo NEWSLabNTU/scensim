@@ -398,8 +398,8 @@ def test_isaac_plan_simple_pilot_on_its_sensors_gets_no_ground_truth(where, maps
         p = stack.plan(project_arg=str(d))
     finally:
         stack.aib_ego_config = real
-    assert p.record.get("isaac_ego") is None
-    assert "ego:=default" in p.launch_args["sim_args"]
+    # the stack still writes the ego config (the GNSS block's seed), with no ground truth in it
+    assert "ground_truth" not in p.record["isaac_ego"]["config"]
 
 
 def test_isaac_plan_truth_debug_simple_pilot_turns_ground_truth_on(where, maps_hub, tmp_path):

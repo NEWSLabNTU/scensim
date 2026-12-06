@@ -5,7 +5,7 @@ traffic (lights, vehicles, pedestrians).
 
     play_launch launch scensim_launch simple.launch.py entity:=ego \\
         relay:=tcp://localhost:5560 map_path:=<map dir> [sim:=carla|isaac] \\
-        [vehicle:=tesla_model3] [config:=<simple_pilot.yaml>] [odom_topic:=<topic>]
+        [vehicle:=tesla_model3] [config:=<simple_pilot.yaml>] [pose_source:=sensors]
 
 Starts, in this ROS domain:
 
@@ -18,11 +18,15 @@ Starts, in this ROS domain:
 - `ros2 run scensim_agent simple_pilot --relay R --entity E --config C`, respawned. C is a JSON
   file this launch writes (into run_dir when given, else a temporary directory) from `config`
   (a YAML/JSON file of the adapter's keys: max_speed_kmh, lateral_accel, ...) overlaid with
-  map_path, sim, vehicle and, when given, odom_topic and max_speed_kmh.
+  map_path, sim, vehicle and, when given, pose_source, odom_topic and max_speed_kmh.
 
-The pose is the car's ground truth: on CARLA acb's /carla/ground_truth/odom; on Isaac aib's
-/ground_truth/odom, which the world server publishes when the ego config turns it on (scensim's
-stack does for a simple pilot; by hand, an ego config with `ground_truth: {}`).
+The pose comes from the car's own sensors (issue 202): the GNSS fix, the receiver's heading and
+the velocity report, which both vehicle bridges publish, and gnss_link's mount from the car's
+description (robot_state_publisher, below). `pose_source:=truth_debug` is a debug pilot on the
+car's true pose: on CARLA acb's /carla/ground_truth/odom; on Isaac aib's /ground_truth/odom,
+which the world server publishes when the ego config turns it on (scensim's stack does for
+such a pilot, in a purpose: debug testbench only; by hand, an ego config with
+`ground_truth: {}`).
 
 seed and use_sim_time are the common contract's; the agent runs on simulation time.
 """
@@ -61,8 +65,11 @@ EXTRA = {
     "truth_domain": ("", "the scenario domain, for an aeb_ttc truth_debug config only (scensim "
                          "gives it to such a pilot and no other); refused otherwise"),
     "config": ("", "a YAML/JSON file of simple_pilot's settings; empty: its defaults"),
-    "odom_topic": ("", "the car's pose (nav_msgs/Odometry, map frame); empty: "
-                       "/carla/ground_truth/odom on CARLA, /ground_truth/odom on Isaac"),
+    "pose_source": ("", "sensors (the car's GNSS, heading and velocity report) | truth_debug "
+                        "(a debug pilot on the true pose; scensim allows it only in a purpose: "
+                        "debug testbench); empty: the config's (sensors)"),
+    "odom_topic": ("", "truth_debug only: the car's true pose (nav_msgs/Odometry, map frame); "
+                       "empty: /carla/ground_truth/odom on CARLA, /ground_truth/odom on Isaac"),
     "max_speed_kmh": ("", "never faster than this; empty: the config's (50)"),
     "route": ("", "lanelet (along the lanes) | direct (straight through the waypoints, off the "
                   "road too) | auto; empty: the config's (auto)"),
@@ -96,6 +103,8 @@ def agent_config(values):
         config["aeb_ttc"] = {**aeb, "truth_domain": int(values["truth_domain"])}
     config.update(map_path=values["map_path"], sim=values["sim"], vehicle=values["vehicle"],
                   use_sim_time=values["use_sim_time"] == "true")
+    if values.get("pose_source"):
+        config["pose_source"] = values["pose_source"]
     if values.get("odom_topic"):
         config["odom_topic"] = values["odom_topic"]
     if values.get("max_speed_kmh"):
