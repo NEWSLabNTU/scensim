@@ -8,8 +8,6 @@ import subprocess
 import sys
 import time
 
-import pytest
-
 from scensim import attachments as at
 from scensim import results
 
