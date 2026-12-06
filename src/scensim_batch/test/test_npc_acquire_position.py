@@ -256,10 +256,6 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
 
     # --- the cases ----------------------------------------------------------------------------
 
-    # Expected to fail until the route plan is kept through the batch's route replanning
-    # (npc._extend_routes, world.route_chain: 139's code, after its bundle; roadmap 092): today
-    # the action ends the slot as not ported (storyboard.ROUTE_PLAN_NOT_PORTED).
-    @unittest.expectedFailure
     def test_t1_i1s_lead_turns_onto_the_main_road(self):
         """i1's lead: lanelet2 goes 33476, 37233, 9379; the straight-first followers miss the
         goal (33476, 37014, 8194). It drives lanelet2's path and passes the goal."""
@@ -268,10 +264,6 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
         self.assertNotEqual(default_followers(self.oracle, 33476, 3), [33476, 37233, 9379])
         self.assert_drives(start, goal, 40.0)
 
-    # Expected to fail until the route plan is kept through the batch's route replanning
-    # (npc._extend_routes, world.route_chain: 139's code, after its bundle; roadmap 092): today
-    # the action ends the slot as not ported (storyboard.ROUTE_PLAN_NOT_PORTED).
-    @unittest.expectedFailure
     def test_t2_a_long_route_keeps_its_plan_through_a_replan(self):
         """The tour's s_stem_1: five lanelets, more than half a route (150 m) before its last
         turn, so the route is replanned on the way and must keep the plan."""
@@ -360,28 +352,12 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
 
     def test_t8_off_a_lanelet_at_the_start_no_waypoint(self):
         """Off every lanelet when the action starts, no waypoint is queued (vehicle_entity.cpp
-        184-186), so a goal whose route turns at a junction changes nothing: checked on the
-        action's own decision, a pose off and a pose on a lanelet. Run, the vehicle off every
+        184-186), so a goal whose route turns at a junction changes nothing. Run, the vehicle off every
         lanelet stands at its pose at speed 0 whatever its target speed: FollowLane's
         stopEntity (follow_lane_action.cpp 90-95; issue 51). It never reaches a lanelet, so
         SSv2's second half, the defaults after it does, stays unexercised."""
-        import torch as T
-        from scensim_batch.storyboard import ROUTE_PLAN_NOT_PORTED, NpcRouteAction
         start, goal = demo_use(DEMO / "incidents" / "town01_i1_lead_brake.xosc", "i1_start",
                                "i1_lead")
-        g_lane = self.world.lanelet_pose(*goal)[0]
-
-        class Run:
-            vehicles = type("V", (), {"chains": None})()
-
-            def __init__(self, pose):
-                self.obs = {q: T.tensor([[v]], dtype=T.float64)
-                            for q, v in zip(("x", "y", "yaw"), pose)}
-
-        off = NpcRouteAction._turns_off(Run(OFF_LANE), self.world, 0, 0, 0, g_lane)
-        self.assertIsNone(off)
-        on = NpcRouteAction._turns_off(Run(start), self.world, 0, 0, 0, g_lane)
-        self.assertTrue(on.startswith(ROUTE_PLAN_NOT_PORTED), on)
         run, frames = self.run_npc(scenario(OFF_LANE, goal), 1.0)
         self.assertEqual(run.storyboard.errors, {})
         for f in frames:
@@ -391,19 +367,10 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
 
     def test_t10_the_demos_uses_turn_where_lanelet2_turns(self):
         """Every AcquirePositionAction on an added NPC in the demo's incidents and tour: the
-        action refuses (a turn off the default followers) exactly where lanelet2's shortest path
-        leaves lanelet2's straight-first followers, and nowhere else (roadmap 092's table: i1's
-        lead twice and the tour's s_stem_1)."""
+        planned route is lanelet2's shortest path to the goal, which leaves lanelet2's
+        straight-first followers exactly at these three uses, and nowhere else (roadmap
+        092's table: i1's lead twice and the tour's s_stem_1)."""
         import glob
-        import torch as T
-        from scensim_batch.storyboard import NpcRouteAction
-
-        class Run:
-            vehicles = type("V", (), {"chains": None})()
-
-            def __init__(self, pose):
-                self.obs = {q: T.tensor([[v]], dtype=T.float64)
-                            for q, v in zip(("x", "y", "yaw"), pose)}
 
         uses = []
         for path in sorted(glob.glob(str(DEMO / "incidents" / "*.xosc"))) + [
@@ -419,19 +386,32 @@ class AcquirePositionOnADefaultVehicle(unittest.TestCase):
                             uses.append((Path(path).name, ev.get("name"), actor,
                                          *demo_use(path, ev.get("name"), actor)))
         self.assertEqual(len(uses), 19)
+        from scensim_batch import route_planner as rp
         turns = []
         for name, event, actor, start, goal in uses:
-            s_lane = self.world.lanelet_pose(*start)[0]
-            g_lane = self.world.lanelet_pose(*goal)[0]
+            s_lane, s_s, _ = self.world.lanelet_pose(*start)
+            g_lane, g_s, _ = self.world.lanelet_pose(*goal)
             want = shortest(self.oracle, s_lane, g_lane)
-            turns_l2 = want != default_followers(self.oracle, s_lane, len(want))
-            got = NpcRouteAction._turns_off(Run(start), self.world, 0, 0, 0, g_lane)
-            self.assertEqual(got is not None, turns_l2, (name, event, actor, want, got))
-            if turns_l2:
+            st = rp.RouteState()
+            st.set_waypoints([(g_lane, g_s)])
+            got = rp.lookahead(self.world, st, s_lane, s_s, 400.0).ids
+            self.assertEqual(got[:len(want)], want, (name, event, actor))
+            if want != default_followers(self.oracle, s_lane, len(want)):
                 turns.append((name, actor))
         self.assertEqual(sorted(turns), [("town01_i1_lead_brake.xosc", "i1_lead"),
                                          ("town01_tour.xosc", "i1_lead"),
                                          ("town01_tour.xosc", "s_stem_1")])
+
+    def test_t11_route_ahead_is_the_planned_route_from_the_vehicles_lanelet(self):
+        """DefaultVehicles.route_ahead(k, d, horizon): the planned route's lanelets from the one
+        the vehicle is on, out to `horizon` metres (139's StopAtTrafficLight reads it); on i1's
+        lead it turns where lanelet2 turns."""
+        start, goal = demo_use(DEMO / "incidents" / "town01_i1_lead_brake.xosc", "i1_start",
+                               "i1_lead")
+        run, _ = self.run_npc(scenario(start, goal), 1.0)
+        ahead = run.vehicles.route_ahead(0, 0, 60.0)
+        self.assertEqual(ahead[:3], [33476, 37233, 9379][:len(ahead)])
+        self.assertGreaterEqual(len(ahead), 2)
 
     def test_t9_every_pair_routes_as_lanelet2(self):
         """lane_path equals lanelet2's shortestPath for every ordered pair of Town01 road
