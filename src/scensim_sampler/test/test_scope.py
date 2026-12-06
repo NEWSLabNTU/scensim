@@ -141,3 +141,15 @@ def test_the_checker_refuses_the_sibling_reference_in_ssv2s_words():
         v = subset.check(p)
     assert not v.compiles, v.line()
     assert 'No such variable named "m1"' in v.line(), v.line()
+
+
+# --- the corpus: CS4's fault watches the cut-in action, as written for SSv2 ----------------------
+
+def test_cs4s_fault_watches_the_cut_in_action():
+    # a bare "cut_in" from the fault event is the nearest element of that name: the cut_in
+    # ManeuverGroup (it starts with the act), not the lane change; the qualified name is the action
+    xosc = Path(__file__).resolve().parents[1] / "examples/cases/cs4_lidar_dropout_cutin.xosc"
+    sb = ET.parse(xosc).getroot().find("Storyboard")
+    [(where, ref, frame)] = scope.references(sb)
+    x = scope.resolve(ref, frame)
+    assert (x.kind, x.name, x.parent.kind) == ("action", "cut_in", "event"), (ref, x.kind)
