@@ -423,17 +423,29 @@ def test_agent_drives_to_arrived_on_its_sensors(tmp_path):
         agent.close()
 
 
-def test_truth_debug_reads_the_truth_and_says_so(caplog):
-    caplog.set_level("WARNING")
-    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False,
-                              "pose_source": "truth_debug"})
+def test_truth_debug_reads_the_truth_and_says_so():
+    import logging
+    lines = []
+
+    class Keep(logging.Handler):   # caplog misses the agent's lines under ROS's pytest plugins
+        def emit(self, record):
+            lines.append(record.getMessage())
+
+    log = logging.getLogger("scensim_agent.SimplePilotAgent")
+    handler = Keep(level=logging.WARNING)
+    log.addHandler(handler)
+    try:
+        agent = SimplePilotAgent({"world": "fake", "fake_realtime": False,
+                                  "pose_source": "truth_debug"})
+    finally:
+        log.removeHandler(handler)
     try:
         assert agent.name == "simple_pilot (truth_debug)"
         agent.world.advance(0.05)
         st, truth = agent.world.state(), agent.world.truth()
         assert (st.x, st.y, st.yaw) == (truth.x, truth.y, truth.yaw)
         assert any("pose_source truth_debug: a DEBUG pilot: it drives on the car's TRUE pose"
-                   in r.getMessage() for r in caplog.records)
+                   in line for line in lines), lines
     finally:
         agent.close()
 
