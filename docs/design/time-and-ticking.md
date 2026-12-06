@@ -218,7 +218,11 @@ that made the change, except an exit's: `exitSuccess` and `exitFailure` throw in
 and the line is published before the step, at the evaluation's own time. The scenario time is
 a sum in a double (`SimulationClock::update` adds `realtime_factor / frame_rate` each tick), so
 after 600 ticks of 0.05 s it is 30.0000000000003 and `SimulationTime > 30` is already true at
-tick 600. SSv2's first evaluation is a tick after `startNpcLogic` (that tick has no time yet
+tick 600. Precisely, it is A(S + k) - A(S): A that sum from the node's start and S the ticks
+before `startNpcLogic`, so its rounding depends on S, and a time trigger on an exact multiple of
+the step agrees with the batch only at the seats run's own S (between S = 1 and S = 19,
+`t > v` decides differently at 68 of the first minute's 1200 boundaries; issue 195,
+`test_simulation_time_seats.py`). SSv2's first evaluation is a tick after `startNpcLogic` (that tick has no time yet
 and starts the controllers), at scenario time dt. The batch executor reproduces all of it
 (`batch-executor.md` section 8): its step k evaluates after the step's physics, on the world of
 frame S + k, so its storyboard and SSv2's default vehicles read the ego of two steps before, the
