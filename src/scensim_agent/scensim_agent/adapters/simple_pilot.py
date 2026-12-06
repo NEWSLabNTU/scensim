@@ -11,11 +11,18 @@ vehicle bridge offers (acb on CARLA, aib on Isaac Sim), as Autoware's control wo
 - `/control/command/gear_cmd` (GearCommand): DRIVE, at the same rate;
 - `/control/command/turn_indicators_cmd`, `/control/command/hazard_lights_cmd`: NO_COMMAND.
 
-It reads the car's true pose (it does not localize): `odom_topic`, nav_msgs/Odometry of
-base_link in the map frame. On CARLA that is acb's `/carla/ground_truth/odom`, always there; on
-Isaac aib's `ground_truth.topic` of the ego config, `/ground_truth/odom` (off unless the ego
-config turns it on: scensim's stack does for a `simple` pilot). Its speed is
-`/vehicle/status/velocity_status`.
+It localises from the car's own sensors, as a car with an RTK receiver does (issue 202): the
+GNSS fix (`gnss_topic`, NavSatFix of the antenna, through the map's projector: gnss_projector),
+the receiver's dual-antenna heading (`ins_topic`, GnssInsOrientationStamped) and the car's
+velocity report (`/vehicle/status/velocity_status`: speed, lateral speed, heading rate), fused
+in a small filter (pose_filter) at each input's own stamp; the antenna's mount comes from TF
+(base_link <- `gnss_frame`). No ground truth: until the first fix and heading there is no pose,
+and the pilot holds. Every vehicle bridge publishes these (acb on CARLA, aib on Isaac).
+
+`pose_source: truth_debug` is a DEBUG pilot that drives on the car's TRUE pose instead:
+`odom_topic`, nav_msgs/Odometry of base_link in the map frame (empty: acb's
+`/carla/ground_truth/odom` on CARLA, aib's `/ground_truth/odom` on Isaac). It warns, names
+itself `simple_pilot (truth_debug)`, and scensim marks its runs debug, never an evaluation.
 
 It ignores traffic: no lights, no other vehicles, no pedestrians. It follows the lanes and the
 speed limits and stops at the scenario's goal; for a car that obeys the road, use Autoware.
@@ -27,8 +34,12 @@ Config (JSON or YAML, all optional):
 
     map_path: <map dir>            # the scenario's map (lanelet2_map.osm, map_projector_info.yaml)
     sim: carla                     # carla | isaac: picks odom_topic's default
-    odom_topic: ""                 # the pose; empty: /carla/ground_truth/odom (carla),
-                                   # /ground_truth/odom (isaac)
+    pose_source: sensors           # sensors | truth_debug (a debug pilot on the true pose)
+    gnss_topic: /sensing/gnss/gnss_link/nav_sat_fix
+    ins_topic: /autoware_orientation
+    gnss_frame: gnss_link          # the antenna's TF frame
+    odom_topic: ""                 # truth_debug only: the true pose; empty:
+                                   # /carla/ground_truth/odom (carla), /ground_truth/odom (isaac)
     vehicle: tesla_model3          # the car: its spec (sim_vehicle_spec) gives the wheelbase
     spec: ""                       # a spec file instead of the vehicle's
     wheel_base: null               # m; over the spec's
@@ -51,6 +62,8 @@ Config (JSON or YAML, all optional):
                                    # the points) | auto: lanelet, direct in the fake world
                                    # without a map
     world: ros                     # fake: a kinematic car and no ROS (scensim-agent check, tests)
+    gnss_seed: null                # fake: the fake receiver's noise seed
+    fake_gnss: true                # fake: the fake receiver on
     fake_realtime: true            # the fake car ticks itself (false: the caller advances it)
 
 Phases: IDLE after a reset, DRIVING once a goal has a route, ARRIVED at the goal, STOPPED on
@@ -72,7 +85,13 @@ from .simple_route import Path, RouteError, Router
 DEFAULTS = {
     "map_path": "",
     "sim": "carla",
+    "pose_source": "sensors",   # issue 202: sensors | truth_debug
     "odom_topic": "",
+    "gnss_topic": "/sensing/gnss/gnss_link/nav_sat_fix",
+    "ins_topic": "/autoware_orientation",
+    "gnss_frame": "gnss_link",
+    "gnss_seed": None,          # the fake receiver's noise seed (world: fake)
+    "fake_gnss": True,          # the fake world's receiver on (false: no fix ever)
     "vehicle": "tesla_model3",
     "spec": "",
     "wheel_base": None,
@@ -98,6 +117,13 @@ DEFAULTS = {
     "use_sim_time": True,
 }
 ODOM_TOPICS = {"carla": "/carla/ground_truth/odom", "isaac": "/ground_truth/odom"}
+POSE_SOURCES = ("sensors", "truth_debug")
+# the fake world's receiver: the bridges' RTK-like defaults (issue-doc 195 A9, L1b) and the
+# Model 3's antenna (gnss_link 0.797 m ahead of base_link, 1.80 m up)
+FAKE_GNSS_SIGMA = 0.02
+FAKE_HEADING_SIGMA = math.radians(0.2)
+FAKE_LEVER = (0.797, 0.0, 1.80)
+FIX_VARIANCE_UNKNOWN = 0.02 ** 2   # m^2: a fix without a covariance (the receiver's noise off)
 # the Tesla Model 3's, when no spec can be read
 FALLBACK_WHEEL_BASE = 3.005
 FALLBACK_MAX_STEER = 0.70
@@ -307,8 +333,18 @@ class FakeWorld:
     TICK = 0.05
 
     def __init__(self, cfg, wheel_base, log, realtime=True):
+        import random
+        from .gnss_projector import CARLA_DEFAULT
+        from .pose_filter import PoseFilter
         self.L = wheel_base
         self.log = log
+        self.pose_source = cfg.get("pose_source", "sensors")
+        self.gnss_on = bool(cfg.get("fake_gnss", True))
+        seed = cfg.get("gnss_seed")
+        self._rng = random.Random(seed)
+        self._projector = CARLA_DEFAULT
+        self.filter = PoseFilter(lever=FAKE_LEVER)
+        self._ticks = 0
         self.x = self.y = self.z = self.yaw = 0.0
         self.v = 0.0
         self.accel = 0.0
@@ -334,18 +370,47 @@ class FakeWorld:
         self.v = max(0.0, self.v + self.accel * dt)
         self.x += self.v * math.cos(self.yaw) * dt
         self.y += self.v * math.sin(self.yaw) * dt
-        self.yaw += self.v / self.L * math.tan(self.steer) * dt
+        yaw_rate = self.v / self.L * math.tan(self.steer)
+        self.yaw += yaw_rate * dt
         self.t += dt
+        self._ticks += 1
+        self.filter.velocity(self.t, self.v, 0.0, yaw_rate)
+        if self._ticks % 2 == 1:   # the receiver at 10 Hz
+            self._receive()
         if self.on_tick:
             self.on_tick(self.t)
+
+    def _receive(self):
+        """The fake receiver: the antenna's fix (through CARLA's projector and back, as a
+        bridge's fix and the pilot's projection) and the dual-antenna heading, both noisy."""
+        if not self.gnss_on:
+            return
+        lx, ly, lz = FAKE_LEVER
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        ax = self.x + c * lx - s * ly + self._rng.gauss(0.0, FAKE_GNSS_SIGMA)
+        ay = self.y + s * lx + c * ly + self._rng.gauss(0.0, FAKE_GNSS_SIGMA)
+        lat, lon, alt = self._projector.from_map(ax, ay, self.z + lz)
+        x, y, z = self._projector.to_map(lat, lon, alt)
+        yaw = self.yaw + self._rng.gauss(0.0, FAKE_HEADING_SIGMA)
+        self.filter.heading(self.t, yaw, FAKE_HEADING_SIGMA ** 2)
+        self.filter.fix(self.t, x, y, z, FAKE_GNSS_SIGMA ** 2)
 
     def place(self, pose):
         self.x, self.y, self.z = pose["x"], pose["y"], pose["z"]
         self.yaw = yaw_of((pose["qx"], pose["qy"], pose["qz"], pose["qw"]))
         self.v = self.accel = 0.0
+        self.filter.reset()
+        self._receive()   # the receiver sees the car where it was put
+
+    def truth(self):
+        """The car's true state: the tests' judge, never the pilot's input (issue 202)."""
+        return State(self.x, self.y, self.z, self.yaw, self.v, self.t)
 
     def state(self):
-        return State(self.x, self.y, self.z, self.yaw, self.v, self.t)
+        if self.pose_source == "truth_debug":
+            return self.truth()
+        e = self.filter.estimate(self.t)
+        return None if e is None else State(e.x, e.y, e.z, e.yaw, self.v, self.t)
 
     def aeb_ttc(self, aeb, st):
         """aeb_ttc's (ttc, gap) from the fake obstacles, moved into base_link (both sources)."""
@@ -393,12 +458,21 @@ class RosWorld:
         self.node = rclpy.create_node(name, parameter_overrides=[
             Parameter("use_sim_time", value=bool(cfg["use_sim_time"]))])
         reliable = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE)
-        self.topic = cfg["odom_topic"] or ODOM_TOPICS.get(cfg["sim"], ODOM_TOPICS["carla"])
+        self.pose_source = cfg["pose_source"]
         self._lock = threading.Lock()
         self._odom = None  # (x, y, z, yaw, speed from the twist, stamp)
         self._speed = None  # (longitudinal velocity, stamp)
+        self._warned = set()
         n = self.node
-        n.create_subscription(Odometry, self.topic, self._on_odom, reliable)
+        if self.pose_source == "truth_debug":
+            self.topic = cfg["odom_topic"] or ODOM_TOPICS.get(cfg["sim"], ODOM_TOPICS["carla"])
+            n.create_subscription(Odometry, self.topic, self._on_odom, reliable)
+            pose_from = self.topic
+        else:
+            self._sensors(cfg, n)
+            pose_from = (f"the car's sensors ({cfg['gnss_topic']}, {cfg['ins_topic']}, "
+                         f"/vehicle/status/velocity_status; the map's {self.projector.kind} "
+                         f"projector)")
         n.create_subscription(VelocityReport, "/vehicle/status/velocity_status",
                               self._on_velocity, reliable)
         self.pub = {
@@ -417,13 +491,13 @@ class RosWorld:
         self.entity = entity
         self._cloud = None   # aeb_ttc lidar: ([N, 3] in base_link, stamp)
         self._truth = {"boxes": {}, "poses": {}, "stamp": None}
-        self._warned = set()
         if aeb is not None and aeb.source == "lidar":
             from rclpy.qos import qos_profile_sensor_data
             from sensor_msgs.msg import PointCloud2
             from tf2_ros import Buffer, TransformListener
-            self._tf = Buffer()
-            self._tf_listener = TransformListener(self._tf, n)
+            if not hasattr(self, "_tf"):
+                self._tf = Buffer()
+                self._tf_listener = TransformListener(self._tf, n)
             self._mounts = {}
             n.create_subscription(PointCloud2, aeb.lidar_topic, self._on_cloud,
                                   qos_profile_sensor_data)
@@ -431,7 +505,7 @@ class RosWorld:
         elif aeb is not None:
             self._truth_node(aeb, cfg, log)
         threading.Thread(target=self._executor.spin, daemon=True).start()
-        log.info(f"pose from {self.topic}; commands at {rate:.0f} Hz of "
+        log.info(f"pose from {pose_from}; commands at {rate:.0f} Hz of "
                  f"{'simulation' if cfg['use_sim_time'] else 'wall'} time")
 
     @staticmethod
@@ -448,6 +522,78 @@ class RosWorld:
     def _on_velocity(self, msg):
         with self._lock:
             self._speed = (float(msg.longitudinal_velocity), self.now())
+            if self.filter is not None:
+                self.filter.velocity(self._seconds(msg.header.stamp),
+                                     float(msg.longitudinal_velocity),
+                                     float(msg.lateral_velocity), float(msg.heading_rate))
+
+    # -- the pose from the car's sensors (issue 202) ----------------------------------------
+    filter = None
+
+    def _sensors(self, cfg, n):
+        """The GNSS fix, the receiver's heading and (in _on_velocity) the velocity report into
+        the pose filter; gnss_link's mount from TF."""
+        from autoware_sensing_msgs.msg import GnssInsOrientationStamped
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import NavSatFix
+        from tf2_ros import Buffer, TransformListener
+        from .gnss_projector import Projector
+        from .pose_filter import PoseFilter
+        self.projector = Projector.from_map_dir(cfg["map_path"])
+        self.filter = PoseFilter()
+        self.gnss_frame = cfg["gnss_frame"]
+        self._lever = None
+        if not hasattr(self, "_tf"):
+            self._tf = Buffer()
+            self._tf_listener = TransformListener(self._tf, n)
+        self.topic = cfg["gnss_topic"]
+        n.create_subscription(NavSatFix, cfg["gnss_topic"], self._on_fix,
+                              qos_profile_sensor_data)
+        n.create_subscription(GnssInsOrientationStamped, cfg["ins_topic"], self._on_ins,
+                              qos_profile_sensor_data)
+
+    def _gnss_lever(self):
+        """base_link -> gnss_link (TF, static), once; None until it is published."""
+        if self._lever is None:
+            import rclpy.time
+            try:
+                t = self._tf.lookup_transform("base_link", self.gnss_frame, rclpy.time.Time())
+            except Exception as e:  # noqa: BLE001 -- not published yet
+                self._warn_once("tf-gnss", f"no transform base_link <- {self.gnss_frame} yet "
+                                           f"({type(e).__name__}): no pose until there is")
+                return None
+            tr, q = t.transform.translation, t.transform.rotation
+            self._lever = (tr.x, tr.y, tr.z)
+            self.filter.set_lever(self._lever, yaw_of((q.x, q.y, q.z, q.w)))
+            self.log.info(f"GNSS antenna {self.gnss_frame} at ({tr.x:.3f}, {tr.y:.3f}, "
+                          f"{tr.z:.3f}) m from base_link")
+        return self._lever
+
+    def _on_fix(self, msg):
+        if msg.status.status < 0:   # NO_FIX
+            return
+        if self._gnss_lever() is None:
+            return
+        x, y, z = self.projector.to_map(msg.latitude, msg.longitude, msg.altitude)
+        c = msg.position_covariance
+        var = (max(c[0], c[4]) if msg.position_covariance_type != 0 and max(c[0], c[4]) > 0
+               else FIX_VARIANCE_UNKNOWN)
+        with self._lock:
+            self.filter.fix(self._seconds(msg.header.stamp), x, y, z, var)
+
+    def _on_ins(self, msg):
+        o = msg.orientation
+        q = o.orientation
+        sd = float(o.rmse_rotation_z)
+        with self._lock:
+            self.filter.heading(self._seconds(msg.header.stamp), yaw_of((q.x, q.y, q.z, q.w)),
+                                sd * sd if sd > 0 else 1e-10)
+
+    def forget_pose(self):
+        """A new episode: the pose starts again from the next fix and heading."""
+        if self.filter is not None:
+            with self._lock:
+                self.filter.reset()
 
     def now(self):
         return self.node.get_clock().now().nanoseconds * 1e-9
@@ -558,6 +704,11 @@ class RosWorld:
                                  st.v), None
 
     def state(self):
+        if self.filter is not None:
+            now = self.now()
+            with self._lock:
+                e = self.filter.estimate(now)
+            return None if e is None else State(e.x, e.y, e.z, e.yaw, e.v, now)
         with self._lock:
             odom, speed = self._odom, self._speed
         if odom is None:
@@ -610,12 +761,22 @@ class SimplePilotAgent(scensim_agent.Agent):
     def __init__(self, config=None):
         super().__init__(config)
         self.cfg = {**DEFAULTS, **{k: v for k, v in self.config.items() if k in DEFAULTS}}
+        source = self.cfg["pose_source"]
+        if source not in POSE_SOURCES:
+            raise ValueError(f"simple_pilot: pose_source {source!r}: sensors or truth_debug")
+        if self.cfg["odom_topic"] and source != "truth_debug":
+            raise ValueError("simple_pilot: odom_topic is the true pose: it is read only with "
+                             "pose_source: truth_debug (a debug pilot)")
         self.wheel_base, self.max_steer, self.spec_hash = vehicle_geometry(self.cfg, self.log)
+        if source == "truth_debug":
+            self.name = "simple_pilot (truth_debug)"
+            self.log.warning("pose_source truth_debug: a DEBUG pilot: it drives on the car's "
+                             "TRUE pose, not on its sensors; its runs are never an evaluation")
         self.aeb = None
         if self.cfg.get("aeb_ttc"):
             from . import aeb_ttc
             self.aeb = aeb_ttc.Mode(self.cfg["aeb_ttc"], spec_geometry(self.cfg))
-            self.name = f"simple_pilot {self.aeb.label}"
+            self.name = f"{self.name} {self.aeb.label}"
         self.ctl = Controller(self.cfg, self.wheel_base, self.max_steer)
         self.router = None
         if self.cfg["route"] in ("lanelet", "auto") and self.cfg["map_path"]:
@@ -681,6 +842,8 @@ class SimplePilotAgent(scensim_agent.Agent):
             self.ctl.limit = None
             if ep.pose is not None:
                 self.world.place(ep.pose)
+            elif hasattr(self.world, "forget_pose"):
+                self.world.forget_pose()
             if self.aeb is not None:
                 try:
                     self.aeb.reset(ep.parameters, self.run_dir or self.config.get("run_dir"))
@@ -688,10 +851,12 @@ class SimplePilotAgent(scensim_agent.Agent):
                     raise scensim_agent.Failed(str(e.args[0])) from None
                 self.ctl.limit = self.aeb.law.target   # the hold's speed, never more
         end = time.monotonic() + float(self.cfg["pose_timeout"])
-        topic = getattr(self.world, "topic", "the fake world")
+        where = (f"on {getattr(self.world, 'topic', 'the fake world')}"
+                 if self.cfg["pose_source"] == "truth_debug"
+                 else "from the car's sensors (GNSS fix and heading)")
         while self.world.state() is None:
             if time.monotonic() > end:
-                raise scensim_agent.Failed(f"no pose on {topic} after "
+                raise scensim_agent.Failed(f"no pose {where} after "
                                        f"{float(self.cfg['pose_timeout']):.0f} s")
             time.sleep(0.1)
         if ep.pose is not None:  # the bridge has teleported the car: wait for it to show
