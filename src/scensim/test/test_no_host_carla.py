@@ -54,7 +54,10 @@ def test_a_stack_in_the_tests_does_not_probe_the_hosts_carla():
     fixture still sees no CARLA version: nothing on the host decides a test."""
     f = FakeCarla()
     try:
-        rec = stack.CARLA_DECIDE({"host": "127.0.0.1", "port": f.port})
-        assert rec["version"] is None and rec["version_from"] is None
+        # as stack.plan calls it (stack.py: `probe or simmod.probe`), and with no probe given
+        for rec in (stack.CARLA_DECIDE({"host": "127.0.0.1", "port": f.port}, None,
+                                       simulator.probe),
+                    stack.CARLA_DECIDE({"host": "127.0.0.1", "port": f.port})):
+            assert rec["version"] is None and rec["version_from"] is None
     finally:
         f.close()
