@@ -9,7 +9,8 @@ your autopilot understands, and reports back what the autopilot is doing.
 
 Every agent is a Python class, `scensim_agent.Agent`, in your own project. Nothing in this
 workspace has to change, and the agent can run on another host than the simulator: it only
-needs to reach the relay's port (default 5560).
+needs to reach the relay's port (default 5560). The relay listens on `127.0.0.1` unless the
+simulation host opens it with `relay.bind` ([host settings](host-settings.md); #179).
 
 ```
  simulation side                                    vehicle side (any host)
@@ -88,7 +89,8 @@ python3 -m my_pilot \
     --config agent.yaml
 ```
 
-On CARLA the agent may run on another host: give `--relay` the stack's host.
+On CARLA the agent may run on another host: give `--relay` the stack's host, and set
+`relay.bind` there to that host's LAN address (the relay's port is on `127.0.0.1` otherwise).
 
 ### Hooks
 

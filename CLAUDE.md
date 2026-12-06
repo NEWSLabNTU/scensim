@@ -157,7 +157,9 @@ settings come from the environment, made permanent in `.env` (just's `dotenv-loa
 `.envrc`: ports (`CARLA_PORT`, `SSV2_PORT`, `AGENT_PORT`, `ISAAC_PORT`, `WORLD_PORT` for the CARLA world
 server, default 5591; the play_launch web
 UIs from `SCENSIM_WEB_PORT`, default 8080: +0 demo, +1 scenario, +2 ego, +3 background AV, +4
-the simulation side, +5 the Isaac world server), displays
+the simulation side, +5 the Isaac world server; they listen on 127.0.0.1 unless
+`SCENSIM_WEB_HOST` names another address, #179: a web UI starts and stops nodes without
+authentication), displays
 (`DISPLAY`, `ISAAC_DISPLAY`, `RECORD_DISPLAY`), install and data paths (`AUTOWARE_SETUP`,
 `ISAAC_ROOT`, `CARLA_SRC`, `CARLA_USD`, `SCENSIM_VEHICLE_USD`, `CARLA_DIR`, `DATA_DIR`,
 `CARLA_MAPS`, `AUTOWARE_TENSORRT_LIB`), the ROS domains

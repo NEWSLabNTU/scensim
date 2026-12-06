@@ -103,6 +103,22 @@ a client on another machine that dies without releasing cannot be proven gone fr
 server can check a process only on its own host), so the next client waits for its lease to
 run out, 15 s.
 
+**The other ports.** Everything else a stack opens stays on `127.0.0.1` unless you open it
+(#179): the bridge's SSv2 port (never opened: SSv2 always runs beside the bridge), the agent
+relay (`relay: {bind: <address>}` in `host.yaml`, for a vehicle agent on another machine), the
+tick gate (`tick_gate: {bind: <address>}`) and the recipes' web UIs (`SCENSIM_WEB_HOST`). Each
+logs a `WARN` when bound beyond this host.
+
+**CARLA's own ports are open to the network.** CARLA listens on every interface (its RPC port
+and the next two, and its Traffic Manager's) and has no option to change it. On a shared
+network, allow them in the host firewall only from the machines that need them, and keep
+loopback open, e.g. with `ufw` (needs root):
+
+```bash
+sudo ufw allow from 192.168.71.2 to any port 2000:2002 proto tcp
+sudo ufw deny 2000:2002/tcp
+```
+
 ## If it does not work
 
 | Symptom | Fix |

@@ -45,6 +45,26 @@
 
 ### Interface changes
 
+- **Breaking: every port a stack opens binds 127.0.0.1 by default** (#179; the user approved
+  the design, `docs/design/network-exposure.md`). None of them has authentication.
+  - **A vehicle agent or autopilot on another host no longer reaches the relay** until the
+    simulation host sets `relay.bind` (host setting; `RELAY_BIND`, `relay_bind:=`) to its LAN
+    address. The relay's agent port used to listen on every interface. A non-loopback bind
+    logs a WARN.
+  - **The bridge's SSv2 port** (5555) binds 127.0.0.1, with no setting: SSv2 always dials
+    localhost.
+  - **The play_launch web UIs** of the recipes (and of acb's and aib's) bind 127.0.0.1;
+    `SCENSIM_WEB_HOST=<address>` (host setting) opens them, or use an ssh tunnel.
+  - **CARLA's tick gate** binds `tick_gate.bind` (host setting, default 127.0.0.1) when a
+    testbench's attachment needs it; the stack no longer replaces that choice with 127.0.0.1.
+    The world server logs a WARN for a gate beyond loopback.
+  - With `world.bind` set to a LAN address, the ego's acb on the same host now dials the
+    sensor-release sockets where the world server binds them (it dialled 127.0.0.1, where
+    nothing listened).
+  - CARLA itself still listens on every interface (2000-2002, the Traffic Manager): it has no
+    bind option. On a shared network, a host firewall rule is the control
+    ([CARLA](getting-started/carla.md#carla-as-a-service-for-another-machine)).
+
 - **The cooperation research moved out** (#130): the conflict-zone protocol (`czp`), the
   `coop_pilots` package, `scripts/coop`, the C2B, S5 and E2 projects, and roadmaps 074, 078 and
   084 are in their own repository (NEWSLabNTU/2026-coop-czp, private), with their history.
