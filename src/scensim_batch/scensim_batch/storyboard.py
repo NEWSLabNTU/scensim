@@ -398,6 +398,31 @@ class Storyboard:
                 return x
         return None
 
+    def by_ref(self, kind, ref):
+        """A StoryboardElementStateCondition's element: `name`, or `prefix::...::name`, which
+        SSv2 resolves through the frames the prefixes name (scope.cpp lookupFrame): the element
+        whose enclosing elements are the prefixes, innermost last (rep::m1, maneuver m1 of
+        ManeuverGroup rep). An unqualified name is the first element of that name, as before.
+        None when nothing matches; more than one match is SSv2's SyntaxError."""
+        *pre, name = ref.split("::")
+        if not pre:
+            return self.by_name(kind, name)
+        hits = []
+        for x in self.nodes:
+            if x.kind != kind or x.name != name:
+                continue
+            up = x.parent
+            for p in reversed(pre):
+                if up is None or up.name != p:
+                    break
+                up = up.parent
+            else:
+                hits.append(x)
+        if len(hits) > 1:
+            raise StoryboardError(f"there are multiple StoryboardElements that can be referenced "
+                                  f"by the name {ref!r}")
+        return hits[0] if hits else None
+
     def conditions(self):
         out = []
         for x in self.nodes:
@@ -611,6 +636,15 @@ class Storyboard:
     def _start(self, x, go):
         """startTransition, start(), runningState (and the execution counted)."""
         self._emit(x, "startTransition", go)
+        if x.kind == "maneuverGroup":
+            # ManeuverGroup::start (maneuver_group.cpp 53-60): every maneuver to startTransition,
+            # its callbacks firing now, before the group runs any of them, and complete ones
+            # included: a later execution restarts each (it reruns no event: they are complete),
+            # so it goes running, counts an execution and ends complete again in this tick, as
+            # SSv2's (issue 190)
+            for ch in x.children:
+                self._emit(ch, "startTransition", go)
+                self._set(ch, STANDBY, go & (self.state[id(ch)] == COMPLETE))
         if x.kind == "event":
             if x.priority == "override" and x.parent is not None:
                 # Maneuver::overrideEvents: every event of the maneuver, this one too (in its
@@ -1263,14 +1297,9 @@ class _Compiler:
         sb.init_actions = [NpcRouteAction(self.n, [i.defaults.index(e)], [e], [i.names[e]], g)
                            for e, g in getattr(i, "init_routes", ())]
         for latch, kind, name, state, where in self.pending_latches:
-            x = sb.by_name(kind, name)
+            x = sb.by_ref(kind, name)
             if x is None:
                 raise StoryboardError(f"{where}: no {kind} named {name!r}")
-            if x.kind == "maneuver" and x.parent is not None and x.parent.max_exec > 1:
-                # SSv2's ManeuverGroup::start restarts its maneuvers on each execution; the port
-                # does not, so their states after the first differ (243)
-                raise _pending(where, f"a state condition on maneuver {name!r} of a "
-                               "ManeuverGroup of more than one execution")
             self.latches.setdefault((id(x), state), []).append(latch)
         return sb
 
@@ -1774,7 +1803,7 @@ class _Compiler:
             def fn(ctx, latch=latch, code=code, kind=kind, ref=c.get("storyboardElementRef")):
                 sb = ctx.storyboard
                 if code is not None:
-                    x = sb.by_name(kind, ref)
+                    x = sb.by_ref(kind, ref)
                     latch.seen = latch.seen | (sb.state[id(x)] == code)
                 return latch.seen
             return fn
