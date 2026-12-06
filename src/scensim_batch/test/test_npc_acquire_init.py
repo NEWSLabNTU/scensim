@@ -59,7 +59,7 @@ class InitFormSubset(unittest.TestCase):
         self.assertFalse(any("AcquirePositionAction" in c for c in v.to_dict()["conditions"]),
                          v.to_dict()["conditions"])
 
-    def test_i6_assign_route_in_init_stays_pending(self):
+    def test_i6_assign_route_in_init_is_no_longer_pending(self):
         start, goal = demo_use(DEMO / "incidents" / "town01_i4_blocked_lane.xosc",
                                "i4_oncoming_start", "i4_oncoming_a")
         text = init_scenario(start, goal).replace(
@@ -71,7 +71,7 @@ class InitFormSubset(unittest.TestCase):
             f'y="{goal[1]}" z="0" h="{goal[2]}" /></Position></Waypoint></Route>'
             '</AssignRouteAction></RoutingAction></PrivateAction>')
         v = self.check(text)
-        self.assertTrue(any("AssignRouteAction" in c for c in v.to_dict()["conditions"]))
+        self.assertFalse(any("AssignRouteAction" in c for c in v.to_dict()["conditions"]))
 
 
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
