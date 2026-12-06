@@ -126,8 +126,9 @@ A leftover attachment of an earlier run said its `HELLO` before that, or joined 
 alone. Only the owner's command moves the entity, whatever order the datagrams arrive in. The
 others are refused, counted (`foreign`) and logged at `WARN` with both sources. An entity that
 passes to another owner, such as a leftover that says `HELLO` again, is counted
-(`owner_changes`) and logged too. Under lockstep either makes the run an error run
-(`command_foreign`). Task 6 r3b's leftovers commanded every run's walker this way, unseen,
+(`owner_changes`) and logged too. So is an attachment that legitimately restarts mid-run: its
+new process says `HELLO` from a new port. Under lockstep either makes the run an error run
+(`command_foreign`), which is visible rather than silent. Task 6 r3b's leftovers commanded every run's walker this way, unseen,
 before the rule. Before each tick
 the world server integrates each commanded entity's newest command from its owner, as the batch does
 (`scensim_batch.core.Models`), and poses it with physics off. `scensim.attachments.CommandGate`
