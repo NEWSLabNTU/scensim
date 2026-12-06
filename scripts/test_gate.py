@@ -60,6 +60,20 @@ def pydeps(tmp_path, with_zmq=True):
     return str(d)
 
 
+def df_stub(tmp_path, root_gb=500, tmp_gb=500, name="df"):
+    """A stand-in for `df -Pk <path>` (#205): ${TMPDIR:-/tmp} itself has tmp_gb free, every
+    other path root_gb (pytest's tmp_path is under /tmp too)."""
+    f = tmp_path / f"{name}-{root_gb}-{tmp_gb}.sh"
+    f.write_text(f"""#!/bin/bash
+kb={root_gb * 1024 * 1024}
+[ "$1" = "${{TMPDIR:-/tmp}}" ] && kb={tmp_gb * 1024 * 1024}
+echo "Filesystem 1024-blocks Used Available Capacity Mounted on"
+echo "/dev/stub 9999999999 1 $kb 1% /"
+""")
+    f.chmod(0o755)
+    return str(f)
+
+
 def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, script=GATE,
          **stub_env):
     # the stub's own settings reach it through the clean environment's only door: a wrapper
@@ -72,6 +86,7 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, sc
              "OPENBLAS_CORETYPE", "SCENSIM_TEST_PYDEPS", "SCENSIM_TEST_REQUIRE_LIVE")
     env = {k: v for k, v in os.environ.items() if k not in carry}
     env["SCENSIM_TEST_PYDEPS"] = pydeps(tmp_path)
+    env["GATE_DF"] = df_stub(tmp_path)          # #205: the host's disks never decide a test
     env.update(host or {})
     env = {k: v for k, v in env.items() if v is not None}
     env.update(GATE_JUST=str(wrapper), SCENSIM_GATE_ROOT=str(tmp_path / "gates"),
@@ -99,7 +114,7 @@ def test_a_clean_gate_passes_and_names_the_commit_and_versions(tmp_path):
     assert line.startswith(f"gate ok {sha} tree ")
     assert "lint build test check clean; blas ok (Haswell); Isaac lane ran (937 tests)" in line
     assert "colcon-cargo-ros2 " in line and "rustfmt " in line
-    assert (d / "gate.txt").read_text().strip() == line
+    assert (d / "gate.txt").read_text().splitlines()[0] == line
     assert "status after check: []" in (d / "gate.log").read_text()
 
 
@@ -1086,3 +1101,95 @@ def test_the_gate_carries_scensim_test_pydeps_and_requires_the_live_tests(tmp_pa
     assert f"stub live: SCENSIM_TEST_PYDEPS={pydeps(tmp_path)} SCENSIM_TEST_REQUIRE_LIVE=1" \
         in log, log
     assert "SCENSIM_TEST_PYDEPS" in p.stdout.strip().splitlines()[-1]
+
+
+# --- #205: free space before a gate, the tree's size after it, the host's trees listed ---
+
+def test_a_gate_root_disk_without_room_is_refused_before_anything_is_made(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"GATE_DF": df_stub(tmp_path, root_gb=40)})
+    assert p.returncode == 2, p.stdout + p.stderr
+    assert " at preflight: " in p.stderr and "40 GB free" in p.stderr
+    assert "60" in p.stderr and "gate-clean list" in p.stderr
+    assert not d.exists()
+
+
+def test_a_tmp_disk_without_room_is_refused(tmp_path):
+    r, stub = repo(tmp_path)
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    p, d = gate(r, stub, tmp_path, host={"TMPDIR": str(tmp),
+                                         "GATE_DF": df_stub(tmp_path, tmp_gb=3)})
+    assert p.returncode == 2 and " at preflight: " in p.stderr, p.stderr
+    assert str(tmp) in p.stderr and "3 GB free" in p.stderr and not d.exists()
+
+
+def test_the_thresholds_are_host_settings(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, host={"GATE_DF": df_stub(tmp_path, root_gb=40),
+                                         "GATE_MIN_FREE_GB": "30"})
+    assert p.returncode == 0, p.stderr
+
+
+def test_a_gate_with_room_logs_its_preflight_and_names_its_size(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path)
+    assert p.returncode == 0, p.stderr
+    log = (d / "gate.log").read_text()
+    assert "preflight: " in log and "500 GB free" in log
+    lines = (d / "gate.txt").read_text().splitlines()
+    assert lines[0].startswith("gate ok ")
+    assert len(lines) == 2 and lines[1].startswith("size ") and lines[1].endswith(" GB")
+
+
+def test_a_failed_gate_names_its_size_too(tmp_path):
+    r, stub = repo(tmp_path)
+    p, d = gate(r, stub, tmp_path, STUB_FAIL="build")
+    lines = (d / "gate.txt").read_text().splitlines()
+    assert lines[0].startswith("gate FAILED ") and lines[1].startswith("size ")
+
+
+def listed(r, root):
+    p = subprocess.run(["bash", str(CLEAN), "list"], cwd=r, capture_output=True, text=True,
+                       env=dict(ENV, SCENSIM_GATE_ROOT=str(root)))
+    rows = {ln.split()[0]: ln for ln in p.stdout.splitlines() if ln.startswith("gate-")}
+    return p, rows
+
+
+def test_gate_clean_list_names_each_trees_result_age_size_and_whether_it_can_go(tmp_path):
+    r, root = landed_repo(tmp_path)
+    landed = commit(r, "b.txt", "b\n")
+    git(r, "push", "-q", "origin", "main")
+    git(r, "checkout", "-q", "-b", "topic")
+    failed = commit(r, "c.txt", "c\n")
+    pending = commit(r, "d.txt", "d\n")
+    git(r, "checkout", "-q", "main")
+    git(r, "checkout", "-q", "-b", "other")
+    unknown = commit(r, "e.txt", "e\n")
+    git(r, "checkout", "-q", "main")
+    for sha, txt in ((landed, f"gate ok {landed} tree x"), (failed, f"gate FAILED {failed} at test: x"),
+                     (pending, f"gate ok {pending} tree y"), (unknown, None)):
+        d = gate_tree(r, root, sha)
+        if txt:
+            (d / "gate.txt").write_text(txt + "\nsize 1 GB\n")
+    p, rows = listed(r, root)
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert set(rows) == {f"gate-{s[:8]}" for s in (landed, failed, pending, unknown)}
+    assert " ok " in rows[f"gate-{landed[:8]}"] and "removable" in rows[f"gate-{landed[:8]}"]
+    assert " FAILED " in rows[f"gate-{failed[:8]}"] and "removable" in rows[f"gate-{failed[:8]}"]
+    assert " ok " in rows[f"gate-{pending[:8]}"] and "kept" in rows[f"gate-{pending[:8]}"]
+    assert " none " in rows[f"gate-{unknown[:8]}"] and "removable" in rows[f"gate-{unknown[:8]}"]
+    for row in rows.values():
+        assert re_age_size(row), row
+    assert all((root / name).exists() for name in rows)       # a list removes nothing
+
+
+def re_age_size(row):
+    import re
+    return re.search(r" \d+d +\S+ ", row) is not None
+
+
+def test_gate_clean_list_on_an_empty_root_says_so(tmp_path):
+    r, root = landed_repo(tmp_path)
+    p, rows = listed(r, root)
+    assert p.returncode == 0 and rows == {} and "no gate trees" in p.stdout
