@@ -217,3 +217,47 @@ def test_the_walkers_compile_drives_no_ego_so_it_has_no_camera(monkeypatch, tmp_
     with pytest.raises(RuntimeError):
         seats.build(env)
     assert seen == [{"camera": False}]
+
+
+def test_a_stop_signal_only_sets_the_flag_and_the_loop_ends(monkeypatch):
+    """#175: SIGTERM used to call rclpy.try_shutdown() from the handler, which raced the
+    executor (ExternalShutdownException, or RCLError creating a wait set on a dead context), and
+    the walker exited 1 at stop. The handler now sets a flag; the loop sees it and ends."""
+    import os
+    import signal
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        stop = seats.stop_on_signals()
+        calls = []
+
+        def spin_once():
+            calls.append(1)
+            if len(calls) == 3:
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        seats.spin_until(spin_once, stop.is_set)
+        assert stop.is_set() and len(calls) == 3
+    finally:
+        for s, h in old.items():
+            signal.signal(s, h)
+
+
+def test_the_walker_node_exits_0_on_sigterm_with_real_rclpy(tmp_path):
+    """#175 on rclpy itself: a node run by seats.run_node exits 0, with no traceback, when
+    stopped at any point of its spin."""
+    import subprocess
+    import sys
+    import time
+    import pytest
+    pytest.importorskip("rclpy")
+    code = ("import sys; from scensim.behaviour import seats; "
+            "sys.exit(seats.run_node(lambda rclpy: rclpy.create_node('t175'), "
+            "ready=lambda: print('ready', flush=True), period=0.05))")
+    for delay in (0.0, 0.013, 0.031, 0.05, 0.2):
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+        assert p.stdout.readline().strip() == "ready"
+        time.sleep(delay)
+        p.terminate()
+        out, _ = p.communicate(timeout=20)
+        assert p.returncode == 0 and "Traceback" not in out, (delay, p.returncode, out)

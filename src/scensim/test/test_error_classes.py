@@ -21,8 +21,27 @@ def errored(reason, kind=None, message=None):
     return out
 
 
-def test_the_table_is_version_1(table):
-    assert table.version == 1 and table.rules
+def test_the_table_is_version_2(table):
+    """Version 2 (#175): an attachment's exit at stop moved from unattributed to harness."""
+    assert table.version == 2 and table.rules
+
+
+@pytest.mark.parametrize("code", [1, -9, 2])
+def test_an_attachments_exit_at_stop_is_harness(table, code):
+    """#175: a required attachment (the walker models) that exits non-zero when scensim stops
+    it, or is killed at the stop timeout, failed after the scenario ran; the harness, not the
+    pilot, so confirm reruns it."""
+    r = errored(f"attachment walker (required) exited {code} when stopped "
+                f"(see /x/attachments/walker/console.log)", kind="attachment")
+    assert ec.classify(r, table, ego="ego") == "harness"
+
+
+def test_an_attachment_that_ends_before_the_run_is_still_unattributed(table):
+    """Only the exit at stop is reclassed: an attachment that died mid-run may have changed
+    what the run measured."""
+    r = errored("attachment walker (required) ended before the run did (exit 1; see /x)",
+                kind="attachment")
+    assert ec.classify(r, table, ego="ego") == "unattributed"
 
 
 def test_unknown_reason_unattributed(table):
@@ -61,7 +80,7 @@ def test_passed_run_none(table):
 
 def test_first_rule_wins_on_reason_then_message(tmp_path):
     p = tmp_path / "t.yaml"
-    p.write_text("version: 1\nrules:\n"
+    p.write_text("version: 2\nrules:\n"
                  "  - {match: 'frame', class: harness}\n"
                  "  - {match: 'failed', class: pilot}\n")
     t = ec.load_table(p)
@@ -71,10 +90,10 @@ def test_first_rule_wins_on_reason_then_message(tmp_path):
 
 @pytest.mark.parametrize("text, why", [
     ("rules: []\n", "version"),
-    ("version: 2\nrules: []\n", "version 2"),
-    ("version: 1\nrules:\n  - {match: 'x', class: ego}\n", "class 'ego'"),
-    ("version: 1\nrules:\n  - {match: '(', class: pilot}\n", "regex"),
-    ("version: 1\nrules:\n  - {class: pilot}\n", "match"),
+    ("version: 1\nrules: []\n", "version 1"),
+    ("version: 2\nrules:\n  - {match: 'x', class: ego}\n", "class 'ego'"),
+    ("version: 2\nrules:\n  - {match: '(', class: pilot}\n", "regex"),
+    ("version: 2\nrules:\n  - {class: pilot}\n", "match"),
 ])
 def test_a_bad_table_is_refused_by_name(tmp_path, text, why):
     p = tmp_path / "t.yaml"

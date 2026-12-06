@@ -23,7 +23,7 @@ requirements: [no_contact, in_lane]
 p0: 0.05
 test: zero_failure
 run_seed: 7
-reason_table: {version: 1}
+reason_table: {version: 2}
 scales: {no_contact: 1.0, in_lane: 0.5}
 system:
   pilot: {kind: simple, overlays: null, autoware_overlay: null, component: null}
