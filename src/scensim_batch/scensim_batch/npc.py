@@ -280,6 +280,10 @@ class DefaultVehicles:
         # each route's lanelets [N][E] (a world with route_chain), else None: a re-plan
         # matches the vehicle's pose on them only
         self.chains = None
+        # each vehicle's route plan [N][E] (scensim_batch.route_planner.Lookahead), None while
+        # it drives the default followers: an AcquirePosition or AssignRoute gives one, and a
+        # re-plan continues it (092 K2.3 part A)
+        self.plans = None
         # off every lanelet: SSv2's FollowLane calls stopEntity and runs on (vehicle
         # follow_lane_action.cpp 90-95), so the vehicle stands at its pose at speed 0; its route
         # here is a straight line from that pose, never driven (scensim issue 51)
@@ -333,9 +337,8 @@ class DefaultVehicles:
                                               torch.zeros(1, dtype=torch.float64))
             px, py, ph = (torch.as_tensor(q, dtype=torch.float64).reshape(1) for q in (px, py, ph))
             if self.chains is not None and hasattr(self.world, "route_chain"):
-                route, ids = self.world.route_chain(float(px), float(py), float(ph),
-                                                    self.route_length, pts.shape[-2],
-                                                    lanes=[lane])
+                route, ids = self._rebuild(k, d, float(px), float(py), float(ph), pts.shape[-2],
+                                           lanes=[lane])
                 self.chains[k][d] = ids
             else:
                 route = self.world.route(px, py, ph, self.route_length, pts.shape[-2])
@@ -369,8 +372,7 @@ class DefaultVehicles:
         for k, d in torch.nonzero(far).tolist():
             q = [float(v[k, d]) for v in (x, y, yaw)]
             if self.chains is not None and hasattr(self.world, "route_chain"):
-                route, ids = self.world.route_chain(*q, self.route_length, pts.shape[-2],
-                                                    lanes=self.chains[k][d])
+                route, ids = self._rebuild(k, d, *q, pts.shape[-2], lanes=self.chains[k][d])
                 self.chains[k][d] = ids
             else:
                 route = self.world.route(*[torch.tensor([v], dtype=torch.float64) for v in q],
@@ -378,6 +380,89 @@ class DefaultVehicles:
             pts[k, d] = torch.as_tensor(route, dtype=pts.dtype).reshape(pts.shape[-2], 2)
             self.s[k, d] = 0.0
         self.routes = Routes(pts, spacing=self.routes.spacing)
+
+    # --- the planned route (SSv2's RoutePlanner, scensim_batch.route_planner) ---------------
+
+    def _plan_state(self, k, d, lane):
+        """The planner's state as vehicle d of slot k is on `lane`: its plan's state on
+        entering it, else (a lanelet the plan did not foresee: a lane change's target) the
+        plan's state when it was made; None without a plan."""
+        plan = self.plans[k][d] if self.plans is not None else None
+        if plan is None:
+            return None
+        return plan.state_at(plan.ids.index(lane)) if lane in plan.ids else plan.state_at(0)
+
+    def _rebuild(self, k, d, x, y, yaw, points, lanes=None):
+        """world.route_chain from a pose, along the vehicle's planned route when it has one
+        (the plan continued from the lanelet it is on), else the default followers."""
+        from scensim_batch import route_planner as rp
+        world = self.world
+        lp = world.lanelet_pose(x, y, yaw, lanes=lanes) if lanes else None
+        lp = lp if lp is not None else world.lanelet_pose(x, y, yaw)
+        st = self._plan_state(k, d, lp[0]) if lp is not None else None
+        if st is None or st.idle:
+            if self.plans is not None:
+                self.plans[k][d] = None
+            return world.route_chain(x, y, yaw, self.route_length, points, lanes=lanes)
+        plan = rp.lookahead(world, st, lp[0], lp[1], self.route_length)
+        self.plans[k][d] = plan
+        defaults = world.following(lp[0], lp[1] + self.route_length)
+        n = min(len(defaults), len(plan.ids))
+        if defaults[:n] == plan.ids[:n]:
+            # the plan drives the default followers here: the same route, built as without one
+            return world.route_chain(x, y, yaw, self.route_length, points, lanes=lanes)
+        return world.route_chain(x, y, yaw, self.route_length, points, lanes=[lp[0]],
+                                 ids=plan.ids)
+
+    def assign(self, k, d, waypoints, x, y, yaw):
+        """SSv2's setWaypoints on vehicle d of slot k (AcquirePosition: one waypoint;
+        AssignRoute: its waypoints), (lanelet, s) each: the queue replaced, route_ kept, the
+        route rebuilt from its pose now. A vehicle off every lanelet gets none
+        (vehicle_entity.cpp 184-186, 205-206). Host-side."""
+        from scensim_batch import route_planner as rp
+        world = self.world
+        lanes = self.chains[k][d] if self.chains is not None else None
+        lp = world.lanelet_pose(x, y, yaw, lanes=lanes) if lanes else None
+        lp = lp if lp is not None else world.lanelet_pose(x, y, yaw)
+        if lp is None or bool(self.held[k, d]):
+            return False
+        if self.plans is None:
+            self.plans = [[None] * self.s.shape[1] for _ in range(self.s.shape[0])]
+        st = self._plan_state(k, d, lp[0]) or rp.RouteState()
+        st.set_waypoints(waypoints)
+        plan = rp.lookahead(world, st, lp[0], lp[1], self.route_length)
+        chain = self.chains[k][d] if self.chains is not None else None
+        if chain and lp[0] in chain:
+            ahead = chain[chain.index(lp[0]):]
+            n = min(len(ahead), len(plan.ids))
+            if ahead[:n] == plan.ids[:n]:
+                # the route it drives already: keep it as it is (SSv2 drives the same
+                # lanelets, so the same poses), only the plan is new
+                self.plans[k][d] = rp.Lookahead([lp[0]], [st])
+                return True
+        self.plans[k][d] = rp.Lookahead([lp[0]], [st])
+        pts = self.routes.points.clone()
+        route, ids = self._rebuild(k, d, x, y, yaw, pts.shape[-2], lanes=[lp[0]])
+        pts[k, d] = torch.as_tensor(route, dtype=pts.dtype).reshape(pts.shape[-2], 2)
+        self.routes = Routes(pts, spacing=self.routes.spacing)
+        self.s[k, d] = 0.0
+        if self.chains is not None:
+            self.chains[k][d] = ids
+        return True
+
+    def route_ahead(self, k, d, horizon):
+        """The lanelet ids of vehicle d's route in slot k from the lanelet it is on, out to
+        `horizon` metres along it (SSv2's getRouteLanelets cut there; 139's StopAtTrafficLight
+        reads it). [] off every lanelet or without a world with lanelets."""
+        from scensim_batch import route_planner as rp
+        if self.chains is None or self.world is None:
+            return []
+        x, y, yaw = (float(v[k, d]) for v in self.poses())
+        chain = self.chains[k][d]
+        lp = self.world.lanelet_pose(x, y, yaw, lanes=chain) if chain else None
+        if lp is None:
+            return []
+        return rp.cut(self.world.length, chain, lp[0], lp[1], horizon)
 
     def front(self, others=None):
         """Distance to the front entity on each vehicle's path, inf where none: SSv2's

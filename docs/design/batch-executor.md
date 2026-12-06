@@ -1091,3 +1091,46 @@ host, like the lane change. Plan and review: `~/nas/home/2026-12-06 K2.3 relativ
     `approximatedLength2d` (its docstring says so). Moving it onto `route_lc` is a separate
     change with its own check.
 
+## 15. Default vehicles keep a planned route (092 K2.3, AssignRouteAction part A; built 2026-12-06)
+
+Until now a default vehicle always drove the default followers. `npc._extend_routes` rebuilt
+its route from them every half route (150 m), so a route lanelet2 planned through a junction
+could not be kept, and AcquirePositionAction ended such a slot as not ported. Now each vehicle
+carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
+`scensim_batch.route_planner`. Plan and review: `~/nas/home/2026-12-06 K2.3 assign route plan
+(241)/PLAN.md` (133).
+
+- **The planner.** `RouteState` is the waypoint queue and `route_`. `route_lanelets` is
+  getRouteLanelets with updateRoute's rules:
+  - it pops the front, with every waypoint on the same lanelet, once the vehicle is at or past
+    it;
+  - it plans to the front with `lane_path` (no lane changes) when there is no route or the
+    vehicle has left it;
+  - it keeps `route_` otherwise, even after a pop or a new setWaypoints;
+  - it returns the route, then its last lanelet's default followers, or the defaults.
+- **The lookahead.** SSv2 asks the planner every frame; the batch asks only when it builds a
+  route (reset, a re-plan, a lane change's end, an action's start). `lookahead` asks lanelet
+  by lanelet, at each one's entry and at its last frame: the planner's state can change only
+  there. It returns the lanelets driven and the state on entering each, so a re-plan
+  continues from the state on the lanelet the vehicle has reached. `test_route_planner` holds
+  it to a per-frame transcription (`ssv2_ref.RoutePlannerRef`, asked every 0.25 m) on Town01:
+  150 random waypoint sets and each quirk by name.
+- **The vehicles.**
+  - `DefaultVehicles.plans` holds each vehicle's plan (None: the defaults).
+  - `assign` is setWaypoints from an action's start. It is a no-op off every lanelet. The
+    route is rebuilt from the vehicle's pose only when its lanelets change.
+  - `_rebuild` builds a re-plan's route along the plan, or as before where the plan is the
+    defaults, so such runs stay bit-identical.
+  - `route_ahead(k, d, horizon)` gives the route's lanelets from the vehicle's, out to
+    `horizon` metres. 139's StopAtTrafficLight reads it.
+  - A partial reset clears its slots' plans and takes their fresh chains.
+- **AcquirePositionAction** (NpcRouteAction) queues its one waypoint, so the vehicle drives
+  lanelet2's route through a junction (t1, t2 and i3 in `test_npc_acquire_*`, which were
+  expected failures or refusals). `ROUTE_PLAN_NOT_PORTED` is gone.
+- **Limits:**
+  - A lane change's target lanelet is not on the plan. There the plan continues from its state
+    when it was made: an approximation, rare with a route.
+  - AssignRouteAction itself is part B.
+  - The ego's route polyline is still the chords between its waypoints (no
+    `route_through`): open, a separate item (133).
+
