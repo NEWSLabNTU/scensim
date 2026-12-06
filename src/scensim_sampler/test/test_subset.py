@@ -161,7 +161,7 @@ class Static(unittest.TestCase):
         p.write_text(edit(p.read_text()))
         return Path(d) / "cs6_cut_out_stopped_car_dist.xosc"
 
-    def test_cs6s_stopped_car_is_a_prop_with_no_behaviour_condition(self):
+    def test_cs6s_stopped_car_needs_no_behaviour_or_executor(self):
         # the lead given a behaviour model, so a default-controller condition could only be
         # the stopped car's
         lead = '<Property name="isBlind" value="true"/>'
@@ -171,7 +171,8 @@ class Static(unittest.TestCase):
             self.assertTrue(v.compiles)
             self.assertEqual(v.static, {"stopped"})
             self.assertFalse([c for c in v.conditions if c.startswith("SSv2's default")])
-            self.assertIn("scensim.static: " + subset.EXECUTOR_PENDING_REASON, v.conditions)
+            # the batch runs it as SSv2's default vehicle at maxSpeed 0 (092 K2.3)
+            self.assertNotIn("scensim.static: " + subset.EXECUTOR_PENDING_REASON, v.conditions)
             self.assertIn("behaviour model scensim.behaviour:lead: a batched form of the model",
                           v.conditions)
 

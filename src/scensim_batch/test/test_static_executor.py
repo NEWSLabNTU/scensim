@@ -123,7 +123,7 @@ class Run(unittest.TestCase):
         if cls.world is None:
             return
         c, run = batch_run(cls.world, XOSC, n=2)
-        cls.c, cls.run = c, run
+        cls.c, cls.brun = c, run
         p, f = run.defaults.index(c.index("parked")), run.defaults.index(c.index("follower"))
         cls.trace = []
         from scensim_batch.storyboard import RUNNING, COMPLETE
@@ -170,8 +170,8 @@ class Run(unittest.TestCase):
 
     def test_success_at_25_s(self):
         from scensim_batch.storyboard import OUTCOMES
-        self.assertEqual(OUTCOMES[int(self.run.storyboard.outcome[0])], "success")
-        self.assertEqual(OUTCOMES[int(self.run.storyboard.outcome[1])], "success")
+        self.assertEqual(OUTCOMES[int(self.brun.storyboard.outcome[0])], "success")
+        self.assertEqual(OUTCOMES[int(self.brun.storyboard.outcome[1])], "success")
 
 
 if __name__ == "__main__":
