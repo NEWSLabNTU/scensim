@@ -93,7 +93,8 @@ with `world_endpoint:=tcp://192.168.71.1:<world port>`. Only the world protocol 
 ego's sensors and vehicle interface stay ROS topics on this host. A non-loopback bind logs
 a warning that names the address. **The world protocol has no authentication**, so bind it only
 on a trusted, isolated LAN, as [for CARLA](carla.md#carla-as-a-service-for-another-machine),
-whose section also explains the 15 s lease of a remote client that dies.
+whose section also explains the 15 s lease of a remote client that dies and the other ports,
+which stay on `127.0.0.1` unless opened (#179).
 
 ## If it does not work
 

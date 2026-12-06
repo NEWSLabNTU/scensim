@@ -24,12 +24,12 @@ source install/setup.bash
 
 # First: the ego stack, in the same ROS domain SSv2 will run in. Wait for Autoware's
 # ADAPI services to come up before starting a scenario.
-play_launch launch --web-addr 0.0.0.0:8082 \
+play_launch launch --web-addr 127.0.0.1:8082 \
     scensim_launch ego_av.launch.xml \
     map_path:=$PROJECT/data/carla-autoware-bridge/Town01
 
 # Then, per scenario run:
-play_launch launch --web-addr 0.0.0.0:8081 \
+play_launch launch --web-addr 127.0.0.1:8081 \
     scenario_test_runner scenario_test_runner.launch.py \
     scenario:=/path/to/scenario.xosc \
     architecture_type:=awf/universe/20250130 \

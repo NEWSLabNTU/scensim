@@ -170,6 +170,9 @@ ROS_DOMAIN_ID=2 play_launch launch \
     relay:=tcp://<simulation host>:5560
 ```
 
+(From another host, the simulation host opens its relay with `relay.bind`; it listens on
+`127.0.0.1` otherwise, #179.)
+
 What happens:
 
 - **Start.** The bridge spawns the vehicle with physics on, parked, and with CARLA

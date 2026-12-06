@@ -102,7 +102,10 @@ tick waits for every one, and misses are counted per follower. ns-3 emulating th
 lockstep with the world is one (2026-coop-perception phase 024): it acknowledges a frame once
 it has run the network up to the next frame's time, so the world never runs ahead of the
 network. A follower outside scensim's network namespace needs the gate bound on an address it
-can reach (`SCENSIM_TICK_GATE=0.0.0.0:7410`).
+can reach: the host setting `tick_gate.bind` (the stack binds the gate there, default
+127.0.0.1), or `SCENSIM_TICK_GATE=<address>:7410` for a world server started by hand. Name
+that one address rather than `0.0.0.0`: the gate has no authentication, and a gate beyond
+loopback logs a `WARN` (#179).
 
 **Commands on the gate** (roadmap 092 K12). A follower that moves entities (an attachment with
 `commands:`, a behaviour model on the truth stream) appends their commands to its

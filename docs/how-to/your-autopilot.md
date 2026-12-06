@@ -211,7 +211,9 @@ The YAML's keys: [The agent SDK, `ros_adapter`](../reference/agent-sdk.md#ros_ad
 
 `kind: none` starts nothing: the stack waits for nothing either, and the run waits for
 the entity's agent to register with the relay. Run your agent against the seat's relay
-port (`scensim seat show`, `relay 5560` on seat 0), on this host or another:
+port (`scensim seat show`, `relay 5560` on seat 0), on this host or another (from another
+host, open the relay with `relay.bind` in the simulation host's `host.yaml`: it listens on
+`127.0.0.1` otherwise; #179):
 
 ```bash
 python3 -m my_pilot --relay tcp://localhost:5560 --entity ego
