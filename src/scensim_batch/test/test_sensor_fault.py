@@ -83,5 +83,80 @@ class Compiles(unittest.TestCase):
             compiled(cs4("sensor_dropout entity=ego sensor=ecu.wheel_speed.xx duration=1"))
 
 
+def run_of(c, component=None):
+    from scensim_batch import core
+    comp = component if component is not None else ecu_batch.load_batch(Accel, {}, {},
+                                                                         [1] * c.n)
+    return core.BatchRun(c, StraightWorld(), PointMass(c.n), comp, route_length=2000.0)
+
+
+def started(c):
+    """The fault action's executions per slot so far."""
+    return c.storyboard.count[id(c.storyboard.by_name("action", "fault"))]
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class Window(unittest.TestCase):
+    """B2: `obs["sensor_ok"]["top"]` is False for exactly round(duration / dt) steps: the
+    observations stamped in (onset, onset + duration], onset the time of the tick that started
+    the action (seats: the measurements stamped after the frame the fault was asked at, through
+    its end, sim_vehicle_interfaces Fault.srv). The first masked step is the one after the
+    start; elsewhere, and in every slot without the fault, True."""
+
+    def window(self, dt, recs, steps):
+        c = compiled(recs=recs)
+        n = c.n
+        run = run_of(c)
+        obs = run.reset()
+        self.assertEqual(obs["sensor_ok"]["top"].tolist(), [True] * n)
+        start, masked = [None] * n, [[] for _ in range(n)]
+        for k in range(1, steps + 1):
+            obs = run.step(cmds(n, 0.0), dt)
+            ok = obs["sensor_ok"]["top"]
+            self.assertEqual(ok.dtype, torch.bool)
+            for s in range(n):
+                if start[s] is None and int(started(c)[s]) > 0:
+                    start[s] = k
+                if not bool(ok[s]):
+                    masked[s].append(k)
+        return start, masked
+
+    def test_the_window_is_round_duration_over_dt_steps_after_the_start(self):
+        start, masked = self.window(0.05, ({"values": {}}, {"values": {"fault_duration": 0.8}}),
+                                    200)
+        for s, d in ((0, 1.5), (1, 0.8)):
+            self.assertIsNotNone(start[s])
+            self.assertEqual(masked[s], list(range(start[s] + 1, start[s] + 1 + round(d / 0.05))),
+                             s)
+        self.assertEqual(len(masked[0]), 30)
+
+    def test_a_step_that_does_not_add_up_exactly_still_gives_the_count(self):
+        dt = 1 / 60          # sums of it are not exact in a double
+        start, masked = self.window(dt, ({"values": {}},), 400)
+        self.assertEqual(masked[0], list(range(start[0] + 1, start[0] + 91)))
+
+    def test_a_reset_clears_the_slots_fault(self):
+        c = compiled(recs=({"values": {}}, {"values": {}}))
+        run = run_of(c)
+        run.reset()
+        for _ in range(200):
+            obs = run.step(cmds(2, 0.0), DT)
+            if not bool(obs["sensor_ok"]["top"].any()):
+                break
+        self.assertEqual(obs["sensor_ok"]["top"].tolist(), [False, False])
+        obs = run.reset(torch.tensor([True, False]))
+        self.assertEqual(obs["sensor_ok"]["top"].tolist(), [True, False])
+        obs = run.step(cmds(2, 0.0), DT)
+        self.assertEqual(obs["sensor_ok"]["top"].tolist(), [True, False])
+
+    def test_a_scenario_without_a_fault_has_no_sensor_ok(self):
+        from scensim_batch import compile as C
+        cs2 = HERE.parents[1] / "scensim_sampler" / "examples" / "cases" / \
+            "cs2_lead_brakes_wet_night.xosc"
+        c = C.compile_scenario(cs2, [{"values": {}}], StraightWorld(), provides=NIGHT)
+        obs = run_of(c).reset()
+        self.assertNotIn("sensor_ok", obs)
+
+
 if __name__ == "__main__":
     unittest.main()
