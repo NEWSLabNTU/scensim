@@ -21,10 +21,14 @@ pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
 # anything left in the group, zombies excluded (scensim.groups.group_alive's rule, issue 153):
 # /proc/<pid>/stat after the command's ") " is state, ppid, pgrp, ... Read through cat: a
 # process that exits between the glob and the read is a missing file, which cat skips and
-# awk would abort on (exit 2, "gone", and nothing stopped)
+# awk would abort on. Fail safe: only awk's own "none found" (1) is gone; a found one (0) or
+# any error is alive, so a scan that cannot read /proc escalates to SIGTERM and SIGKILL
+# instead of exiting 0 with nothing signalled. awk's status is taken from PIPESTATUS, so
+# cat's exit 1 (some file gone) never counts, with or without pipefail.
 alive() {
     cat /proc/[0-9]*/stat 2>/dev/null | awk -v g="$pgid" '{ sub(/.*\) /, ""); split($0, f, " ") }
         f[1] != "Z" && f[3] == g { found = 1 } END { exit !found }'
+    [ "${PIPESTATUS[1]}" -ne 1 ]
 }
 wait_gone() {
     local end=$(( $(date +%s) + $1 ))
