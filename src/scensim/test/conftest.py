@@ -182,19 +182,19 @@ def run_seed_bridge(monkeypatch):
 def carla_serving(monkeypatch):
     """No CARLA in these tests: a stack whose host settings name no CARLA (no root, the
     default start mode) takes the port as external, as before G39 refused it; a test that
-    sets either gets the real decision. Nothing is probed unless a test passes its own probe:
-    a CARLA on the host (a run beside the gate) must not decide a test (#182)."""
+    sets either gets the real decision. Such a stack probes nothing unless the test passes its
+    own probe: a CARLA on the host (a run beside the gate) must not decide a test (#182)."""
     from scensim import simulator, stack
 
     def nothing_serves(host, port, timeout=3.0):
         return simulator.FREE, None
 
     def decide(carla, mode=None, probe_fn=nothing_serves, launch=None):
-        if probe_fn is simulator.probe:   # stack.plan passes the real one by default
-            probe_fn = nothing_serves
         if mode is None and not (carla or {}).get("root") and \
                 (carla or {}).get("start", "auto") == "auto":
             mode = "external"
+            if probe_fn is simulator.probe:   # stack.plan passes the real one by default
+                probe_fn = nothing_serves
         return simulator.decide(carla, mode, probe_fn, launch=launch)
     monkeypatch.setattr(stack, "CARLA_DECIDE", decide)
 
