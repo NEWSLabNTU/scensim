@@ -218,7 +218,8 @@ asset.
 **Gaps found.**
 
 - **A fault hook on the vehicle side**, per sensor and actuator. The fault hook is a
-  specification: the fault names, the parameters, and the record.
+  specification: the fault names, the parameters, and the record. `sensor-faults.md` drafts it,
+  with the path through the relay and the batch mask (not built).
 - **SSv2 itself warns that `CustomCommandAction` is not portable.** That is acceptable here:
   the command is named `scensim.fault`, and another engine refuses it by name rather than
   misreading it.
