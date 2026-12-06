@@ -52,6 +52,12 @@ Config (JSON or YAML, all optional):
                                    # without a map
     world: ros                     # fake: a kinematic car and no ROS (scensim-agent check, tests)
     fake_realtime: true            # the fake car ticks itself (false: the caller advances it)
+    lockstep: false                # true: one command per frame, on that frame's inputs,
+                                   # stamped with its odometry's stamp (scensim #201; acb
+                                   # applies it before answering the tick gate); rate_hz is
+                                   # refused with it, the rate is the frame rate
+    lockstep_input_wait_ms: 300    # how long a frame waits for its velocity report and lidar
+    lockstep_log: ""               # one JSON line per command in lockstep, empty for none
 
 Phases: IDLE after a reset, DRIVING once a goal has a route, ARRIVED at the goal, STOPPED on
 stop, IDLE on clear_goal. A goal with no route (off the map, unreachable) fails the command
@@ -96,6 +102,9 @@ DEFAULTS = {
     "world": "ros",
     "fake_realtime": True,
     "use_sim_time": True,
+    "lockstep": False,
+    "lockstep_input_wait_ms": 300.0,
+    "lockstep_log": "",
 }
 ODOM_TOPICS = {"carla": "/carla/ground_truth/odom", "isaac": "/ground_truth/odom"}
 # the Tesla Model 3's, when no spec can be read
@@ -367,6 +376,57 @@ class FakeWorld:
         self._stop.set()
 
 
+class FrameTrigger:
+    """Lockstep's clock (scensim #201): a new odometry stamp names a frame; the frame is
+    computed once, when every other input named in `inputs` carries a stamp at least the
+    frame's, or when `wait_s` has run out, the late ones then named as misses. Stamps are
+    integer nanoseconds, the header's, never a float."""
+
+    def __init__(self, inputs, wait_s, clock=time.monotonic):
+        self.inputs = tuple(inputs)
+        self.wait_s = float(wait_s)
+        self.clock = clock
+        self._latest = {}
+        self._done = None
+        self._cv = threading.Condition()
+
+    def seen(self, name, stamp_ns):
+        with self._cv:
+            if stamp_ns > self._latest.get(name, -1):
+                self._latest[name] = stamp_ns
+                self._cv.notify_all()
+
+    def latest(self, name):
+        with self._cv:
+            return self._latest.get(name)
+
+    def _new_frame(self):
+        k = self._latest.get("odom")
+        return k is not None and (self._done is None or k > self._done)
+
+    def next_frame(self, timeout=None):
+        """(frame stamp, late inputs), or None when no new frame came within `timeout`."""
+        with self._cv:
+            if not self._cv.wait_for(self._new_frame, timeout=timeout):
+                return None
+            k = self._latest["odom"]
+            deadline = self.clock() + self.wait_s
+
+            def ready():
+                return all(self._latest.get(n, -1) >= k for n in self.inputs)
+            while not ready():
+                left = deadline - self.clock()
+                if left <= 0:
+                    break
+                self._cv.wait(left)
+            self._done = k
+            return k, [n for n in self.inputs if self._latest.get(n, -1) < k]
+
+
+def _stamp_ns(stamp):
+    return int(stamp.sec) * 1_000_000_000 + int(stamp.nanosec)
+
+
 class RosWorld:
     """The vehicle interface in the pilot's ROS domain: the pose and speed in, Autoware's
     control commands out, on a sim-time timer."""
@@ -411,7 +471,20 @@ class RosWorld:
         }
         rate = max(float(cfg["rate_hz"]), 20.0)
         self.period = 1.0 / rate   # s between control commands (at most 50 ms)
-        n.create_timer(self.period, self._timer)
+        # lockstep (scensim #201): one command per frame, on the frame's inputs, instead of
+        # the timer; the frame thread starts with the executor's
+        self.trigger = None
+        self.frame = None        # lockstep: (the frame's stamp in ns, its late inputs)
+        self.log_fields = {}     # lockstep: the agent's state for this command's log line
+        self._lock_log = None
+        if cfg.get("lockstep"):
+            inputs = ["velocity"] + (["lidar"] if aeb is not None and aeb.source == "lidar"
+                                     else [])
+            self.trigger = FrameTrigger(inputs, float(cfg["lockstep_input_wait_ms"]) / 1e3)
+            if cfg.get("lockstep_log"):
+                self._lock_log = open(cfg["lockstep_log"], "a", buffering=1)
+        else:
+            n.create_timer(self.period, self._timer)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(n)
         self.entity = entity
@@ -431,14 +504,39 @@ class RosWorld:
         elif aeb is not None:
             self._truth_node(aeb, cfg, log)
         threading.Thread(target=self._executor.spin, daemon=True).start()
-        log.info(f"pose from {self.topic}; commands at {rate:.0f} Hz of "
-                 f"{'simulation' if cfg['use_sim_time'] else 'wall'} time")
+        self._stopping = threading.Event()
+        if self.trigger is not None:
+            threading.Thread(target=self._frames, daemon=True).start()
+            log.info(f"pose from {self.topic}; lockstep: one command per frame on the frame's "
+                     f"{', '.join(['odometry', *self.trigger.inputs])}, stamped with its "
+                     f"odometry's stamp (waiting up to {self.trigger.wait_s * 1e3:.0f} ms; "
+                     "scensim #201)")
+        else:
+            log.info(f"pose from {self.topic}; commands at {rate:.0f} Hz of "
+                     f"{'simulation' if cfg['use_sim_time'] else 'wall'} time")
+
+    def _frames(self):
+        """Lockstep: each new frame, once, when its inputs are in."""
+        while not self._stopping.is_set():
+            r = self.trigger.next_frame(timeout=0.5)
+            if r is None:
+                continue
+            self.frame = r
+            if r[1]:
+                self._warn_once(f"late-{','.join(r[1])}",
+                                f"lockstep: frame {r[0]}: {', '.join(r[1])} not in within "
+                                f"{self.trigger.wait_s * 1e3:.0f} ms; computed on the newest "
+                                "(logged per frame)")
+            if self.on_tick:
+                self.on_tick(r[0] * 1e-9)
 
     @staticmethod
     def _seconds(stamp):
         return stamp.sec + stamp.nanosec * 1e-9
 
     def _on_odom(self, msg):
+        if self.trigger is not None:
+            self.trigger.seen("odom", _stamp_ns(msg.header.stamp))
         p, q = msg.pose.pose.position, msg.pose.pose.orientation
         tw = msg.twist.twist.linear
         with self._lock:
@@ -446,6 +544,8 @@ class RosWorld:
                           math.hypot(tw.x, tw.y), self.now())
 
     def _on_velocity(self, msg):
+        if self.trigger is not None:
+            self.trigger.seen("velocity", _stamp_ns(msg.header.stamp))
         with self._lock:
             self._speed = (float(msg.longitudinal_velocity), self.now())
 
@@ -493,6 +593,8 @@ class RosWorld:
             pts = aeb_ttc.to_base_link(pts, *mount)
         with self._lock:
             self._cloud = (pts, self.now())
+        if self.trigger is not None:
+            self.trigger.seen("lidar", _stamp_ns(msg.header.stamp))
 
     def _truth_node(self, aeb, cfg, log):
         """truth_debug: the scenario domain's truth stream, on a second context (the pilot's
@@ -576,6 +678,19 @@ class RosWorld:
     def publish(self, cmd):
         m = self.m
         stamp = self.node.get_clock().now().to_msg()
+        if self.trigger is not None and self.frame is not None:
+            # the frame's own stamp, the odometry's to the nanosecond: acb matches it exactly
+            from builtin_interfaces.msg import Time
+            k = self.frame[0]
+            stamp = Time(sec=k // 1_000_000_000, nanosec=k % 1_000_000_000)
+            if self._lock_log is not None:
+                import json
+                t = self.trigger
+                self._lock_log.write(json.dumps({
+                    "frame_ns": k, "late": self.frame[1],
+                    "inputs_ns": {n: t.latest(n) for n in ("odom", *t.inputs)},
+                    "steer": cmd.steer, "accel": cmd.accel, "velocity": cmd.velocity,
+                    **self.log_fields}) + "\n")
         c = m["Control"]()
         c.stamp = c.control_time = stamp
         c.lateral.stamp = c.lateral.control_time = stamp
@@ -596,8 +711,11 @@ class RosWorld:
         self.pub["hazard"].publish(h)
 
     def close(self):
+        self._stopping.set()
         self._executor.shutdown()
         self.node.destroy_node()
+        if self._lock_log is not None:
+            self._lock_log.close()
 
 
 # --- the agent -----------------------------------------------------------------------------
@@ -610,6 +728,11 @@ class SimplePilotAgent(scensim_agent.Agent):
     def __init__(self, config=None):
         super().__init__(config)
         self.cfg = {**DEFAULTS, **{k: v for k, v in self.config.items() if k in DEFAULTS}}
+        if self.cfg["lockstep"] and "rate_hz" in self.config:
+            raise ValueError("simple_pilot: rate_hz with lockstep: in lockstep the pilot "
+                             "answers each frame once, so its rate is the frame rate; drop "
+                             "rate_hz (scensim #201)")
+        self._relay = []   # lockstep: relay commands taken since the last frame (logged)
         self.wheel_base, self.max_steer, self.spec_hash = vehicle_geometry(self.cfg, self.log)
         self.aeb = None
         if self.cfg.get("aeb_ttc"):
@@ -663,6 +786,11 @@ class SimplePilotAgent(scensim_agent.Agent):
                                       f"{self.aeb.events[0]['gap_m']} m, ttc "
                                       f"{self.aeb.events[0]['ttc_s']} s, "
                                       f"{self.aeb.events[0]['v']} m/s")
+            if self.cfg["lockstep"]:
+                self.world.log_fields = {
+                    "mode": self.mode, "integral": self.ctl.integral,
+                    "limit": self.ctl.limit, "relay": self._relay}
+                self._relay = []
             self.world.publish(cmd)
             if self.mode == "drive" and cmd.arrived:
                 self.mode = "hold"
@@ -731,6 +859,7 @@ class SimplePilotAgent(scensim_agent.Agent):
         with self._ctl:
             self.ctl.set_path(path)
             self.mode = "drive"
+            self._relay.append("set_goal")   # lockstep: takes effect from the next frame
         self.report(P.DRIVING, detail="")
         self.log.info(f"driving {path.end:.0f} m to ({goal['x']:.1f}, {goal['y']:.1f}) through "
                       f"{len(waypoints)} waypoint(s)")
