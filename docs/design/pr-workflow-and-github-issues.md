@@ -62,12 +62,14 @@ rebuilt on a schedule and when a dependency moves. Build caching: sccache with t
 backend (a hosted runner's path is the same every job, so cache keys hit).
 
 **The gate attestation** (133, 2026-12-03; `scripts/check_gate_attestation.py`) attests the
-PR's own change, not a tree. The change is the PR's diff outside `docs/` from its merge-base
-with the base branch, as `git patch-id --stable`; the gated commit's (`gate ok <sha>`, against
-its own merge-base) must equal the PR head's. A rebase that applies cleanly keeps the change,
-so the attestation carries over; a rebase that resolved a conflict in code changes it, and the
-PR needs a re-gate. A PR whose diff outside `docs/` is empty needs no line and passes saying
-so. The line's driver (`driver <sha8>`, issue #109) must be the gated commit, without
+PR's own change, not a tree. The change is the PR's diff from its merge-base with the base
+branch, documentation left out, as `git patch-id --stable`; the gated commit's (`gate ok <sha>`,
+against its own merge-base) must equal the PR head's. Documentation is the queue lane's rule,
+`scripts/ci_docs_only.py` (#210): a `.md` file under `docs/` or at the top level, or an issue
+or PR template, that no test reads. A rebase that applies cleanly keeps the change, so the
+attestation carries over; a rebase that resolved a conflict in code changes it, and the PR
+needs a re-gate. A PR that changes only documentation needs no line and passes saying so; a
+document a test reads counts as code, as in the queue lane. The line's driver (`driver <sha8>`, issue #109) must be the gated commit, without
 `+edited`. A gate run from a stale or edited checkout's gate.sh does not attest (#116). A gated
 commit branched before #109, whose own gate.sh writes no driver field, needs none. A line that
 has one must still name the gated commit. Integration with the new `main` is the queue lane's job.

@@ -6,14 +6,17 @@ lanes included, which CI does not run) and pastes the gate's summary line into t
 
     gate ok <sha> tree <tree8> on <host> <time>: lint build test check clean; ...
 
-The line attests the PR's own change, not a tree. The change is the diff outside docs/ from the
-merge-base with the base branch to the commit, as `git patch-id --stable`; the gated commit's
-(from its own merge-base) must equal the PR head's. So:
+The line attests the PR's own change, not a tree. The change is the diff of every path that is
+not documentation, from the merge-base with the base branch to the commit, as `git patch-id
+--stable`; the gated commit's (from its own merge-base) must equal the PR head's. Documentation
+is scripts/ci_docs_only.py's, the queue lane's own rule (#210): a .md file under docs/ or at the
+top level, or an issue or PR template, that no test reads. So:
 
   - a rebase that applies cleanly keeps the change, and the attestation carries over;
   - a rebase that resolved a conflict in code changes it: the PR needs a re-gate;
   - docs commits beside the gated code change nothing;
-  - a PR whose diff outside docs/ is empty (docs only) needs no line, and passes saying so;
+  - a PR that changes only documentation (docs only) needs no line, and passes saying so;
+  - a document a test reads is code here, as in the queue lane: changing it needs a gate;
   - a `gate FAILED` line never counts;
   - the line's driver (#109: `driver <sha8>[+edited]`, the commit whose gate.sh ran) must be
     the gated commit, unedited: each gate runs from a fresh worktree at the gated commit, so
@@ -36,12 +39,14 @@ import json
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 LINE = re.compile(r"^\s*`?gate ok (?P<sha>[0-9a-f]{40})\b(?P<rest>.*)")
 DRIVER = re.compile(r"; driver (?P<driver>[^;\s]+);")
 # what #109 put in scripts/gate.sh's summary line: a gate.sh with it writes the driver field
 DRIVER_CODE = "; driver $driver;"
-OUTSIDE_DOCS = [".", ":(exclude)docs"]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ci_docs_only  # noqa: E402  (the queue lane's documentation rule, #210)
 
 
 def lines(body):
@@ -87,11 +92,27 @@ def is_commit(sha):
     return git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", ok=True) is not None
 
 
+_READ = {}
+
+
+def read_by_tests():
+    """ci_docs_only.read_by_tests of this checkout, once."""
+    if "map" not in _READ:
+        _READ["map"] = ci_docs_only.read_by_tests(Path(git("rev-parse", "--show-toplevel").strip()))
+    return _READ["map"]
+
+
 def change(sha, base):
-    """The commit's change outside docs/ since its merge-base with base: a patch-id, or None
-    when that diff is empty."""
+    """The commit's change since its merge-base with base, documentation left out (#210): a
+    patch-id, or None when only documentation changed."""
     mb = git("merge-base", base, sha).strip()
-    diff = git("diff", "--binary", mb, sha, "--", *OUTSIDE_DOCS)
+    names = git("diff", "--name-only", "--no-renames", mb, sha).splitlines()
+    keep = [p for p in names
+            if p.strip() and not ci_docs_only.unread_documentation(p, read_by_tests())]
+    if not keep:
+        return None
+    diff = git("diff", "--binary", "--no-renames", mb, sha, "--",
+               *(f":(literal){p}" for p in keep))
     if not diff.strip():
         return None
     out = subprocess.run(["git", "patch-id", "--stable"], input=diff, capture_output=True,
@@ -103,8 +124,9 @@ def verdict(body, head, base, draft=False, fetch=None):
     """(ok, message)."""
     mine = change(head, base)
     if mine is None:
-        return True, ("gate attestation: docs only (no change outside docs/ since the "
-                      f"merge-base with {base}); no gate line needed")
+        return True, ("gate attestation: docs only (only documentation no test reads, "
+                      f"scripts/ci_docs_only.py's rule, since the merge-base with {base}); no "
+                      "gate line needed")
     found = lines(body)
     why = []
     for sha in found:
@@ -119,7 +141,7 @@ def verdict(body, head, base, draft=False, fetch=None):
             continue
         if change(sha, base) == mine:
             return True, (f"gate attestation: attested by the gate of {sha[:8]} (same change "
-                          f"outside docs/, patch-id {mine[:8]})")
+                          f"outside the documentation, patch-id {mine[:8]})")
         why.append(f"gate of {sha[:8]} is of another change (a code conflict resolved in a "
                    "rebase, or another commit): re-gate")
     if not found:

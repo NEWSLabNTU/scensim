@@ -71,6 +71,13 @@ def _documentation(path: str) -> bool:
     return "/" not in path and path.endswith(".md")
 
 
+def unread_documentation(path: str, read: dict) -> bool:
+    """Whether ``path`` is documentation no test reads (``read``: ``read_by_tests``'s map), the
+    one rule for both lanes: the queue's docs-only skip here and the PR lane's gate attestation
+    (scripts/check_gate_attestation.py, #210)."""
+    return _documentation(path) and not any(path == r or path.startswith(r + "/") for r in read)
+
+
 def classify(paths, root: Path = ROOT):
     """(docs_only, why) for the changed ``paths``."""
     paths = [p.strip() for p in paths if p.strip()]
