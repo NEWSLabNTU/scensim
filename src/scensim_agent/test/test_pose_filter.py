@@ -182,3 +182,73 @@ def test_reset_forgets_the_pose():
     f, _ = run(Car(), 1.0)
     f.reset()
     assert not f.initialized and f.estimate(1.0) is None
+
+
+# --- #218: under lockstep a frame's pose is the same whatever order its inputs arrived in ----
+
+FRAME = 0.05   # s: the simulator's frame (20 Hz); the receiver every second frame (10 Hz)
+
+
+def recorded_stream(seconds=4.0, seed=21):
+    """A recorded sensor stream of a drive with a turn: [(stamp, kind, args)], the velocity
+    report every frame, a fix and a heading every second frame, stamped with their frame."""
+    rng = random.Random(seed)
+    car = Car(speed=lambda t: min(6.0, 3.0 * t), rate=lambda t: 0.25 if t > 1.5 else 0.0)
+    out = []
+    for k in range(1, int(round(seconds / FRAME)) + 1):
+        for _ in range(5):
+            car.step(0.01)
+        t = round(k * FRAME, 6)
+        if k % 2 == 0:
+            ax, ay, az = car.antenna()
+            out.append((t, "heading", (wrap(car.yaw + rng.gauss(0, SIGMA_YAW)), SIGMA_YAW ** 2)))
+            out.append((t, "fix", (ax + rng.gauss(0, SIGMA_XY), ay + rng.gauss(0, SIGMA_XY), az,
+                                   SIGMA_XY ** 2)))
+        out.append((t, "velocity", (car.speed(car.t), 0.0, car.rate(car.t))))
+    return out
+
+
+def replay(stream, receiver_first):
+    """Deliver the stream frame by frame and compute each frame once its velocity report is in
+    (lockstep). receiver_first: the frame's fix and heading arrive before its velocity report;
+    else after the frame was computed (the next frame sees them). The per-frame poses."""
+    f = PoseFilter(lever=LEVER)
+    frames = {}
+    for t, kind, args in stream:
+        frames.setdefault(t, []).append((kind, args))
+    out = []
+    for t in sorted(frames):
+        measured = [(k, a) for k, a in frames[t] if k != "velocity"]
+        velocity = [a for k, a in frames[t] if k == "velocity"]
+        if receiver_first:
+            for kind, args in measured:
+                getattr(f, kind)(t, *args)
+        for args in velocity:
+            f.velocity(t, *args)
+        e = f.estimate_frame(t)
+        out.append(None if e is None else (e.x, e.y, e.z, e.yaw, e.v, e.fix_stamp,
+                                           e.heading_stamp))
+        if not receiver_first:
+            for kind, args in measured:
+                getattr(f, kind)(t, *args)
+    return out
+
+
+def test_a_recorded_stream_replayed_in_two_arrival_orders_gives_identical_frames():
+    stream = recorded_stream()
+    a, b = replay(stream, receiver_first=True), replay(stream, receiver_first=False)
+    assert sum(x is not None for x in a) > 60
+    assert a == b                                   # bit-identical, frame by frame
+
+
+def test_a_frames_pose_folds_in_only_the_receiver_stamped_before_it():
+    stream = recorded_stream()
+    for t, e in zip(sorted({s for s, _, _ in stream}), replay(stream, receiver_first=True)):
+        if e is not None:
+            assert e[5] < t and e[6] < t            # fix_stamp, heading_stamp
+            assert t - e[5] <= 2 * FRAME + 1e-9     # and the newest of those
+
+
+def test_the_frame_estimate_of_the_same_stream_twice_is_identical():
+    stream = recorded_stream(seed=5)
+    assert replay(stream, True) == replay(stream, True)
