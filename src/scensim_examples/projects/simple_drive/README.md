@@ -12,8 +12,8 @@ autopilot that needs no Autoware.
 
 `simple_pilot` routes along the map's lanes from where the car is to the scenario's goal,
 steers by pure pursuit, holds the lanes' speed limits (and slows for curves), and stops at
-the goal. It reads the car's true pose from the simulator and drives through the same
-vehicle interface Autoware does.
+the goal. It localizes from the car's own GNSS, heading and velocity report, as a car with an
+RTK receiver does, and drives through the same vehicle interface Autoware does.
 
 **It ignores traffic**: it does not stop for red lights, other vehicles or pedestrians.
 Use it for scenarios that test the road, the map or your scenario itself; for a car that
@@ -55,8 +55,8 @@ Each run prints one line, `passed  <run id>  <run directory>`, and exits 0.
 ## On Isaac Sim
 
 The same pilot drives on Isaac: set `simulator: isaac` and add the USD assets, as the
-`isaac_first_drive` example does. There the car's pose comes from the Isaac world server's
-ground truth, which the stack turns on for a `simple` pilot.
+`isaac_first_drive` example does. There the car's pose comes from the same sensors, which the
+Isaac world server publishes for the car.
 
 What each host makes for the testbench (the fetched assets' links, `state/`, the runs)
 is kept outside the package, under the log root; nothing of it is committed.

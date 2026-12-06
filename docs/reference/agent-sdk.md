@@ -339,8 +339,14 @@ It is what the `simple` pilot runs (the `simple_drive` example testbench).
   `max_speed_kmh` and what each curve ahead allows, and brakes to stop at the goal.
 - **Publish.** `/control/command/control_cmd` (steering, acceleration, target speed), gear
   `DRIVE`, indicators and hazards `NO_COMMAND`, at `rate_hz` (30) of simulation time.
-- **Pose.** The car's true pose, `odom_topic`: CARLA's `/carla/ground_truth/odom`, Isaac's
-  `/ground_truth/odom` (the stack turns it on for a `simple` pilot). It does not localize.
+- **Pose.** From the car's own sensors, as a car with an RTK receiver localizes: the GNSS fix
+  (`gnss_topic`, placed in the map frame by the map's projector and moved from the antenna to
+  the car along its mount, read from TF), the receiver's two-antenna heading (`ins_topic`) and
+  the car's velocity report, fused in a small Kalman filter at each reading's own time. Until
+  the first fix and heading arrive there is no pose and the pilot holds the car. With
+  `pose_source: truth_debug` it reads the true pose instead (`odom_topic`: CARLA's
+  `/carla/ground_truth/odom`, Isaac's `/ground_truth/odom`): a debug pilot, which warns and
+  names itself `simple_pilot (truth_debug)`.
 - **It ignores traffic.** No traffic lights, no other road users. For a car that obeys the
   road, use Autoware.
 
@@ -363,7 +369,10 @@ On CARLA the vehicle bridge attaches only once the car's description is publishe
 [What CARLA's vehicle bridge waits for](../how-to/your-autopilot.md#what-carlas-vehicle-bridge-waits-for));
 the `simple` pilot's launch starts it.
 
-Config keys: `map_path`, `sim` (`carla` | `isaac`), `odom_topic` (by `sim`), `vehicle`
+Config keys: `map_path`, `sim` (`carla` | `isaac`), `pose_source` (`sensors` |
+`truth_debug`), `gnss_topic` (`/sensing/gnss/gnss_link/nav_sat_fix`), `ins_topic`
+(`/autoware_orientation`), `gnss_frame` (`gnss_link`), `odom_topic` (truth_debug only; by
+`sim`), `vehicle`
 (tesla_model3: its spec gives `wheel_base` and `max_steer_angle`, which the config may set
 itself), `rate_hz` (30), `max_speed_kmh` (50), `default_speed_limit_kmh` (30, for a lane
 without one), `lateral_accel` (2.0 m/s^2 in curves), `accel_max` (1.5), `decel` (2.0),
