@@ -18,8 +18,9 @@ ManeuverGroup::start does. Porting it found two more differences:
   sibling's startTransition fired a tick late, even in a group of one execution;
 - the batch resolved a bare element name anywhere in the storyboard, where SSv2 resolves it
   only through the referring element's own scopes and needs `group::maneuver` for a sibling's
-  (scope.cpp lookupFrame). The batch now resolves prefixed names (`Storyboard.by_ref`). Its
-  bare-name lookup is still wider than SSv2's (it accepts a file SSv2 refuses): #194.
+  (scope.cpp lookupFrame). The batch now resolves prefixed names. Its bare-name lookup was
+  still wider than SSv2's (it accepted a file SSv2 refuses) until #194 ported SSv2's scope
+  walk (`scensim_sampler.scope`, `Storyboard.resolve`).
 
 The acceptance ran without a GPU. Scenario `scenarios/projects/k23_repeat_group` was run on
 SSv2's own simple_sensor_simulator, CPU only, from the gate tree's install (fork f8f3a1a4),
