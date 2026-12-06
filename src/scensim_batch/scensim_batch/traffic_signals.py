@@ -277,6 +277,135 @@ class TrafficSignals:
         self.by_name[controller].change_to_name(phase, now, self.state)
 
 
+class BatchSignals:
+    """The torch form of `TrafficSignals` over N slots: what an NPC reads, each light's stop flag
+    `stop` [N, L] (L = `lights`, the export's light ways in its order), and each controller's
+    phase per slot. Held to the scalar classes slot by slot (test_traffic_signals_batch).
+
+    A light's stop flag is all its state needs: a light requires a stop when it holds a stop
+    bulb, so adding bulbs ORs the flag and clearing them drops it. A controller is three [N]
+    tensors: its phase (-1 for SSv2's end()), the time the phase started and the referenced
+    begin time (NaN for none). Each method takes a mask [N] and never reads a tensor back to
+    the host. `controllers`: the scalar `Controller`s, which this checks as TrafficSignals does
+    (references and cycle times) and compiles; ids and names are resolved here, so a bad one
+    is refused when the scenario compiles."""
+
+    def __init__(self, controllers, export, n, device=None):
+        import torch
+        self.torch, self.n, self.device = torch, n, device
+        self.ids = SignalState(export)
+        TrafficSignals(controllers, SignalState(export))     # references, cycle times, observers
+        self.lights = list(export.get("light_ways", []))
+        self._col = {light: i for i, light in enumerate(self.lights)}
+        self.controllers = list(controllers)
+        self.by_name = {c.name: i for i, c in enumerate(self.controllers)}
+        f64 = dict(dtype=torch.float64, device=device)
+        # per controller, per phase: the columns its states clear, and (columns, stop) it adds
+        self._phases = [[self._compile_phase(p) for p in c.phases] for c in self.controllers]
+        self._dur = [torch.tensor([p.duration for p in c.phases] or [0.0], **f64)
+                     for c in self.controllers]
+        self._observers = [[(self.by_name[o.name], o.delay) for o in c.observers]
+                           for c in self.controllers]
+        self.cur = [torch.full((n,), -1, dtype=torch.int64, device=device) for _ in self.controllers]
+        self.started = [torch.full((n,), DBL_MIN, **f64) for _ in self.controllers]
+        self.begin = [torch.full((n,), float("nan"), **f64) for _ in self.controllers]
+        self.stop = torch.zeros(n, len(self.lights), dtype=torch.bool, device=device)
+
+    def _cols(self, any_id):
+        return self.torch.tensor([self._col[x] for x in self.ids.lights(any_id)],
+                                 dtype=self.torch.int64, device=self.device)
+
+    def _compile_phase(self, phase):
+        gt = [s for s in phase.states if s.ground_truth]
+        clear = [self._cols(s.id) for s in gt]
+        add = [(self._cols(s.id), requires_stop(parse_state(s.state))) for s in gt]
+        return clear, add
+
+    def _mask_cols(self, cols, m, value):
+        """stop[m, cols] = value."""
+        sub = self.stop[:, cols]
+        mm = m.unsqueeze(1).expand_as(sub)
+        self.stop[:, cols] = (sub | mm) if value else (sub & ~mm)
+
+    def reset(self, mask):
+        """A slot's episode starts: every controller at end(), no light holds a bulb."""
+        t = self.torch
+        for i in range(len(self.controllers)):
+            self.cur[i] = t.where(mask, t.full_like(self.cur[i], -1), self.cur[i])
+            self.started[i] = t.where(mask, t.full_like(self.started[i], DBL_MIN), self.started[i])
+            self.begin[i] = t.where(mask, t.full_like(self.begin[i], float("nan")), self.begin[i])
+        self.stop = self.stop & ~mask.unsqueeze(1)
+
+    def _change_to(self, i, nxt, now, m):
+        """Controller i's changeTo(nxt) where m: observers armed on phase 0, the current
+        phase's states cleared, then the next one's evaluated (clear all, then add)."""
+        t = self.torch
+        first = m & (nxt == 0)
+        for j, delay in self._observers[i]:
+            self.begin[j] = t.where(first, now + delay, self.begin[j])
+        for k, (clear, _add) in enumerate(self._phases[i]):
+            mk = m & (self.cur[i] == k)
+            for cols in clear:
+                self._mask_cols(cols, mk, False)
+        self.started[i] = t.where(m, now, self.started[i])
+        n_phases = len(self._phases[i])
+        nxt = t.where(nxt < n_phases, nxt, t.full_like(nxt, -1))
+        self.cur[i] = t.where(m, nxt, self.cur[i])
+        for k, (clear, add) in enumerate(self._phases[i]):
+            mk = m & (self.cur[i] == k)
+            for cols in clear:
+                self._mask_cols(cols, mk, False)
+            for cols, value in add:
+                if value:
+                    self._mask_cols(cols, mk, True)
+
+    def evaluate(self, now, mask):
+        """Every controller once, in declaration order (TrafficSignals::evaluate)."""
+        t = self.torch
+        for i, c in enumerate(self.controllers):
+            if c.reference:
+                begin = mask & (self.begin[i] < now)          # NaN compares false
+                self.begin[i] = t.where(begin, t.full_like(self.begin[i], float("nan")), self.begin[i])
+            else:
+                begin = mask & (self.cur[i] == -1)
+            on = self.cur[i] >= 0
+            dur = self._dur[i][self.cur[i].clamp(min=0)]
+            exceeded = mask & ~begin & on & (dur <= now - self.started[i])
+            nxt = self.cur[i] + 1
+            self._change_to(i, t.zeros_like(nxt), now, begin)
+            self._change_to(i, nxt, now, exceeded)
+
+    def jump_index(self, controller, phase):
+        """(controller index, phase index), or the refusal: SSv2 fails at the action's start."""
+        if controller not in self.by_name:
+            raise SignalSyntaxError(f"TrafficSignalControllerAction: no TrafficSignalController "
+                                    f"named {controller!r}")
+        i = self.by_name[controller]
+        for k, p in enumerate(self.controllers[i].phases):
+            if p.name == phase:
+                return i, k
+        raise SignalSyntaxError(f'"{phase}" is not declared in TrafficSignalController "{controller}"')
+
+    def jump(self, controller, phase, now, go):
+        """TrafficSignalControllerAction where go."""
+        i, k = self.jump_index(controller, phase)
+        self._change_to(i, self.torch.full_like(self.cur[i], k), now, go)
+
+    def set_cols(self, name, state):
+        """TrafficSignalStateAction's compiled form: (columns, stop). Its name is read as
+        boost::lexical_cast<std::int64_t>; its state is parsed as SSv2's set would."""
+        if not _LEXICAL_ID.match(name or ""):
+            raise ValueError(f"TrafficSignalStateAction: {name!r} is not an integer lanelet id")
+        return self._cols(int(name)), requires_stop(parse_state(state))
+
+    def set(self, name, state, go):
+        """TrafficSignalStateAction where go: setConventionalTrafficLightsState, clear then add."""
+        cols, value = self.set_cols(name, state)
+        self._mask_cols(cols, go, False)
+        if value:
+            self._mask_cols(cols, go, True)
+
+
 # --- the default vehicle's StopAtTrafficLight (behavior_tree_plugin) -------------------------
 
 STOP_MARGIN = 1.0   # stop_at_traffic_light_action.cpp 79-82: "hard coded parameter!! 1.0 is a stop margin"
