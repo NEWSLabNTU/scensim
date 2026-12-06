@@ -541,3 +541,55 @@ def test_a_carla_only_scenario_refuses_its_runs_not_the_stack(host):
     assert not [f for f in check_stack(d) if "simulator_autopilot" in f.what]
     found = scenario_problems(d, [d / "scenarios" / "autopilot.xosc"])
     assert any("simulator_autopilot" in f.what for f in found)
+
+
+# --- the pilot in lockstep (scensim #201 part a) --------------------------------------------
+
+LOCKSTEP = ("simulator: carla\nassets: []\npilots:\n"
+            "  ego: {{kind: {kind}, vehicle: tesla_model3, lifetime: {lifetime}, lockstep: {on}}}\n"
+            "{world}")
+
+
+def lockstep_checks(host, kind="simple", lifetime="run", on="true", world="", sim="carla"):
+    text = LOCKSTEP.format(kind=kind, lifetime=lifetime, on=on, world=world)
+    return whats(scenario_checks(make(host["tmp"], text.replace("carla", sim, 1))))
+
+
+def test_a_simple_pilot_in_lockstep_checks_clean(host):
+    assert not [w for w in lockstep_checks(host) if "lockstep" in w]
+
+
+def test_lockstep_is_refused_for_another_kind(host):
+    w = lockstep_checks(host, kind="autoware")
+    assert any("pilots.ego: lockstep on kind autoware" in x for x in w)
+
+
+def test_lockstep_is_refused_on_isaac(host):
+    w = lockstep_checks(host, sim="isaac")
+    assert any("pilots.ego: lockstep runs on CARLA only" in x for x in w)
+
+
+def test_lockstep_needs_a_run_lifetime(host):
+    w = lockstep_checks(host, lifetime="stack")
+    assert any("pilots.ego: lockstep needs lifetime: run" in x for x in w)
+
+
+def test_lockstep_is_true_or_false(host):
+    w = lockstep_checks(host, on="yes please")
+    assert any("pilots.ego: lockstep 'yes please' is not true or false" in x for x in w)
+
+
+def test_lockstep_refuses_more_than_one_carla_tick_per_step(host):
+    # 10 Hz frames on 0.05 s CARLA ticks: two ticks a step, the gate waits for the last only
+    (host["tmp"] / "proj" / "config").mkdir(parents=True, exist_ok=True)
+    (host["tmp"] / "proj" / "config" / "world.yaml").write_text("carla_tick_seconds: 0.05\n")
+    w = lockstep_checks(host, world="ssv2: {frame_rate: 10}\nworld:\n"
+                                    "  world_config_file: config/world.yaml\n")
+    assert any("pilots.ego: lockstep needs one CARLA tick per SSv2 step, not 2" in x for x in w)
+
+
+def test_lockstep_refuses_a_gate_timeout_at_or_below_acbs_wait(host):
+    (host["tmp"] / "proj" / "config").mkdir(parents=True, exist_ok=True)
+    (host["tmp"] / "proj" / "config" / "world.yaml").write_text("tick_gate_timeout_ms: 500\n")
+    w = lockstep_checks(host, world="world:\n  world_config_file: config/world.yaml\n")
+    assert any("pilots.ego: lockstep's waits are out of order" in x for x in w)

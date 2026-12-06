@@ -93,7 +93,7 @@ PILOT_FILES = {"autoware": "autoware.launch.xml", "carla_basic": "carla_basic.la
                "simple": "simple.launch.py", "launch": "launch.launch.py",
                "command": "command.launch.py", "none": None}
 # project pilot keys that are not launch arguments
-NOT_ARGS = ("kind", "lifetime", "ready", "inputs", "args", "external", "describe")
+NOT_ARGS = ("kind", "lifetime", "ready", "inputs", "args", "external", "describe", "lockstep")
 EGO_READY = ["ros2", "run", "scensim_launch", "ego_ready", "--timeout", "10"]
 DEFAULT_VEHICLE = "tesla_model3"
 # kinds whose pilot drives through CARLA's Python API (scensim_agent's carla_basic adapter),
@@ -516,6 +516,22 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     if aeb_truth_debug(spec, project) and ctx.get("scenario_domain") is not None:
         # 092 E1b row 2: the truth stream's domain, to the debug pilot and no other
         args["truth_domain"] = str(ctx["scenario_domain"])
+    if spec.get("lockstep") is True:
+        # scensim #201: acb follows the world server's tick gate and applies the control the
+        # pilot stamped for each frame before answering it; both write a per-frame log
+        from . import lockstep as lockstepmod
+        if not ctx.get("tick_gate"):
+            raise StackRefused(f"{where}: lockstep needs the world server's tick gate, and "
+                               "this stack has none (CARLA only, the gate on)")
+        run_dir = Path(ctx.get("run_dir") or ".")
+        args.update({
+            "tick_gate": str(ctx["tick_gate"]),
+            "lockstep": "true",
+            "lockstep_input_wait_ms": f"{lockstepmod.PILOT_INPUT_WAIT_MS:g}",
+            "lockstep_log": str(run_dir / lockstepmod.PILOT_LOG.format(entity=b.entity)),
+            "lockstep_control_wait_ms": f"{lockstepmod.ACB_CONTROL_WAIT_MS:g}",
+            "lockstep_log_path": str(run_dir / lockstepmod.ACB_LOG.format(entity=b.entity)),
+        })
     if args:
         entry["args"] = args
     entry.setdefault("seed", ctx.get("seed") if ctx.get("seed") is not None else 0)
@@ -1043,7 +1059,9 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
     # on the seat's SSv2 port + TICK_GATE_OFFSET (UDP), set through its environment, on the
     # host's tick_gate.bind (loopback by default; scensim #179)
     tick_gate = None
-    if attachmentsmod.gate_wanted(attached) and sim == "carla":
+    lockstep_pilots = [k for k, sp in (psettings.get("pilots") or {}).items()
+                       if isinstance(sp, dict) and sp.get("lockstep") is True]
+    if (attachmentsmod.gate_wanted(attached) or lockstep_pilots) and sim == "carla":
         gate_host = str((host.get("tick_gate") or {}).get("bind") or "127.0.0.1")
         tick_gate = f"{gate_host}:{s.ssv2_port + seatmod.TICK_GATE_OFFSET}"
         env["SCENSIM_TICK_GATE"] = tick_gate

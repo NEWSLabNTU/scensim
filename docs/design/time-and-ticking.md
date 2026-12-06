@@ -137,6 +137,32 @@ the world server integrates each commanded entity's newest command from its owne
 (`scensim_batch.core.Models`), and poses it with physics off. `scensim.attachments.CommandGate`
 is the follower's side.
 
+## Pilots in lockstep (scensim #201)
+
+A pilot's commands reach CARLA on two asynchronous hops. The pilot's timer fires on whatever
+inputs have arrived. acb then applies the command when it arrives, and the world server's next
+tick races that. So the same scenario replayed lands the ego's first throttle on frame 0 or 1.
+With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: run`):
+
+- **The pilot** computes once per frame. A new odometry stamp names the frame. The pilot waits
+  up to 300 ms for the frame's velocity report and lidar, then stamps its command with the
+  odometry's stamp, to the nanosecond.
+- **acb follows the tick gate.** It joins with `HELLO` on the pilot's first command. For each
+  frame k it waits up to 600 ms for the command stamped with k's stamp. It applies the command
+  with a synchronous batch, so CARLA holds it before `DONE k`, and the gate holds tick k + 1
+  until then. acb sends no commands of its own, so the owner rule never sees it. An ego
+  respawn starts a new acb, which says `HELLO` again; that is not an owner change.
+- **The waits nest:** the pilot's < acb's < the gate's `tick_gate_timeout_ms`. Otherwise a late
+  input would become a gate miss before acb counts its own, which blames the wrong hop. The
+  gate waits once per SSv2 step, so lockstep needs one CARLA tick per step. The project check
+  refuses either by name.
+- **A miss is an error run** (`pilot_lag`): a frame answered without its command, or a command
+  computed on late inputs. Both sides log every frame into the run's directory
+  (`lockstep-acb-<entity>.jsonl`, `lockstep-pilot-<entity>.jsonl`), and the result has
+  `pilots.<entity>.lockstep`.
+
+Free-running, the default, nothing changes.
+
 ## Tick granularity
 
 ```

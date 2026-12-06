@@ -45,7 +45,7 @@ LATER_KINDS = ("container",)
 CARLA_ONLY = ("carla_basic",)
 COMMON_PILOT_KEYS = ("kind", "vehicle", "args", "lifetime", "ready", "inputs", "rviz", "component",
                      "vehicle_interface", "direct_localization", "rmw", "domain",
-                     "container_mode", "play_launch_config")
+                     "container_mode", "play_launch_config", "lockstep")
 # A pilot's middleware (roadmap 096 A, issue 248): its RMW and, when fixed, its ROS domain.
 # The scenario side stays on the stack's Cyclone profile.
 RMWS = ("cyclone", "zenoh")
@@ -593,6 +593,62 @@ def _external_problems(pf, where, p) -> list:
     return out
 
 
+def _lockstep_problems(where, p, kind, sim) -> list:
+    """``lockstep`` (scensim #201): the simple pilot on CARLA, its logs in the run's directory.
+    The world server's tick and gate settings are checked with the project (lockstep_world)."""
+    pf = config.PROJECT_FILE
+    on = p.get("lockstep")
+    if on is None or on is False:
+        return []
+    if not isinstance(on, bool):
+        return [Finding(pf, f"{where}: lockstep {on!r} is not true or false")]
+    out = []
+    if kind != "simple":
+        out.append(Finding(pf, f"{where}: lockstep on kind {kind}: only the simple pilot "
+                           "answers each frame on its inputs (Autoware's control has no frame "
+                           "trigger)", "lockstep: false, or kind: simple", refused=True))
+    if sim and sim != "carla":
+        out.append(Finding(pf, f"{where}: lockstep runs on CARLA only, the simulator is {sim}"
+                           " (no tick gate there)", "lockstep: false", refused=True))
+    if p.get("lifetime", "stack") != "run":
+        out.append(Finding(pf, f"{where}: lockstep needs lifetime: run (its per-frame logs go "
+                           "to the run's directory)", "lifetime: run", refused=True))
+    return out
+
+
+def lockstep_world(settings: dict, project) -> list:
+    """A pilot in lockstep against the CARLA world server's settings: one tick per SSv2 step
+    (the gate waits once per step) and the waits in order (scensim.lockstep)."""
+    from . import lockstep as lockstepmod
+    pf = config.PROJECT_FILE
+    pilots = settings.get("pilots") if isinstance(settings.get("pilots"), dict) else {}
+    on = [n for n, p in pilots.items() if isinstance(p, dict) and p.get("lockstep") is True]
+    if not on or settings.get("simulator") != "carla":
+        return []
+    world = settings.get("world") if isinstance(settings.get("world"), dict) else {}
+    ws = lockstepmod.world_settings(project, world)
+    frame_rate = float(ssv2mod.merge(ssv2mod.DEFAULTS, settings.get("ssv2")
+                                     if isinstance(settings.get("ssv2"), dict) else {})
+                       ["frame_rate"])
+    out = []
+    for name in on:
+        where = f"pilots.{name}"
+        ticks = lockstepmod.ticks_per_step(frame_rate, ws)
+        if ticks != 1:
+            out.append(Finding(pf, f"{where}: lockstep needs one CARLA tick per SSv2 step, not "
+                               f"{ticks} ({frame_rate:g} Hz frames on "
+                               f"{ws['carla_tick_seconds']:g} s ticks): the gate waits once "
+                               "per step, so a substep's tick would go ahead unanswered",
+                               "carla_tick_seconds equal to 1 / ssv2.frame_rate", refused=True))
+        why = lockstepmod.order_problem(ws)
+        if why:
+            out.append(Finding(pf, f"{where}: lockstep's waits are out of order: {why}",
+                               "tick_gate_timeout_ms above "
+                               f"{lockstepmod.ACB_CONTROL_WAIT_MS:g} in the world config",
+                               refused=True))
+    return out
+
+
 def _check_pilot(name, p, sim) -> list:
     pf = config.PROJECT_FILE
     where = f"pilots.{name}"
@@ -660,6 +716,7 @@ def _check_pilot(name, p, sim) -> list:
                            DIRECT_LOCALIZATION_STOCK[1]))
     if p.get("vehicle") is not None and not isinstance(p["vehicle"], str):
         out.append(Finding(pf, f"{where}: vehicle: is not a catalog name"))
+    out += _lockstep_problems(where, p, kind, sim)
     out += _middleware_problems(where, p, sim)
     if kind in overlaysmod.KINDS:
         out += overlaysmod.schema_problems(name, p)
@@ -1417,6 +1474,7 @@ def check_project(path, scenarios: bool = True) -> list:
         return [Finding(str(path or "."), str(e), refused=True)]
     out = check_schema(settings)
     out += truth_debug_notes(settings, project)
+    out += lockstep_world(settings, project)
     try:
         launcher = config.host_settings(project).get("launcher")
     except config.ConfigError:

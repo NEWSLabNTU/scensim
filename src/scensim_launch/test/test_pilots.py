@@ -263,6 +263,18 @@ def test_simple_config(tmp_path):
         simple.agent_config({**values, "route": "offroad"})
 
 
+def test_simple_config_in_lockstep(tmp_path):
+    """scensim #201: the stack's lockstep args reach the pilot's config; off, none of them."""
+    values = {"map_path": "/maps/Town01", "sim": "carla", "vehicle": "tesla_model3",
+              "use_sim_time": "true", "lockstep": "false"}
+    assert "lockstep" not in simple.agent_config(values)
+    config = simple.agent_config({**values, "lockstep": "true", "lockstep_input_wait_ms": "300",
+                                  "lockstep_log": "/run/lockstep-pilot-ego.jsonl"})
+    assert config["lockstep"] is True and config["lockstep_input_wait_ms"] == 300.0
+    assert config["lockstep_log"] == "/run/lockstep-pilot-ego.jsonl"
+    assert "rate_hz" not in config
+
+
 def test_simple_evaluates(tmp_path):
     defaults = {k: d for k, (d, _) in {**simple.CONTRACT, **simple.EXTRA}.items()}
     values = {**defaults, "map_path": "/maps/Town01", "run_dir": str(tmp_path)}
