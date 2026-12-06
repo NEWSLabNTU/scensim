@@ -237,7 +237,16 @@ running a row means moving it from one set to the other.
 | Pending | What it waits for |
 |---|---|
 | `RoadCondition` | friction as a per-slot material on the engine |
-| `scensim.fault` | the fault as a per-slot mask on the observation |
+
+`scensim.fault` runs (scensim #198, `sensor-faults.md` section 4): its line is seats'
+(`scensim_sampler.fault_line`), its `$parameters` per slot; the entity must be the ego and the
+sensor the same in every slot (the duration may differ), else it is refused by name. It ends as
+it starts, and from that tick the run masks the sensor over the readings stamped in (onset,
+onset + duration], in integer nanoseconds as seats stamps them: `obs["sensor_ok"][sensor]` is
+False for round(duration / dt) steps from the step after the start, and an `ecu.*` fault clears
+the ECU's `valid_wheels` or `valid_imu` for the same stamps. A policy declares the sensors it
+perceives through (`AebTtc.sensors = ("top",)`) and is refused when bound to a run that faults
+an ego sensor it does not declare (`velocity`, `steering` and `ecu.*` need no declaration).
 
 `AcquirePositionAction` runs on default vehicles in the story (`NpcRouteAction`, roadmap
 092): it ends on its start tick; a goal on no lanelet ends the slot with outcome `error` and
