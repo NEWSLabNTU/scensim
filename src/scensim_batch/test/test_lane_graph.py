@@ -11,9 +11,10 @@ import itertools
 import math
 import unittest
 
-import pytest
-
-lanelet2 = pytest.importorskip("lanelet2")
+try:
+    import lanelet2
+except ImportError:   # no pytest here: the Isaac lane runs these suites without it
+    raise unittest.SkipTest("no python3 lanelet2")
 
 from lanelet2.core import Lanelet, LaneletMap, LineString3d, Point3d, getId  # noqa: E402
 
@@ -139,9 +140,9 @@ class TheLongitudinalDistance(unittest.TestCase):
     def test_along_followers(self):
         m, g, w, ids = lanes(1, [30.0, 30.0, 30.0])
         a, c = ids[0][0], ids[0][2]
-        assert w.longitudinal_distance((a, 10.0), (c, 5.0)) == pytest.approx(
-            w.length(a) + w.length(ids[0][1]) - 10.0 + 5.0)
-        assert w.longitudinal_distance((a, 10.0), (a, 12.5)) == pytest.approx(2.5)
+        self.assertAlmostEqual(w.longitudinal_distance((a, 10.0), (c, 5.0)),
+                               w.length(a) + w.length(ids[0][1]) - 10.0 + 5.0, places=6)
+        self.assertAlmostEqual(w.longitudinal_distance((a, 10.0), (a, 12.5)), 2.5, places=6)
         assert w.longitudinal_distance((a, 12.5), (a, 10.0)) is None    # negative
         assert w.longitudinal_distance((c, 1.0), (a, 1.0)) is None      # no route
 
@@ -150,14 +151,14 @@ class TheLongitudinalDistance(unittest.TestCase):
         m, g, w, ids = lanes(2, [30.0, 30.0])
         a, b = ids[0][0], ids[1][0]
         assert w.route_lc(a, b) == [a, b]
-        assert w.longitudinal_distance((a, 10.0), (b, 14.0)) == pytest.approx(4.0)
+        self.assertAlmostEqual(w.longitudinal_distance((a, 10.0), (b, 14.0)), 4.0, places=6)
 
     def test_the_relative_s_takes_the_shorter_way_signed(self):
         """utils::pose::relativeLaneletPose's s: forward and backward, the smaller magnitude,
         negative when only (or more shortly) backward; NaN when neither."""
         m, g, w, ids = lanes(1, [30.0, 30.0])
         a, b = ids[0][0], ids[0][1]
-        assert w.relative_s((a, 10.0), (b, 5.0)) == pytest.approx(w.length(a) - 5.0)
-        assert w.relative_s((b, 5.0), (a, 10.0)) == pytest.approx(-(w.length(a) - 5.0))
+        self.assertAlmostEqual(w.relative_s((a, 10.0), (b, 5.0)), w.length(a) - 5.0, places=6)
+        self.assertAlmostEqual(w.relative_s((b, 5.0), (a, 10.0)), -(w.length(a) - 5.0), places=6)
         m2, g2, w2, ids2 = lanes(2, [30.0], dashed=False)   # no lane change: no route
         assert math.isnan(w2.relative_s((ids2[0][0], 1.0), (ids2[1][0], 1.0)))

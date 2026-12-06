@@ -6,9 +6,10 @@ import math
 import random
 import unittest
 
-import pytest
-
-pytest.importorskip("lanelet2")
+try:
+    import lanelet2  # noqa: F401
+except ImportError:   # no pytest here: the Isaac lane runs these suites without it
+    raise unittest.SkipTest("no python3 lanelet2")
 
 import ssv2_ref  # noqa: E402
 from test_lane_graph import lanes  # noqa: E402
