@@ -963,7 +963,11 @@ def test_isaac_ground_truth_for_a_pilot_that_says_it_drives_on_it(where, maps_hu
     text = (d / "testbench.yaml").read_text().replace(
         "kind: autoware", 'kind: launch, launch: "scensim_launch simple.launch.py", agent: own, '
         "inputs: [map, ground_truth]")
+    # issue 202 (133's (c)): only a purpose: debug testbench may give a pilot the true pose
     (d / "testbench.yaml").write_text(text)
+    with pytest.raises(stack.StackRefused, match="inputs .ground_truth."):
+        stack.plan(project_arg=str(d), check=None)
+    (d / "testbench.yaml").write_text("purpose: debug\n" + text)
     p = stack.plan(project_arg=str(d), check=None)
     assert p.record["isaac_ego"]["config"]["ground_truth"] == {"topic": "/ground_truth/odom"}
 
