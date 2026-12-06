@@ -3,8 +3,6 @@ for seats (`scensim.fault`, the command SSv2 runs) and the batch (scensim_batch'
 import sys
 from pathlib import Path
 
-import pytest
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import fault_line  # noqa: E402
@@ -15,7 +13,8 @@ def test_a_dropout_line_parses():
     assert f == {"kind": "sensor_dropout", "entity": "ego", "sensor": "top", "duration_s": 1.5}
 
 
-@pytest.mark.parametrize("argv, message", [
+# pytest-free (the Isaac lane runs these suites without pytest: scripts/test_isaac_lane.py)
+BAD = [
     ([], "a fault kind first (sensor_dropout), then entity=, sensor=, duration="),
     (["sensor_freeze", "entity=ego", "sensor=top", "duration=1"],
      "fault kind 'sensor_freeze': scensim.fault has sensor_dropout"),
@@ -29,17 +28,25 @@ def test_a_dropout_line_parses():
      "'onset': not an argument of sensor_dropout (entity, sensor, duration)"),
     (["sensor_dropout", "entity=ego", "sensor", "duration=1"],
      "'sensor': each argument is key=value, with no spaces in it"),
-])
-def test_a_bad_line_is_refused_with_seats_words(argv, message):
-    with pytest.raises(fault_line.FaultError) as e:
-        fault_line.parse(argv)
-    assert str(e.value) == message
-    assert isinstance(e.value, ValueError)
+]
+
+
+def test_a_bad_line_is_refused_with_seats_words():
+    for argv, message in BAD:
+        try:
+            fault_line.parse(argv)
+        except fault_line.FaultError as e:
+            assert str(e) == message, (argv, str(e))
+            assert isinstance(e, ValueError)
+        else:
+            raise AssertionError(f"{argv}: not refused")
 
 
 def test_seats_reads_the_same_parser():
-    pytest.importorskip("scensim")
-    from scensim import fault
+    try:
+        from scensim import fault
+    except ImportError:
+        return      # seats is not installed here: nothing to compare
     assert fault.FaultError is fault_line.FaultError
     assert fault.parse(["sensor_dropout", "entity=ego", "sensor=top", "duration=1.5"]) == \
         fault_line.parse(["sensor_dropout", "entity=ego", "sensor=top", "duration=1.5"])
