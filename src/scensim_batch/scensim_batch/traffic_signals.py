@@ -1,5 +1,5 @@
-"""Traffic signals in the batch (roadmap 092 K2.3; the plan in 092, "K2.3's remainder:
-TrafficSignalStateAction, ...").
+"""Traffic signals in the batch (roadmap 092 K2.3; the plan in
+docs/roadmap/092-k23/traffic-signals.md).
 
 This is the scalar reference: SSv2's traffic light state (traffic_simulator
 `traffic_lights/traffic_light.{hpp,cpp}`, `traffic_lights_base.cpp`, `utils/traffic_lights.cpp`, at
