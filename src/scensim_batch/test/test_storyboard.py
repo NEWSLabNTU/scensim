@@ -457,17 +457,16 @@ class Episodes(unittest.TestCase):
         self.assertEqual(states[-1], COMPLETE)
         self.assertEqual(float(run.vehicles.target[0, 0]), 12.0)
 
-    def test_what_the_executor_does_not_run_is_refused_by_name(self):
+    def test_cs4s_fault_compiles_and_the_checker_says_it_runs(self):
+        """scensim #198 B1: scensim.fault runs in the batch (a per-slot mask, test_sensor_fault);
+        the checker no longer lists it as a condition the executor does not meet."""
         from scensim_batch import compile as C
-        with self.assertRaisesRegex(C.CompileError, "scensim.fault: batch executor pending"):
-            C.compile_scenario(CASES / "cs4_lidar_dropout_cutin.xosc", [{"values": {}}],
+        c = C.compile_scenario(CASES / "cs4_lidar_dropout_cutin.xosc", [{"values": {}}],
                                StraightWorld(), provides=NIGHT)
-        # and the checker says so too, as a condition the executor does not meet; the lane
-        # change itself runs now
+        self.assertEqual(c.storyboard.fault_sensors(), ("top",))
         from scensim_sampler import subset
         v = subset.check(CASES / "cs4_lidar_dropout_cutin.xosc")
-        self.assertTrue(any(c.startswith("CustomCommandAction scensim.fault: batch executor "
-                                         "pending") for c in v.conditions), v.conditions)
+        self.assertFalse(any("scensim.fault" in c for c in v.conditions), v.conditions)
         self.assertFalse(any("LaneChangeAction" in c for c in v.conditions), v.conditions)
         # an attribute form it does not run, inside an implemented row
         p = case(story(event("e", speed(5.0, "linear", "rate", "1"),
