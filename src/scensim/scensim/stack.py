@@ -101,8 +101,9 @@ DEFAULT_VEHICLE = "tesla_model3"
 CLIENT_KINDS = ("carla_basic",)
 MAYBE_CLIENT_KINDS = ("launch", "command")
 SIDED_KINDS = ("autoware", "simple")  # kinds that always bring a vehicle side
-# kinds that drive on the car's true pose: on Isaac the world server's ego config turns aib's
-# ground truth on for them (on CARLA acb always publishes /carla/ground_truth/odom)
+# kinds that may drive on the car's true pose (pose_source truth_debug, issue 202): on Isaac
+# the world server's ego config turns aib's ground truth on for such a pilot (on CARLA acb
+# always publishes /carla/ground_truth/odom); on its sensors (the default) it gets none
 GROUND_TRUTH_KINDS = ("simple",)
 ISAAC_GROUND_TRUTH_TOPIC = "/ground_truth/odom"  # simple_pilot's default on Isaac
 ISAAC_EGO = "isaac_ego.yaml"  # the stack's ego config, in its directory, when it needs one
@@ -487,6 +488,8 @@ def own_car_args(car: dict, kind: str, sim: str) -> dict:
 
 # 092 E1b row 2: a simple pilot whose aeb_ttc reads the truth stream (scensim.project's)
 aeb_truth_debug = projectmod.aeb_truth_debug
+# issue 202: a simple pilot on the car's true pose (scensim.project's)
+pose_truth_debug = projectmod.pose_truth_debug
 
 
 def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
@@ -509,6 +512,8 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     if bad:
         raise StackRefused(f"{where}: {', '.join(bad)} {projectmod.SCENSIM_PROFILE_ARG_STOCK[0]}"
                            f"; {projectmod.SCENSIM_PROFILE_ARG_STOCK[1]}")
+    if pose_truth_debug(spec, project) and not projectmod.debug_purpose(project):
+        raise StackRefused(f"{where}: {projectmod.POSE_TRUTH_REFUSAL}")
     if "truth_domain" in args:
         raise StackRefused(f"{where}: args.truth_domain is scensim's to give, to a simple pilot "
                            f"whose aeb_ttc reads truth_debug only (a debug pilot); remove it")
@@ -1086,7 +1091,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
             raise StackRefused("direct_localization writes the Isaac ego config (the truth on the "
                                "pose estimator's topic); drop isaac.ego, or drop "
                                "direct_localization (issue 195)")
-        if direct or any(b.kind in GROUND_TRUTH_KINDS
+        if direct or any((b.kind in GROUND_TRUTH_KINDS and pose_truth_debug(b.spec, project))
                          or "ground_truth" in (b.spec.get("inputs") or []) for b in sided):
             isaac_ego = {"path": str(stack_dir / ISAAC_EGO),
                          "config": isaac_ego_with_ground_truth(pose_estimate=direct)}

@@ -37,7 +37,10 @@ RENAMES = {"gitignore": ".gitignore"}
 NOT_COPIED = ("assets", "state", "runs", ".scensim", ".swb", "play_log")
 
 TOP_KEYS = ("simulator", "assets", "maps", "pilots", "vehicles", "ground", "logging", "judges",
-            "attachments", "world", "isaac", "carla", "ssv2", "clock", "default")
+            "attachments", "world", "isaac", "carla", "ssv2", "clock", "default", "purpose")
+# issue 202: what the testbench's runs are; `debug` is the only one a pilot on the car's true
+# pose (pose_source truth_debug) may run in
+PURPOSES = ("evaluation", "debug")
 REQUIRED = ("simulator", "pilots", "assets")
 SIMULATORS = ("carla", "isaac")
 KINDS = ("autoware", "carla_basic", "simple", "launch", "command", "none")
@@ -442,6 +445,9 @@ def check_schema(settings: dict) -> list:
     for k in REQUIRED:
         if k not in settings:
             out.append(Finding(pf, f"{k}: is required", "see `scensim project new`"))
+    if "purpose" in settings and settings["purpose"] not in PURPOSES:
+        out.append(Finding(pf, f"purpose {settings['purpose']}: evaluation (the default) or debug",
+                           "purpose: debug, for a testbench whose pilots may drive on the truth"))
     default = settings.get("default")
     if "default" in settings and (not isinstance(default, str) or not default or "/" in default):
         out.append(Finding(pf, "default: is not a suite's name", "default: <suite> "
@@ -516,6 +522,70 @@ def aeb_truth_debug(spec, project) -> bool:
     except (OSError, yaml.YAMLError):
         return False
     return isinstance(doc, dict) and (doc.get("aeb_ttc") or {}).get("source") == "truth_debug"
+
+
+def _simple_config(spec, project):
+    """A simple pilot's config file (args.config), read; {} when there is none."""
+    cfg = ((spec or {}).get("args") or {}).get("config") or ""
+    if not cfg:
+        return {}
+    path = Path(cfg)
+    if not path.is_absolute() and project is not None:
+        path = Path(project) / path
+    try:
+        doc = yaml.safe_load(path.read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def pose_source(spec, project) -> str:
+    """Issue 202: a simple pilot's pose source, its args' pose_source over its config file's;
+    None for other kinds."""
+    if (spec or {}).get("kind") != "simple":
+        return None
+    given = ((spec.get("args") or {}).get("pose_source")
+             or _simple_config(spec, project).get("pose_source") or "sensors")
+    return str(given)
+
+
+def pose_truth_debug(spec, project) -> bool:
+    """Issue 202: a simple pilot that drives on the car's true pose (a debug pilot)."""
+    return pose_source(spec, project) == "truth_debug"
+
+
+def debug_purpose(project) -> bool:
+    """The testbench says `purpose: debug` (issue 202)."""
+    try:
+        return config.project_settings(project).get("purpose") == "debug"
+    except config.ConfigError:
+        return False
+
+
+POSE_TRUTH_REFUSAL = ("pose_source truth_debug drives on the car's true pose (a debug pilot); "
+                      "a run refuses it unless the testbench says purpose: debug (issue 202)")
+
+
+def pose_truth_findings(settings: dict, project: Path) -> list:
+    """Issue 202: a simple pilot on the true pose is refused outside a purpose: debug testbench
+    (default-deny), and a note inside one."""
+    out = []
+    debug = (settings or {}).get("purpose") == "debug"
+    for name, p in ((settings or {}).get("pilots") or {}).items():
+        source = pose_source(p, project) if isinstance(p, dict) else None
+        if source not in (None, "sensors", "truth_debug"):
+            out.append(Finding(config.PROJECT_FILE, f"pilots.{name}: pose_source {source}: "
+                               "sensors or truth_debug", "pose_source: sensors (the default)"))
+        elif source == "truth_debug":
+            if debug:
+                out.append(Finding(config.PROJECT_FILE, (
+                    f"pilots.{name}: pose_source truth_debug drives on the car's true pose: a "
+                    f"debug pilot, its runs marked debug, never an evaluation"),
+                    "pose_source: sensors for an evaluation", note=True))
+            else:
+                out.append(Finding(config.PROJECT_FILE, f"pilots.{name}: {POSE_TRUTH_REFUSAL}",
+                                   "pose_source: sensors (the default), or purpose: debug"))
+    return out
 
 
 def truth_debug_notes(settings: dict, project: Path) -> list:
@@ -1476,6 +1546,7 @@ def check_project(path, scenarios: bool = True) -> list:
     out = check_schema(settings)
     out += truth_debug_notes(settings, project)
     out += lockstep_world(settings, project)
+    out += pose_truth_findings(settings, project)
     try:
         launcher = config.host_settings(project).get("launcher")
     except config.ConfigError:
