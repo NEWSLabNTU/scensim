@@ -67,3 +67,56 @@ def test_lockstep_refuses_rate_hz():
 def test_lockstep_is_off_by_default():
     assert DEFAULTS["lockstep"] is False
     assert DEFAULTS["lockstep_input_wait_ms"] == 300.0
+
+
+def test_every_relay_command_is_logged_in_lockstep():
+    # 118's 5: stop, clear_goal and speed_limit too, not only set_goal
+    a = SimplePilotAgent({"world": "fake", "fake_realtime": False, "lockstep": True})
+    a.on_speed_limit(5.0)
+    a.on_stop()
+    a.on_clear_goal()
+    assert a._relay == ["speed_limit 5", "stop", "clear_goal"]
+
+
+class _Log:
+    def __init__(self):
+        self.errors = []
+
+    def error(self, msg):
+        self.errors.append(msg)
+
+    def warning(self, msg):
+        pass
+
+
+def test_an_error_in_a_frame_is_logged_and_the_frames_go_on():
+    # 118's 6: an exception in on_tick must not end the frame thread silently
+    from scensim_agent.adapters.simple_pilot import RosWorld
+    w = RosWorld.__new__(RosWorld)
+    w.trigger = FrameTrigger([], wait_s=0.0)
+    w._stopping = threading.Event()
+    w._warned = set()
+    w.log = _Log()
+    w.frame_errors = 0
+    w.frame = None
+    seen = []
+
+    def on_tick(t):
+        seen.append(t)
+        if len(seen) == 1:
+            raise RuntimeError("boom")
+    w.on_tick = on_tick
+    th = threading.Thread(target=w._frames, daemon=True)
+    th.start()
+    w.trigger.seen("velocity", K)
+    deadline = time.monotonic() + 2.0
+    while len(seen) < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    w.trigger.seen("velocity", K1)
+    while len(seen) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    w._stopping.set()
+    th.join(2.0)
+    assert len(seen) == 2                          # the frame after the error was computed
+    assert w.frame_errors == 1
+    assert w.log.errors and "boom" in w.log.errors[0]

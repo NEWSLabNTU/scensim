@@ -478,6 +478,7 @@ class RosWorld:
         # lockstep (scensim #201): one command per frame, on the frame's inputs, instead of
         # the timer; the frame thread starts with the executor's
         self.trigger = None
+        self.frame_errors = 0    # lockstep: frames whose computation raised (logged at ERROR)
         self.frame = None        # lockstep: (the frame's stamp in ns, its late inputs)
         self.log_fields = {}     # lockstep: the agent's state for this command's log line
         self._lock_log = None
@@ -520,7 +521,9 @@ class RosWorld:
                      f"{'simulation' if cfg['use_sim_time'] else 'wall'} time")
 
     def _frames(self):
-        """Lockstep: each new frame, once, when its inputs are in."""
+        """Lockstep: each new frame, once, when its inputs are in. A frame that raises is
+        logged and counted (`frame_errors`), and the next frame is computed: a dead thread
+        would leave acb missing every frame with nothing in the log."""
         while not self._stopping.is_set():
             r = self.trigger.next_frame(timeout=0.5)
             if r is None:
@@ -531,8 +534,13 @@ class RosWorld:
                                 f"lockstep: frame {r[0]}: {', '.join(r[1])} not in within "
                                 f"{self.trigger.wait_s * 1e3:.0f} ms; computed on the newest "
                                 "(logged per frame)")
-            if self.on_tick:
-                self.on_tick(r[0] * 1e-9)
+            try:
+                if self.on_tick:
+                    self.on_tick(r[0] * 1e-9)
+            except Exception as e:  # noqa: BLE001 -- any error: logged, counted, next frame
+                self.frame_errors += 1
+                self.log.error(f"lockstep: frame {r[0]} failed ({self.frame_errors} so far): "
+                               f"{type(e).__name__}: {e}")
 
     @staticmethod
     def _seconds(stamp):
@@ -864,22 +872,35 @@ class SimplePilotAgent(scensim_agent.Agent):
         with self._ctl:
             self.ctl.set_path(path)
             self.mode = "drive"
-            self._relay.append("set_goal")   # lockstep: takes effect from the next frame
+            self._relayed("set_goal")   # lockstep: takes effect from the next frame
         self.report(P.DRIVING, detail="")
         self.log.info(f"driving {path.end:.0f} m to ({goal['x']:.1f}, {goal['y']:.1f}) through "
                       f"{len(waypoints)} waypoint(s)")
 
+    def _relayed(self, what):
+        """Lockstep: a relay command for the next frame's log line (the caller holds _ctl)."""
+        if self.cfg["lockstep"]:
+            self._relay.append(what)
+
     def on_speed_limit(self, mps):
         with self._ctl:
             self.ctl.limit = None if mps is None else max(float(mps), 0.0)
+            self._relayed(f"speed_limit {'none' if mps is None else f'{float(mps):g}'}")
 
-    def on_stop(self):
+    def _hold(self):
         with self._ctl:
             self.mode = "hold"
             self.ctl.clear()
 
+    def on_stop(self):
+        self._hold()
+        with self._ctl:
+            self._relayed("stop")
+
     def on_clear_goal(self):
-        self.on_stop()
+        self._hold()
+        with self._ctl:
+            self._relayed("clear_goal")
         self.report(P.IDLE)
 
     def close(self):
