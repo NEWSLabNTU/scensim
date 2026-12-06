@@ -73,10 +73,11 @@ def test_without_the_runs_environment_it_says_so(capsys):
     assert "SCENSIM_RELAY" in capsys.readouterr().err
 
 
-def test_a_run_gives_ssv2_the_relay_and_its_id():
+def test_a_run_gives_ssv2_the_relay_its_id_and_its_directory(tmp_path):
     rec = {"ports": {"relay": 5561}}
-    assert fault.ssv2_env(rec, "r7") == {"SCENSIM_RELAY": "tcp://localhost:5561",
-                                         "SCENSIM_RUN_ID": "r7"}
+    assert fault.ssv2_env(rec, "r7", tmp_path) == {"SCENSIM_RELAY": "tcp://localhost:5561",
+                                                   "SCENSIM_RUN_ID": "r7",
+                                                   "SCENSIM_RUN_DIR": str(tmp_path)}
 
 
 def test_scensim_fault_is_on_path_after_sourcing():
@@ -87,3 +88,47 @@ def test_scensim_fault_is_on_path_after_sourcing():
     assert (root / "bin" / "scensim.fault").exists()
     setup = (root / "setup.py").read_text()
     assert "'bin/scensim.fault'" in setup and "'scensim.fault = scensim.fault:main'" in setup
+
+
+# --- R6: the run's record of its faults ---------------------------------------------------------
+
+def test_each_attempt_is_written_to_the_run_directory(tmp_path):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    fault.main(LINE, env=env, commander=FakeCommander())
+    fault.main(LINE, env=env, commander=FakeCommander("FAILED", "already faulted"))
+    a = fault.attempts(tmp_path)
+    assert [x["exit"] for x in a] == [0, 1] and a[1]["message"] == "already faulted"
+    assert a[0]["entity"] == "ego" and a[0]["sensor"] == "top" and a[0]["id"].startswith("r7-")
+
+
+def test_the_check_merges_attempts_with_the_relays_ledger():
+    att = [{"id": "r7-a", "entity": "ego", "kind": "sensor_dropout", "sensor": "top",
+            "duration_s": 1.5, "exit": 0, "message": ""}]
+    led = [{"id": "r7-a", "kind": "sensor_dropout", "sensor": "top", "duration_s": 1.5,
+            "status": "applied", "reason": "", "onset_sim_ns": 1, "end_sim_ns": 2,
+            "affected": 30}]
+    block, why = fault.check(att, led)
+    assert why is None
+    assert block == [{**led[0], "entity": "ego"}]
+
+
+def test_a_refused_fault_makes_an_error_run():
+    att = [{"id": "r7-a", "entity": "ego", "kind": "sensor_dropout", "sensor": "lidar_top",
+            "duration_s": 1.5, "exit": 1, "message": "no sensor"}]
+    led = [{"id": "r7-a", "kind": "sensor_dropout", "sensor": "lidar_top", "duration_s": 1.5,
+            "status": "refused", "reason": "no sensor 'lidar_top'; its sensors: top"}]
+    block, why = fault.check(att, led)
+    assert why.kind == "fault_refused" and "lidar_top" in why
+    assert block[0]["status"] == "refused"
+
+
+def test_a_fault_that_never_reached_the_relay_is_refused_too():
+    att = [{"id": "r7-a", "entity": "ego", "kind": "sensor_dropout", "sensor": "top",
+            "duration_s": 1.5, "exit": 1, "message": "the relay at tcp://x: refused"}]
+    block, why = fault.check(att, [])
+    assert why.kind == "fault_refused" and "never reached the relay" in why
+    assert block[0]["status"] == "refused" and "the relay at" in block[0]["reason"]
+
+
+def test_no_attempt_no_block():
+    assert fault.check([], []) == (None, None)
