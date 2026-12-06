@@ -388,7 +388,10 @@ class BatchSignals:
 
     def jump(self, controller, phase, now, go):
         """TrafficSignalControllerAction where go."""
-        i, k = self.jump_index(controller, phase)
+        self.apply_jump(*self.jump_index(controller, phase), now, go)
+
+    def apply_jump(self, i, k, now, go):
+        """jump's compiled form: controller i to phase k where go, at now [N]."""
         self._change_to(i, self.torch.full_like(self.cur[i], k), now, go)
 
     def set_cols(self, name, state):
@@ -400,7 +403,10 @@ class BatchSignals:
 
     def set(self, name, state, go):
         """TrafficSignalStateAction where go: setConventionalTrafficLightsState, clear then add."""
-        cols, value = self.set_cols(name, state)
+        self.apply_set(*self.set_cols(name, state), go)
+
+    def apply_set(self, cols, value, go):
+        """set's compiled form."""
         self._mask_cols(cols, go, False)
         if value:
             self._mask_cols(cols, go, True)

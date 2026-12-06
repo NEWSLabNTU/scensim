@@ -842,6 +842,60 @@ class GoalAction(Instant):
 
 
 GOAL_OFF_LANE = "Goal of the vehicle entity should be on lane."   # vehicle_entity.cpp 198
+
+
+class SignalStateAction(Instant):
+    """TrafficSignalStateAction (traffic_signal_state_action.cpp): SSv2's
+    setConventionalTrafficLightsState on its light or element, clear then add; it ends as it
+    starts. Compiled to its lights' columns and their stop flag (traffic_signals.BatchSignals)."""
+
+    ents = ()
+
+    def __init__(self, n, signals, cols, value):
+        super().__init__(n)
+        self.signals, self.cols, self.value = signals, cols, value
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        self.signals.apply_set(self.cols, self.value, go)
+
+
+class SignalControllerAction(Instant):
+    """TrafficSignalControllerAction (traffic_signal_controller_action.cpp): the controller's
+    changePhaseTo now; it ends as it starts."""
+
+    ents = ()
+
+    def __init__(self, n, signals, controller, phase):
+        super().__init__(n)
+        self.signals, self.i, self.k = signals, controller, phase
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        self.signals.apply_jump(self.i, self.k, sb.ctx.t, go)
+
+
+def signal_action(n, signals, el, where, P):
+    """An InfrastructureAction's TrafficSignalAction, compiled, or the refusal by name."""
+    from .compile import CompileError, _fixed
+    from . import traffic_signals as T
+    tsa = el.find("TrafficSignalAction")
+    kind = next(iter(tsa), None) if tsa is not None else None
+    try:
+        if kind is not None and kind.tag == "TrafficSignalStateAction":
+            name = _fixed(P, kind.get("name", ""), where + "/@name")
+            state = _fixed(P, kind.get("state", ""), where + "/@state")
+            return SignalStateAction(n, signals, *signals.set_cols(name, state))
+        if kind is not None and kind.tag == "TrafficSignalControllerAction":
+            i, k = signals.jump_index(
+                _fixed(P, kind.get("trafficSignalControllerRef", ""), where),
+                _fixed(P, kind.get("phase", ""), where))
+            return SignalControllerAction(n, signals, i, k)
+    except (CompileError, ValueError) as e:
+        raise StoryboardError(f"{where}: {e}") from None
+    raise _pending(where, f"InfrastructureAction/{getattr(kind, 'tag', 'empty')}")
+
+
 class NpcRouteAction(Instant):
     """SSv2's AcquirePositionAction on default vehicles (roadmap 092, K2.3's remainder). It ends
     as it starts (acquire_position_action.hpp 42-46). At its start, per slot, SSv2 matches the
@@ -1269,6 +1323,15 @@ class _Compiler:
         i = self.i
         sb.init_actions = [NpcRouteAction(self.n, [i.defaults.index(e)], [e], [i.names[e]], g)
                            for e, g in getattr(i, "init_routes", ())]
+        # Init's TrafficSignalActions, in document order (SSv2 runs Init's actions before the
+        # first frame; the lights are the slot's own, reset with it)
+        init = getattr(i, "init_el", None)
+        for k, ga in enumerate(init.findall("Actions/GlobalAction") if init is not None else []):
+            ia = ga.find("InfrastructureAction")
+            if ia is not None and getattr(i, "signals", None) is not None:
+                sb.init_actions.append(signal_action(
+                    self.n, i.signals, ia,
+                    f"/Storyboard/Init/Actions/GlobalAction[{k + 1}]/InfrastructureAction", i.P))
         for latch, kind, name, state, where in self.pending_latches:
             x = sb.by_ref(kind, name)
             if x is None:
@@ -1357,6 +1420,10 @@ class _Compiler:
             ea = g.find("EntityAction")
             if ea is not None:
                 return self.entity_action(ea, here + "/GlobalAction/EntityAction")
+            ia = g.find("InfrastructureAction")
+            if ia is not None and self.i.signals is not None:
+                return signal_action(n, self.i.signals, ia,
+                                     here + "/GlobalAction/InfrastructureAction", self.i.P)
             raise _pending(here, f"GlobalAction/{next(iter(g)).tag}")
         u = el.find("UserDefinedAction/CustomCommandAction")
         if u is not None:
