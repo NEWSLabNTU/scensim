@@ -1,0 +1,152 @@
+<?xml version="1.0"?>
+<!--
+	K2.3 (roadmap 092): a static entity (scensim.static), the reference for the batch's. On
+	Town01's westbound lane by follow_to_goal's start:
+	- `parked`, a car at x = 250 with scensim.static and maxSpeed 0 and no Init speed: SSv2 holds it
+	  by maxSpeed alone (velocity limit and behaviour max_speed 0), as a default vehicle;
+	- `follower`, a default vehicle at rest at x = 300, follows its lane at the lane's limit and
+	  stops behind `parked` (SSv2's front-entity stop);
+	- `parked_still` starts once `parked` has stood still for 3 s; `follower_close` once the
+	  follower's front is within 8 m of `parked` (freespace, longitudinal).
+	The ego (CARLA's BasicAgent) drives 15 m to x = 315 and stops, behind both.
+	Success: 25 s pass. Failure: the follower touches `parked`, or the ego either.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-12-06T00:00:00+00:00" description="K2.3: a static entity (scensim.static, maxSpeed 0) and a default vehicle stopping behind it" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<CatalogLocations>
+		<VehicleCatalog>
+			<Directory path="$(env SCENSIM_VEHICLES)" />
+		</VehicleCatalog>
+	</CatalogLocations>
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<CatalogReference catalogName="vehicles" entryName="tesla_model3">
+				<ParameterAssignments>
+					<ParameterAssignment parameterRef="maxSpeed" value="50" />
+					<ParameterAssignment parameterRef="maxAcceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxDeceleration" value="15.0" />
+					<ParameterAssignment parameterRef="maxSteering" value="0.5" />
+				</ParameterAssignments>
+			</CatalogReference>
+			<ObjectController><Controller name="Autoware"><Properties>
+				<Property name="maxJerk" value="1.5" /><Property name="minJerk" value="-1.5" />
+			</Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="parked">
+			<Vehicle name="parked" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name="parked"><Properties>
+				<Property name="scensim.static" value="true" />
+				<Property name="maxSpeed" value="0" />
+			</Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="follower">
+			<Vehicle name="follower" vehicleCategory="car">
+				<BoundingBox>
+					<Center x="1.5" y="0.0" z="0.9" />
+					<Dimensions width="2.1" height="1.8" length="4.5" />
+				</BoundingBox>
+				<Performance maxSpeed="20" maxAcceleration="3.0" maxDeceleration="8.0" />
+				<Axles>
+					<FrontAxle maxSteering="0.5" wheelDiameter="0.6" trackWidth="1.8" positionX="3.1" positionZ="0.3" />
+					<RearAxle maxSteering="0.0" wheelDiameter="0.6" trackWidth="1.8" positionX="0.0" positionZ="0.3" />
+				</Axles>
+				<Properties />
+			</Vehicle>
+			<ObjectController><Controller name=""><Properties /></Controller></ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="ego">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="330.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+					<PrivateAction><RoutingAction><AcquirePositionAction><Position>
+						<WorldPosition x="315.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" />
+					</Position></AcquirePositionAction></RoutingAction></PrivateAction>
+				</Private>
+				<Private entityRef="parked">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="250.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+				</Private>
+				<Private entityRef="follower">
+					<PrivateAction><TeleportAction><Position>
+						<WorldPosition x="300.00" y="-129.50" z="0.30" h="3.14115" p="0" r="0" />
+					</Position></TeleportAction></PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="k23_static">
+			<Act name="k23_act">
+				<ManeuverGroup maximumExecutionCount="1" name="watch_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="watch">
+						<Event name="parked_still" priority="parallel">
+							<Action name="parked_still_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="still" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="parked" /></TriggeringEntities>
+								<EntityCondition><StandStillCondition duration="3" /></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="follower_close" priority="parallel">
+							<Action name="follower_close_mark"><UserDefinedAction><CustomCommandAction type=":" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="close" delay="0" conditionEdge="none"><ByEntityCondition>
+								<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="follower" /></TriggeringEntities>
+								<EntityCondition><RelativeDistanceCondition entityRef="parked" freespace="true" relativeDistanceType="longitudinal" coordinateSystem="entity" rule="lessThan" value="8.0" /></EntityCondition>
+							</ByEntityCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<ManeuverGroup maximumExecutionCount="1" name="end_group">
+					<Actors selectTriggeringEntities="false"><EntityRef entityRef="ego" /></Actors>
+					<Maneuver name="end_conditions">
+						<Event name="time_up" priority="parallel">
+							<Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
+							<StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition>
+								<SimulationTimeCondition value="25" rule="greaterThan" />
+							</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+						</Event>
+						<Event name="touched" priority="parallel">
+							<Action name="touched_exit"><UserDefinedAction><CustomCommandAction type="exitFailure" /></UserDefinedAction></Action>
+							<StartTrigger>
+								<ConditionGroup><Condition name="c_follower" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="follower" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="parked" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+								<ConditionGroup><Condition name="c_ego_follower" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="follower" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+								<ConditionGroup><Condition name="c_ego_parked" delay="0" conditionEdge="none"><ByEntityCondition>
+									<TriggeringEntities triggeringEntitiesRule="any"><EntityRef entityRef="ego" /></TriggeringEntities>
+									<EntityCondition><CollisionCondition><EntityRef entityRef="parked" /></CollisionCondition></EntityCondition>
+								</ByEntityCondition></Condition></ConditionGroup>
+							</StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger><ConditionGroup><Condition name="start" delay="0" conditionEdge="none"><ByValueCondition>
+					<SimulationTimeCondition value="0" rule="greaterThan" />
+				</ByValueCondition></Condition></ConditionGroup></StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>

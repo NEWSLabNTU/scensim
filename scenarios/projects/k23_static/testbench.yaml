@@ -1,0 +1,15 @@
+# k23_static (roadmap 092 K2.3, scensim.static): a stopped vehicle on Town01, the reference the
+# batch's static entity is tested against (scensim_batch's test/data/seats_k23_static.json, from
+# one run's gap trace). SSv2 ignores scensim.static (the checker's property); the controller's
+# maxSpeed 0 holds the car (applyAssignControllerAction: velocity limit and behaviour max_speed
+# 0), so it is an ordinary default vehicle that never moves, and a default vehicle behind it
+# stops behind it. The ego is CARLA's BasicAgent and stops behind both.
+simulator: carla
+assets:
+  - dataset: carla-town-autoware-maps
+    take: [Town01]
+pilots:
+  ego: {kind: carla_basic, vehicle: tesla_model3}
+judges:
+  - {name: context_log, run: ["true"], needs: [context]}
+logging: {capture: standard, gap_trace: true, keep: {passed: full, failed: full, error: full}}
