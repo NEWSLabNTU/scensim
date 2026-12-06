@@ -405,3 +405,57 @@ def test_the_flagged_order_is_by_mass_whatever_the_report_order(tmp_path):
     d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, cid="a",
                        outcomes=out, ranking=rep, max_flagged=2)
     assert C.load_plan(d)["flagged"] == ["f2", "f3"]
+
+
+def _sha256(p):
+    import hashlib
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def test_open_resolves_a_records_relative_scenario_against_its_file(tmp_path, monkeypatch):
+    """#174: explore writes a record's scenario path relative to the record file
+    (ex/c0/records.jsonl names ../../cells/a.xosc). Confirm copies the record into the plan, so
+    open resolves the path against the file it read, checks the sha256, and stores the absolute
+    path; the record's id does not cover the path, so it is unchanged. Replayed from any cwd, the
+    plan's record finds its scenario."""
+    from scensim import sampled
+    batch = tmp_path / "batch"
+    (batch / "cells").mkdir(parents=True)
+    xosc = batch / "cells" / "a.xosc"
+    xosc.write_text("<OpenSCENARIO/>\n")
+    ex = batch / "ex" / "c0"
+    ex.mkdir(parents=True)
+    rec = {"id": "f1", "values": {"v": 0},
+           "scenario": {"path": "../../cells/a.xosc", "sha256": _sha256(xosc)}}
+    (ex / "records.jsonl").write_text(json.dumps(rec) + "\n")
+    d = C.open_confirm(outcomes_file(tmp_path, ["f1"], []), [ex / "records.jsonl"],
+                       tmp_path / "confirms", k=3, pass_sample=0, seed=0, cid="c")
+    got = C.load_plan(d)["records"]["f1"]
+    assert got["id"] == "f1" and got["scenario"]["path"] == str(xosc.resolve())
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert sampled.replay_scenario(got, tmp_path / "project") == xosc.resolve()
+
+
+def test_open_refuses_a_relative_scenario_whose_file_changed(tmp_path):
+    """#174: found beside its record but with another sha256, the scenario is refused at open,
+    naming both, not at the first replay."""
+    (tmp_path / "a.xosc").write_text("<OpenSCENARIO/>\n")
+    rec = {"id": "f1", "values": {"v": 0},
+           "scenario": {"path": "a.xosc", "sha256": "0" * 64}}
+    (tmp_path / "records.jsonl").write_text(json.dumps(rec) + "\n")
+    with pytest.raises(C.ConfirmRefused, match="a.xosc.*sha256"):
+        C.open_confirm(outcomes_file(tmp_path, ["f1"], []), [tmp_path / "records.jsonl"],
+                       tmp_path / "confirms", k=3, pass_sample=0, seed=0, cid="c")
+
+
+def test_open_keeps_a_relative_scenario_it_cannot_find_beside_its_record(tmp_path):
+    """A record whose scenario is not beside it (one named against the project) is stored as it
+    was: replay looks in the project and the cwd, as before."""
+    rec = {"id": "f1", "values": {"v": 0},
+           "scenario": {"path": "scenarios/a.xosc", "sha256": "0" * 64}}
+    (tmp_path / "records.jsonl").write_text(json.dumps(rec) + "\n")
+    d = C.open_confirm(outcomes_file(tmp_path, ["f1"], []), [tmp_path / "records.jsonl"],
+                       tmp_path / "confirms", k=3, pass_sample=0, seed=0, cid="c")
+    assert C.load_plan(d)["records"]["f1"]["scenario"]["path"] == "scenarios/a.xosc"
