@@ -5,6 +5,7 @@ action's start, one step per recorded frame, and must hold the recorded pose eve
 finish on the frame SSv2 did."""
 import json
 import math
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -313,15 +314,78 @@ class TheTurnTowardTheTargetVertex(unittest.TestCase):
         self.assertLess(abs(yaw), 1e-3)
 
 
-def straight_world(lanes):
+def straight_world(lanes, routing=True):
     """Lanes along +x, each {id: (x0, x1, y)}, points every 2 m, 3.5 m wide; following by id
-    order where one ends at the next's start."""
+    order where one ends at the next's start. With `routing`, each lanelet's routing_length
+    (lanelet2's approximatedLength2d) is its centre line's length, as for a straight lanelet
+    (issue 188)."""
     from scensim_batch import world_lanelet as W
     lines = {k: [[x0 + 2.0 * i, y] for i in range(int((x1 - x0) / 2) + 1)]
              for k, (x0, x1, y) in lanes.items()}
     following = {k: [j for j, (a0, _, b) in lanes.items() if a0 == x1 and b == y]
                  for k, (_, x1, y) in lanes.items()}
-    return W.LaneletWorld.from_polylines(lines, following=following, width=3.5)
+    w = W.LaneletWorld.from_polylines(lines, following=following, width=3.5)
+    if routing:
+        for k in lanes:
+            w.lanelets[k]["routing_length"] = w.length(k)
+    return w
+
+
+def centre_line_route(world, a, b):
+    """The route lanelet_distance took before issue 188: lanelet2's shortest path with lane
+    changes, but each following step costed on the centre lines' lengths."""
+    import heapq
+    from scensim_batch.follow_trajectory import LANE_CHANGE_COST
+    best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
+    while todo:
+        cost, k = heapq.heappop(todo)
+        if k == b:
+            out = [b]
+            while out[-1] != a:
+                out.append(prev[out[-1]])
+            return out[::-1]
+        if cost > best.get(k, math.inf):
+            continue
+        v = world.lanelets[k]
+        edges = [(n, (world.length(k) + world.length(n)) / 2.0) for n in v.get("following") or []]
+        edges += [(n, LANE_CHANGE_COST) for n in (v.get("left"), v.get("right")) if n is not None]
+        for n, step in edges:
+            if cost + step < best.get(n, math.inf):
+                best[n], prev[n] = cost + step, k
+                heapq.heappush(todo, (cost + step, n))
+    return []
+
+
+class TheRouteIsLanelet2s(unittest.TestCase):
+    """Issue 188: FollowTrajectory's route is lanelet2's (RoutingCostDistance on
+    approximatedLength2d, the export's routing_length), the same router as
+    RelativeClearanceCondition's (LaneletWorld.route_lc); a world without lanelet2's lengths (a
+    polyline world) keeps its centre lines'."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.why = town01_world()
+
+    def test_on_town01_it_is_route_lc_where_the_centre_lines_disagree(self):
+        if self.world is None:
+            self.skipTest(self.why)
+        from scensim_batch import follow_trajectory as fta
+        w = self.world
+        lanes = sorted(k for k, v in w.lanelets.items() if v.get("subtype") == "road")
+        rng = random.Random(188)
+        differ = 0
+        for _ in range(3000):
+            a, b = rng.choice(lanes), rng.choice(lanes)
+            want = w.route_lc(a, b)
+            self.assertEqual(fta.lanelet_route(w, a, b), want or None, (a, b))
+            differ += centre_line_route(w, a, b) != want
+        self.assertGreater(differ, 0, "no sampled pair where the two costs choose differently")
+
+    def test_a_polyline_world_keeps_its_centre_lines(self):
+        from scensim_batch import follow_trajectory as fta
+        w = straight_world({1: (0.0, 30.0, 0.0), 2: (30.0, 60.0, 0.0)}, routing=False)
+        self.assertEqual(fta.lanelet_route(w, 1, 2), [1, 2])
+        self.assertIsNone(fta.lanelet_route(w, 2, 1))
 
 
 class LaneletDistance(unittest.TestCase):
