@@ -155,3 +155,27 @@ def test_on_its_sensors_the_velocity_report_brings_the_frames_pose():
     start = time.monotonic()
     assert w.trigger.next_frame(timeout=1.0) == (K, [])
     assert time.monotonic() - start < 0.2           # not the bound: the pose was on time
+
+
+def test_in_lockstep_the_sensors_state_is_the_frames_not_the_clocks():
+    """#218: under lockstep the pose is estimated at the frame's stamp (its velocity report's),
+    not at /clock, which can still be the previous frame's when the frame is computed; and the
+    stamps of the fix and heading folded in are kept for the frame's log line."""
+    from scensim_agent.adapters.pose_filter import PoseFilter
+    from scensim_agent.adapters.simple_pilot import RosWorld
+    w = RosWorld.__new__(RosWorld)
+    w.trigger = FrameTrigger(["pose"], wait_s=0.3)
+    w.filter = PoseFilter()
+    w._lock = threading.Lock()
+    k_s = K * 1e-9
+    w.filter.heading(k_s - 0.1, 0.0, 1e-6)
+    w.filter.fix(k_s - 0.1, 10.0, 0.0, 0.0, 4e-4)
+    w.filter.velocity(k_s - 0.05, 2.0, 0.0, 0.0)
+    w.filter.velocity(k_s, 2.0, 0.0, 0.0)
+    w.filter.fix(k_s, 99.0, 0.0, 0.0, 4e-4)        # stamped k: not in frame k's pose
+    w.frame = (K, [])
+    w.now = lambda: k_s - 0.05                     # /clock still at the previous frame
+    st = w.state()
+    assert st.stamp == pytest.approx(k_s)
+    assert st.x == pytest.approx(10.0 + 2.0 * 0.05)   # moving from k - 0.05 only
+    assert w.folded_ns == {"gnss": K - 100_000_000, "ins": K - 100_000_000}
