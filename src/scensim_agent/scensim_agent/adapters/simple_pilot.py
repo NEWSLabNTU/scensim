@@ -827,9 +827,21 @@ class RosWorld:
 
     def state(self):
         if self.filter is not None:
-            now = self.now()
-            with self._lock:
-                e = self.filter.estimate(now)
+            frame = getattr(self, "frame", None) if getattr(self, "trigger", None) else None
+            if frame is not None:
+                # lockstep (#218): the frame's pose, at its stamp, on the receiver stamped
+                # before it, not /clock's, which may still be the previous frame's
+                now = frame[0] * 1e-9
+                with self._lock:
+                    e = self.filter.estimate_frame(now)
+                self.folded_ns = {} if e is None else {
+                    "gnss": None if e.fix_stamp is None else int(round(e.fix_stamp * 1e9)),
+                    "ins": (None if e.heading_stamp is None
+                            else int(round(e.heading_stamp * 1e9)))}
+            else:
+                now = self.now()
+                with self._lock:
+                    e = self.filter.estimate(now)
             return None if e is None else State(e.x, e.y, e.z, e.yaw, e.v, now)
         with self._lock:
             odom, speed = self._odom, self._speed
@@ -860,7 +872,9 @@ class RosWorld:
                 t = self.trigger
                 self._lock_log.write(json.dumps({
                     "frame_ns": k, "late": self.frame[1],
-                    "inputs_ns": {n: t.latest(n) for n in (t.CLOCK, *t.inputs)},
+                    "inputs_ns": {**{n: t.latest(n) for n in (t.CLOCK, *t.inputs)},
+                                  # on its sensors: the fix and heading the pose folded in
+                                  **getattr(self, "folded_ns", {})},
                     "steer": cmd.steer, "accel": cmd.accel, "velocity": cmd.velocity,
                     **self.log_fields}) + "\n")
         c = m["Control"]()
