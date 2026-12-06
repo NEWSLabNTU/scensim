@@ -189,7 +189,9 @@ An entity's owner is the sender whose `HELLO` came last, normally the run's own 
 world server's log names every refused sender. `ok` holds under lockstep when every
 frame after an entity's first command has lag 1, with at most one uncommanded frame and no lost
 or unmatched frame, and nothing is foreign and no entity changed owner. Otherwise the run is an
-error run: `command_foreign` for a foreign sender or an owner change, else `command_lag`. Free
+error run: `command_foreign` for a foreign sender or an owner change, else `command_lag`. An
+attachment that legitimately restarts mid-run also changes the owner (its new process says
+`HELLO` from a new port), so it ends the run this way too, visibly rather than silently. Free
 running, these are a record and `ok` is true.
 
 ## The timeline
