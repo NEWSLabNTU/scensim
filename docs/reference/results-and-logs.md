@@ -160,7 +160,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `clock_lag` | a paced run fell behind wall time by more than its budget |
 | `command_lag` | under lockstep, a commanded entity's commands were not the previous frame's at every frame (`commands` below) |
 | `command_foreign` | under lockstep, a process other than the run's attachments sent commands for a commanded entity, or an entity passed to another sender: a leftover attachment, say (`commands` below; scensim #178) |
-| `pilot_lag` | a pilot in lockstep missed a frame: its control was not applied before the frame was answered, or it was computed on late inputs (`pilots.<entity>.lockstep`: `frames`, `misses`, `input_misses`, `wait_ms` p50/p95/max; scensim #201) |
+| `pilot_lag` | a pilot in lockstep missed a frame: its control was not applied before the frame was answered, or it was computed on late inputs (`pilots.<entity>.lockstep`: `frames`, `misses`, `not_started` (frames before the pilot's first command, not misses), `input_misses`, `wait_ms` p50/p95/max; scensim #201) |
 | `knob_profile` | a knob profile the world did not follow within its tolerance, or whose read-back the gap trace lacks |
 | `fault_refused` | a sensor fault the scenario asked for did not happen: the vehicle side or the relay refused it, or the call never reached the relay (`faults` below; scensim #198) |
 

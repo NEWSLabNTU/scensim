@@ -27,8 +27,13 @@ from pathlib import Path
 PILOT_INPUT_WAIT_MS = 300.0
 ACB_CONTROL_WAIT_MS = 600.0
 GATE_TIMEOUT_MS_DEFAULT = 1000.0      # scensim_carla_world's tick_gate_timeout_ms default
-WORLD_DEFAULTS = {"substeps": 2, "carla_tick_seconds": 0.05,
+# the server's own defaults for a key its file leaves out (scensim_core config.rs): no
+# carla_tick_seconds is `substeps` ticks
+WORLD_DEFAULTS = {"substeps": 2, "carla_tick_seconds": None,
                   "tick_gate_timeout_ms": GATE_TIMEOUT_MS_DEFAULT}
+# the installed scensim_carla_world.yaml's, for when no file can be found (scensim not
+# installed: the server would read that file); test_lockstep holds them to the file
+SHIPPED = {**WORLD_DEFAULTS, "carla_tick_seconds": 0.05}
 ACB_LOG = "lockstep-acb-{entity}.jsonl"
 PILOT_LOG = "lockstep-pilot-{entity}.jsonl"
 
@@ -37,8 +42,9 @@ def world_settings(project: Path, world: dict, share=None) -> dict:
     """The CARLA world server's settings lockstep depends on: ``substeps``,
     ``carla_tick_seconds``, ``tick_gate_timeout_ms``, from the testbench's
     ``world.world_config_file``, else the installed ``scensim_carla_world.yaml`` (``share``,
-    found by ament when None), each key its default where the file has none or none is
-    found."""
+    found by ament when None). A key the file leaves out is the server's default
+    (``WORLD_DEFAULTS``: no tick is ``substeps``); with no file found, the shipped file's
+    values (``SHIPPED``)."""
     out = dict(WORLD_DEFAULTS)
     path = None
     if (world or {}).get("world_config_file"):
@@ -54,23 +60,24 @@ def world_settings(project: Path, world: dict, share=None) -> dict:
                 share = None
         if share is not None:
             path = Path(share) / "config" / "scensim_carla_world.yaml"
-    if path is not None and path.is_file():
-        try:
-            import yaml
-            doc = yaml.safe_load(path.read_text()) or {}
-        except Exception:
-            doc = {}
-        if isinstance(doc, dict):
-            for k in out:
-                if isinstance(doc.get(k), (int, float)) and not isinstance(doc.get(k), bool):
-                    out[k] = float(doc[k])
+    if path is None or not path.is_file():
+        return dict(SHIPPED)
+    try:
+        import yaml
+        doc = yaml.safe_load(path.read_text()) or {}
+    except Exception:
+        doc = {}
+    if isinstance(doc, dict):
+        for k in out:
+            if isinstance(doc.get(k), (int, float)) and not isinstance(doc.get(k), bool):
+                out[k] = float(doc[k])
     return out
 
 
 def ticks_per_step(frame_rate: float, settings: dict) -> int:
     """The world server's CARLA ticks per SSv2 step (scensim_core config.rs
-    ``ticks_per_frame``): round(step / carla_tick_seconds), at least 1, when the tick is set,
-    else ``substeps``."""
+    ``ticks_per_frame``): round(step / carla_tick_seconds), at least 1, when the tick is set
+    and positive, else ``substeps`` (absent, null or 0, as the server reads it)."""
     step = 1.0 / float(frame_rate)
     tick = float(settings.get("carla_tick_seconds") or 0.0)
     if tick > 0:
@@ -110,8 +117,9 @@ def _pct(values, q):
 
 
 def summary(run_dir: Path, entity: str):
-    """``{frames, misses, input_misses, wait_ms: {p50, p95, max}}`` from the two logs, or
-    None when acb wrote none (it never joined the gate: no control came)."""
+    """``{frames, misses, not_started, input_misses, wait_ms: {p50, p95, max}}`` from the two
+    logs, or None when acb wrote none. ``not_started``: frames acb answered before the pilot's
+    first control (it joins the gate when its vehicle session starts), not misses."""
     acb = _lines(Path(run_dir) / ACB_LOG.format(entity=entity))
     pilot = _lines(Path(run_dir) / PILOT_LOG.format(entity=entity))
     if not acb:
@@ -119,17 +127,22 @@ def summary(run_dir: Path, entity: str):
     waits = [float(r.get("wait_ms", 0.0)) for r in acb]
     return {"frames": len(acb),
             "misses": sum(1 for r in acb if r.get("miss")),
+            "not_started": sum(1 for r in acb if r.get("not_started")),
             "input_misses": sum(1 for r in pilot if r.get("late")),
             "wait_ms": {"p50": _pct(waits, 0.5), "p95": _pct(waits, 0.95),
                         "max": round(max(waits), 3)}}
 
 
-def lag_message(entity: str, block):
+def lag_message(entity: str, block, initialized: bool = True):
     """A run's ``pilot_lag`` error message for this pilot's block, or None when it kept step:
-    every frame's control applied before the frame was answered, on that frame's inputs."""
+    every frame's control applied before the frame was answered, on that frame's inputs. No
+    block is lag only once SSv2 initialized (``initialized``): a run that died before then
+    keeps its own error kind."""
+    if block is None and not initialized:
+        return None
     if block is None:
-        return (f"lockstep: {entity}: acb never joined the tick gate (no control came from "
-                "the pilot), so no frame was answered in lockstep")
+        return (f"lockstep: {entity}: acb wrote no frame log, so no frame was answered in "
+                "lockstep")
     if block["misses"] or block["input_misses"]:
         return (f"lockstep: {entity}: {block['misses']} of {block['frames']} frames without "
                 f"their control within {ACB_CONTROL_WAIT_MS:g} ms, {block['input_misses']} "

@@ -150,17 +150,25 @@ With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: ru
   lidar, then stamps its command with the frame's stamp, to the nanosecond. A pose source
   takes part by stamping each pose with the frame it answers; one that does not is a late
   input on every frame.
-- **acb follows the tick gate.** It joins with `HELLO` on the pilot's first command. For each
-  frame k it waits up to 600 ms for the command stamped with k's stamp. It applies the command
-  with a synchronous batch, so CARLA holds it before `DONE k`, and the gate holds tick k + 1
-  until then. acb sends no commands of its own, so the owner rule never sees it. An ego
-  respawn starts a new acb, which says `HELLO` again; that is not an owner change.
+- **acb follows the tick gate.** It joins with `HELLO` when its vehicle session starts. For
+  each frame k it waits up to 600 ms for the command stamped with k's stamp. It applies the
+  command with a synchronous batch, so CARLA holds it before `DONE k`, and the gate holds tick
+  k + 1 until then. A frame that runs out of time before the pilot's first command is
+  `not_started`, counted apart from the misses. In lockstep the watchdog's stop and the manual
+  driver go through the same synchronous apply. acb sends no commands of its own, so the
+  owner rule never sees it. Every exit says `BYE`, including the episode-change and
+  physics-drift exits, which skip destructors. An ego respawn starts a new acb, which says
+  `HELLO` again and appends to the same frame log; that is not an owner change.
 - **The waits nest:** the pilot's < acb's < the gate's `tick_gate_timeout_ms`. Otherwise a late
   input would become a gate miss before acb counts its own, which blames the wrong hop. The
-  gate waits once per SSv2 step, so lockstep needs one CARLA tick per step. The project check
-  refuses either by name.
+  gate waits once per SSv2 step, so lockstep needs one CARLA tick per step (a world config
+  without `carla_tick_seconds` runs `substeps` ticks, as the server reads it). The project
+  check, and so the stack, refuses either by name.
 - **A miss is an error run** (`pilot_lag`): a frame answered without its command, or a command
-  computed on late inputs. Both sides log every frame into the run's directory
+  computed on late inputs. A run that ends before SSv2 initialized keeps its own error kind.
+  The pilot logs each relay command (set_goal, stop, clear_goal, speed_limit) on the frame it
+  took effect from; a frame whose computation raises is logged at ERROR and the next frame is
+  computed. Both sides log every frame into the run's directory
   (`lockstep-acb-<entity>.jsonl`, `lockstep-pilot-<entity>.jsonl`), and the result has
   `pilots.<entity>.lockstep`.
 
