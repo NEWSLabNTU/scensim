@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import socket
 import time
 from pathlib import Path
 
@@ -520,7 +521,11 @@ def test_carla_root_gives_carla_basic_its_agents(where, maps_hub):
     root = where["tmp"] / "CARLA_0.9.16"
     root.mkdir(exist_ok=True)
     (root / "CarlaUE4.sh").write_text("#!/bin/sh\n")   # an install: project check refuses none
-    h["carla"] = {"root": str(root), "start": "external"}
+    # a port of its own: the host's localhost:2000 may serve a CARLA (#182)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    h["carla"] = {"root": str(root), "start": "external", "host": "127.0.0.1", "port": port}
     sysf.write_text(yaml.safe_dump(h))
     p = stack.plan(project_arg=str(d), map_name="Town01")
     assert p.record["pilot_contract"]["carla_pythonapi"] == str(
