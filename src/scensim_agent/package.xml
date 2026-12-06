@@ -33,6 +33,8 @@
   <exec_depend>autoware_internal_debug_msgs</exec_depend>
   <exec_depend>tier4_external_api_msgs</exec_depend>
   <exec_depend>tier4_rtc_msgs</exec_depend>
+  <!-- the vehicle side's sensor fault service (scensim #198), from autoware_sim_vehicle -->
+  <exec_depend>sim_vehicle_interfaces</exec_depend>
   <exec_depend>sim_vehicle_spec</exec_depend>
   <!-- the carla_basic adapter also needs the CARLA Python API (pip install carla==0.9.16), not a rosdep key -->
 

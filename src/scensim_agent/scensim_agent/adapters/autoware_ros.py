@@ -58,6 +58,15 @@ except ImportError:  # pragma: no cover
     CooperateStatusArray = CooperateCommands = AutoModeWithModule = AutoMode = None
 # The scan matcher's score (NDT's NVTL); without it the agent does not check a converged
 # re-localization against the scan (AutowareAgent's verify stage passes on no score).
+try:  # the vehicle side's sensor fault service (scensim #198; autoware_sim_vehicle)
+    from sim_vehicle_interfaces.srv import Fault
+    from std_msgs.msg import String
+except ImportError:  # pragma: no cover - an install without autoware_sim_vehicle
+    Fault = String = None
+FAULT_SERVICE = "/scensim/vehicle/fault"
+FAULT_DONE = "/scensim/vehicle/fault_done"
+FAULT_TIMEOUT = 3.0   # s: inside the commander's 5 s, which SSv2's step waits on
+
 try:
     from autoware_internal_debug_msgs.msg import Float32Stamped
 except ImportError:  # pragma: no cover
@@ -209,6 +218,9 @@ class AutowarePort(AutopilotPort):
         if SetVelocityLimit is not None:
             self.clients["velocity_limit"] = client(SetVelocityLimit,
                                                     "/api/autoware/set/velocity_limit")
+        if Fault is not None:
+            self.clients["sensor_fault"] = client(Fault, FAULT_SERVICE)
+            sub(String, FAULT_DONE, self._on_fault_done, volatile, callback_group=group)
         if CooperateCommands is not None:
             self.clients["rtc_commands"] = client(CooperateCommands,
                                                   "/api/external/set/rtc_commands")
@@ -390,6 +402,31 @@ class AutowarePort(AutopilotPort):
             # NO_RESPONSE: the agent waits for a timed-out initialize's align (issue 046)
             return None, f"{client.srv_name}: {NO_RESPONSE} {timeout or self.call_timeout} s"
         return future.result(), ""
+
+    # -- sensor faults (scensim #198) -------------------------------------------------------
+    @property
+    def sensor_faults_offered(self):
+        return "sensor_fault" in self.clients
+
+    def sensor_fault(self, fault_id, kind, sensor, duration_s):
+        request = Fault.Request(id=fault_id, kind=kind, sensor=sensor,
+                                duration_s=float(duration_s))
+        response, error = self._call("sensor_fault", request, FAULT_TIMEOUT)
+        if response is None:
+            return {"applied": False, "reason": error, "onset_sim_ns": 0, "end_sim_ns": 0}
+        return {"applied": response.applied, "reason": response.reason,
+                "onset_sim_ns": response.onset_sim_ns, "end_sim_ns": response.end_sim_ns}
+
+    def _on_fault_done(self, msg):
+        import json
+        try:
+            d = json.loads(msg.data)
+            done = (str(d["id"]), str(d["sensor"]), int(d["affected"]))
+        except (ValueError, KeyError, TypeError):
+            self.node.get_logger().warning(f"{FAULT_DONE}: not a fault record: {msg.data!r}")
+            return
+        if self.on_sensor_fault_done is not None:
+            self.on_sensor_fault_done(*done)
 
     @staticmethod
     def _adapi(result):
