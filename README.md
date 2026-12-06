@@ -170,6 +170,7 @@ fetch` downloads only what it takes:
 | [haruna-tsukuba-courses](https://huggingface.co/datasets/jerry73204/haruna-tsukuba-courses) | the Mount Haruna mountain road and Tsukuba Circuit: Isaac worlds and Autoware maps | ODbL, GSI |
 | [isaac-road-physics-stages](https://huggingface.co/datasets/jerry73204/isaac-road-physics-stages) | Isaac test stages for road surfaces, a proving ground, a rough road | Apache-2.0 |
 | [newslab-golfcart-models](https://huggingface.co/datasets/jerry73204/newslab-golfcart-models) | a golf cart for Isaac Sim and RViz | Apache-2.0 |
+| [ntu-campus-twin](https://huggingface.co/datasets/jerry73204/ntu-campus-twin) | the National Taiwan University campus, Taipei, from one survey: an Autoware map (lanelet2, point cloud), a CARLA 0.9.16 town and an Isaac world | CC BY 4.0 |
 
 ## Related projects
 
