@@ -5,7 +5,7 @@ Reference for the ZMQ+Protobuf protocol defined by `scenario_simulator_v2`.
 ## Transport
 
 - **Socket**: ZMQ REQ/REP
-- **Binding**: Server binds `tcp://*:PORT`, client connects `tcp://host:PORT`
+- **Binding**: Server binds `tcp://127.0.0.1:PORT` (loopback only, #179), client connects `tcp://localhost:PORT`
 - **Default port**: 5555 (configurable via `port` launch parameter)
 - **Serialization**: Protobuf binary
 
