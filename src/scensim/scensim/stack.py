@@ -512,8 +512,9 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
     if bad:
         raise StackRefused(f"{where}: {', '.join(bad)} {projectmod.SCENSIM_PROFILE_ARG_STOCK[0]}"
                            f"; {projectmod.SCENSIM_PROFILE_ARG_STOCK[1]}")
-    if pose_truth_debug(spec, project) and not projectmod.debug_purpose(project):
-        raise StackRefused(f"{where}: {projectmod.POSE_TRUTH_REFUSAL}")
+    why = projectmod.truth_reason(spec, project)
+    if why and not projectmod.debug_purpose(project):
+        raise StackRefused(f"{where}: {why}{projectmod.POSE_TRUTH_TAIL}")
     if "truth_domain" in args:
         raise StackRefused(f"{where}: args.truth_domain is scensim's to give, to a simple pilot "
                            f"whose aeb_ttc reads truth_debug only (a debug pilot); remove it")

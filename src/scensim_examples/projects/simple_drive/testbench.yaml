@@ -4,7 +4,7 @@ assets:
   - dataset: carla-town-autoware-maps
     take: [Town01]
 pilots:
-  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, ground_truth]}
+  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, sensors]}
 default: all   # the suite `scensim run <testbench>` runs
 # The contact judge (issue 189) runs by default, before the verdict; it is listed here so a
 # reader sees it. An undeclared contact fails the run: with an actor at any impulse, with the
