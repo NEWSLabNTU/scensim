@@ -1,4 +1,4 @@
-# Sensor faults: `scensim.fault` (seats built; the batch pending)
+# Sensor faults: `scensim.fault` (built on seats and in the batch)
 
 **Ruling (the user, 2026-12-06, through 133):** scope B, dropout on CARLA, Isaac and the
 batch (section 7). Background-AV faults are in the acceptance (section 5, item 8). Actuator
@@ -8,7 +8,8 @@ faults are a follow-up (section 8, #196). The implementation plan follows in
 **Built (#198).** On seats, `sensor_dropout` runs end to end on CARLA (acb) and Isaac (aib,
 with the ECU's own sensors through sim_vehicle_ecu's degraded mode); the record is
 `result.json`'s `faults` ([results and logs](../reference/results-and-logs.md#resultjson)).
-The batch (PR 7) still refuses the command. Where the build departs from this design:
+In the batch (PR 7) it is a per-slot mask (section 4). Where the build departs from this
+design:
 
 - No `faults.jsonl` from the relay. `scensim.fault` appends each call to
   `scensim_fault.jsonl` in the run directory, the relay keeps a ledger in memory (the last 256
@@ -18,13 +19,26 @@ The batch (PR 7) still refuses the command. Where the build departs from this de
   the frame follows at the world's step, and `duration_s`.
 - The sensor names are the spec's ids, which carla_sensors.yaml now carries as `id`
   (sim_vehicle_spec #5), so acb reads the same names aib does.
+- The batch's window is seats': the readings stamped in (onset, onset + duration], onset the
+  time of the tick that started the action, compared in integer nanoseconds. The first masked
+  step is the one after the start step, and there are round(duration / dt) of them. An
+  `ecu.*` fault covers the ECU readings of the same stamps, which the component takes one step
+  later (before the next physics step).
+- A policy that does not declare a faulted sensor is refused when it is bound to the run
+  (`scensim_batch.faults.check_policy`, from `AebTtc.__init__`), not at compile time: the
+  compile does not know the policy. `velocity`, `steering` and the `ecu.*` channels need no
+  declaration.
+- The batch faults the ego only (the only entity with sensors there), with one sensor per
+  action in every slot; a second fault on a sensor replaces the first.
+- CS4's cut-in trigger is a RelativeDistanceCondition in lane coordinates, which compiles only
+  on a world adapter with `lane_st`; the tests run it on a straight test world that has one.
 
 A scenario can say that one of the ego's sensors fails for a while: CS4 in
 `scenario-description.md` drops the top lidar for 1.5 s as a car cuts in. Today nothing
 happens. The sampler and the compilable subset accept the command, SSv2 runs it as a
 subprocess, and there is no `scensim.fault` to run: `execvp` fails in the child, which prints
 the error and exits 1, SSv2 ignores the exit status, and the run goes on with every sensor
-working. The batch refuses it by name ("scensim.fault: batch executor pending"). This
+working. The batch refused it by name ("scensim.fault: batch executor pending"). This
 document specifies what the feature would be, so the scope can be chosen before any code.
 
 ## 1. What exists today

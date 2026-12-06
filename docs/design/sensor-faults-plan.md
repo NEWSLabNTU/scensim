@@ -161,6 +161,26 @@ PR 7, the batch:
 - **B5. Green:** B1-B4. `scensim.fault` moves from `EXECUTOR_PENDING` to `IMPLEMENTED`,
   and the `Rows` test checks the partition.
 
+**PR 7 as built.** Tests in `scensim_batch/test/test_sensor_fault.py` and
+`scensim_sampler/test/test_fault_line.py`. Where it departs from B1-B4:
+
+- B1: the line's parser moved to `scensim_sampler.fault_line`; `scensim.fault` imports it, so
+  seats and the batch refuse a line in the same words. CS4 compiles only on a world adapter
+  with `lane_st` (its cut-in trigger is in lane coordinates); the tests give test_core's
+  straight world one.
+- B2: the window is seats' (onset, onset + duration] in integer nanoseconds, onset the time of
+  the tick that starts the action. The masked steps are [onset step + 1, onset step + 1 +
+  round(1.5 / dt)): the observation of the start step itself is stamped at the onset and not
+  covered. 30 at dt 0.05, 90 at dt 1/60.
+- B3: the refusal of a policy that does not declare a faulted sensor is at bind time
+  (`scensim_batch.faults.check_policy`, called by `AebTtc.__init__`): the compile does not
+  know the policy. `velocity`, `steering` and `ecu.*` need no declaration.
+- B4: the ECU reading taken before physics step j is the state of step j - 1, so its masked
+  steps are one later than the observation's, the same stamps. With sim_vehicle_ecu's ev ECU,
+  `degraded_abs_off_0` and `degraded_esc_off` follow an `ecu.wheel_speed.fl` fault exactly.
+- P9 (batch parity with seats' `onset_frame`) needs a seats run of CS4 and is not part of
+  PR 7's CPU work.
+
 ## 2. PR order and pins
 
 ```

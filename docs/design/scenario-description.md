@@ -213,13 +213,13 @@ asset.
 | Target | What it becomes |
 |---|---|
 | seats | SSv2 runs `CustomCommandAction` as a subprocess. Our `scensim.fault` command sends the fault through the relay to the ego's vehicle side, which stops publishing that sensor for the duration and records it |
-| batch | the sensor's tensor is masked for the slot over the duration; a batched policy sees the dropout |
+| batch | *Built (#198 PR 7).* The action ends as it starts and masks the sensor in its slots: `obs["sensor_ok"]["top"]` is False for the observations stamped in (onset, onset + duration], round(duration / dt) steps; aeb_ttc, which declares `top`, keeps its braking latch and starts no new brake meanwhile. `ecu.*` faults clear the ECU's per-channel valid. CS4's cut-in trigger is a RelativeDistanceCondition in lane coordinates, which compiles only on a world adapter with `lane_st` |
 
 **Gaps found.**
 
 - **A fault hook on the vehicle side**, per sensor and actuator. The fault hook is a
-  specification: the fault names, the parameters, and the record. `sensor-faults.md` drafts it,
-  with the path through the relay and the batch mask (not built).
+  specification: the fault names, the parameters, and the record. `sensor-faults.md` specifies it,
+  with the path through the relay and the batch mask (both built, #198).
 - **SSv2 itself warns that `CustomCommandAction` is not portable.** That is acceptable here:
   the command is named `scensim.fault`, and another engine refuses it by name rather than
   misreading it.
