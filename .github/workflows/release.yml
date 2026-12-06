@@ -71,7 +71,8 @@ env:
   SIM_SUBMODULES: >-
     src/scenario_simulator_v2 src/color_names src/scensim_world_protocol
     src/scensim_carla_world src/scensim_isaac_world src/sim_vehicle_spec src/sim_vehicle_ecu
-  # The vehicle side the sim set carries (build_sim.sh's SIM_PACKAGES: acb's bridge and the
+  # The vehicle side the sim set carries (build_sim.sh's SIM_PACKAGES: acb's bridge, the
+  # sim_vehicle_interfaces it and scensim_agent use for sensor faults (#198), and the
   # car's descriptions). acb goes in recursively: acb_bridge builds against its
   # deps/sim_vehicle_spec. rosdep reads only these packages, not the whole repositories,
   # whose Autoware launch packages are not in the sim set.
@@ -80,6 +81,7 @@ env:
     src/autoware_carla_bridge/src/acb_bridge
     src/autoware_sim_vehicle/cars/tesla_model3/tesla_model3_description
     src/autoware_sim_vehicle/cars/tesla_model3/tesla_model3_sensor_kit_description
+    src/autoware_sim_vehicle/sim_vehicle_interfaces
 
 jobs:
   preflight:
