@@ -221,3 +221,29 @@ def test_the_shell_helper_takes_a_scan_it_cannot_read_as_alive(tmp_path):
         if groups.group_alive(p.pid):
             os.killpg(p.pid, signal.SIGKILL)
             p.wait()
+
+
+class _ExitsDuringTheCheck:
+    """A launch leader that exits while stop() looks at its group (issue 216): running when
+    polled before groups.group_alive, gone (a zombie, excluded there) after it."""
+
+    def __init__(self):
+        self.pid, self.returncode, self.exited = 999999999, None, False
+
+    def poll(self):
+        if self.exited and self.returncode is None:
+            self.returncode = 0
+        return self.returncode
+
+
+def test_stop_reaps_a_leader_that_exits_while_its_group_is_checked(monkeypatch):
+    lead = _ExitsDuringTheCheck()
+
+    def group_alive(pgid):
+        lead.exited = True       # it exits now: only its zombie is left, which does not count
+        return False
+
+    monkeypatch.setattr(groups, "group_alive", group_alive)
+    monkeypatch.setattr(launcher, "_running", lambda pid: False)
+    assert launcher.stop([lead], grace=0.1, term_wait=0.1, kill_wait=0.1)
+    assert lead.returncode == 0, "stop() said the group was gone but left its leader unreaped"
