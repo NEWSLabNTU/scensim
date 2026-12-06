@@ -147,12 +147,16 @@ class RunResult:
     # (its sample record's, None without one) and what the world server applied (source run,
     # config, none; empty when it did not say); absent from runs not on a stack
     world_seed: dict = None
+    # #177, additive: what the run killed before it started, an earlier run's attachments still
+    # alive on the seat (scensim.attachments.reap): [{pgid, pids, attachment, run_dir, signal,
+    # t_wall}]; [] when the seat was checked and clean, absent from runs that did not check
+    leftovers: list = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
-                  "commands", "debug", "requirements", "world_seed"):
+                  "commands", "debug", "requirements", "world_seed", "leftovers"):
             if d.get(k) is None:
                 d.pop(k)
         return {"schema": d.pop("schema"), **d}
@@ -195,7 +199,7 @@ class RunResult:
 
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
-        "error", "clock", "commands", "debug", "requirements", "world_seed")
+        "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
@@ -331,6 +335,16 @@ def problems(d) -> list:
             out.append("error.message: expected a string")
         if d.get("verdict") != ERROR:
             out.append("error: only an error run has one")
+    if "leftovers" in d:
+        lo = d["leftovers"]
+        if not isinstance(lo, list) or not all(
+                isinstance(x, dict) and _is_int(x.get("pgid"))
+                and isinstance(x.get("pids"), list) and all(_is_int(p) for p in x["pids"])
+                and isinstance(x.get("attachment"), str) and isinstance(x.get("run_dir"), str)
+                and x.get("signal") in ("TERM", "KILL") and _is_num(x.get("t_wall"))
+                for x in lo):
+            out.append("leftovers: expected a list of {pgid, pids, attachment, run_dir, "
+                       "signal: TERM|KILL, t_wall}")
     if "commands" in d:
         cm = obj("commands")
         if not isinstance(cm.get("ok"), bool):

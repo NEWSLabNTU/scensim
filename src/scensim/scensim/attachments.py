@@ -44,7 +44,15 @@ stopped, its exit code, and whether it ended before the run did. It never change
 verdict, as a judge never does, unless ``required: true``: then an attachment that ends early,
 or exits other than 0 or by the SIGINT it was sent, makes the run an error run, which rates
 leave out (a V2X study whose network simulator died mid-run must not count that run).
+
+An attachment does not outlive its run (#177). It dies with the scensim process that started it
+(``PR_SET_PDEATHSIG``), and while it runs its process group is in the seat's ledger
+(``<seat_locks>/seat-<i>.attachments.json``). A run first kills any group the ledger still names,
+SIGTERM then SIGKILL, and lists each in ``result.json``'s ``leftovers`` (``[]``: checked, none).
+Task 6 r3b ran with two such leftovers on its tick gate, commanding its walker.
 """
+import ctypes
+import fcntl
 import json
 import math
 import os
@@ -284,9 +292,10 @@ class Running:
                 **({"error": self.error} if self.error else {})}
 
 
-def start(a: dict, env: dict, run_dir: Path, project: Path) -> Running:
+def start(a: dict, env: dict, run_dir: Path, project: Path, ledger=None) -> Running:
     """Start attachment `a` for a run, in its own process group; its console goes to
-    ``attachments/<name>/console.log``."""
+    ``attachments/<name>/console.log``. With `ledger` (the seat's), its group is recorded there
+    until it is stopped (#177)."""
     d = run_dir / DIR / a["name"]
     d.mkdir(parents=True, exist_ok=True)
     log = d / "console.log"
@@ -295,23 +304,38 @@ def start(a: dict, env: dict, run_dir: Path, project: Path) -> Running:
         with open(log, "ab") as f:
             proc = subprocess.Popen(a["run"], cwd=str(project), env=env, stdout=f,
                                     stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                    start_new_session=True)
+                                    start_new_session=True, preexec_fn=_die_with_parent)
     except OSError as e:
         r = Running(a, None, log, t)
         r.error = f"did not start: {e}"
         r.stopped = t
         return r
+    if ledger is not None:
+        ledger_add(ledger, a["name"], proc.pid, run_dir)
     return Running(a, proc, log, t)
 
 
-def stop(r: Running) -> Running:
+def stop(r: Running, ledger=None) -> Running:
     """Stop `r` (SIGINT, then SIGTERM to its process group after its stop timeout, then
-    SIGKILL), recording whether it had already ended."""
+    SIGKILL), recording whether it had already ended; its group leaves `ledger` once none of it
+    is left."""
     if r.proc is None:
         return r
+    try:
+        return _stop(r)
+    finally:
+        if ledger is not None and not _group_alive(r.proc.pid):
+            ledger_remove(ledger, r.proc.pid)
+
+
+def _stop(r: Running) -> Running:
     code = r.proc.poll()
     if code is not None:
         r.early, r.code, r.stopped = True, code, time.time()
+        try:   # what it left in its group goes too
+            os.killpg(r.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
         return r
     grace = float(r.a.get("stop_timeout") or DEFAULT_STOP_TIMEOUT)
     for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
@@ -326,6 +350,112 @@ def stop(r: Running) -> Running:
             continue
     r.code, r.stopped = r.proc.poll(), time.time()
     return r
+
+
+# --- the seat's ledger (#177) --------------------------------------------------------------
+
+_PR_SET_PDEATHSIG = 1
+
+
+def _die_with_parent():
+    """In the child, before exec: SIGKILL when the process that started it dies (Linux)."""
+    try:
+        ctypes.CDLL(None, use_errno=True).prctl(_PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
+    except (OSError, AttributeError):
+        pass
+
+
+def ledger_path(lock_dir, seat: int) -> Path:
+    """The seat's ledger of running attachments, beside its lock."""
+    return Path(lock_dir).expanduser() / f"seat-{seat}.attachments.json"
+
+
+def _edit(ledger: Path, change):
+    ledger = Path(ledger)
+    ledger.parent.mkdir(parents=True, exist_ok=True)
+    with open(ledger, "a+") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        f.seek(0)
+        text = f.read().strip()
+        rows = json.loads(text) if text else []
+        rows = change(rows)
+        f.seek(0)
+        f.truncate()
+        f.write(json.dumps(rows, indent=1) + "\n")
+    return rows
+
+
+def ledger_add(ledger, name: str, pgid: int, run_dir) -> None:
+    _edit(ledger, lambda rows: rows + [{"name": name, "pgid": int(pgid),
+                                        "run_dir": str(run_dir), "started": time.time()}])
+
+
+def ledger_remove(ledger, pgid: int) -> None:
+    _edit(ledger, lambda rows: [x for x in rows if x.get("pgid") != pgid])
+
+
+def _group(pgid: int) -> list:
+    """The live (not zombie) pids of process group `pgid`, from /proc."""
+    out = []
+    for d in Path("/proc").iterdir():
+        if not d.name.isdigit():
+            continue
+        try:
+            rest = (d / "stat").read_text().rsplit(") ", 1)[1].split()
+        except (OSError, IndexError):
+            continue
+        if rest[0] != "Z" and int(rest[2]) == pgid:
+            out.append(int(d.name))
+    return sorted(out)
+
+
+def _group_alive(pgid: int) -> bool:
+    return bool(_group(pgid))
+
+
+def _run_dir_of(pid: int):
+    try:
+        env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+    except OSError:
+        return None
+    for kv in env:
+        if kv.startswith(b"SCENSIM_RUN_DIR="):
+            return kv.split(b"=", 1)[1].decode(errors="replace")
+    return None
+
+
+def reap(ledger, term_wait: float = 5.0, kill_wait: float = 5.0) -> list:
+    """Kill every process group the seat's ledger still names (an earlier run's attachments,
+    left when that run's scensim was killed) and empty the ledger. A group counts only while one
+    of its processes still has the recorded SCENSIM_RUN_DIR (a pgid can be reused). Each is
+    returned as {pgid, pids, attachment, run_dir, signal: TERM|KILL, t_wall}; [] when the seat
+    is clean."""
+    ledger = Path(ledger)
+    if not ledger.is_file():
+        return []
+    found = []
+    for row in _edit(ledger, lambda rows: rows):
+        pgid = int(row.get("pgid") or 0)
+        pids = [p for p in _group(pgid) if _run_dir_of(p) == row.get("run_dir")] if pgid else []
+        if not pids:
+            continue
+        sent = "TERM"
+        for sig, wait, name in ((signal.SIGTERM, term_wait, "TERM"),
+                                (signal.SIGKILL, kill_wait, "KILL")):
+            sent = name
+            try:
+                os.killpg(pgid, sig)
+            except ProcessLookupError:
+                break
+            deadline = time.time() + wait
+            while _group_alive(pgid) and time.time() < deadline:
+                time.sleep(0.05)
+            if not _group_alive(pgid):
+                break
+        found.append({"pgid": pgid, "pids": pids, "attachment": row.get("name"),
+                      "run_dir": row.get("run_dir"), "signal": sent, "t_wall": time.time()})
+    _edit(ledger, lambda rows: [])
+    return found
 
 
 def roles(entities, pilots) -> dict:

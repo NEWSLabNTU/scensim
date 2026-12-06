@@ -2105,6 +2105,19 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     world_seed_block, seed_sent = None, False   # scensim #29
     procs, recorders = [], []
     attached = []   # the run's attachments (scensim.attachments)
+    # an earlier run's attachments still alive on this seat (#177), killed before this run
+    # starts anything; [] when the seat is clean, None off a seat (not checked)
+    ledger, leftovers = None, None
+    seat_no = (rec.get("seat") or {}).get("seat") if isinstance(rec.get("seat"), dict) else None
+    if seat_no is not None:
+        ledger = attachmentsmod.ledger_path(
+            rec.get("lock_dir") or config.host_settings()["seat_locks"], seat_no)
+        leftovers = attachmentsmod.reap(ledger)
+        for x in leftovers:
+            run_events.append({"event": "attachment.leftover_killed", **x})
+            (ctx.out or sys.stdout).write(
+                f"warning  killed a leftover attachment {x['attachment']} (pgid {x['pgid']}, "
+                f"SIG{x['signal']}) of {x['run_dir']}\n")
     run_procs = {}   # entity -> its launch process, for a run's own pilots
     ssv2 = None
     crashed = []   # pilots whose process crashed during the run
@@ -2257,7 +2270,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                         parameters=spec.parameters, sample=spec.sample,
                         map_dir=(stackmod.map_dir(project, rec["map"]) if rec.get("map")
                                  else None)),
-                    run_dir, project)
+                    run_dir, project, ledger=ledger)
                 attached.append(r)
                 run_events.append({"t_wall": time.time(), "event": "attachment.start",
                                    "name": r.name, **({"error": r.error} if r.error else {})})
@@ -2299,7 +2312,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             _stop(ssv2)
         # the attachments after SSv2 (they read the stream to its end), before the recorders
         for r in attached:
-            attachmentsmod.stop(r)
+            attachmentsmod.stop(r, ledger=ledger)
             run_events.append({"t_wall": time.time(), "event": "attachment.stop",
                                "name": r.name, "exit": r.code, "ended_early": r.early})
         stackmod.stop_processes(recorders)
@@ -2550,7 +2563,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
         commands=commands_block, debug=debug_options(pilots, project) or None,
-        world_seed=world_seed_block,
+        world_seed=world_seed_block, leftovers=leftovers,
         requirements=requirements_block(
             spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
             else None) if junit.is_file() else None)
