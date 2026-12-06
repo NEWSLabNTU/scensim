@@ -187,16 +187,34 @@ RESPAWNED = """<launch>
 """
 
 
-@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM], ids=["sigint", "sigterm"])
+STOP_LAUNCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..",
+                           "scripts", "stop_launch.sh")
+
+
+def _stop_with(stopper, pid):
+    """The launch stopped by scensim's helper (#180): scensim.launcher.stop, or its shell
+    form scripts/stop_launch.sh for scripts and hand-run launches."""
+    if stopper == "shell":
+        subprocess.run(["bash", STOP_LAUNCH, str(pid), "20"], check=False, timeout=60)
+        return
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..",
+                                    "scensim"))
+    from scensim import launcher
+    launcher.stop([pid])
+
+
+@pytest.mark.parametrize("stopper", ["python", "shell"])
 @pytest.mark.parametrize("launcher", ["ros2", "play_launch"])
-def test_a_launch_started_in_the_background_is_stopped_by_its_group_without_a_respawn(
-        tmp_path, launcher, sig):
+def test_a_launch_started_in_the_background_stops_through_the_helper_without_a_respawn(
+        tmp_path, launcher, stopper):
     """Issue #180: a top-level launch started as a script's background job (`ros2 launch ... &`,
-    SIGINT ignored, as #85's runs and the peers' scripts start them) and stopped as CLAUDE.md
-    prescribes, by its whole process group, must end with its `respawn="true"` child, never
-    start it again. Under `ros2 launch` the group's SIGINT reached only the child, which exits
-    cleanly on it; the launch, ignoring SIGINT, respawned it and stayed up (on #85 a bridge
-    re-took the world server's lease, a world server re-bound its LAN ports)."""
+    SIGINT ignored, as #85's runs and the peers' scripts start them) and stopped through
+    scensim's helper must end with its `respawn="true"` child, never start it again. A group
+    SIGINT, the old rule, reached only the child under `ros2 launch`, which exits cleanly on
+    it; the launch, ignoring SIGINT, respawned it and stayed up (on #85 a bridge re-took the
+    world server's lease, a world server re-bound its LAN ports). The helper signals the launch
+    alone first, SIGTERM when it ignores SIGINT, then the group."""
     if shutil.which(launcher) is None:
         pytest.skip(f"{launcher} not installed")
     child = tmp_path / "child.py"
@@ -219,7 +237,7 @@ def test_a_launch_started_in_the_background_is_stopped_by_its_group_without_a_re
             time.sleep(0.25)
         assert "started" in log.read_text(), (tmp_path / "console.log").read_text()[-2000:]
         time.sleep(2.0)
-        os.killpg(p.pid, sig)
+        _stop_with(stopper, p.pid)
         deadline = time.time() + ceiling(30.0)
         while time.time() < deadline and (p.poll() is None or _group(p.pid)):
             time.sleep(0.25)

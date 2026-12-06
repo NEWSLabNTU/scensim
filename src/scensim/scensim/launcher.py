@@ -129,3 +129,50 @@ def command(launcher, target, args=None, log_dir=None, **kw):
     (for callers that start a plain argv: ExecuteProcess, subprocess)."""
     cmd, env = argv(launcher, target, args, log_dir, **kw)
     return (["env"] + [f"{k}={v}" for k, v in env.items()] + cmd) if env else cmd
+
+
+# --- stopping a launch (issue #180) --------------------------------------------------------
+
+LEADER_GRACE = 15.0   # s for a launch to stop its own children: ros2 launch's SIGTERM at 5 s,
+                      # its SIGKILL at 10 s, with a margin
+TERM_WAIT = 10.0      # s after the group's SIGTERM
+KILL_WAIT = 5.0       # s after the group's SIGKILL
+
+
+def sigint_ignored(pid) -> bool:
+    """Whether ``pid`` has SIGINT ignored (its /proc status SigIgn, bit 2): a launch started as
+    a script's background job (`cmd &`) inherits that, and `ros2 launch` keeps it (#180)."""
+    return False
+
+
+def first_signal(pid):
+    """The signal a launch is stopped with: SIGINT, its Ctrl-C, unless it ignores SIGINT; then
+    SIGTERM, which a launch shuts down on the same way."""
+    import signal
+    return signal.SIGINT
+
+
+def stop(procs, grace=LEADER_GRACE, term_wait=TERM_WAIT, kill_wait=KILL_WAIT) -> bool:
+    """Stop each launch (a ``subprocess.Popen`` or a pid, the leader of its own process group)
+    as #180 rules: the launch alone first, then its group. True when every group is gone."""
+    import os
+    import signal
+    import time
+    from scensim import groups
+    pids = [getattr(p, "pid", p) for p in procs if p is not None]
+    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, term_wait),
+                      (signal.SIGKILL, kill_wait)):
+        for pid in pids:
+            try:
+                os.killpg(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            for p in procs:
+                if hasattr(p, "poll"):
+                    p.poll()
+            if not any(groups.group_alive(pid) for pid in pids):
+                return True
+            time.sleep(0.05)
+    return not any(groups.group_alive(pid) for pid in pids)
