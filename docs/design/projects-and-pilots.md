@@ -526,7 +526,9 @@ another map means a pilot restart with another `map_path`.
   (`map_path` and, on CARLA, the state dir's signal table, of the current map), logging under
   `proc/pilot-<entity>/`, respawned 5 s after it ends, as the launch did (an episode end: a
   world load ends `acb_bridge`, exit 3); it dies with the keeper (`PR_SET_PDEATHSIG`), and
-  the keeper stops every pilot on its way out (SIGINT, SIGTERM, SIGKILL to its group).
+  the keeper stops every pilot on its way out: the pilot's launch alone first (SIGINT, or
+  SIGTERM when it ignores SIGINT), then what is left of its group, SIGTERM, then SIGKILL
+  (`scensim.launcher.stop`, #180).
 - **The switch.** A runner whose scenario is on another map writes `switch-request.json`
   (`{id, map}`, atomically) into the stack's directory. The keeper polls it every 0.1 s; on a
   new id it records `switch: {id, map, state: switching}`, stops the pilots, has the bridge

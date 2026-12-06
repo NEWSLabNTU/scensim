@@ -338,16 +338,11 @@ def _stop(r: Running) -> Running:
             pass
         return r
     grace = float(r.a.get("stop_timeout") or DEFAULT_STOP_TIMEOUT)
-    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
-        try:
-            os.killpg(r.proc.pid, sig)
-        except ProcessLookupError:
-            break
-        try:
-            r.proc.wait(timeout=wait)
-            break
-        except subprocess.TimeoutExpired:
-            continue
+    # the attachment alone first (SIGINT, or SIGTERM when it ignores SIGINT: a script's `cmd &`),
+    # then what is left of its group, SIGTERM, then SIGKILL (scensim.launcher.stop, #180); an
+    # attachment may be a launch with respawned children
+    from scensim import launcher
+    launcher.stop([r.proc], grace=grace, term_wait=5.0, kill_wait=5.0)
     r.code, r.stopped = r.proc.poll(), time.time()
     return r
 

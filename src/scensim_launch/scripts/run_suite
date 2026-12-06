@@ -397,14 +397,48 @@ def group_alive(pgid: int) -> bool:
     return signal_group(pgid, 0)
 
 
-def stop_group(pgid: int, grace: float = 20.0) -> None:
-    """SIGINT, then SIGTERM, then SIGKILL the whole group until nothing in it is left."""
-    for sig, wait in ((signal.SIGINT, grace), (signal.SIGTERM, grace / 2), (signal.SIGKILL, 5)):
-        if not signal_group(pgid, sig):
+def sigint_ignored(pid: int) -> bool:
+    """Whether ``pid`` has SIGINT ignored (/proc SigIgn): a launch started as a script's
+    background job inherits that, and `ros2 launch` keeps it (scensim #180)."""
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("SigIgn:"):
+                    return bool(int(line.split()[1], 16) & 0x2)
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def stop_group(pgid: int, grace: float = 20.0, proc=None) -> None:
+    """Stop the launch that leads group ``pgid`` as scensim.launcher.stop does (scensim #180):
+    the launch alone first, SIGINT, or SIGTERM when it ignores SIGINT, then whatever is left
+    of its group, SIGTERM, then SIGKILL. A group SIGINT reached only the children of a launch
+    that ignored SIGINT, and the launch respawned them. ``proc``: the launch's Popen, reaped
+    while waiting, so that its zombie does not keep the group alive."""
+    def gone():
+        if proc is not None:
+            proc.poll()
+        return not group_alive(pgid)
+    first = signal.SIGTERM if sigint_ignored(pgid) else signal.SIGINT
+    signalled = False
+    if proc is None or proc.poll() is None:
+        try:
+            os.kill(pgid, first)
+            signalled = True
+        except (ProcessLookupError, PermissionError):
+            pass
+    deadline = time.monotonic() + (grace if signalled else 0)
+    while time.monotonic() < deadline:
+        if gone():
+            return
+        time.sleep(0.5)
+    for sig, wait in ((signal.SIGTERM, grace / 2), (signal.SIGKILL, 5)):
+        if gone() or not signal_group(pgid, sig):
             return
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
-            if not group_alive(pgid):
+            if gone():
                 return
             time.sleep(0.5)
 
@@ -439,14 +473,14 @@ def run_one(scenario: Path, stem: str, results_dir: Path, extra: List[str],
             result.exit_code = proc.wait(timeout=timeout if timeout and timeout > 0 else None)
         except subprocess.TimeoutExpired:
             result.timed_out = True
-            stop_group(proc.pid)
+            stop_group(proc.pid, proc=proc)
             result.exit_code = proc.wait()
         except KeyboardInterrupt:
-            stop_group(proc.pid)
+            stop_group(proc.pid, proc=proc)
             raise
     # The launch ended on its own; anything it left behind in its group goes too.
     if group_alive(proc.pid):
-        stop_group(proc.pid, grace=10.0)
+        stop_group(proc.pid, grace=10.0, proc=proc)
     result.seconds = time.monotonic() - start
     result.ended_unix = time.time()
     collect_result(result)

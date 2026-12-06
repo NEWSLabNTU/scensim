@@ -7,11 +7,11 @@ import argparse
 import os
 import signal
 import sys
-import time
 from pathlib import Path
 
 from scensim import config
 from scensim import groups as groupsmod
+from scensim import launcher as launchermod
 from scensim import run as runmod
 from scensim import stack as stackmod
 
@@ -47,16 +47,8 @@ def stop_live(rec: dict, grace=STOP_GRACE) -> bool:
     stackmod.stop_keeper(rec)
     if not pgid or pgid == os.getpgid(0):
         return True
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(pgid, sig)
-        except ProcessLookupError:
-            return True
-        end = time.time() + grace
-        while time.time() < end:
-            if _gone(pgid):
-                return True
-            time.sleep(0.5)
+    # the launch alone first, then its group (#180); pgid is the launch's pid (its own session)
+    launchermod.stop([pgid], grace=grace)
     return _gone(pgid)
 
 
@@ -64,7 +56,7 @@ def foreground_argv(tb, project: Path, host: dict, seat, log_dir: Path) -> list:
     """The stack as a user would start it by hand, on ``seat``: ``testbench:=<name>`` for an
     installed testbench (its work directory is resolved by the launch, never typed),
     ``project:=<dir>`` for one given as a directory."""
-    from scensim import launcher as launchermod, tools as toolsmod
+    from scensim import tools as toolsmod
     args = {"testbench": tb.name} if tb.installed else {"project": project}
     args.update(seat=seat.index, logs=host["logs"])
     name = toolsmod.launcher(host.get("launcher"))[0]
@@ -74,8 +66,8 @@ def foreground_argv(tb, project: Path, host: dict, seat, log_dir: Path) -> list:
 
 def run_foreground(argv, env, out, popen=None, grace=STOP_GRACE) -> int:
     """The stack in this terminal, in a process group of its own; Ctrl-C (or SIGTERM) stops
-    that group: SIGINT (the keeper stops the pilots and CARLA in order), then SIGTERM, then
-    SIGKILL, ``grace`` s apart. Started by a script (`cmd &`), this process and its children
+    it by ``scensim.launcher.stop`` (#180): the launch alone first, SIGINT (the keeper stops the
+    pilots and CARLA in order), then whatever is left of its group, SIGTERM, then SIGKILL. Started by a script (`cmd &`), this process and its children
     inherit SIGINT ignored (issue 218): the handlers are set here whatever was inherited, the
     launch starts with SIGINT, SIGTERM and SIGQUIT at their defaults, and it gets SIGTERM
     if this process dies first, so a SIGKILL here leaves no launch behind."""
@@ -91,16 +83,9 @@ def run_foreground(argv, env, out, popen=None, grace=STOP_GRACE) -> int:
     except KeyboardInterrupt:
         out.write("stack    stopping (Ctrl-C): the keeper first, then the launch\n")
         out.flush()
-        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(proc.pid, sig)
-            except ProcessLookupError:
-                break
-            try:
-                proc.wait(timeout=grace)
-                break
-            except Exception:  # noqa: BLE001 (TimeoutExpired: the next signal)
-                continue
+        # the launch alone first, then its group (#180): a group SIGINT respawned the children
+        # of a launch that ignored SIGINT
+        launchermod.stop([proc], grace=grace)
         return 130
     finally:
         for sig, handler in previous.items():

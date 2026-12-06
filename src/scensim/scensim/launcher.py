@@ -153,6 +153,15 @@ def sigint_ignored(pid) -> bool:
     return False
 
 
+def _running(pid) -> bool:
+    """Whether ``pid`` is a live process, not gone and not a zombie."""
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, ValueError, IndexError):
+        return False
+
+
 def first_signal(pid):
     """The signal a launch is stopped with: SIGINT, its Ctrl-C, unless it ignores SIGINT; then
     SIGTERM, which a launch shuts down on the same way (ros2 launch, play_launch; rclcpp and
@@ -192,12 +201,17 @@ def stop(procs, grace=LEADER_GRACE, term_wait=TERM_WAIT, kill_wait=KILL_WAIT) ->
         return live
 
     live = left()
+    signalled = False
     for pid in live:
+        if not _running(pid):
+            continue   # the launch is gone and left its children: the group's turn at once
         try:
             os.kill(pid, first_signal(pid))   # the launch alone
+            signalled = True
         except (ProcessLookupError, PermissionError):
             pass
-    live = wait(live, grace)
+    if signalled:
+        live = wait(live, grace)
     for sig, seconds in ((signal.SIGTERM, term_wait), (signal.SIGKILL, kill_wait)):
         if not live:
             return True

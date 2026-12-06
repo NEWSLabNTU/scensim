@@ -81,14 +81,10 @@ start() {
     started "$pid"
     echo "$pid"
 }
-# Stop a stack by its process group, and wait for it.
+# Stop a stack and wait for it (#180): the launch alone first (its keeper stops the pilots and
+# CARLA in order), up to 50 s, then what is left of its group, SIGTERM, then SIGKILL.
 stop_stack() {
-    local pgid
-    pgid=$(ps -o pgid= "$1" 2>/dev/null | tr -d ' ')
-    [ -n "$pgid" ] || return 0
-    kill -TERM -"$pgid" 2>/dev/null
-    for _ in $(seq 1 30); do alive "$1" || return 0; sleep 2; done
-    kill -KILL -"$pgid" 2>/dev/null
+    "$(dirname "${BASH_SOURCE[0]}")/stop_launch.sh" "$1" 50 || true
     return 0
 }
 
