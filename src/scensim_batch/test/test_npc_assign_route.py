@@ -45,17 +45,14 @@ def scenario(start, waypoints, init=False):
                         1)
 
 
-_BASE = acq.AcquirePositionOnADefaultVehicle
-
-
 @unittest.skipIf(acq.torch is None, "torch or sim_vehicle_ecu is not importable here")
 class AssignRouteOnADefaultVehicle(unittest.TestCase):
     """The AcquirePosition suite's world, oracle and runner (borrowed, not inherited: its
     cases are its own)."""
-    setUpClass = classmethod(_BASE.setUpClass.__func__)
-    setUp = _BASE.setUp
-    run_npc = _BASE.run_npc
-    lanes_driven = _BASE.lanes_driven
+    setUpClass = classmethod(acq.AcquirePositionOnADefaultVehicle.setUpClass.__func__)
+    setUp = acq.AcquirePositionOnADefaultVehicle.setUp
+    run_npc = acq.AcquirePositionOnADefaultVehicle.run_npc
+    lanes_driven = acq.AcquirePositionOnADefaultVehicle.lanes_driven
 
     def run_assign(self, start, waypoints, seconds, init=False):
         return self.run_npc(scenario(start, waypoints, init=init), seconds)
@@ -69,8 +66,12 @@ class AssignRouteOnADefaultVehicle(unittest.TestCase):
     def test_b1_two_world_waypoints_turn_where_ssv2_turns(self):
         start, goal = demo_use(*I1)
         g = self.world.lanelet_pose(*goal)
-        mid = self.world._pose(37233, 1.0, 0.0)
-        want = self.want(start, [(37233, 1.0), (g[0], g[1])])
+        # 60 % along the turn: past where the junction's lanelets overlap, so the 1.0 m match
+        # (SSv2's, as the batch's) is the turn's own lanelet
+        mid = self.world._pose(37233, 0.6 * self.world.length(37233), 0.0)
+        m = self.world.lanelet_pose(*mid, matching_distance=1.0)
+        self.assertEqual(m[0], 37233)
+        want = self.want(start, [(m[0], m[1]), (g[0], g[1])])
         self.assertEqual(want[:3], [33476, 37233, 9379])
         run, frames = self.run_assign(start, [world_wp(mid), world_wp(goal)], 40.0)
         self.assertEqual(run.storyboard.errors, {})
