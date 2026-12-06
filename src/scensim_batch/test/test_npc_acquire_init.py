@@ -21,7 +21,7 @@ sys.path.insert(0, str(HERE))
 
 import test_npc_acquire_position as story_form  # noqa: E402
 from test_npc_acquire_position import (  # noqa: E402
-    CATALOGS, DEMO, OFF_LANE, demo_use, scenario, torch)
+    CATALOGS, DEMO, OFF_LANE, demo_use, scenario, shortest, torch)
 
 
 
@@ -112,16 +112,18 @@ class AcquirePositionInInit(story_form.AcquirePositionOnADefaultVehicle):
         self.assertEqual(run.outcome(), ["running", "error"])
         self.assertIn("Goal of the vehicle entity should be on lane", run.storyboard.errors[1])
 
-    def test_i3_a_junction_turn_is_refused_as_the_story_forms(self):
-        """i1's lead: lanelet2's route turns off the straight-first followers. Until the plan is
-        kept through the route replanning (139's, roadmap 092) the slot ends as not ported, on
-        the first step, as the story form does at its start."""
-        from scensim_batch.storyboard import ROUTE_PLAN_NOT_PORTED
+    def test_i3_a_junction_turn_drives_lanelet2s_route_as_the_story_forms(self):
+        """i1's lead: lanelet2's route turns off the straight-first followers, and the vehicle
+        drives it, as the story form does (part A of AssignRouteAction: the plan is kept
+        through the route replanning, scensim_batch.route_planner)."""
         start, goal = demo_use(DEMO / "incidents" / "town01_i1_lead_brake.xosc", "i1_start",
                                "i1_lead")
-        run, _ = self.run_npc(init_scenario(start, goal), 0.05)
-        self.assertEqual(run.outcome(), ["error"])
-        self.assertIn(ROUTE_PLAN_NOT_PORTED.split(":")[0], run.storyboard.errors[0])
+        s_lane = self.world.lanelet_pose(*start)[0]
+        g_lane = self.world.lanelet_pose(*goal)[0]
+        want = shortest(self.oracle, s_lane, g_lane)
+        run, frames = self.run_npc(init_scenario(start, goal), 40.0)
+        self.assertEqual(run.storyboard.errors, {})
+        self.assertEqual(self.lanes_driven(frames, want)[:len(want)], want)
 
     def test_i4_a_teleport_after_it_in_the_same_private_is_refused(self):
         """SSv2 applies a Private's Init actions in document order, so a teleport after the
