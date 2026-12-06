@@ -143,8 +143,10 @@ that repository too, each pushed to the component's main first, or preflight fai
 play_launch is the recommended launcher, not a requirement: the stack must remain usable with
 plain `ros2 launch` (roadmap 079, ROS 2 compatibility). The recipes here use `play_launch launch`
 (with `--web-addr` for the web UI) for its per-node logs and supervision. When stopping a
-`ros2 launch`, signal its whole process group (SIGINT, then SIGTERM), never SIGKILL the launch
-process alone: that leaves its children orphaned.
+`ros2 launch`, use `scripts/stop_launch.sh <pid>` (or `kill -TERM -<pgid>` by hand), never a
+group SIGINT: a launch started as a script's background job ignores SIGINT, and its nodes die
+on the group's SIGINT and are respawned (#180). Never SIGKILL the launch process alone: that
+leaves its children orphaned.
 
 ### Project settings are arguments, host settings are environment
 
