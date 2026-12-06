@@ -49,8 +49,11 @@ STACK_ERROR = "stack.error"
 # lockstep, a commanded entity moved by a command other than the previous frame's (092 K12);
 # `command_foreign`: under lockstep, a follower that does not own a commanded entity sent it
 # commands, or an entity passed to another follower (a leftover attachment, scensim #178).
+# `fault_refused`: a scenario's sensor fault (scensim.fault) was refused or never reached the
+# relay, so the scenario did not happen as written (scensim #198).
 ERROR_KINDS = ("stack", "pilot", "ssv2", "scenario", "knob_refused", "knob_mismatch",
-               "attachment", "clock_lag", "knob_profile", "command_lag", "command_foreign")
+               "attachment", "clock_lag", "knob_profile", "command_lag", "command_foreign",
+               "fault_refused")
 
 
 class Infra(str):
@@ -153,12 +156,16 @@ class RunResult:
     # alive on the seat (scensim.attachments.reap): [{pgid, pids, attachment, run_dir, signal,
     # t_wall}]; [] when the seat was checked and clean, absent from runs that did not check
     leftovers: list = None
+    # #198, additive: the run's sensor faults (scensim.fault.check): [{id, kind, sensor,
+    # duration_s, entity, status: applied|refused|done, reason?, onset_sim_ns?, end_sim_ns?,
+    # affected?}]; absent from runs that asked for none
+    faults: list = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
-                  "commands", "debug", "requirements", "world_seed", "leftovers"):
+                  "commands", "debug", "requirements", "world_seed", "leftovers", "faults"):
             if d.get(k) is None:
                 d.pop(k)
         return {"schema": d.pop("schema"), **d}
@@ -201,7 +208,8 @@ class RunResult:
 
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
-        "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers")
+        "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers",
+        "faults")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
@@ -347,6 +355,14 @@ def problems(d) -> list:
                 for x in lo):
             out.append("leftovers: expected a list of {pgid, pids, attachment, run_dir, "
                        "signal: TERM|KILL, t_wall}")
+    if "faults" in d:
+        fs = d["faults"]
+        if not isinstance(fs, list) or not all(
+                isinstance(x, dict) and all(isinstance(x.get(k), str)
+                                            for k in ("id", "kind", "sensor", "entity", "status"))
+                and _is_num(x.get("duration_s")) for x in fs):
+            out.append("faults: expected a list of {id, kind, sensor, duration_s, entity, "
+                       "status, ...}")
     if "commands" in d:
         cm = obj("commands")
         if not isinstance(cm.get("ok"), bool):

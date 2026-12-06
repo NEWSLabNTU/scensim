@@ -2291,7 +2291,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             try:
                 # scensim.fault, which a CustomCommandAction runs, reaches the relay (#198)
                 from scensim import fault as faultmod   # noqa: PLC0415
-                ssv2 = _start(ssv2_argv, {**env, **faultmod.ssv2_env(rec, run_id)},
+                ssv2 = _start(ssv2_argv, {**env, **faultmod.ssv2_env(rec, run_id, run_dir)},
                               logs / "scenario" / "console.log", cwd=str(project))
             except OSError as e:
                 ssv2 = None
@@ -2382,6 +2382,14 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             why = None
         if why:
             infra.append(why)
+    # scensim #198: the scenario's sensor faults, as scensim.fault tried them and the relay
+    # kept them; one refused, or lost on the way, makes it an error run
+    from scensim import fault as faultmod   # noqa: PLC0415
+    tried = faultmod.attempts(run_dir)
+    faults_block, why = faultmod.check(
+        tried, faultmod.ledger(rec, [t["entity"] for t in tried], run_id) if tried else [])
+    if why:
+        infra.append(why)
     # scensim #29: what the run's Initialize sent and its world applied; a run that ended before
     # SSv2 initialized leaves its seed pending, so it is cleared for the next run
     if seed_sent:
@@ -2577,7 +2585,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
-        commands=commands_block, debug=debug_options(pilots, project) or None,
+        commands=commands_block, faults=faults_block, debug=debug_options(pilots, project) or None,
         world_seed=world_seed_block, leftovers=leftovers,
         requirements=requirements_block(
             spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
