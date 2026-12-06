@@ -1052,8 +1052,8 @@ lane-following refusal after the completing evaluation).
 
 The batch runs SSv2's RelativeClearanceCondition (openscenario_interpreter
 `relative_clearance_condition.cpp`) on the world adapter's lane graph. It runs per slot on the
-host, like the lane change. Plan and review: `~/nas/home/2026-12-06 K2.3 relative clearance plan
-(241)/PLAN.md` (133).
+host, like the lane change. Plan, reviewed by 133, and status:
+[092-k23/relative-clearance.md](../roadmap/092-k23/relative-clearance.md).
 
 - **The graph.** `LaneletWorld.route_lc` is lanelet2's shortest path at routing cost 0 with lane
   changes. That is `RoutingCostDistance(10.)` of lanelet2's `defaultRoutingCosts`: a following
@@ -1097,8 +1097,9 @@ Until now a default vehicle always drove the default followers. `npc._extend_rou
 its route from them every half route (150 m), so a route lanelet2 planned through a junction
 could not be kept, and AcquirePositionAction ended such a slot as not ported. Now each vehicle
 carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
-`scensim_batch.route_planner`. Plan and review: `~/nas/home/2026-12-06 K2.3 assign route plan
-(241)/PLAN.md` (133).
+`scensim_batch.route_planner`. Plan, reviewed by 133, and status:
+[092-k23/route-planner.md](../roadmap/092-k23/route-planner.md) and
+[092-k23/assign-route.md](../roadmap/092-k23/assign-route.md).
 
 - **The planner.** `RouteState` is the waypoint queue and `route_`. `route_lanelets` is
   getRouteLanelets with updateRoute's rules:
