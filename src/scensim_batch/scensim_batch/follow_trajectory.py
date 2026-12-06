@@ -87,6 +87,40 @@ class ControllerError(TrajectoryError):
     """follow_trajectory::ControllerError."""
 
 
+def lanelet_route(world, a, b):
+    """lanelet2's shortestPath from lanelet a to b with lane changes, or None when there is none:
+    LaneletWorld.route_lc, RoutingCostDistance on approximatedLength2d (the export's
+    routing_length), the router RelativeClearanceCondition uses too (issue 188). A world without
+    lanelet2's lengths (a polyline world, `from_polylines`) costs its centre lines instead: they
+    are the only lengths it has."""
+    a, b = int(a), int(b)
+    if a == b:
+        return [a]
+    if all(v.get("routing_length") is not None for v in world.lanelets.values()):
+        return world.route_lc(a, b) or None
+    best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
+    while todo:
+        cost, k = heapq.heappop(todo)
+        if k == b:
+            out = [b]
+            while out[-1] != a:
+                out.append(prev[out[-1]])
+            return out[::-1]
+        if cost > best.get(k, math.inf):
+            continue
+        v = world.lanelets[k]
+        edges = [(n, (world.length(k) + world.length(n)) / 2.0)
+                 for n in v.get("following") or []]
+        edges += [(n, LANE_CHANGE_COST) for n in (v.get("left"), v.get("right"))
+                  if n is not None]
+        for n, step in edges:
+            c = cost + step
+            if c < best.get(n, math.inf):
+                best[n], prev[n] = c, k
+                heapq.heappush(todo, (c, n))
+    return None
+
+
 def lanelet_distance(world, kind="vehicle"):
     """SSv2's distance_along_lanelet (follow_trajectory.cpp 172-216) on a world with
     LaneletWorld's queries (world_lanelet.py): both ends matched to a lanelet with the direction
@@ -101,8 +135,8 @@ def lanelet_distance(world, kind="vehicle"):
     changes (allow_lane_change is true in FollowTrajectory, cpp 125; issue 230). The route is
     the shortest path over lanelet2's routing graph: a follower costs the mean of the two
     lengths, a lane change (left()/right() only, never adjacentLeft()/adjacentRight()) costs
-    10 (RoutingCostDistance's defaults); the lengths here are the centre lines', not
-    lanelet2's approximatedLength2d. lanelet_wrapper's longitudinal distance sums the route's
+    10 (RoutingCostDistance's defaults), on lanelet2's approximatedLength2d
+    (`lanelet_route`, issue 188). lanelet_wrapper's longitudinal distance sums the route's
     lanelet lengths, or at a lane change the lanelets' mutual s (_lane_change_s), less from.s
     plus to.s, none below 0; its lateral distance is to.offset - from.offset plus each lane
     change's offset (_lane_change_offset). Not ported: the alternative lanelet poses of a pose
@@ -116,30 +150,7 @@ def lanelet_distance(world, kind="vehicle"):
         return world.lanelet_pose(p[0], p[1], yaw, lanes=lanes)
 
     def route(a, b):
-        """lanelet2's shortestPath from a to b with lane changes; None when there is none."""
-        if a == b:
-            return [a]
-        best, prev, todo = {a: 0.0}, {}, [(0.0, a)]
-        while todo:
-            cost, k = heapq.heappop(todo)
-            if k == b:
-                out = [b]
-                while out[-1] != a:
-                    out.append(prev[out[-1]])
-                return out[::-1]
-            if cost > best.get(k, math.inf):
-                continue
-            v = world.lanelets[k]
-            edges = [(n, (world.length(k) + world.length(n)) / 2.0)
-                     for n in v.get("following") or []]
-            edges += [(n, LANE_CHANGE_COST) for n in (v.get("left"), v.get("right"))
-                      if n is not None]
-            for n, step in edges:
-                c = cost + step
-                if c < best.get(n, math.inf):
-                    best[n], prev[n] = c, k
-                    heapq.heappush(todo, (c, n))
-        return None
+        return lanelet_route(world, a, b)
 
     def changes(cur, nxt):
         return nxt not in (world.lanelets[cur].get("following") or [])
