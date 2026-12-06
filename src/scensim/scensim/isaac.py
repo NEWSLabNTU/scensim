@@ -7,7 +7,10 @@ missing there, or built before the Autoware install changed, used to surface onl
 a failed frame. ``problems`` finds both before a stack starts; ``project check`` and the
 stack report them, and ``scensim isaac msgs`` builds what is missing.
 
-The packages are the build script's own default list: one source for both.
+The packages are the build script's own default list: one source for both. The workspace's
+own interface packages (``WORKSPACE_PACKAGES``) are built too when the workspace installs them,
+each from its own prefix; one unbuilt is a warning, since only the feature that needs it is
+lost (scensim #198: without sim_vehicle_interfaces aib serves no sensor faults).
 """
 import argparse
 import os
@@ -22,19 +25,38 @@ from .findings import Finding
 FIX = "scensim isaac msgs"
 SCRIPT = Path("share") / "aib" / "scripts" / "build_msgs.sh"
 _DEFAULT = re.compile(r"\|\|\s*PKGS=\(([^)]*)\)")
+# scensim #198: built for Isaac's Python from the workspace install that holds them (colcon's
+# per-package prefix), not from Autoware's; what each one serves when built
+WORKSPACE_PACKAGES = {"sim_vehicle_interfaces": "sensor faults (/scensim/vehicle/fault)"}
 _TYPESUPPORT = ("generator_c", "typesupport_c", "typesupport_fastrtps_c",
                 "typesupport_introspection_c")
 
 
 def build_script(prefixes=None):
     """aib's ``build_msgs.sh`` in the first ament prefix that has it, else None."""
-    if prefixes is None:
-        prefixes = [p for p in os.environ.get("AMENT_PREFIX_PATH", "").split(":") if p]
-    for p in prefixes:
+    for p in _prefixes(prefixes):
         f = Path(p) / SCRIPT
         if f.is_file():
             return f
     return None
+
+
+def _prefixes(prefixes=None):
+    if prefixes is None:
+        prefixes = [p for p in os.environ.get("AMENT_PREFIX_PATH", "").split(":") if p]
+    return prefixes
+
+
+def workspace_packages(prefixes=None) -> dict:
+    """``{package: its install prefix}`` for each of ``WORKSPACE_PACKAGES`` installed on the
+    ament path (the first prefix that has its ``share/<package>/package.xml``)."""
+    out = {}
+    for pkg in WORKSPACE_PACKAGES:
+        for p in _prefixes(prefixes):
+            if (Path(p) / "share" / pkg / "package.xml").is_file():
+                out[pkg] = Path(p)
+                break
+    return out
 
 
 def required_packages(script: Path) -> list:
@@ -150,6 +172,11 @@ def binding_findings(host: dict, r: str, prefixes=None) -> list:
         out.append(Finding("host settings", f"Isaac message bindings: {pkg} {what} in "
                            f"{Path(r) / 'msgs'} (the Isaac world server needs it)", FIX,
                            refused=True))
+    for pkg, prefix in workspace_packages(prefixes).items():
+        for _, what in problems(r, prefix, [pkg]):
+            out.append(Finding("host settings", f"Isaac message bindings: {pkg} {what} in "
+                               f"{Path(r) / 'msgs'} (without it the Isaac ego serves no "
+                               f"{WORKSPACE_PACKAGES[pkg]})", FIX))
     return out
 
 
@@ -165,13 +192,23 @@ def build(host: dict, packages=None, prefixes=None) -> int:
               "workspace's install/setup.bash", file=sys.stderr)
         return 2
     prefix = autoware_prefix(host)
+    own = workspace_packages(prefixes)
     if packages is None:
-        packages = [p for p, _ in problems(r, prefix, required_packages(script))]
-        if not packages:
-            print(f"scensim isaac: every message package is built in {Path(r) / 'msgs'}")
-            return 0
-    env = dict(os.environ, ISAAC_ROOT=r, AUTOWARE_PREFIX=str(prefix))
-    return subprocess.call(["bash", str(script), *packages], env=env)
+        groups = [(prefix, [p for p, _ in problems(r, prefix, required_packages(script))])]
+        groups += [(pre, [pkg]) for pkg, pre in own.items() if problems(r, pre, [pkg])]
+    else:   # named: each from its own prefix (a workspace package's, else Autoware's)
+        groups = [(prefix, [p for p in packages if p not in own])]
+        groups += [(own[p], [p]) for p in packages if p in own]
+    groups = [(pre, pkgs) for pre, pkgs in groups if pkgs]
+    if not groups:
+        print(f"scensim isaac: every message package is built in {Path(r) / 'msgs'}")
+        return 0
+    for pre, pkgs in groups:
+        env = dict(os.environ, ISAAC_ROOT=r, AUTOWARE_PREFIX=str(pre))
+        rc = subprocess.call(["bash", str(script), *pkgs], env=env)
+        if rc:
+            return rc
+    return 0
 
 
 def main(argv=None) -> int:
