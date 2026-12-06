@@ -35,12 +35,9 @@ to ``stack.launch.py`` (``world_server``, ``world_server_args``), which starts i
 """
 import os
 import re
-import signal
 import subprocess
-import time
 
 from scensim.findings import Finding
-from scensim.groups import group_alive
 
 KEY = "server"
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
@@ -133,19 +130,12 @@ def endpoint(port) -> str:
 
 
 def _stop(proc, grace=10.0):
-    """The server's whole process group: SIGINT, then SIGTERM, then SIGKILL."""
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(proc.pid, sig)
-        except ProcessLookupError:
-            return
-        end = time.time() + grace
-        while time.time() < end:
-            proc.poll()
-            if not group_alive(proc.pid):   # zombies excluded (issue 153)
-                proc.poll()   # the leader, a zombie now: reaped
-                return
-            time.sleep(0.2)
+    """The server's whole process group, by ``scensim.launcher.stop`` (#180): the server alone
+    first (SIGINT, or SIGTERM when it ignores SIGINT), then what is left of its group,
+    SIGTERM, then SIGKILL, ``grace`` s apart."""
+    from scensim import launcher
+    launcher.stop([proc], grace=grace, term_wait=grace, kill_wait=grace)
+    proc.poll()   # the leader, a zombie now: reaped
 
 
 def conformance(server, port, *, check=None, start_timeout=60.0, env=None, log=None,

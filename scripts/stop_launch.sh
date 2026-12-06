@@ -31,11 +31,14 @@ wait_gone() {
     ! alive
 }
 alive || exit 0
-sig=INT
-ign=$(awk '/^SigIgn:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
-[ -n "$ign" ] && [ $(( 0x$ign & 2 )) -ne 0 ] && sig=TERM
-kill -"$sig" "$pid" 2>/dev/null
-wait_gone "$grace" && exit 0
+state=$(awk '{ sub(/.*\) /, ""); print $1 }' "/proc/$pid/stat" 2>/dev/null)
+if [ -n "$state" ] && [ "$state" != Z ]; then   # the launch is there: it goes first
+    sig=INT
+    ign=$(awk '/^SigIgn:/ {print $2}' "/proc/$pid/status" 2>/dev/null)
+    [ -n "$ign" ] && [ $(( 0x$ign & 2 )) -ne 0 ] && sig=TERM
+    kill -"$sig" "$pid" 2>/dev/null
+    wait_gone "$grace" && exit 0
+fi
 kill -TERM -- -"$pgid" 2>/dev/null
 wait_gone 10 && exit 0
 kill -KILL -- -"$pgid" 2>/dev/null

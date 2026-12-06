@@ -98,25 +98,22 @@ def test_the_launch_ends_when_the_foreground_stack_is_killed(tmp_path):
         _reap(h.pid, child)
 
 
-def test_the_normal_stop_signals_the_launch_group_sigint_then_sigterm_then_sigkill(monkeypatch):
-    """The ordered stop is unchanged: the death signal is only the fallback when this process
-    dies (CLAUDE.md: a launch is stopped by its group, SIGINT first, then SIGTERM)."""
+def test_the_normal_stop_is_the_launch_first_then_its_group(monkeypatch):
+    """The ordered stop: scensim.launcher.stop (#180), the launch alone first, then its group;
+    the death signal is only the fallback when this process dies. A group SIGINT, the old
+    rule, respawned the children of a launch that ignored SIGINT."""
     import io
-    import subprocess as sp
     from scensim import stack_cli
-    sent = []
+    stopped = []
 
     class Proc:
         pid = 4242
-        calls = 0
 
         def wait(self, timeout=None):
-            Proc.calls += 1
-            if Proc.calls == 1:
-                raise KeyboardInterrupt()
-            raise sp.TimeoutExpired("launch", timeout)
-    monkeypatch.setattr(stack_cli.os, "killpg", lambda pgid, s: sent.append((pgid, s)))
+            raise KeyboardInterrupt()
+    monkeypatch.setattr(stack_cli.launchermod, "stop",
+                        lambda procs, grace: stopped.append(([p.pid for p in procs], grace)))
     rc = stack_cli.run_foreground(["x"], {}, io.StringIO(), popen=lambda *a, **k: Proc(),
                                   grace=0.01)
     assert rc == 130
-    assert sent == [(4242, signal.SIGINT), (4242, signal.SIGTERM), (4242, signal.SIGKILL)]
+    assert stopped == [([4242], 0.01)]

@@ -682,9 +682,10 @@ two-av-direct *args: _require-carla
             return
         fi
         echo "[two-av] stopping the stacks this run started"
-        for pg in $bg_pg $ego_pg; do kill -TERM -"$pg" 2>/dev/null || true; done
-        sleep 15
-        for pg in $bg_pg $ego_pg; do kill -KILL -"$pg" 2>/dev/null || true; done
+        # each launch alone first, then its group (#180), all at once
+        stoppers=()
+        for pg in $bg_pg $ego_pg; do "{{justfile_directory()}}/scripts/stop_launch.sh" "$pg" 15 & stoppers+=($!); done
+        [ ${#stoppers[@]} -eq 0 ] || wait "${stoppers[@]}"
     }
     trap cleanup EXIT INT TERM
 
@@ -887,9 +888,10 @@ demo-tour-direct *args: _require-carla
         for pg in "${windows[@]}"; do kill -TERM -"$pg" 2>/dev/null || true; done
         if [ "$keep_stacks" != true ] && [ ${#started[@]} -gt 0 ]; then
             echo "[demo-tour] stopping the stacks this run started"
-            for pg in "${started[@]}"; do kill -TERM -"$pg" 2>/dev/null || true; done
-            sleep 15
-            for pg in "${started[@]}"; do kill -KILL -"$pg" 2>/dev/null || true; done
+            # each launch alone first, then its group (#180), all at once
+            stoppers=()
+            for pg in "${started[@]}"; do "{{justfile_directory()}}/scripts/stop_launch.sh" "$pg" 15 & stoppers+=($!); done
+            wait "${stoppers[@]}"
         fi
     }
     trap cleanup EXIT INT TERM
@@ -2070,12 +2072,10 @@ e2e-direct *args:
             echo "[e2e] keep_stacks:=true: leaving the stacks this run started up"
         elif [ -s "$started" ]; then
             echo "[e2e] stopping the stacks this run started"
-            for pg in $(tac "$started"); do kill -TERM -"$pg" 2>/dev/null || true; done
-            for _ in $(seq 30); do
-                alive=0; for pg in $(cat "$started"); do kill -0 -"$pg" 2>/dev/null && alive=1; done
-                [ $alive = 0 ] && break; sleep 1
-            done
-            for pg in $(cat "$started"); do kill -KILL -"$pg" 2>/dev/null || true; done
+            # each launch alone first, then its group (#180), all at once
+            stoppers=()
+            for pg in $(tac "$started"); do "{{justfile_directory()}}/scripts/stop_launch.sh" "$pg" 25 & stoppers+=($!); done
+            wait "${stoppers[@]}"
         fi
         rm -f "$started"
     }
