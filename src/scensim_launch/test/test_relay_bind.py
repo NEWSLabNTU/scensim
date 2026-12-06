@@ -29,3 +29,14 @@ def test_simulation_launch_hands_the_relay_its_bind_loopback_by_default():
     relay = next(i for i in root.iter("include") if "scenario_agent_relay" in i.get("file"))
     passed = {a.get("name"): a.get("value") for a in relay.findall("arg")}
     assert passed["agent_host"] == "$(var agent_host)"
+
+
+def test_the_release_endpoints_follow_the_world_bind():
+    """Gotcha A: the world server moves its release sockets to a non-loopback bind; the same
+    host's acb must dial them there, not on 127.0.0.1."""
+    for bind in ("", "127.0.0.1", "0.0.0.0"):
+        assert stack.release_endpoints(bind, "5555") == ("tcp://127.0.0.1:5556", "tcp://127.0.0.1:5557"), bind
+    assert stack.release_endpoints("10.4.0.5", "5655") == ("tcp://10.4.0.5:5656", "tcp://10.4.0.5:5657")
+    src = read("stack.launch.py")
+    assert 'f"tcp://127.0.0.1:{int(ssv2_port) + 1}"' not in src
+    assert 'f"tcp://127.0.0.1:{int(ssv2_port) + 2}"' not in src

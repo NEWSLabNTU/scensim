@@ -94,6 +94,14 @@ def world_connect_host(bind):
     return "127.0.0.1" if bind in ("", "0.0.0.0", "*", "localhost", "::", "127.0.0.1") else bind
 
 
+def release_endpoints(world_bind, ssv2_port):
+    """The CARLA world server's sensor-release sockets (SSv2 port + 1, + 2) as this host's acb
+    dials them: where the world server binds them, which follows a non-loopback world.bind
+    (scensim #179, gotcha A: a LAN address left acb dialling 127.0.0.1, where nothing listens)."""
+    host = world_connect_host(world_bind)
+    return f"tcp://{host}:{int(ssv2_port) + 1}", f"tcp://{host}:{int(ssv2_port) + 2}"
+
+
 def _env(name, default):
     return os.environ.get(name) or default
 
@@ -496,8 +504,8 @@ def _stack(context):
                 # the CARLA world server's sensor-release sockets follow the SSv2 port (+1, +2)
                 preset.update(carla_host=carla_host, carla_port=carla_port,
                               vehicle_model=get("vehicle_model"),
-                              release_notify_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 1}",
-                              release_ack_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 2}")
+                              **dict(zip(("release_notify_endpoint", "release_ack_endpoint"),
+                                         release_endpoints(world_bind, ssv2_port))))
                 # the pedal maps belong to the physics (carla_pilot_physics)
                 preset.update(carla_pilot_physics(sim_args))
         else:
@@ -526,8 +534,8 @@ def _stack(context):
             # as the old ego: the world server's release sockets (SSv2 port + 1, + 2), and the
             # spec's physics read back when the world server applies it (roadmap 074 C3)
             common.update(carla_host=carla_host, carla_port=carla_port,
-                          release_notify_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 1}",
-                          release_ack_endpoint=f"tcp://127.0.0.1:{int(ssv2_port) + 2}")
+                          **dict(zip(("release_notify_endpoint", "release_ack_endpoint"),
+                                     release_endpoints(world_bind, ssv2_port))))
             common.update(carla_pilot_physics(sim_args))
         for name, path, args, domain, ros in pilot_launches(
                 pilots, os.path.join(scensim, "launch", "pilots"), common):
