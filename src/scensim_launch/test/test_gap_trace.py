@@ -553,7 +553,7 @@ def to_v3(records):
             r["role"] = "model"
         elif r["type"] == "frame":
             r["commands"] = {"unknown_entity": 0, "gate_misses": r["frame"] // 2, "malformed": 1,
-                             "stale": r["frame"] % 2}
+                             "stale": r["frame"] % 2, "foreign": 0, "owner_changes": 0}
             if "truck" in r["entities"]:
                 r["entities"]["truck"]["cmd_frame"] = max(r["frame"] - 1, 0)   # 0: none yet
     return out
@@ -576,7 +576,7 @@ class SchemaThree(unittest.TestCase):
     def test_reads_the_command_counts(self):
         trace = gt.load_trace(lines(SAMPLE3))
         for f in trace.frames:
-            self.assertEqual(f.commands, gt.CommandCounts(0, f.frame // 2, 1, f.frame % 2))
+            self.assertEqual(f.commands, gt.CommandCounts(0, f.frame // 2, 1, f.frame % 2, 0, 0))
 
     def test_command_counts_without_stale_read_it_as_0(self):
         # stale is additive within schema 3: files written before it lack it
@@ -597,7 +597,11 @@ class SchemaThree(unittest.TestCase):
         trace = gt.load_trace(lines(new))
         for f in trace.frames:
             self.assertEqual((f.commands.foreign, f.commands.owner_changes), (f.frame, 1))
-        trace = gt.load_trace(lines(SAMPLE3))
+        old = copy.deepcopy(SAMPLE3)
+        for r in old:
+            if r["type"] == "frame":
+                del r["commands"]["foreign"], r["commands"]["owner_changes"]
+        trace = gt.load_trace(lines(old))
         self.assertTrue(all((f.commands.foreign, f.commands.owner_changes) == (0, 0)
                             for f in trace.frames))
 

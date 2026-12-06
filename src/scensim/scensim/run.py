@@ -346,28 +346,40 @@ def warn_layout_stretches(spec, project: Path, lays: list, out=None):
 
 
 def command_check(traces, claimers) -> tuple:
-    """``(result.json's commands block, why the run is a command_lag error run or None)`` for
-    a run whose attachments ``claimers`` command entities (092 K12, D7). A truth with no frame
-    is no lag: the scenario never ran (SSv2 refused it, say), and the run's own error says so."""
+    """``(result.json's commands block, why the run is an error run or None)`` for a run whose
+    attachments ``claimers`` command entities (092 K12, D7). The why is a ``results.Infra``:
+    ``command_foreign`` when, under lockstep, a follower that does not own an entity commanded
+    it or an entity changed owner (scensim #178: the run was not driven by its own attachments
+    alone), else ``command_lag``. A truth with no frame is no lag: the scenario never ran (SSv2
+    refused it, say), and the run's own error says so."""
     block = truthmod.commands(traces, lockstep=all(a.get("lockstep") for a in claimers))
     if block is None:
         if not any(t.frames for t in traces):
             return None, None
-        return None, ("the truth file has no commanded entity's cmd_frame, so the commands' lag "
-                      "is unknown")
+        return None, results.Infra("command_lag", "the truth file has no commanded entity's "
+                                   "cmd_frame, so the commands' lag is unknown")
     if block["ok"]:
         return block, None
+    if block["mode"] == "lockstep" and (block["foreign"] or block["owner_changes"]):
+        return block, results.Infra(
+            "command_foreign",
+            f"lockstep: the tick gate refused {block['foreign']} foreign command(s) from a "
+            f"follower that does not own its entity, and saw {block['owner_changes']} owner "
+            "change(s): a process other than this run's attachments commanded its entities (a "
+            "leftover attachment? the world server's log names each source; scensim #178)")
     bad = {n: e for n, e in block["entities"].items()
            if e.get("lost_frames") or e.get("unmatched_frames")
            or e.get("uncommanded_frames", 0) > 1
            or (e.get("lag_frames") or {}).get("max", 1) != 1
            or (e.get("lag_frames") or {}).get("p50", 1) != 1}
     n, e = next(iter(bad.items())) if bad else ("?", {})
-    return block, (f"lockstep: {n}'s commands were not the previous frame's at every frame (lag "
-                   f"{e.get('lag_frames')}, {e.get('lost_frames', 0)} lost, "
-                   f"{e.get('unmatched_frames', 0)} unmatched, "
-                   f"{e.get('uncommanded_frames', 0)} before its first; gate misses "
-                   f"{block['gate_misses']}, unknown entities {block['unknown_entity']})")
+    return block, results.Infra(
+        "command_lag",
+        f"lockstep: {n}'s commands were not the previous frame's at every frame (lag "
+        f"{e.get('lag_frames')}, {e.get('lost_frames', 0)} lost, "
+        f"{e.get('unmatched_frames', 0)} unmatched, "
+        f"{e.get('uncommanded_frames', 0)} before its first; gate misses "
+        f"{block['gate_misses']}, unknown entities {block['unknown_entity']})")
 
 
 def check_pilot_map(spec, project: Path):
@@ -2366,7 +2378,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             run_events.append({"t_wall": time.time(), "event": "commands.unread", "why": str(e)})
             why = None
         if why:
-            infra.append(results.Infra("command_lag", why))
+            infra.append(why)
     # scensim #29: what the run's Initialize sent and its world applied; a run that ended before
     # SSv2 initialized leaves its seed pending, so it is cleared for the next run
     if seed_sent:
