@@ -522,6 +522,7 @@ class AgentServer:
                                        reset=(self.last_reset(entity)
                                               if commander.version >= 2 else None),
                                        supervised=supervised, spec_hash=session.spec_hash,
+                                       agent=session.agent or None,
                                        lost=self.lost(entity),
                                        lost_at=self.lost_at(entity)))
         elif kind == P.COMMAND_FOR:

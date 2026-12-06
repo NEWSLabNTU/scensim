@@ -63,7 +63,7 @@ import sys
 from pathlib import Path
 
 from scensim import claim as claimmod, error_classes as ecmod, requirements as reqmod
-from scensim import truth as truthmod
+from scensim import results as resultsmod, truth as truthmod
 from scensim_sampler.gates import gate_scalar
 
 STREAM = "search"
@@ -359,6 +359,8 @@ def descriptors_of(run_dir, sample, errored, descriptors, map_dir=None, model=No
 def outcome_of(run_dir, scales, descriptors, table, map_dir=None, model=None) -> dict:
     run_dir = Path(run_dir)
     result = json.loads((run_dir / "result.json").read_text())
+    if resultsmod.not_evaluable(run_dir, result):   # issue 202
+        resultsmod.refuse_not_evaluable([run_dir], "search")
     sp = run_dir / "sample.json"
     sample = json.loads(sp.read_text()) if sp.is_file() else {}
     o = {"verdict": result.get("verdict")}
@@ -513,7 +515,7 @@ def main(argv=None, out=None) -> int:
         path = run_stage(args.dir, ctx, scales, descriptors, map_dir=args.map_dir)
         out.write(f"outcomes {path}\n")
         return runmod.EXIT_OK
-    except (SearchSeatsError, runmod.Refused) as e:
+    except (SearchSeatsError, runmod.Refused, resultsmod.NotEvaluable) as e:
         sys.stderr.write(f"scensim search: refused: {e}\n")
         return runmod.EXIT_REFUSED
     except runmod.StackFailed as e:

@@ -41,6 +41,7 @@ from pathlib import Path
 
 from scensim import claim as claimmod
 from scensim import error_classes as ecmod
+from scensim import results as resultsmod
 from scensim_sampler import archive as archmod
 
 SCHEMA = "scensim.confirm/1"
@@ -434,8 +435,10 @@ def _per_record(plan, lines, rid):
 
 def report(confirm_dir) -> dict:
     d = Path(confirm_dir)
-    plan = load_plan(d)
     lines = _jsonl(d / RUNS) if (d / RUNS).is_file() else []
+    # issue 202: no run whose pilot drove on the car's true pose is confirmed or counted
+    resultsmod.refuse_not_evaluable([x.get("run_dir") for x in lines], "confirm")
+    plan = load_plan(d)
     flagged = {r: _per_record(plan, lines, r) for r in plan["flagged"]}
     sampled = {r: _per_record(plan, lines, r) for r in plan["pass_sample"]["ids"]}
     complete = [v for v in flagged.values() if not v["pending"]]
@@ -562,7 +565,7 @@ def main(argv=None) -> int:
                     ub = "" if s["upper"] is None else f", {s['bound']} {s['upper']:.3f}"
                     print(f"  {name}: {s['count']} of {s['of']}{ub}")
                 print(f"  slots void {rep['slots']['void']}, pending {rep['slots']['pending']}")
-    except ConfirmRefused as e:
+    except (ConfirmRefused, resultsmod.NotEvaluable) as e:
         sys.stderr.write(f"scensim confirm: refused: {e}\n")
         return 2
     return 0

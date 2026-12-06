@@ -210,6 +210,8 @@ def validate(message: dict) -> None:
         # entity's name, and its latest state.
         if "registered" in message and not isinstance(message["registered"], bool):
             raise ProtocolError("reply: registered is a boolean")
+        if "agent" in message and not isinstance(message["agent"], str):
+            raise ProtocolError("reply: agent is a string")
         # v2, to commanders: how the entity's last reset went, whether it has a supervisor.
         if message.get("reset") is not None and not isinstance(message["reset"], dict):
             raise ProtocolError("reply: reset is an object")
@@ -341,8 +343,10 @@ def command(command_id, name, **args):
 
 
 def reply(command_id, status=OK, message="", state=None, registered=None, reset=None,
-          supervised=None, spec_hash=None, lost=None, lost_at=None):
+          supervised=None, spec_hash=None, lost=None, lost_at=None, agent=None):
     body = {"type": REPLY, "id": command_id, "status": status, "message": message}
+    if agent:
+        body["agent"] = agent   # a query's: the registered agent's name (issue 202)
     if lost:
         body["lost"] = lost   # a query's: the entity's goal is gone for good (G32)
         if lost_at is not None:

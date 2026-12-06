@@ -666,3 +666,54 @@ if __name__ == "__main__":
         print(stamp_build(sys.argv[2], sys.argv[3]))
     else:
         sys.exit("usage: python3 -m scensim.results stamp <workspace> <install>")
+
+
+# --- issue 202: runs no evaluation cites ------------------------------------------------------
+
+TRUTH_FED_LABEL = "LABEL-truth-fed.md"
+TRUTH_POSE = "its simple pilot drove on the car's true pose"
+
+
+class NotEvaluable(Exception):
+    """A tool was given runs no evaluation may cite (issue 202); the message names them."""
+
+
+def not_evaluable(run_dir, result=None):
+    """Why the run at ``run_dir`` may not be cited as an evaluation (issue 202), or None.
+
+    - its result (``result``, else its result.json) names a simple pilot on the car's true pose:
+      ``pose_source`` truth_debug, or the debug option ``pilot_truth_pose``;
+    - a LABEL-truth-fed.md lies beside it: a run from before issue 202 whose simple pilot drove
+      on the truth (the label is added afterwards; the run's data is not touched).
+
+    Other debug options (direct_localization, aeb_ttc_truth_debug) keep their mark and are not
+    refused here. Not called by design (133): replaying a recorded ego (replay_pilot, the batch
+    agreement fixtures) is not a pilot deciding from the truth, so those readers stay as they
+    are. scensim_sampler.coverage and scripts/t3.py carry copies of this check (they do not
+    import scensim), pinned to the same fixtures (test/data/not_evaluable)."""
+    d = Path(run_dir)
+    if result is None:
+        try:
+            result = json.loads((d / "result.json").read_text())
+        except (OSError, ValueError):
+            result = None
+    result = result if isinstance(result, dict) else {}
+    truth = sorted(e for e, s in (result.get("pose_source") or {}).items()
+                   if s == "truth_debug")
+    if truth:
+        return f"{TRUTH_POSE} (pose_source truth_debug: {', '.join(truth)})"
+    if "pilot_truth_pose" in (result.get("debug") or ()):
+        return f"{TRUTH_POSE} (debug option pilot_truth_pose)"
+    if (d / TRUTH_FED_LABEL).is_file():
+        return f"labelled truth-fed ({TRUTH_FED_LABEL}): {TRUTH_POSE}"
+    return None
+
+
+def refuse_not_evaluable(run_dirs, tool: str):
+    """NotEvaluable naming every run of ``run_dirs`` not_evaluable refuses, for ``tool``."""
+    bad = [(d, why) for d in run_dirs if d is not None
+           for why in [not_evaluable(d)] if why]
+    if bad:
+        raise NotEvaluable(f"{tool} cites no run whose pilot drove on the car's true pose "
+                           f"(issue 202); leave out: "
+                           + "; ".join(f"{d} ({why})" for d, why in bad))
