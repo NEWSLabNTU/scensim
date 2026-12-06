@@ -37,11 +37,8 @@ from pathlib import Path
 import torch
 
 from . import map_export
-
-# lanelet2's RoutingCostDistance lane-change cost in its defaultRoutingCosts (m)
-LANE_CHANGE_COST = 10.0
-# SSv2's longitudinalDistance matches two lanelets across a lane change within this (m)
-LANE_CHANGE_MATCHING = 10.0
+# lanelet2's lane-change cost and SSv2's lane-change s (one copy: FollowTrajectory's, issue 230)
+from .follow_trajectory import LANE_CHANGE_COST, _lane_change_s
 
 from .catmull import (  # noqa: F401 - the spline geometry, torch-free (issue 166)
     TOL, EPS, MATCHING_DISTANCE, NEARBY_DISTANCE, NEARBY_COUNT, YAW_THRESHOLD, _approx, _filter,
@@ -247,21 +244,10 @@ class LaneletWorld:
             if nxt in (self.lanelets[cur].get("following") or []):
                 acc += self.length(cur)
                 continue
-            sc, sn = self.spline(cur), self.spline(nxt)
-            mid = min(sc.length, sn.length) * 0.5
-
-            def match(on, of, s):
-                x, y, _ = of.point(s)
-                return on.s_value(x, y, of.yaw(s), LANE_CHANGE_MATCHING)
-            for got, sign, base in ((match(sc, sn, 0.0), 1.0, 0.0),
-                                    (match(sn, sc, 0.0), -1.0, 0.0),
-                                    (match(sc, sn, mid), 1.0, mid),
-                                    (match(sn, sc, mid), -1.0, mid)):
-                if got is not None:
-                    acc += sign * (got - base)
-                    break
-            else:
+            step = _lane_change_s(self, cur, nxt)
+            if step is None:
                 return None
+            acc += step
         d = acc - float(fs) + float(ts)
         return d if d >= 0.0 else None
 

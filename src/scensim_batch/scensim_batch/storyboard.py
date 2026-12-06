@@ -47,7 +47,8 @@ AbsoluteTargetSpeed RelativeTargetSpeed SpeedAction SpeedProfileAction TeleportA
 LaneChangeAction AbsoluteTargetLane RelativeTargetLane FollowTrajectoryAction
 AcquirePositionAction
 AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
-ReachPositionCondition RelativeDistanceCondition RelativeSpeedCondition TimeHeadwayCondition
+ReachPositionCondition RelativeClearanceCondition RelativeDistanceCondition
+RelativeSpeedCondition TimeHeadwayCondition
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
 exitSuccess exitFailure : test ParameterAction SetAction ParameterSetAction
@@ -205,6 +206,74 @@ class Trigger:
 
 
 # --- the context ----------------------------------------------------------------------------
+
+# --- RelativeClearanceCondition (092 K2.3) ------------------------------------------------
+# SSv2's openscenario_interpreter relative_clearance_condition.cpp on the lane graph
+# (world_lanelet.LaneletWorld's route_lc, lane_changes, relative_s). Per slot, on the host, as
+# the lane change: lanelet routing is graph search. oppositeLanes is read and not used, as in
+# SSv2 (OpenSCENARIOSupport.md); its lane checks pass no opposite direction either.
+
+CLEARANCE_WORLD = ("lanelet_pose", "spline", "lane_changes", "relative_s", "lanelets")
+
+
+def check_clearance_world(world, here):
+    """Refused by name: a world adapter without SSv2's lane graph, and a map whose lanelets
+    include road shoulders, where our export's graph (lanelet2 Germany/Vehicle) and SSv2's
+    (VEHICLE_WITH_ROAD_SHOULDER) can route differently (equal without shoulders: Town01)."""
+    missing = [m for m in CLEARANCE_WORLD if not hasattr(world, m)]
+    if missing:
+        raise _pending(here, "a RelativeClearanceCondition on a world adapter without the lane "
+                       f"graph ({', '.join(missing)})")
+    shoulders = sorted(k for k, v in world.lanelets.items()
+                       if v.get("subtype") == "road_shoulder")
+    if shoulders:
+        raise _pending(here, f"a RelativeClearanceCondition on a map with road_shoulder "
+                       f"lanelets ({len(shoulders)}, e.g. {shoulders[0]}): the export's routing "
+                       "graph has no shoulders, SSv2's has")
+
+
+def _wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def clearance_blocks(world, trig, other, forward, backward, free_space, ranges):
+    """Whether `other` blocks `trig`'s clearance (cpp 85-141): an entity is a dict {x, y, yaw,
+    length, cx}, `other` None when not added; `ranges` [(from, to)], None unbounded, inclusive.
+    A target blocks only when the lateral check (no ranges: every lane; else the lane changes
+    along the route with lane changes, left minus right, negated when the trigger faces
+    against its lane, in a range; no lanelet pose or no route: false) and the longitudinal one
+    (the relative lane position's s, forward and backward the shorter, freeSpace taking off
+    the boxes' front and rear edges, negated likewise; within distanceForward ahead or
+    distanceBackward behind; NaN: false) both hold."""
+    tlp = world.lanelet_pose(trig["x"], trig["y"], trig["yaw"])
+    olp = None if other is None else world.lanelet_pose(other["x"], other["y"], other["yaw"])
+    is_back = tlp is not None and abs(
+        _wrap(trig["yaw"] - world.spline(tlp[0]).yaw(tlp[1]))) > math.pi / 2
+    if not ranges:
+        lat = True
+    else:
+        lc = (None if tlp is None or olp is None else world.lane_changes(tlp[0], olp[0]))
+        if lc is None:
+            lat = False
+        else:
+            v = (lc[1] - lc[0]) if is_back else (lc[0] - lc[1])
+            lat = any((lo is None or lo <= v) and (hi is None or hi >= v) for lo, hi in ranges)
+    if not lat:
+        return False
+    if tlp is None or olp is None:
+        return False                 # s is NaN: neither window holds
+    s = world.relative_s(tlp[:2], olp[:2])
+    if math.isnan(s):
+        return False
+    if free_space:
+        if s > 0:
+            s -= abs(trig["cx"] + trig["length"] / 2) + abs(other["cx"] - other["length"] / 2)
+        elif s < 0:
+            s += abs(trig["cx"] - trig["length"] / 2) + abs(other["cx"] + other["length"] / 2)
+    if is_back:
+        s = -s
+    return abs(s) <= backward if s < 0 else s <= forward
+
 
 class Context:
     """What the conditions and actions read: every entity's state [N, E] after the last step."""
@@ -1725,7 +1794,10 @@ class _Compiler:
                 and (c.get("coordinateSystem") or "entity") == "lane"):
             for e in ents:
                 self._present_ref(e, cw, f"a {c.tag}")
-        per = self.entity_condition(c, cw)
+        if c.tag == "RelativeClearanceCondition":
+            per = self.relative_clearance(c, cw, ents)
+        else:
+            per = self.entity_condition(c, cw)
 
         def fn(ctx):
             vals = torch.stack([per(ctx, e) for e in ents], -1)
@@ -1793,6 +1865,55 @@ class _Compiler:
         if tag == "CollisionCondition":
             return self.collision(c, here)
         raise _pending(here, tag)
+
+    def relative_clearance(self, c, here, triggering):
+        """RelativeClearanceCondition (cpp 143-203): per triggering entity, no target blocks it
+        (clearance_blocks). Targets: the EntityRefs, else every entity but the triggering ones;
+        an entity not present (not yet added, or deleted) is clear, as SSv2's NaN. Host-side
+        per slot, like the lane change."""
+        i, P = self.i, self.i.P
+        check_clearance_world(i.world, here)
+        forward = P.floats(c.get("distanceForward") or "0", here + "@distanceForward")
+        backward = P.floats(c.get("distanceBackward") or "0", here + "@distanceBackward")
+        free_space = str(c.get("freeSpace")).lower() == "true"
+        ranges = []
+        for k, r in enumerate(c.findall("RelativeLaneRange")):
+            w = f"{here}/RelativeLaneRange[{k}]"
+            lo = P.floats(r.get("from"), w + "@from") if r.get("from") is not None else None
+            hi = P.floats(r.get("to"), w + "@to") if r.get("to") is not None else None
+            ranges.append((lo, hi))
+        refs = [i.index(r.get("entityRef"), here) for r in c.findall("EntityRef")]
+        targets = refs or [k for k in range(len(i.entities)) if k not in triggering]
+        ents, world = i.entities, i.world
+
+        def fn(ctx, e):
+            run = ctx.run
+            ks = [e] + targets
+            cols = {n: torch.stack([ctx.col(n, k) for k in ks], -1).tolist()
+                    for n in ("x", "y", "yaw")}
+            present = run.present[:, ks].tolist()
+            fw, bw = forward.tolist(), backward.tolist()
+            rs = [(None if lo is None else lo.tolist(), None if hi is None else hi.tolist())
+                  for lo, hi in ranges]
+            out = []
+            for n in range(ctx.n):
+                def body(j):
+                    k = ks[j]
+                    return {"x": cols["x"][n][j], "y": cols["y"][n][j],
+                            "yaw": cols["yaw"][n][j], "length": ents[k].length,
+                            "cx": ents[k].cx}
+                trig = body(0)
+                rn = [(None if lo is None else lo[n], None if hi is None else hi[n])
+                      for lo, hi in rs]
+                clear = True
+                for j in range(1, len(ks)):
+                    other = body(j) if present[n][j] else None
+                    if clearance_blocks(world, trig, other, fw[n], bw[n], free_space, rn):
+                        clear = False
+                        break
+                out.append(clear)
+            return torch.tensor(out, dtype=torch.bool, device=ctx.col("x", e).device)
+        return fn
 
     def distance(self, c, here, rule):
         i, P = self.i, self.i.P
