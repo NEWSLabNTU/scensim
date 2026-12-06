@@ -255,6 +255,12 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   before it starts (`gate FAILED <sha> at pydeps:`), naming the recipe. Every step runs with `SCENSIM_TEST_REQUIRE_LIVE=1`, under which those tests fail
   where they cannot run instead of skipping; a gate host once skipped them silently.
   `GATE_WRAP=<command>` runs every step under that command, a memory guard for example.
+  Before it makes anything, a gate checks for room (#205): at least `GATE_MIN_FREE_GB`
+  (default 60) free on its tree's disk and `GATE_MIN_TMP_GB` (default 15) on `$TMPDIR`'s, both
+  host settings. A tree takes about 22 GB and the tests write to `$TMPDIR`. Without room the
+  gate is refused at once (`gate FAILED <sha> at preflight:`), naming the disk and its free
+  space, rather than failing its tests half an hour later. `gate.txt`'s second line is the
+  tree's size (`size <GB> GB`).
   One gate runs at a time per host (#138): a gate holds a `flock` on `/tmp/scensim-locks/gate.lock`
   (`GATE_LOCK`) until it ends, and a second one is refused at once (`gate FAILED <sha> at lock:`)
   naming the running gate's sha, user, pid and directory. Parallel gates interfered (the zenoh
@@ -297,6 +303,11 @@ sides need no shared domain. Details: [architecture](design/architecture.md),
   - `dry_run:=true` reports what it would remove or tag and changes nothing.
   - `unlanded:=true` removes the gate of a commit that never landed, when a local branch or
     tag (not `gate/*`) holds the SHA.
+
+  `just gate-clean list` lists every gate tree under the gate root, one line each, and removes
+  nothing: its result (`ok`, `FAILED`, or `none` for a gate that never finished), its age in
+  days, its size, and whether `gate-clean` would remove it today ("removable") or keep it
+  ("kept", with the reason). A failed or unfinished tree is judged with `unlanded:=true`.
 
   A gate stopped during its submodule checkout still goes: a submodule whose only changes are
   missing files is named as an interrupted checkout, nested submodules included. So is one

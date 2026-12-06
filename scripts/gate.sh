@@ -20,7 +20,9 @@
 # --untracked-files=no` (no --ignore-submodules) must be empty. With ISAAC_ROOT set, `just
 # test` must end saying the Isaac-Python lane ran (issue 186). The worktree is
 # `$SCENSIM_GATE_ROOT/gate-<sha8>` unless <dir> names one; an existing path is refused. The
-# output goes to <dir>/gate.log, and the summary line to stdout and <dir>/gate.txt:
+# output goes to <dir>/gate.log (#205: gate.txt's second line is the tree's size, `size <GB> GB`,
+# and a preflight refuses a disk without room before anything is made, GATE_MIN_FREE_GB and
+# GATE_MIN_TMP_GB), and the summary line to stdout and <dir>/gate.txt:
 #
 #     gate ok <sha> tree <tree8> on <host> <time>: lint build test check clean; blas ok (<core>);
 #         <Isaac lane>; cpu-only|GPU <n>; driver <sha8>[+edited]; colcon-cargo-ros2 <v>;
@@ -113,14 +115,42 @@ if ! flock -n 9; then
 fi
 printf '%s by %s pid %s in %s since %s\n' "$sha" "${USER:-$(id -un)}" "$$" "$dir" "$(date -Is)" \
     > "$lock" 2>/dev/null || true
+# #205: room before anything is made. A gate's tree takes ~22 GB and its tests write to $TMPDIR
+# (the asset tests want 10.7 GB free there); two gates died on full disks on 2026-12-07 after
+# half an hour. GATE_MIN_FREE_GB (default 60) on the tree's disk, GATE_MIN_TMP_GB (default 15)
+# on $TMPDIR's, both host settings; GATE_DF (default `df -Pk`) is for the gate's own tests.
+free_gb() {   # free GB on the disk holding $1, or its nearest existing parent
+    local p=$1
+    while [ ! -e "$p" ] && [ "$p" != / ]; do p=$(dirname "$p"); done
+    ${GATE_DF:-df -Pk} "$p" | awk 'NR == 2 {print int($4 / 1048576)}'
+}
+need_root=${GATE_MIN_FREE_GB:-60}
+need_tmp=${GATE_MIN_TMP_GB:-15}
+tmpdir=${TMPDIR:-/tmp}
+have_root=$(free_gb "$dir")
+have_tmp=$(free_gb "$tmpdir")
+for chk in "$(dirname "$dir") $have_root $need_root GATE_MIN_FREE_GB" \
+           "$tmpdir $have_tmp $need_tmp GATE_MIN_TMP_GB"; do
+    read -r where have need knob <<< "$chk"
+    if [ -z "$have" ] || [ "$have" -lt "$need" ]; then
+        echo "gate FAILED $sha at preflight: $where's disk has ${have:-?} GB free, a gate needs" \
+             "$need ($knob); \`just gate-clean list\` lists this host's gate trees" >&2
+        exit 2
+    fi
+done
 mkdir -p "$(dirname "$dir")"
 git -C "$top" worktree add -q --detach "$dir" "$sha"
 cd "$dir" || exit 2
 log="$dir/gate.log"
 summary="$dir/gate.txt"
+echo "preflight: $(dirname "$dir") $have_root GB free (needs $need_root), $tmpdir $have_tmp GB free (needs $need_tmp)" >> "$log"
+size_line() {   # #205: what keeping this tree costs, as gate.txt's second line
+    echo "size $(du -sk "$dir" 2>/dev/null | awk '{printf "%.1f", $1 / 1048576}') GB"
+}
 fail() {
     local line="gate FAILED $sha at $1: $2"
     echo "$line" | tee "$summary" >&2
+    size_line | tee -a "$summary" >> "$log"
     exit 1
 }
 [ "$(git rev-parse --show-toplevel)" = "$(cd "$dir" && pwd -P)" ] || fail worktree "not its own toplevel"
@@ -201,3 +231,4 @@ fmt=$("${clean[@]}" rustfmt +nightly --version 2>/dev/null | sed 's/^rustfmt //'
 line="gate ok $sha tree ${tree:0:8} on $(hostname) $(date -Is): $STEPS clean; $blas; $lane; $device; driver $driver; colcon-cargo-ros2 ${ccr:-?}; rustfmt ${fmt:-?}; carried ${carried[*]:-nothing}${wrap[*]:+; under ${wrap[*]}}"
 echo "$line" | tee "$summary"
 echo "$line" >> "$log"
+size_line | tee -a "$summary" >> "$log"   # stdout's last line stays the gate line
