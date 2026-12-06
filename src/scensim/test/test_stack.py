@@ -383,13 +383,33 @@ def test_plan_simple_pilot(where, maps_hub):
         or (LAUNCH / "pilots" / "simple.launch.py").is_file()
 
 
-def test_isaac_plan_simple_pilot_turns_ground_truth_on(where, maps_hub, tmp_path):
+def test_isaac_plan_simple_pilot_on_its_sensors_gets_no_ground_truth(where, maps_hub, tmp_path):
+    """Issue 202: a simple pilot localises from the car's sensors, so the world server's ego
+    config turns no ground truth on for it."""
     base = tmp_path / "aib" / "ego.yaml"
     base.parent.mkdir()
     base.write_text("rig: tesla_model3.rig.yaml\ndomain: 1\nnode_name: isaac_vehicle\n")
     d = make(where, template="isaac")
     text = (d / "testbench.yaml").read_text().replace("kind: autoware", "kind: simple")
     (d / "testbench.yaml").write_text(text)
+    real = stack.aib_ego_config
+    stack.aib_ego_config = lambda: base
+    try:
+        p = stack.plan(project_arg=str(d))
+    finally:
+        stack.aib_ego_config = real
+    assert p.record.get("isaac_ego") is None
+    assert "ego:=default" in p.launch_args["sim_args"]
+
+
+def test_isaac_plan_truth_debug_simple_pilot_turns_ground_truth_on(where, maps_hub, tmp_path):
+    base = tmp_path / "aib" / "ego.yaml"
+    base.parent.mkdir()
+    base.write_text("rig: tesla_model3.rig.yaml\ndomain: 1\nnode_name: isaac_vehicle\n")
+    d = make(where, template="isaac")
+    text = (d / "testbench.yaml").read_text().replace(
+        "kind: autoware", "kind: simple, args: {pose_source: truth_debug}")
+    (d / "testbench.yaml").write_text("purpose: debug\n" + text)
     real = stack.aib_ego_config
     stack.aib_ego_config = lambda: base
     try:
@@ -429,7 +449,7 @@ def test_isaac_wheel_query_goes_into_the_ego_config(where, maps_hub, tmp_path):
         stack.aib_ego_config = real
     cfg = p.record["isaac_ego"]["config"]
     assert cfg["vehicle"] == {"mass": 1900.0, "wheel_query": "sweep"}
-    assert cfg["ground_truth"] == {"topic": "/ground_truth/odom"}
+    assert "ground_truth" not in cfg   # issue 202: the simple pilot is on its sensors
     assert f"ego:={p.stack_dir / stack.ISAAC_EGO}" in p.launch_args["sim_args"]
     # an autoware ego (aib's default config): the stack writes one for the wheel query alone
     (d / "testbench.yaml").write_text(text.replace("kind: simple", "kind: autoware")
@@ -472,7 +492,7 @@ def test_an_own_car_on_isaac_drives_its_rig(where, maps_hub, tmp_path, monkeypat
     p = stack.plan(project_arg=str(d))
     cfg = p.record["isaac_ego"]["config"]
     assert cfg["rig"] == str(rig) and "body" not in cfg
-    assert cfg["ground_truth"] == {"topic": "/ground_truth/odom"}
+    assert "ground_truth" not in cfg   # issue 202: the simple pilot is on its sensors
     assert f"ego:={p.stack_dir / stack.ISAAC_EGO}" in p.launch_args["sim_args"]
 
 
