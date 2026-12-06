@@ -236,7 +236,6 @@ running a row means moving it from one set to the other.
 
 | Pending | What it waits for |
 |---|---|
-| `AssignRouteAction` | routes on the world adapter's map, per slot |
 | `TrafficSignalStateAction`, `TrafficSignalControllerAction` | signal phases per slot |
 | `RoadCondition` | friction as a per-slot material on the engine |
 | `scensim.fault` | the fault as a per-slot mask on the observation |

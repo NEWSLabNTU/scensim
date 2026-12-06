@@ -1130,7 +1130,22 @@ carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
 - **Limits:**
   - A lane change's target lanelet is not on the plan. There the plan continues from its state
     when it was made: an approximation, rare with a route.
-  - AssignRouteAction itself is part B.
+  - AssignRouteAction is part B, below.
   - The ego's route polyline is still the chords between its waypoints (no
     `route_through`): open, a separate item (133).
+
+**Part B: AssignRouteAction on default vehicles** (in the story and in Init).
+
+- The action is NpcRouteAction over its waypoints. SSv2's assign_route_action.cpp starts
+  setWaypoints on each actor (vehicle_entity.cpp 202-215).
+- A WorldPosition waypoint is matched at 1.0 m with no box. When it matches nothing, the slot
+  ends as an error with SSv2's "could not be approximated to the proper Lane".
+- A LanePosition is taken as given (`storyboard.route_lanes`), so one in a junction keeps its
+  lanelet.
+- A Route needs 2 or more Waypoints. One from a catalog stays refused by name. A pedestrian, a
+  misc object and a non-default entity are refused by name (SSv2 throws for the fork's
+  entities; a pedestrian's route is not ported).
+- The row moves from EXECUTOR_PENDING to IMPLEMENTED.
+- `test_npc_assign_route`: two waypoints through i1's junction, in WorldPositions,
+  LanePositions and Init, each against the per-frame reference.
 

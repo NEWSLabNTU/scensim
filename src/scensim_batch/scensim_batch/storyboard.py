@@ -48,6 +48,7 @@ LaneChangeAction AbsoluteTargetLane RelativeTargetLane FollowTrajectoryAction
 AcquirePositionAction
 AccelerationCondition CollisionCondition DistanceCondition ParameterCondition
 ReachPositionCondition RelativeClearanceCondition RelativeDistanceCondition
+AssignRouteAction
 RelativeSpeedCondition TimeHeadwayCondition
 SimulationTimeCondition SpeedCondition StandStillCondition StoryboardElementStateCondition
 WorldPosition LanePosition RelativeWorldPosition RelativeObjectPosition
@@ -842,6 +843,9 @@ class GoalAction(Instant):
 
 
 GOAL_OFF_LANE = "Goal of the vehicle entity should be on lane."   # vehicle_entity.cpp 198
+ASSIGN_MATCHING = 1.0   # toCanonicalizedLaneletPose's matching distance for a waypoint
+
+
 class NpcRouteAction(Instant):
     """SSv2's AcquirePositionAction on default vehicles (roadmap 092, K2.3's remainder). It ends
     as it starts (acquire_position_action.hpp 42-46). At its start, per slot, SSv2 matches the
@@ -852,30 +856,55 @@ class NpcRouteAction(Instant):
     default followers. Here: the off-lane goal ends the slot, outcome error, with SSv2's
     message; otherwise each vehicle on a lanelet gets the waypoint (DefaultVehicles.assign:
     SSv2's RoutePlanner, scensim_batch.route_planner, its route kept through re-plans).
-    `goal`: (x [N], y [N], yaw [N])."""
+    AssignRouteAction (`kind`) is the same over its waypoints (assign_route_action.cpp 57-101,
+    vehicle_entity.cpp 202-215): a WorldPosition matched at 1.0 m (none: SSv2's "could not be
+    approximated to the proper Lane", the slot's error), a LanePosition as given (`lanes`).
+    `waypoints`: [(x [N], y [N], yaw [N])].
+    """
     host = True
 
-    def __init__(self, n, cols, ents, names, goal):
+    def __init__(self, n, cols, ents, names, waypoints, lanes=None,
+                 kind="AcquirePositionAction"):
         super().__init__(n)
-        self.cols, self.ents, self.names, self.goal = cols, ents, names, goal
+        self.cols, self.ents, self.names = cols, ents, names
+        self.waypoints, self.kind = waypoints, kind
+        self.lanes = lanes or [None] * len(waypoints)
+
+    def _match(self, world, k, j):
+        """Waypoint j of slot k as (lanelet, s), or the error that ends the slot."""
+        lanes = self.lanes[j]
+        if lanes is not None:
+            return (int(lanes[0][k]), float(lanes[1][k])), None
+        x, y, yaw = (float(v[k]) for v in self.waypoints[j])
+        if self.kind == "AcquirePositionAction":
+            g = world.lanelet_pose(x, y, yaw)
+            return (g[:2] if g else None), (None if g else GOAL_OFF_LANE)
+        g = world.lanelet_pose(x, y, yaw, matching_distance=ASSIGN_MATCHING)
+        if g is None:
+            return None, (f"The specified WorldPosition = [{x}, {y}, 0] could not be "
+                          "approximated to the proper Lane. (simulator_core.hpp 95-113)")
+        return g[:2], None
 
     def start(self, sb, go):
         super().start(sb, go)
         run = sb.ctx.run
         world = run.world
-        gx, gy, gyaw = self.goal
         for k in torch.nonzero(go).flatten().tolist():
             one = torch.zeros_like(go)
             one[k] = True
-            g = world.lanelet_pose(float(gx[k]), float(gy[k]), float(gyaw[k]))
-            if g is None:
-                sb.end_slot(one, "error", f"AcquirePositionAction on {self.names[0]!r}: "
-                                          f"{GOAL_OFF_LANE}")
+            wps, why = [], None
+            for j in range(len(self.waypoints)):
+                w, why = self._match(world, k, j)
+                if why:
+                    break
+                wps.append((int(w[0]), float(w[1])))
+            if why:
+                sb.end_slot(one, "error", f"{self.kind} on {self.names[0]!r}: {why}")
                 continue
             veh = run.vehicles
             for d, i in zip(self.cols, self.ents):
                 x, y, yaw = (float(run.obs[q][k, i]) for q in ("x", "y", "yaw"))
-                veh.assign(k, d, [(int(g[0]), float(g[1]))], x, y, yaw)
+                veh.assign(k, d, wps, x, y, yaw)
 
 
 DEFAULT_LANECHANGE_DISTANCE = 20.0   # lane_change::Parameter::default_lanechange_distance
@@ -1267,8 +1296,9 @@ class _Compiler:
         sb.params = self.params             # the same dict the conditions read
         sb.params0 = {k: v.clone() for k, v in self.params.items()}
         i = self.i
-        sb.init_actions = [NpcRouteAction(self.n, [i.defaults.index(e)], [e], [i.names[e]], g)
-                           for e, g in getattr(i, "init_routes", ())]
+        sb.init_actions = [NpcRouteAction(self.n, [i.defaults.index(e)], [e], [i.names[e]], wps,
+                                          lanes=lanes, kind=kind)
+                           for e, wps, lanes, kind in getattr(i, "init_routes", ())]
         for latch, kind, name, state, where in self.pending_latches:
             x = sb.by_ref(kind, name)
             if x is None:
@@ -1385,7 +1415,7 @@ class _Compiler:
             if kind == "FollowTrajectoryAction":
                 return self.follow_trajectory(next(iter(ra)), here + "/RoutingAction/" + kind,
                                               actors)
-            if kind == "AcquirePositionAction":
+            if kind in ("AcquirePositionAction", "AssignRouteAction"):
                 return self.npc_route(next(iter(ra)), here + "/RoutingAction/" + kind, actors)
             raise _pending(here, f"RoutingAction/{kind}")
         lc = p.find("LateralAction/LaneChangeAction")
@@ -1561,13 +1591,15 @@ class _Compiler:
         for a in actors:
             idx = i.index(a, here)
             role = i.entities[idx].role
-            if role != "default":
-                raise _pending(here, f"an AcquirePositionAction on {a!r}, a {role} entity (it "
-                                     "routes SSv2's default vehicles)")
+            if role != "default" or i.entities[idx].kind != "vehicle":
+                raise _pending(here, f"an {el.tag} on {a!r}, a {role} "
+                                     f"{i.entities[idx].kind} (it routes SSv2's default "
+                                     "vehicles; a pedestrian's route is not ported)")
             cols.append(i.defaults.index(idx))
             ents.append(idx)
-        [goal] = self.waypoints(el, here, story=True)
-        return NpcRouteAction(self.n, cols, ents, list(actors), goal)
+        wps = self.waypoints(el, here, story=True)
+        return NpcRouteAction(self.n, cols, ents, list(actors), wps,
+                              lanes=route_lanes(el, i.P, here), kind=el.tag)
 
     def speed_action(self, el, here, actors):
         i, P = self.i, self.i.P
@@ -2023,10 +2055,29 @@ def routing_waypoints(el, where, position):
     if el.find("CatalogReference") is not None:
         raise _pending(where, "a Route from a catalog")
     wps = el.findall("Route/Waypoint")
-    if not wps:
-        raise StoryboardError(f"{where}: a Route without Waypoints")
+    if len(wps) < 2:
+        raise StoryboardError(f"{where}: a Route needs 2 or more Waypoints (SSv2's route.cpp), "
+                              f"this one has {len(wps)}")
     return [position(w.find("Position"), f"{where}/Route/Waypoint[{k + 1}]/Position")
             for k, w in enumerate(wps)]
+
+
+def route_lanes(el, P, where):
+    """Each waypoint's lanelet when it is a LanePosition, else None: (lanelet ids [N], s [N]).
+    SSv2 canonicalizes a LanePosition as given (lane_position.cpp 40-50) and matches only a
+    WorldPosition (at 1.0 m, no box), so a LanePosition in a junction keeps its lanelet."""
+    poss = ([el.find("Position")] if el.tag == "AcquirePositionAction"
+            else [w.find("Position") for w in el.findall("Route/Waypoint")])
+    out = []
+    for k, pos in enumerate(poss):
+        lp = pos.find("LanePosition") if pos is not None else None
+        if lp is None:
+            out.append(None)
+            continue
+        w = f"{where}/Waypoint[{k + 1}]/LanePosition"
+        lanes = [int(float(v)) for v in P.value(lp.get("laneId"), w + "@laneId")]
+        out.append((lanes, P.floats(lp.get("s"), w + "@s")))
+    return out
 
 
 class RouteGoal:

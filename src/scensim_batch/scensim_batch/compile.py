@@ -547,7 +547,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     placed = torch.zeros(n, e, dtype=torch.bool)
     speed_set = torch.zeros(n, e, dtype=torch.bool)
     goal = None
-    init_routes = []     # (entity index, goal (x, y, yaw) [N]): a default vehicle's Init route
+    init_routes = []     # (entity index, waypoints [(x, y, yaw) [N]], lanes, action): a default vehicle's Init route
     routed = {}          # entity index -> where its Init AcquirePositionAction is
 
     for pr in root.findall("Storyboard/Init/Actions/Private"):
@@ -579,16 +579,18 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             elif pa.find("RoutingAction") is not None:
                 from . import storyboard as sbmod
                 ra = next(iter(pa.find("RoutingAction")))
-                if ra.tag == "AcquirePositionAction" and entities[i].role == "default":
+                if ra.tag in ("AcquirePositionAction", "AssignRouteAction") and \
+                        entities[i].role == "default" and entities[i].kind == "vehicle":
                     # SSv2's default vehicle: the story form's NpcRouteAction, started on each
                     # slot's first tick (storyboard.Storyboard.start_init)
                     try:
-                        [g] = sbmod.routing_waypoints(
+                        wps = sbmod.routing_waypoints(
                             ra, f"{where}/RoutingAction/{ra.tag}",
                             lambda p_, w_: _position(p_, w_, P, world, names, x, y, yaw, placed))
+                        lanes = sbmod.route_lanes(ra, P, f"{where}/RoutingAction/{ra.tag}")
                     except sbmod.StoryboardError as err:
                         raise CompileError(str(err)) from None
-                    init_routes.append((i, g))
+                    init_routes.append((i, wps, lanes, ra.tag))
                     routed[i] = where
                     continue
                 if ra.tag not in sbmod.EGO_GOAL or entities[i].role != "ego":
