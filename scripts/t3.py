@@ -313,14 +313,47 @@ def _auto_seat(host: dict):
         return None
 
 
+# --- issue 202: runs no evaluation cites ------------------------------------------------------
+# A copy of scensim.results.not_evaluable (t3.py does not import scensim), pinned to the same
+# fixtures (src/scensim/test/data/not_evaluable): change the two together.
+
+TRUTH_FED_LABEL = "LABEL-truth-fed.md"
+_TRUTH_POSE = "its simple pilot drove on the car's true pose"
+
+
+def not_evaluable(run_dir, result=None):
+    """Why the run at ``run_dir`` may not be cited as an evaluation (issue 202), or None: its
+    result names a simple pilot on the car's true pose (pose_source truth_debug, debug option
+    pilot_truth_pose), or a LABEL-truth-fed.md lies beside it."""
+    d = Path(run_dir)
+    if result is None:
+        try:
+            result = json.loads((d / "result.json").read_text())
+        except (OSError, ValueError):
+            result = None
+    result = result if isinstance(result, dict) else {}
+    truth = sorted(e for e, s in (result.get("pose_source") or {}).items()
+                   if s == "truth_debug")
+    if truth:
+        return f"{_TRUTH_POSE} (pose_source truth_debug: {', '.join(truth)})"
+    if "pilot_truth_pose" in (result.get("debug") or ()):
+        return f"{_TRUTH_POSE} (debug option pilot_truth_pose)"
+    if (d / TRUTH_FED_LABEL).is_file():
+        return f"labelled truth-fed ({TRUTH_FED_LABEL}): {_TRUTH_POSE}"
+    return None
+
+
 def results_provenance(rows: list, runs: Path) -> dict:
     """What the results were run on, from each run's result.json (``runs/<run_id>``): its
     ``provenance.swb`` commit and ``submodules``. ``commits``: every distinct one; a part's
     reference names one, so a mix is refused. ``swb`` is the commit the install was built at;
     when the checkout differed (``provenance.checkout``: under --symlink-install the Python ran
     from it, the compiled parts from the build), both are named: ``<built> (checkout <c>)``."""
-    commits, subs, missing, launches = {}, {}, [], {}
+    commits, subs, missing, launches, truth_fed = {}, {}, [], {}, {}
     for r in rows:
+        why = not_evaluable(runs / r["run_id"]) if r.get("run_id") else None
+        if why:
+            truth_fed[r["run_id"]] = why
         try:
             p = json.loads((runs / r["run_id"] / "result.json").read_text())["provenance"]
         except (OSError, ValueError, KeyError):
@@ -332,7 +365,8 @@ def results_provenance(rows: list, runs: Path) -> dict:
         commits.setdefault(c, []).append(r["run_id"])
         subs[c] = p.get("submodules") or {}
         launches.setdefault(json.dumps(carla_launch(p), sort_keys=True), []).append(r["run_id"])
-    return {"commits": commits, "submodules": subs, "missing": missing, "launches": launches}
+    return {"commits": commits, "submodules": subs, "missing": missing, "launches": launches,
+            "truth_fed": truth_fed}
 
 
 def carla_launch(prov: dict):
@@ -420,6 +454,9 @@ def results_commit(prov: dict):
     """``(commit, problem)``: the one commit the results name, or a problem."""
     if prov["missing"]:
         return None, f"no result.json for {', '.join(prov['missing'][:3])}"
+    if prov.get("truth_fed"):
+        return None, ("a truth-fed run (its pilot drove on the car's true pose, issue 202): "
+                      + ", ".join(sorted(prov["truth_fed"])))
     if len(prov["commits"]) != 1:
         return None, ("results from more than one commit: " +
                       "; ".join(f"{c or '?'} ({len(ids)} runs)"

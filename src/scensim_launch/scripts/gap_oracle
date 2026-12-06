@@ -64,7 +64,9 @@ min and max d_ssv2 - d_carla, and the smallest distance to a G1 disagreement:
 `disagreement_distance`), which the generator (025) takes as feedback.
 
 Exit status: 0 whatever was found (findings are data, not failures); 2 when the trace
-cannot be read. A trace cut short (no end record) is judged and marked `complete: false`.
+cannot be read; 3, with nothing written, when the trace's run (its directory or one of the two
+above it) is truth-fed: its simple pilot drove on the car's true pose (a result marked
+pose_source truth_debug, or a LABEL-truth-fed.md; issue 202). A trace cut short (no end record) is judged and marked `complete: false`.
 """
 
 import argparse
@@ -657,8 +659,38 @@ def parse_args(argv):
     return ap.parse_args(argv)
 
 
+TRUTH_FED_LABEL = "LABEL-truth-fed.md"
+
+
+def truth_fed_run(trace) -> "str | None":
+    """Issue 202: why the trace's run may not be judged (its simple pilot drove on the car's
+    true pose), or None. The run is the trace's directory or one of the two above it: the
+    first that holds a result.json or a LABEL-truth-fed.md."""
+    p = Path(trace).resolve().parent
+    for d in (p, p.parent, p.parent.parent):
+        if (d / TRUTH_FED_LABEL).is_file():
+            return f"{d}: labelled truth-fed ({TRUTH_FED_LABEL})"
+        r = d / "result.json"
+        if r.is_file():
+            try:
+                res = json.loads(r.read_text())
+            except (OSError, ValueError):
+                return None
+            truth = sorted(e for e, s in (res.get("pose_source") or {}).items()
+                           if s == "truth_debug")
+            if truth or "pilot_truth_pose" in (res.get("debug") or ()):
+                return f"{d}: pose_source truth_debug ({', '.join(truth) or 'pilot_truth_pose'})"
+            return None
+    return None
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    why = truth_fed_run(args.trace)
+    if why:
+        print(f"gap_oracle: refused: the run's simple pilot drove on the car's true pose, so its "
+              f"gaps are not an evaluation's (issue 202): {why}", file=sys.stderr)
+        return 3
     tol = Tolerances(pos=args.pos, yaw_deg=args.yaw_deg, z=args.z, sustain=args.sustain,
                      contact_window=args.contact_window, touch=args.touch)
     try:
