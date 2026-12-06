@@ -13,7 +13,7 @@ first run:
     test: zero_failure | mixture
     budget: <runs>                  # the mixture e-process's; required there
     harness_cap: 0.02               # default; harness errors above it void the claim
-    reason_table: {version: 1}      # scensim.error_classes' table the claim classes with
+    reason_table: {version: 2}      # scensim.error_classes' table the claim classes with
     run_seed: <int>
     scales: {<requirement>: <positive number>}   # the exchangeability gate's
     system: {pilot, car, world, simulator, scensim}

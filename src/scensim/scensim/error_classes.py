@@ -22,7 +22,7 @@ from pathlib import Path
 import yaml
 
 CLASSES = ("pilot", "harness", "unattributed")
-VERSION = 1
+VERSION = 2
 ERROR = "error"
 
 # "pilot <entity> ..." as results.py's runner writes it: "pilot lead is not coming up: ...",
