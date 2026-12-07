@@ -111,21 +111,87 @@ BODY_NAME = "carla-0.9.16"                   # the spec's body stock's car copie
 BODY = f"articulation_{BODY_NAME}.yaml"      # its generated articulation file
 
 
-# issue 204: the policy observes the ego through its sensors; the lead's terms are its true
-# state until the batch has a sensed lead (issue 227), so the task is a debug run until then
+# issue 204: the policy observes the ego through its sensors; issue 227: the lead through the
+# car's lidar and a lead tracker (lead_source lidar, the default); the lead's true terms are a
+# debug option (lead_source truth_debug, marked lead_truth_debug)
 LEAD_TRUTH = ("the leadbrake task observes the lead's true gap, closing speed and acceleration "
-              "(the batch has no sensed lead yet)")
+              "(lead_source truth_debug)")
 LEAD_ISSUE = 227
+LEAD_SOURCES = ("lidar", "truth_debug")
 
 
-def observation_marks(project_dir, pose_source):
-    """Issue 204: the ego's pose source (sensors, the default, or truth_debug) and the run's
-    debug marks; refused unless the project's settings say purpose: debug (the lead, #227)."""
+def observation_marks(project_dir, pose_source, lead_source="lidar"):
+    """Issues 204 and 227: the ego's pose source (sensors, the default, or truth_debug) and the
+    run's debug marks. Either truth is refused unless the project's settings say purpose:
+    debug."""
     from scensim_batch import ego_pose
-    ego_pose.require_debug(project_dir, LEAD_TRUTH, LEAD_ISSUE)
+    lead_source = lead_source or "lidar"
+    if lead_source not in LEAD_SOURCES:
+        raise ValueError(f"lead_source {lead_source!r}: one of {', '.join(LEAD_SOURCES)}")
+    if lead_source == "truth_debug":
+        ego_pose.require_debug(project_dir, LEAD_TRUTH, LEAD_ISSUE)
     source = ego_pose.pose_source(project_dir, pose_source or None)
-    return source, ["lead_truth_debug"] + (["pilot_truth_pose"] if source == "truth_debug"
-                                           else [])
+    return source, ((["lead_truth_debug"] if lead_source == "truth_debug" else [])
+                    + (["pilot_truth_pose"] if source == "truth_debug" else []))
+
+
+# issue 227: the lead tracker's settings (133, 2026-12-07): following a brake onset quickly
+# matters more in a braking task than a smooth lead_a
+LEAD_SIGMA_JERK = 10.0         # m/s^3
+LEAD_SIGMA_MEAS_FLOOR = 0.01   # m: the lidar's column sampling, when it has no range noise
+LEAD_COAST_S = 0.5             # s: a track coasts this long without a hit, then is dropped
+LIDAR_SENSOR = "top"
+
+
+class SensedLead:
+    """Issue 227: the lead's terms as the policy sees them, per env. The gap is the car's lidar
+    (scensim_batch.lidar.CorridorGap, the Model 3's top lidar cast from the ego's true pose in
+    the batch's observation against every other box); closing (v - lead_v) and lead_a come from
+    scensim_batch.tracker.LeadTracker over the gap and the ego's sensed speed. The lead's own
+    speed and acceleration are never read. With no track: the free road (the lidar's range, 0,
+    0), counted per env (`no_track_frames`)."""
+
+    def __init__(self, run, step_dt, seed=0, range_sigma_m=0.0, device="cpu", dtype=None,
+                 vehicle=SPEC):
+        import hashlib
+
+        import torch
+        from scensim_batch import lidar as L
+        from scensim_batch import tracker as T
+        dtype = dtype or torch.float32
+        path = _spec_root() / "vehicles" / f"{vehicle}.yaml"
+        self.spec = L.LidarSpec.from_vehicle(path, LIDAR_SENSOR)
+        n = run.c.n
+        seeds = [int(seed) * 1000003 + i for i in range(n)]
+        self.gap = L.CorridorGap(run, self.spec, dtype=dtype, device=device, seeds=seeds,
+                                 range_sigma_m=range_sigma_m)
+        self.sigma_meas = max(float(range_sigma_m), LEAD_SIGMA_MEAS_FLOOR)
+        self.tracker = T.LeadTracker(n, step_dt, sigma_meas=self.sigma_meas,
+                                     sigma_jerk=LEAD_SIGMA_JERK, free_range=self.spec.range_m,
+                                     coast_s=LEAD_COAST_S, dtype=dtype, device=device)
+        self.range_sigma = float(range_sigma_m)
+        self.vehicle = vehicle
+        self.spec_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
+        self.device, self.dtype = device, dtype
+
+    def reset(self, mask=None):
+        self.tracker.reset(mask)
+        self.gap.reset(mask)
+
+    def __call__(self, obs, ego_v):
+        import torch
+        g = torch.as_tensor(self.gap(obs), dtype=self.dtype, device=self.device)
+        return self.tracker.step(g, torch.as_tensor(ego_v, dtype=self.dtype,
+                                                    device=self.device))
+
+    def settings(self):
+        """What a run records about its sensed lead (run.json, the evaluation's JSON): not a
+        debug mark, since it reads no truth."""
+        return {"lead_source": "lidar", "sigma_jerk": LEAD_SIGMA_JERK,
+                "sigma_meas": self.sigma_meas, "coast_s": LEAD_COAST_S,
+                "range_sigma_m": self.range_sigma,
+                "lidar": {"car": self.vehicle, "sensor": LIDAR_SENSOR,
+                          "spec_sha256": self.spec_sha256}}
 
 
 class SensedEgo:

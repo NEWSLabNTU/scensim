@@ -56,8 +56,11 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
     project_dir: str = ""
     # issue 204: the ego's observed pose, its sensors (the GNSS receiver and the pose filter,
     # LB.SensedEgo) or truth_debug (only under purpose: debug); `debug`, the run's marks, set by
-    # resolve (lead_truth_debug: the lead's terms are its true state until issue 227)
+    # resolve
     pose_source: str = "sensors"
+    # issue 227: the lead's observed terms, the car's lidar and a lead tracker (LB.SensedLead),
+    # or truth_debug (the lead's true state, only under purpose: debug, lead_truth_debug)
+    lead_source: str = "lidar"
     debug: list = None
 
     def __post_init__(self):
@@ -104,7 +107,8 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
         self.catalogs = {"vehicles": str(root / "catalogs" / "vehicles.xosc")}
         self.world_factory = LB.straight_world
         self._resolve_pool(LB.project(self.project_dir) / "scenarios")
-        self.pose_source, self.debug = LB.observation_marks(self.project_dir, self.pose_source)
+        self.pose_source, self.debug = LB.observation_marks(self.project_dir, self.pose_source,
+                                                            self.lead_source)
         if self.train_headway not in ("record", "stock"):
             raise ValueError(f"train_headway {self.train_headway!r}: record or stock")
         if self.row not in ("joints", "ecu"):
@@ -149,6 +153,10 @@ class LeadBrakeEnv(ScensimEnv):
         super().__init__(cfg, render_mode, **kwargs)
         n, dev = self.num_envs, self.device
         self.lead = self.compiled.index("lead")
+        # issue 227: the lead as the policy sees it, through the lidar and the lead tracker
+        self.sensed_lead = (LB.SensedLead(self.run, self.step_dt, seed=int(cfg.seed or 0),
+                                          device=dev)
+                            if cfg.lead_source == "lidar" else None)
         self.lead_col = self.compiled.of_role("default").index(self.lead)
         act = self._body_doc["actuation"] if cfg.engine == "B" else None
         if cfg.engine == "A":            # no articulation: the steer limit is the spec's
@@ -259,12 +267,22 @@ class LeadBrakeEnv(ScensimEnv):
 
     # --- observations (stock's obs_ego, obs_lead, last_action) ----------------------------------
 
+    def _lead_observed(self, v):
+        """The lead's terms as the policy observes them: (gap, v - lead_v, lead_a), from the
+        lidar and the lead tracker (issue 227; the ego's sensed speed `v`), or the truth with
+        lead_source truth_debug. Terminations and rewards keep the truth (_lead)."""
+        if self.sensed_lead is None:
+            lead = self._lead()
+            return self.gap(lead), v - lead[1], lead[2]
+        t = self.sensed_lead(self.run.obs, v)
+        return t.gap.to(v.device), t.closing.to(v.device), t.lead_a.to(v.device)
+
     def _get_observations(self):
         _, y, yaw, v, r = self._ego_observed()
         lead = self._lead()
-        _, lv, la = lead
+        g, closing, la = self._lead_observed(v)
         obs = torch.cat([torch.stack([v, r, y, yaw], 1),
-                         torch.stack([self.gap(lead), v - lv, la], 1), self.raw], -1).float()
+                         torch.stack([g, closing, la], 1), self.raw], -1).float()
         self.lead_seen = tuple(t.clone() for t in lead)
         self.extras["scensim"] = self.run.obs
         return {"policy": obs}
@@ -288,6 +306,9 @@ class LeadBrakeEnv(ScensimEnv):
         self.outcome = {"safe": self.safe.clone(), "s": s.clone(), "y": y.clone(),
                         "gap": g.clone(), "collided": self.collided.clone(),
                         "off_road": self.off_road.clone(), "route_done": route_done.clone()}
+        if self.sensed_lead is not None:     # issue 227: the episode's frames with no lead track
+            self.outcome["lead_no_track_frames"] = \
+                self.sensed_lead.tracker.no_track.to(self.device).clone()
         return self.collided | self.off_road | route_done, time_out
 
     # --- rewards (stock's carl_reward, infraction, safe_stop: each w f dt) ----------------------
@@ -313,6 +334,10 @@ class LeadBrakeEnv(ScensimEnv):
             mask = torch.zeros(self.num_envs, dtype=torch.bool)
             mask[torch.as_tensor(env_ids, dtype=torch.long).cpu()] = True
             self.sensed.reset(mask)
+        if self.sensed_lead is not None:      # issue 227: a new episode, a new track and draw
+            mask = torch.zeros(self.num_envs, dtype=torch.bool)
+            mask[torch.as_tensor(env_ids, dtype=torch.long).cpu()] = True
+            self.sensed_lead.reset(mask)
         self.raw[env_ids] = 0.0
         self.proc[env_ids] = 0.0
         self.s_prev[env_ids] = 0.0

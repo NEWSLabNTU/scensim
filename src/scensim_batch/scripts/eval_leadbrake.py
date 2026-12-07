@@ -30,6 +30,9 @@ ap.add_argument("--seed", type=int, default=20261122)
 ap.add_argument("--out", default="")
 ap.add_argument("--row", choices=("joints", "ecu"), default="joints")
 ap.add_argument("--engine", choices=("B", "A"), default="B")
+ap.add_argument("--lead-source", choices=("lidar", "truth_debug"), default="lidar",
+                help="issue 227: the lead's observed terms: the car's lidar and a lead tracker "
+                     "(the default), or truth_debug (the lead's true state, purpose: debug only)")
 ap.add_argument("--pose-source", choices=("sensors", "truth_debug"), default="sensors",
                 help="issue 204: the ego as the policy observes it: its sensors (the GNSS "
                      "receiver and the pose filter) or truth_debug (only under purpose: debug)")
@@ -82,6 +85,7 @@ def main():
     env_cfg.row, env_cfg.engine_name = args.row, args.engine
     env_cfg.project_dir = args.project_dir
     env_cfg.pose_source = args.pose_source
+    env_cfg.lead_source = args.lead_source
     env_cfg.__post_init__()
     configure_seed(args.seed)
     env = RslRlVecEnvWrapper(gym.make(TASK, cfg=env_cfg), clip_actions=agent_cfg.clip_actions)
@@ -100,6 +104,7 @@ def main():
     ok = torch.zeros(n, dtype=torch.bool, device=u.device)
     end_gap = torch.zeros(n, device=u.device)
     end_y = torch.zeros(n, device=u.device)
+    no_track = torch.zeros(n, dtype=torch.long, device=u.device)   # issue 227, per episode
     obs = env.get_observations()
     dump = ObsDump(args.obs_out, n=args.obs_max,
                    source={"checkpoint": os.path.abspath(args.checkpoint), "seed": args.seed,
@@ -120,6 +125,8 @@ def main():
                     ok[i] = (why[i] == "route_done") or \
                         (why[i] == "time_out" and bool(oc["safe"][i]))
                     end_gap[i], end_y[i] = oc["gap"][i], oc["y"][i]
+                    if "lead_no_track_frames" in oc:
+                        no_track[i] = oc["lead_no_track_frames"][i]
                 done |= new
     reasons = {}
     for w in why:
@@ -131,6 +138,11 @@ def main():
         "row": args.row, "engine": args.engine,
         # issue 204: the observation's source and the run's debug marks (the lead: #227)
         "pose_source": env_cfg.pose_source, "debug": env_cfg.debug,
+        # issue 227: the lead's source and its sensor's settings (recorded, not marked), and
+        # each episode's frames with no lead track (the free road)
+        "lead_source": env_cfg.lead_source,
+        "lead_sensor": u.sensed_lead.settings() if u.sensed_lead is not None else None,
+        "lead_no_track_frames": no_track.tolist() if u.sensed_lead is not None else None,
         "successes": int(ok.sum()), "success_rate": round(rate, 4), "pass": rate >= BAR,
         "end_reasons": reasons,
         "end_gap_m": {"min": round(float(end_gap.min()), 2),
