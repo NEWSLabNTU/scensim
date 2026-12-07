@@ -498,3 +498,29 @@ def test_max_decel_is_held_and_never_negative(tmp_path):
                                traces=traces, descriptors=BEHAVIOUR[1:])
     got = [ln["outcome"]["descriptors"]["max_decel"] for ln in lines]
     assert got == [pytest.approx(2.0, abs=1e-9), 0.0]
+
+
+# --- 092 K2.5: `--on` (the user's ruling, 2026-12-08); without it, seats as before (133) ---
+
+def _main_on_seats(tmp_path, monkeypatch, *extra):
+    from scensim import run as runmod
+    d = k11_dir(tmp_path, [record(0)])
+    calls = []
+    monkeypatch.setattr(runmod, "context", lambda *a, **k: SimpleNamespace(stack={}))
+    monkeypatch.setattr(runmod, "release_turn", lambda ctx: None)
+    monkeypatch.setattr(S, "run_stage", lambda *a, **k: calls.append((a, k)) or d / "o.jsonl")
+    rc = S.main(["run", str(d), "--project", str(tmp_path), *extra], out=open(os.devnull, "w"))
+    return rc, d, calls
+
+
+def test_search_run_without_on_runs_the_stage_on_seats(tmp_path, monkeypatch):
+    rc, d, calls = _main_on_seats(tmp_path, monkeypatch)
+    assert rc == 0
+    ((args, kw),) = calls
+    assert (Path(args[0]), args[2], args[3], kw) == (d, {"no_contact": 1.0}, [],
+                                                    {"map_dir": None})
+
+
+def test_on_seats_is_the_same_as_no_on(tmp_path, monkeypatch):
+    rc, _, calls = _main_on_seats(tmp_path, monkeypatch, "--on", "seats")
+    assert rc == 0 and len(calls) == 1
