@@ -178,12 +178,16 @@ class BatchRun:
         self.ctx = sbmod.Context(self)
         self.ctx.storyboard = self.storyboard
         # the sensors the scenario faults (scensim #198, scensim_batch.faults): each one's
-        # window per slot; None for a scenario without a fault (no sensor_ok, no ECU channels)
+        # window per slot; None for a scenario without a fault (no sensor_ok, no ECU channels).
+        # Its actuator faults (#196) too, by (kind, target), handed to the component's
+        # step_batch per step, which must take them
         fsensors = self.storyboard.fault_sensors() if self.storyboard is not None else ()
+        factuators = self.storyboard.fault_actuators() if self.storyboard is not None else ()
         self.faults = None
-        if fsensors:
+        if fsensors or factuators:
             from . import faults as fmod
-            self.faults = fmod.SlotFaults(compiled.n, fsensors)
+            fmod.check_component(component, factuators)
+            self.faults = fmod.SlotFaults(compiled.n, fsensors, factuators)
         nd = len(self.defaults)
         self.job = torch.zeros(compiled.n, nd, dtype=torch.int8)    # SSv2's LINEAR_ACCELERATION
         self.job_target = torch.zeros(compiled.n, nd, dtype=torch.float64)
@@ -323,7 +327,7 @@ class BatchRun:
         elif evaluate:
             sb.tick(self.ctx)
         self.obs["route"] = self.route.update(self.obs)
-        if self.faults is not None:
+        if self.faults is not None and self.faults.sensors:
             # what the policy may see of this observation, stamped ctx.t (scensim #198)
             self.obs["sensor_ok"] = self.faults.observed(self.ctx.t)
         self.obs["outcome"] = sb.outcome.clone()
@@ -624,7 +628,17 @@ class BatchRun:
         st = self.backend.state()
         commands = self._held(commands, dt)
         self._held_dt = dt
-        act = self.component.step_batch(commands, self._sensors(st), dt)
+        sensors = self._sensors(st)
+        # the actuator faults of the step applied now, at ctx.t + dt (scensim #196): a dict
+        # only when some slot's window holds the step
+        faults = (self.faults.actuator_faults(self.ctx.t + dt)
+                  if self.faults is not None and self.faults.actuators else None)
+        if faults is None:
+            act = self.component.step_batch(commands, sensors, dt)
+        else:
+            if getattr(self.component, "array_api_in_use", "numpy") != "torch":
+                faults = {k: v.detach().cpu().numpy() for k, v in faults.items()}
+            act = self.component.step_batch(commands, sensors, dt, faults=faults)
         if self._lazy() and isinstance(act, dict) and torch.is_tensor(act.get("drive")):
             self._check_deferred(act)
         else:

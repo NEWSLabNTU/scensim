@@ -1,4 +1,4 @@
-# Actuator faults: `scensim.fault` for the drive unit, the brakes and the steering (design, not built)
+# Actuator faults: `scensim.fault` for the drive unit, the brakes and the steering (built)
 
 **Ruling (the user, 2026-12-07): scope A** (section 7): all five kinds on Isaac and the batch, and
 on CARLA all but per-axle and per-wheel brake loss, at the control and named approximations. An
@@ -79,6 +79,14 @@ wheel it no longer has, and the batch would need its own copy.
   `FaultAction`, and `core.before_physics` passes the slot's `ActuatorFaults` to `step_batch`.
   `affected` counts steps. The point mass sums per-wheel torque (`pointmass.py` 56-63), so a
   per-wheel brake loss there is a whole-car loss; the articulation and PhysX engines keep it per wheel.
+  As built (PR 6): `SlotFaults` keeps a window per (kind, target) and slot, with its value per
+  slot (a `$parameter` may differ between slots; the kind, target and entity may not). A step
+  is applied at the time it steps to, ctx.t + dt, as aib's gate counts its ECU steps, so the
+  window covers the steps in (onset, onset + duration], the first after the tick that started
+  the action; a test checks the batch against aib's gate step for step. A step no slot's window
+  holds gets no faults dict, and a component whose `step_batch` (or a LoopBatch's `step`) takes
+  no `faults=` is refused by name at the start of a run whose scenario has an actuator fault.
+  Two windows on one wheel or field at once take the smaller factor (seats refuses the second).
 
 **CARLA: on the control acb sends.** CARLA has one throttle, one brake and one steer, and acb's
 Keeper re-applies the spec's physics every frame and ends the run on drift, so a fault cannot change
@@ -101,7 +109,11 @@ not frame for frame.
 ## 4. Interfaces
 
 - **Fault.srv** gains `float64 value` (NaN when the kind takes none) and its `sensor` field is read as
-  the target. That changes the service's type: every pin that carries sim_vehicle_interfaces moves at
+  the target. A kind without a value (`sensor_dropout`, `drive_stuck`, `steer_stuck`) ignores
+  `value` on the wire: an agent that sends none leaves ROS's 0.0 there, and both gates take the
+  fault as asked. The line refuses it instead (`remaining=`, `rate=` or `value=` on those kinds,
+  `rate=` on `drive_loss`, `remaining=` on `steer_assist_loss`), so nothing a user writes is
+  silently ignored. That changes the service's type: every pin that carries sim_vehicle_interfaces moves at
   once (autoware_sim_vehicle, acb, aib, scensim_carla_world, scensim_isaac_world, scensim), as #198's did.
 - **The line** (`scensim_sampler.fault_line`, one parser): `drive_loss entity=ego target=drive
   remaining=0.3 duration=2`, `steer_stuck entity=ego target=steering duration=1`. `sensor=` stays
@@ -109,6 +121,14 @@ not frame for frame.
 - **The record**: result.json's `faults` entries gain `value` and, on CARLA, `approximation`;
   `fault_refused` as today.
 - **The protocol, the relay and the agent**: unchanged apart from the arguments they pass through.
+  As built (PR 6): the agent protocol's `sensor_fault` keeps its name and gains `value`, a
+  finite number or `null` (JSON has no NaN; `scensim.fault`'s NaN goes out as `null`, and the
+  agent sets NaN in Fault.srv for it). An `on_sensor_fault` hook without `value=` (an agent
+  written for #198) is refused a fault with a value, by name, rather than apply it without its
+  parameter. The vehicle side's done record (acb's adds `kind`, `value` and `approximation`)
+  comes back through the agent's `sensor_faults_done` into the relay's ledger, and result.json's
+  `faults` entries all have `value` and `approximation`, `null` where they do not apply
+  (`docs/reference/results-and-logs.md`).
 
 ## 5. Acceptance (a sketch; predictions are written when the scope is chosen)
 
