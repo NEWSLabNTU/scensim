@@ -53,7 +53,12 @@ python3 ~/scensim/src/scensim_batch/scripts/search_run.py \
 
 ## 2. The wrong replay first: carla_basic
 
-The project's ego is `carla_basic`, CARLA's BasicAgent. Replay one record with it:
+The project's ego is `carla_basic`, CARLA's BasicAgent. BasicAgent drives on CARLA's true
+state of the car and of the actors around it, not on the car's sensors, so its inputs are
+`ground_truth`. The project therefore says `purpose: debug`. Every run here is a debug run: it
+is marked in `result.json`, and scensim's evaluation tools (coverage, claims, the gap oracle)
+refuse to cite it. That suits this tutorial, which compares a seat with the batch and does not
+evaluate a pilot. Replay one record with it:
 
 ```bash
 scensim run --replay searches/k11c_fresh_failures.jsonl --index 0 --project . \

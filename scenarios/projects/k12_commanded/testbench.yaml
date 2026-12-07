@@ -3,6 +3,9 @@
 # on the tick gate. The ego is CARLA's BasicAgent, so the runs measure the command channel, not
 # an autopilot. `scensim run k12_commanded` runs the lockstep runs (L); the free-running run (F)
 # is the project k12_commanded_free, the same scenario with `lockstep: false`.
+# purpose: debug: the ego is CARLA's BasicAgent (carla_basic), which drives on CARLA's true
+# state, so every run here is a debug run, marked and never an evaluation (issue 229).
+purpose: debug
 simulator: carla
 assets:
   - dataset: carla-town-autoware-maps

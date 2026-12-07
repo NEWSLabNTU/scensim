@@ -4,6 +4,9 @@
 # maxSpeed 0 holds the car (applyAssignControllerAction: velocity limit and behaviour max_speed
 # 0), so it is an ordinary default vehicle that never moves, and a default vehicle behind it
 # stops behind it. The ego is CARLA's BasicAgent and stops behind both.
+# purpose: debug: the ego is CARLA's BasicAgent (carla_basic), which drives on CARLA's true
+# state, so every run here is a debug run, marked and never an evaluation (issue 229).
+purpose: debug
 simulator: carla
 assets:
   - dataset: carla-town-autoware-maps
