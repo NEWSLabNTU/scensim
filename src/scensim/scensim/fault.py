@@ -1,4 +1,5 @@
-"""scensim.fault: a sensor fault from a scenario (scensim #198, docs/design/sensor-faults.md).
+"""scensim.fault: a sensor or actuator fault from a scenario (scensim #198,
+docs/design/sensor-faults.md; scensim #196, docs/design/actuator-faults.md).
 
 SSv2 runs a CustomCommandAction whose type is not one of its own as a command, its content
 split on whitespace for arguments, and waits for it (`fork_exec`):
@@ -14,10 +15,15 @@ reason on stderr); 2: a line it cannot read or no run around it. Whatever happen
 keeps the fault in its ledger and the run reads it (`scensim run`'s `faults`); SSv2 itself
 ignores the exit status.
 
+An actuator fault (#196) goes the same way: the command keeps the protocol's name, its
+`sensor` is the fault's target and its `value` the kind's parameter (the line's, or the kind's
+default), NaN for a kind without one, which the protocol writes as null.
+
 A run gives SSv2 `SCENSIM_RELAY` (the stack's relay) and `SCENSIM_RUN_ID` (`ssv2_env`); a
 fault's id is the run's id and a suffix of its own.
 """
 import json
+import math
 import os
 import sys
 import uuid
@@ -130,7 +136,8 @@ def main(argv=None, env=None, commander=None) -> int:
     try:
         with (commander or _commander)(relay, "scensim.fault", TIMEOUT) as c:
             reply = c.command(f["entity"], "sensor_fault", timeout=TIMEOUT - 1.0, id=fault_id,
-                              kind=f["kind"], sensor=f["sensor"], duration_s=f["duration_s"])
+                              kind=f["kind"], sensor=f["sensor"], duration_s=f["duration_s"],
+                              value=math.nan if f["value"] is None else f["value"])
     except Exception as e:   # noqa: BLE001 - whatever it is, SSv2 must go on; the run sees it
         why = f"the relay at {relay}: {e}"
         print(f"scensim.fault: {fault_id}: {why}", file=sys.stderr)
