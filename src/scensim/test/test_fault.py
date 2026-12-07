@@ -135,7 +135,8 @@ def test_the_check_merges_attempts_with_the_relays_ledger():
             "affected": 30}]
     block, why = fault.check(att, led)
     assert why is None
-    assert block == [{**led[0], "entity": "ego"}]
+    # #196: value and approximation, null for a sensor fault
+    assert block == [{**led[0], "entity": "ego", "value": None, "approximation": None}]
 
 
 def test_a_refused_fault_makes_an_error_run():
