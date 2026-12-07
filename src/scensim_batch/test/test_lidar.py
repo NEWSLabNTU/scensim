@@ -194,5 +194,86 @@ class Noise(unittest.TestCase):
         self.assertTrue(torch.equal(pa2[0], pa[0]) and torch.equal(ha2[0], ha[0]))
 
 
+def _run(entities, n=1):
+    from types import SimpleNamespace as NS
+    ents = [NS(cx=cx, cy=0.0, length=l, width=w, height=h) for cx, l, w, h in entities]
+    return NS(ego=0, c=NS(n=n, entities=ents))
+
+
+EGO_ENT = (1.4, 4.79, 2.06, 1.44)
+WALKER_ENT = (0.0, 0.5, 0.6, 1.8)
+CAR_ENT = (1.4, 4.79, 2.06, 1.44)
+
+
+def _obs(xs, ys=None, yaws=None, vs=None):
+    t = lambda q: torch.tensor([q], dtype=torch.float64)   # noqa: E731
+    n = len(xs)
+    return {"x": t(xs), "y": t(ys or [0.0] * n), "yaw": t(yaws or [0.0] * n),
+            "v": t(vs or [0.0] * n)}
+
+
+@unittest.skipIf(torch is None, "torch is not importable here")
+class CorridorGapSensor(unittest.TestCase):
+    """A policy's sensor (#225): the gap ahead in the ego's corridor from a lidar sweep cast
+    from the ego's TRUE pose in the observation against every other entity's box."""
+
+    def setUp(self):
+        from scensim_batch import lidar as L
+        self.L = L
+        self.spec = L.LidarSpec.from_vehicle(MODEL3, "top")
+
+    def test_the_gap_to_the_nearest_box_in_the_corridor(self):
+        sensor = self.L.CorridorGap(_run([EGO_ENT, WALKER_ENT, CAR_ENT]), self.spec,
+                                    dtype=torch.float64)
+        # the walker at 20 m in the lane, a parked car at 12 m beside it, out of the corridor
+        g = sensor(_obs([0.0, 20.0, 12.0], [0.0, 0.0, 4.0]))
+        self.assertAlmostEqual(float(g[0]), 20.0 - 0.25 - (1.4 + 4.79 / 2), places=6)
+        # the car pulled into the lane, nearer: it is what the sensor sees
+        g = sensor(_obs([0.0, 20.0, 12.0], [0.0, 0.0, 0.0]))
+        self.assertAlmostEqual(float(g[0]), 12.0 + 1.4 - 4.79 / 2 - (1.4 + 4.79 / 2), places=6)
+
+    def test_it_reads_the_true_pose_and_nothing_else(self):
+        sensor = self.L.CorridorGap(_run([EGO_ENT, WALKER_ENT]), self.spec, dtype=torch.float64)
+        a = sensor(_obs([0.0, 20.0]))
+        b = sensor(_obs([5.0, 25.0], [3.0, 3.0]))          # the scene moved rigidly
+        self.assertAlmostEqual(float(a[0]), float(b[0]), places=9)
+
+
+@unittest.skipIf(torch is None, "torch is not importable here")
+class AebTtcOnTheLidar(unittest.TestCase):
+    """AebTtc(gap=...) brakes on the corridor gap (seats' aeb_ttc's evidence), not on the
+    walker's true box; a pilot's sensed pose (#204) gates when it may decide, never what."""
+
+    def setUp(self):
+        from scensim_batch import lidar as L
+        from scensim_batch import pointmass as P
+        self.L, self.P = L, P
+        self.spec = L.LidarSpec.from_vehicle(MODEL3, "top")
+
+    def aeb(self, ego_pose=None):
+        run = _run([EGO_ENT, WALKER_ENT, CAR_ENT])
+        return self.P.AebTtc(run, 1, ego_pose=ego_pose,
+                             gap=self.L.CorridorGap(run, self.spec, dtype=torch.float64))
+
+    def test_it_brakes_for_a_parked_car_the_truth_pilot_ignores(self):
+        # at 10 m/s, the parked car's rear 8 m past the ego's bumper (TTC 0.8 s): its origin at
+        # 8 + the ego's bumper (1.4 + 4.79 / 2) - its own rear offset (1.4 - 4.79 / 2) = 12.79;
+        # the walker far off the lane
+        obs = _obs([0.0, 60.0, 12.79], [0.0, 9.0, 0.0], vs=[10.0, 0.0, 0.0])
+        run = _run([EGO_ENT, WALKER_ENT, CAR_ENT])
+        truth = self.P.AebTtc(run, 1)
+        self.assertEqual(float(truth(obs)["acceleration"][0]), 0.0)
+        self.assertEqual(float(self.aeb()(obs)["acceleration"][0]), -self.P.DECEL)
+
+    def test_a_sensed_pose_gates_but_does_not_decide(self):
+        obs = _obs([0.0, 15.0, 80.0], [0.0, 0.0, 9.0], vs=[10.0, 0.0, 0.0])
+        wrong = lambda o: (np.array([500.0]), np.array([-300.0]), np.array([2.0]),   # noqa: E731
+                           np.array([True]))
+        none_yet = lambda o: (np.array([0.0]), np.array([0.0]), np.array([0.0]),   # noqa: E731
+                              np.array([False]))
+        self.assertEqual(float(self.aeb(ego_pose=wrong)(obs)["acceleration"][0]), -self.P.DECEL)
+        self.assertEqual(float(self.aeb(ego_pose=none_yet)(obs)["acceleration"][0]), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
