@@ -60,10 +60,10 @@ class Compiles(unittest.TestCase):
     """B1: CS4 compiles; its line is seats' (scensim_sampler.fault_line), resolved per slot."""
 
     def test_cs4_compiles_to_a_fault_on_the_egos_top(self):
-        from scensim_batch.storyboard import SensorFaultAction
+        from scensim_batch.storyboard import FaultAction
         c = compiled(recs=({"values": {}}, {"values": {"fault_duration": 0.8}}))
         act = c.storyboard.by_name("action", "fault").action
-        self.assertIsInstance(act, SensorFaultAction)
+        self.assertIsInstance(act, FaultAction)
         self.assertEqual(act.sensor, "top")
         self.assertEqual(act.duration.tolist(), [1.5, 0.8])
         self.assertEqual(c.storyboard.fault_sensors(), ("top",))
