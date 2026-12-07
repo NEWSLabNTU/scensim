@@ -210,3 +210,42 @@ class Lidar:
                 up = torch.rand(C, generator=g, device=self.device) >= self.beam_dropout
                 hit[i] &= up[self.channel]
         return t, hit
+
+
+class CorridorGap:
+    """A policy's obstacle sensor: per slot, the gap (m) ahead of the ego's bumper to the nearest
+    lidar hit in its corridor (lidar_gap's), inf for none, as numpy. The sweep is cast from the
+    ego's TRUE pose in the observation (`x`, `y`, `yaw`: physics, the sensor rides on the car)
+    against every other entity's box; nothing else of the observation is read, and no pilot pose
+    enters it (lidar_gap is in base_link)."""
+
+    def __init__(self, run, spec, dtype=torch.float32, device="cpu", seeds=None, **noise):
+        c = run.c
+        self.ego = run.ego
+        e = c.entities[self.ego]
+        self.corridor = (float(e.cx), float(e.length), float(e.width), float(e.height))
+        self.others = [i for i in range(len(c.entities)) if i != self.ego]
+        self.dims = torch.tensor([[float(getattr(c.entities[i], "cx", 0.0)),
+                                   float(getattr(c.entities[i], "cy", 0.0)),
+                                   float(c.entities[i].length), float(c.entities[i].width),
+                                   float(c.entities[i].height)] for i in self.others],
+                                 dtype=dtype)
+        self.spec = spec
+        self.lidar = Lidar(spec, c.n, dtype=dtype, device=device, seeds=seeds,
+                           corridor=self.corridor, **noise)
+
+    def reset(self, mask=None):
+        self.lidar.reset(None if mask is None else torch.as_tensor(mask, dtype=torch.bool))
+
+    def __call__(self, obs):
+        dt, dev = self.lidar.dtype, self.lidar.device
+        col = lambda k: obs[k].detach().to(dtype=dt, device=dev)   # noqa: E731
+        x, y, yaw = col("x"), col("y"), col("yaw")
+        ego = torch.stack([x[:, self.ego], y[:, self.ego], yaw[:, self.ego]], -1)
+        o = self.others
+        n = len(ego)
+        d = self.dims.to(device=dev).expand(n, len(o), 5)
+        boxes = torch.cat([torch.stack([x[:, o], y[:, o], yaw[:, o]], -1), d], -1)
+        pts, hit = self.lidar.sweep(ego, boxes, torch.ones(n, len(o), dtype=torch.bool))
+        gap = corridor_gap(to_base_link(pts, self.spec.mount), hit, *self.corridor)
+        return gap.detach().cpu().numpy().astype(float)

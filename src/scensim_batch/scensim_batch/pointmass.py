@@ -146,7 +146,7 @@ class AebTtc:
     # (obs["sensor_ok"]["top"] False) it keeps its last decision and starts no new one
     sensors = ("top",)
 
-    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL, ego_pose=None):
+    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL, ego_pose=None, gap=None):
         from .faults import check_policy
         check_policy(run, self.name, self.sensors)
         c = run.c
@@ -154,6 +154,9 @@ class AebTtc:
         # issue 204: the ego's pose, (x, y, yaw, valid) per slot from the observation (numpy),
         # e.g. its sensors' (search_run's SensedPose); None: the batch's own state, the truth
         self.ego_pose = ego_pose
+        # issue 225: the obstacle source, a callable obs -> gap (m) ahead per slot (numpy, inf for
+        # none), e.g. lidar.CorridorGap, seats' lidar_gap; None: the walker's true box
+        self.gap = gap
         self.ttc_s, self.decel = ttc_s, decel
         e, w = c.entities[run.ego], c.entities[walker]
         self.ebox = (e.cx, e.length, e.width)
@@ -173,13 +176,20 @@ class AebTtc:
                                    np.ones(n, bool))
         else:     # no pose yet (the filter not started): no new decision on that slot
             ex, ey, eyaw, valid = self.ego_pose(obs)
-        ego = (ex, ey, eyaw, *(np.full(n, float(b)) for b in self.ebox))
-        walker = (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
-                  *(np.full(n, float(b)) for b in self.wbox))
+        if self.gap is not None:     # seats' aeb_ttc: the lidar gap over the speed, no pose
+            g = np.asarray(self.gap(obs), float)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t = np.where(np.isinf(g), np.inf,
+                             np.where(g <= 0, 0.0, np.where(v > 1e-9, g / v, np.inf)))
+        else:
+            ego = (ex, ey, eyaw, *(np.full(n, float(b)) for b in self.ebox))
+            walker = (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
+                      *(np.full(n, float(b)) for b in self.wbox))
+            t = ttc(ego, walker, v)
         ok = (obs.get("sensor_ok") or {}).get("top")
         seen = (np.ones(n, bool) if ok is None
                 else np.asarray(ok.detach().cpu().numpy() if hasattr(ok, "detach") else ok,
                                 bool))
-        self.braking |= valid & (ttc(ego, walker, v) < self.ttc_s) & seen
+        self.braking |= valid & (t < self.ttc_s) & seen
         a = np.where(self.braking & (v > 0), -self.decel, 0.0)
         return commands(a)
