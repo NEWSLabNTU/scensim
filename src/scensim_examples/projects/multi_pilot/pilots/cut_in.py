@@ -4,19 +4,22 @@ scensim starts it per run (``lifetime: run``) as
 
     python3 <project>/pilots/cut_in.py --relay <url> --entity cut_in --seed <n> --run-dir <dir>
 
-It drives the scenario's ``cut_in`` car with CARLA's BasicAgent (the SDK's ``carla_basic``
-adapter), with one policy of its own: when the scenario gives it its goal, it waits at the
-stop line until the ego (CARLA role_name ``hero``) comes within ``trigger_m`` of it, then
-turns into the ego's road just ahead of it. The trigger distance is ``--trigger-m`` (default
-40 m) plus a jitter of up to 5 m drawn from the run's seed, so a suite's repetitions differ
-and each one can be repeated exactly. What it chose is written to
-``<run dir>/logs/pilot-cut_in/cut_in.json`` (kept with the logs: ``logging.keep``).
+It drives the scenario's ``cut_in`` car as the SDK's simple pilot does, on the car's own
+sensors: its pose from the GNSS fix, the receiver's heading and the velocity report, its
+route on the lanelet map. It adds one policy of its own: when the scenario gives it its goal,
+it waits at the stop line until the ego comes within ``trigger_m`` of it, then turns into the
+ego's road just ahead of it.
 
-CARLA's endpoint and its PythonAPI come from the scensim host settings of this project
-(``carla: {root, host, port}``, as ``scensim seat show`` and the stack read them).
+It knows where the ego is the way a car with a V2V radio would: from the pose the ego's own
+agent reports through the relay (for an Autoware ego, Autoware's localisation estimate), never
+from the simulator. The trigger distance is ``--trigger-m`` (default 40 m) plus a jitter of up
+to 5 m drawn from the run's seed, so a suite's repetitions differ and each one can be repeated
+exactly. What it chose is written to ``<run dir>/logs/pilot-cut_in/cut_in.json`` (kept with
+the logs: ``logging.keep``).
 """
 import json
 import math
+import os
 import random
 import sys
 import time
@@ -24,44 +27,32 @@ from pathlib import Path
 
 import scensim_agent
 from scensim_agent import protocol as P
-from scensim_agent.adapters.carla_basic import CarlaBasicAgent
+from scensim_agent.adapters.simple_pilot import SimplePilotAgent
 
-PROJECT = Path(__file__).resolve().parents[1]
 JITTER_M = 5.0
+ASK_EVERY_S = 0.2   # how often it asks the relay where the ego is (simulation time)
 
 
-def carla_settings(project: Path = PROJECT) -> dict:
-    """carla_host, carla_port and carla_pythonapi from the project's host settings."""
-    try:
-        from scensim import config
-        carla = config.host_settings(project).get("carla") or {}
-    except Exception:  # scensim not installed, a settings file that does not parse: defaults
-        return {}
-    out = {"carla_host": carla.get("host") or "localhost",
-           "carla_port": int(carla.get("port") or 2000)}
-    if carla.get("root"):
-        out["carla_pythonapi"] = str(Path(carla["root"]).expanduser() / "PythonAPI" / "carla")
-    return out
-
-
-class CutIn(CarlaBasicAgent):
-    """BasicAgent that holds its goal until the ego is close enough, then goes."""
+class CutIn(SimplePilotAgent):
+    """The simple pilot, holding its goal until the ego says it is close enough."""
 
     name = "cut_in"
 
     def __init__(self, config=None):
         config = dict(config or {})
-        for k, v in carla_settings().items():
-            config.setdefault(k, v)
-        config.setdefault("role_name", config.get("entity", "cut_in"))
-        config.setdefault("target_speed_kmh", 25.0)
+        config.setdefault("max_speed_kmh", 25.0)
         super().__init__(config)
-        self.ego_role = str(self.config.get("ego_role_name", "hero"))
+        self.ego_entity = str(self.config.get("ego_entity", "ego"))
+        if self.ego_entity == self.entity and ("ego_entity" in self.config
+                                               or self.config.get("world") != "fake"):
+            raise ValueError(f"cut_in: ego_entity {self.ego_entity!r} is this pilot's own "
+                             "entity: give --entity (its car) and ego_entity (the ego's)")
         rng = random.Random(self.seed)
         self.trigger_m = (float(self.config.get("trigger_m", 40.0))
                           + rng.uniform(-JITTER_M, JITTER_M))
-        self.pending = None  # (goal, waypoints) held until the ego is close
-        self._ego = None
+        self.pending = None   # (goal, waypoints) held until the ego is close
+        self.ego_source = None   # the relay (a Commander); set on first use
+        self._asked_at = None
         self._write({"triggered": False})
 
     # -- the policy ------------------------------------------------------------------------
@@ -76,20 +67,29 @@ class CutIn(CarlaBasicAgent):
         except OSError as e:
             self.log.warning(f"cannot write cut_in.json in {self.run_dir}: {e}")
 
-    def ego_distance(self):
-        """Metres from this car to the ego, or None when either is not in CARLA (or the
-        world is the SDK's fake one, which has no ego)."""
-        world = getattr(self.world, "world", None)
-        me = getattr(self.world, "vehicle", None)
-        if world is None or me is None:
+    def _v2v(self):
+        if self.ego_source is None:
+            from scensim_agent.commander import Commander
+            relay = (self.config.get("relay") or os.environ.get("SCENSIM_RELAY")
+                     or scensim_agent.DEFAULT_RELAY)
+            self.ego_source = Commander(relay, name=f"{self.entity}-v2v", timeout=2.0)
+        return self.ego_source
+
+    def ego_pose(self):
+        """The pose the ego's agent last reported through the relay, or None."""
+        try:
+            reply = self._v2v().query(self.ego_entity)
+        except Exception as e:   # the relay away for a moment: ask again next time
+            self.log.debug(f"no ego pose from the relay: {e}")
             return None
-        if self._ego is None or not self._ego.is_alive:
-            self._ego = next((a for a in world.get_actors().filter("vehicle.*")
-                              if a.attributes.get("role_name") == self.ego_role), None)
-            if self._ego is None:
-                return None
-        a, b = self._ego.get_location(), me.get_location()
-        return math.hypot(a.x - b.x, a.y - b.y)
+        return ((reply or {}).get("state") or {}).get("pose")
+
+    def ego_distance(self):
+        """Metres from this car (its own estimate) to the ego (the ego's report), or None."""
+        me, ego = self.world.state(), self.ego_pose()
+        if me is None or ego is None:
+            return None
+        return math.hypot(ego["x"] - me.x, ego["y"] - me.y)
 
     def _go(self, why: str):
         goal, waypoints = self.pending
@@ -98,22 +98,24 @@ class CutIn(CarlaBasicAgent):
         self._write({"triggered": True, "why": why, "t_wall": time.time()})
         super().on_goal(goal, waypoints)
 
-    def _on_world_tick(self):
-        if self.pending is not None:
+    def _tick(self, now):
+        if self.pending is not None and (self._asked_at is None
+                                         or now - self._asked_at >= ASK_EVERY_S - 1e-9):
+            self._asked_at = now
             d = self.ego_distance()
-            if d is None and not hasattr(self.world, "world"):
-                self._go("no ego in this world (fake)")
-            elif d is not None and d <= self.trigger_m:
-                self._go(f"ego {d:.1f} m away (trigger {self.trigger_m:.1f} m)")
-        super()._on_world_tick()
+            if d is not None and d <= self.trigger_m:
+                self._go(f"the ego reported itself {d:.1f} m away "
+                         f"(trigger {self.trigger_m:.1f} m)")
+        super()._tick(now)
 
     # -- hooks -----------------------------------------------------------------------------
     def on_reset(self, ep):
         self.pending = None
-        self._ego = None
+        self._asked_at = None
         super().on_reset(ep)
 
     def on_goal(self, goal, waypoints):
+        self.plan(goal, waypoints)   # refuse an unreachable goal now, not at the trigger
         with self._ctl:
             self.pending = (goal, list(waypoints))
             self.mode = "hold"
@@ -125,22 +127,30 @@ class CutIn(CarlaBasicAgent):
         self.pending = None
         super().on_stop()
 
+    def close(self):
+        if self.ego_source is not None and hasattr(self.ego_source, "close"):
+            self.ego_source.close()
+        super().close()
+
 
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     # --trigger-m is this pilot's own; the rest are the SDK's (--relay, --entity, --seed,
-    # --run-dir, --config, --log-level)
+    # --run-dir, --config, --log-level). --relay is also where it asks after the ego.
     trigger = None
     if "--trigger-m" in argv:
         i = argv.index("--trigger-m")
         trigger = float(argv[i + 1])
         del argv[i:i + 2]
+    relay = argv[argv.index("--relay") + 1] if "--relay" in argv else None
 
     class Configured(CutIn):
         def __init__(self, config=None):
             config = dict(config or {})
             if trigger is not None:
                 config["trigger_m"] = trigger
+            if relay is not None:
+                config.setdefault("relay", relay)
             super().__init__(config)
 
     Configured.__name__ = "CutIn"
