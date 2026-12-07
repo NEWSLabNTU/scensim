@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The distribution of CS2 bound to anchors (093 D2): one joint model gives every parameter. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-12-07T00:00:00" author="scensim"
+              description="lead brakes at a curve's apex, bound to anchors: the joint model"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="cs2_lead_brakes_curve_anchored.xosc"/>
+    <Stochastic numberOfTestRuns="100" randomSeed="21">
+      <StochasticDistribution parameterName="headway">
+        <UserDefinedDistribution type="scensim.sampler:joint">models/cs2_anchored.yaml</UserDefinedDistribution>
+      </StochasticDistribution>
+    </Stochastic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>

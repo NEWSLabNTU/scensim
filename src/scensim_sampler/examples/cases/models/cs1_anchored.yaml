@@ -1,0 +1,29 @@
+# The joint model of CS1 bound to anchors (093 D2). INVENTED FOR ILLUSTRATION, NOT FITTED FROM
+# DATA: plausible guesses that show the format.
+model: 1
+header:
+  name: cs1_anchored
+  dataset: "none: invented for illustration, not fitted from data"
+  version: "0"
+  licence: CC0-1.0
+# The van stands van_s along the world's lane anchor cs1_lane, 3 m left of its centre (the
+# scenario's van_offset); it is the scenario's occluder van_occl, whose fields are functions of
+# van_s (anchor.van_occl.<field>(van_s)). The walker starts `clearance` past the van's far end
+# (negative: still behind it) and 0.5 m outside its lane-side edge.
+variables:
+  - name: ego_speed
+    normal: {mean: 8.3, sd: 1.0}
+    range: [5.0, 12.0]
+  - name: walk_speed
+    normal: {mean: 1.4, sd: 0.2}
+    range: [0.8, 2.2]
+  - name: van_s
+    uniform: {low: 30.0, high: 60.0}
+  - name: clearance
+    uniform: {low: -1.5, high: 1.0}
+derived:
+  walker_s: "anchor.van_occl.reveal_s(van_s) + clearance"
+  walker_offset: "anchor.van_occl.edge_offset(van_s) + 0.5"
+  reveal: "'in_view' if clearance >= 0 else 'hidden'"
+cell:
+  reveal: {parameter: reveal}

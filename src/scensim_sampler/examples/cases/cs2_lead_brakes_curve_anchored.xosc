@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CS2 bound to anchors (roadmap 093 D2): cs2_lead_brakes_wet_night.xosc with its lane positions
+     from the world's lane anchor and the lead's braking onset at the curve's apex
+     (cs2_anchors.yaml; the distribution cs2_lead_brakes_curve_anchored_dist.xosc). Values
+     invented; an example, not a tuned scenario. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-11-21T00:00:00" author="scensim"
+              description="the lead car brakes at a curve's apex on a wet road at night">
+    <Properties>
+      <Property name="scensim.category" value="R1.lead_brakes.curve"/>
+      <Property name="scensim.cell_attributes" value="headway_band"/>
+      <!-- the onset is the curve's apex (093 D2); every lane position from the lane anchor -->
+      <Property name="scensim.anchor.onset_s" value="cs2_bend.apex_s"/>
+      <Property name="scensim.anchor.onset_lane" value="cs2_lane.lanelet_at(param:onset_s)"/>
+      <Property name="scensim.anchor.onset_local_s" value="cs2_lane.local_s(param:onset_s)"/>
+      <Property name="scensim.anchor.ego_lane" value="cs2_lane.lanelet_at(5)"/>
+      <Property name="scensim.anchor.ego_local_s" value="cs2_lane.local_s(5)"/>
+      <Property name="scensim.anchor.lead_lane" value="cs2_lane.lanelet_at(36)"/>
+      <Property name="scensim.anchor.lead_local_s" value="cs2_lane.local_s(36)"/>
+    </Properties>
+  </FileHeader>
+  <ParameterDeclarations>
+    <ParameterDeclaration name="ego_speed" parameterType="double" value="22"/>
+    <ParameterDeclaration name="lead_speed" parameterType="double" value="22"/>
+    <ParameterDeclaration name="headway" parameterType="double" value="1.4"/>
+    <ParameterDeclaration name="decel" parameterType="double" value="6.5"/>
+    <ParameterDeclaration name="onset_s" parameterType="double" value="70"/>
+    <ParameterDeclaration name="onset_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="onset_local_s" parameterType="double" value="70"/>
+    <ParameterDeclaration name="ego_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="ego_local_s" parameterType="double" value="5"/>
+    <ParameterDeclaration name="lead_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="lead_local_s" parameterType="double" value="36"/>
+    <ParameterDeclaration name="headway_band" parameterType="string" value="close"/>
+    <ParameterDeclaration name="world.surface" parameterType="string" value="wet"/>
+    <ParameterDeclaration name="world.illumination" parameterType="string" value="night"/>
+  </ParameterDeclarations>
+  <CatalogLocations/>
+  <RoadNetwork><LogicFile filepath="maps/town_street"/></RoadNetwork>
+  <Entities>
+    <ScenarioObject name="ego">
+      <Vehicle name="car" vehicleCategory="car"><BoundingBox><Center x="1.4" y="0" z="0.8"/><Dimensions length="4.7" width="1.9" height="1.5"/></BoundingBox><Properties/></Vehicle>
+      <ObjectController><Controller name="ego"><Properties>
+        <Property name="isEgo" value="true"/></Properties></Controller></ObjectController>
+    </ScenarioObject>
+    <ScenarioObject name="lead">
+      <Vehicle name="car" vehicleCategory="car"><BoundingBox><Center x="1.4" y="0" z="0.8"/><Dimensions length="4.7" width="1.9" height="1.5"/></BoundingBox><Properties/></Vehicle>
+    </ScenarioObject>
+  </Entities>
+  <Storyboard>
+    <Init><Actions>
+      <Private entityRef="ego"><PrivateAction><TeleportAction><Position>
+        <LanePosition roadId="" laneId="$ego_lane" s="$ego_local_s" offset="0"/></Position></TeleportAction></PrivateAction>
+        <PrivateAction><LongitudinalAction><SpeedAction>
+          <SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time"/>
+          <SpeedActionTarget><AbsoluteTargetSpeed value="$ego_speed"/></SpeedActionTarget>
+        </SpeedAction></LongitudinalAction></PrivateAction></Private>
+      <Private entityRef="lead"><PrivateAction><TeleportAction><Position>
+        <LanePosition roadId="" laneId="$lead_lane" s="$lead_local_s" offset="0"/></Position></TeleportAction></PrivateAction></Private>
+    </Actions></Init>
+    <Story name="main"><Act name="act">
+      <ManeuverGroup name="brake" maximumExecutionCount="1">
+        <Actors selectTriggeringEntities="false"><EntityRef entityRef="lead"/></Actors>
+        <Maneuver name="brake"><Event name="brake" priority="override" maximumExecutionCount="1">
+          <Action name="brake"><PrivateAction><LongitudinalAction><SpeedAction>
+            <SpeedActionDynamics dynamicsShape="linear" value="-$decel" dynamicsDimension="rate"/>
+            <SpeedActionTarget><AbsoluteTargetSpeed value="0"/></SpeedActionTarget>
+          </SpeedAction></LongitudinalAction></PrivateAction></Action>
+          <StartTrigger><ConditionGroup><Condition name="brake" delay="0" conditionEdge="rising">
+            <ByEntityCondition><TriggeringEntities triggeringEntitiesRule="any">
+              <EntityRef entityRef="lead"/></TriggeringEntities><EntityCondition>
+              <ReachPositionCondition tolerance="1"><Position>
+                <LanePosition roadId="" laneId="$onset_lane" s="$onset_local_s" offset="0"/></Position></ReachPositionCondition>
+            </EntityCondition></ByEntityCondition>
+          </Condition></ConditionGroup></StartTrigger>
+        </Event></Maneuver>
+      </ManeuverGroup>
+      <StartTrigger><ConditionGroup><Condition name="t0" delay="0" conditionEdge="none">
+        <ByValueCondition><SimulationTimeCondition value="0" rule="greaterThan"/></ByValueCondition>
+      </Condition></ConditionGroup></StartTrigger>
+    </Act></Story>
+    <StopTrigger><ConditionGroup><Condition name="end" delay="0" conditionEdge="none">
+      <ByValueCondition><SimulationTimeCondition value="30" rule="greaterThan"/></ByValueCondition>
+    </Condition></ConditionGroup></StopTrigger>
+  </Storyboard>
+</OpenSCENARIO>

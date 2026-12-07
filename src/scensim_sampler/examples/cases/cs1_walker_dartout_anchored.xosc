@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- CS1 bound to anchors (roadmap 093 D2): cs1_walker_dartout.xosc with its lane positions from
+     the world's lane anchor and the walker's start from the van as an occluder anchor
+     (cs1_anchors.yaml; the distribution cs1_walker_dartout_anchored_dist.xosc). Values invented;
+     an example, not a tuned scenario. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-11-21T00:00:00" author="scensim"
+              description="a walker darts out from behind a parked van, bound to anchors">
+    <Properties>
+      <Property name="scensim.category" value="R2.dart_out.occluded"/>
+      <Property name="scensim.cell_attributes" value="reveal"/>
+      <!-- the van is an occluder of the street's lane (093 D2): anchor.van_occl.<field>(s) -->
+      <Property name="scensim.occluder.van_occl" value="cs1_lane:van"/>
+      <!-- every lane position from the lane anchor (092 K9b), before SSv2 starts -->
+      <Property name="scensim.anchor.ego_lane" value="cs1_lane.lanelet_at(5)"/>
+      <Property name="scensim.anchor.ego_local_s" value="cs1_lane.local_s(5)"/>
+      <Property name="scensim.anchor.van_lane" value="cs1_lane.lanelet_at(param:van_s)"/>
+      <Property name="scensim.anchor.van_local_s" value="cs1_lane.local_s(param:van_s)"/>
+      <Property name="scensim.anchor.walker_lane" value="cs1_lane.lanelet_at(param:walker_s)"/>
+      <Property name="scensim.anchor.walker_local_s" value="cs1_lane.local_s(param:walker_s)"/>
+    </Properties>
+  </FileHeader>
+  <ParameterDeclarations>
+    <ParameterDeclaration name="ego_speed" parameterType="double" value="8.3"/>
+    <ParameterDeclaration name="van_offset" parameterType="double" value="3.0"/>
+    <ParameterDeclaration name="van_s" parameterType="double" value="40"/>
+    <ParameterDeclaration name="clearance" parameterType="double" value="-0.5"/>
+    <ParameterDeclaration name="walker_s" parameterType="double" value="42"/>
+    <ParameterDeclaration name="walker_offset" parameterType="double" value="2.5"/>
+    <ParameterDeclaration name="reveal" parameterType="string" value="hidden"/>
+    <ParameterDeclaration name="ego_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="ego_local_s" parameterType="double" value="5"/>
+    <ParameterDeclaration name="van_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="van_local_s" parameterType="double" value="40"/>
+    <ParameterDeclaration name="walker_lane" parameterType="string" value=""/>
+    <ParameterDeclaration name="walker_local_s" parameterType="double" value="42"/>
+    <ParameterDeclaration name="walk_speed" parameterType="double" value="1.4"/>
+    <ParameterDeclaration name="ttc_entry" parameterType="double" value="2.5"/>
+    <ParameterDeclaration name="behaviour" parameterType="string" value="steady"/>
+    <ParameterDeclaration name="trigger_distance" parameterType="double" value="20.75"/>
+  </ParameterDeclarations>
+  <CatalogLocations/>
+  <RoadNetwork><LogicFile filepath="maps/town_street"/></RoadNetwork>
+  <Entities>
+    <ScenarioObject name="ego">
+      <Vehicle name="car" vehicleCategory="car"><BoundingBox><Center x="1.4" y="0" z="0.8"/><Dimensions length="4.7" width="1.9" height="1.5"/></BoundingBox><Properties/></Vehicle>
+      <ObjectController><Controller name="ego"><Properties>
+        <Property name="isEgo" value="true"/></Properties></Controller></ObjectController>
+    </ScenarioObject>
+    <ScenarioObject name="van">
+      <MiscObject name="van" miscObjectCategory="obstacle" mass="2000"><BoundingBox><Center x="0" y="0" z="1.1"/><Dimensions length="5.2" width="2.0" height="2.2"/></BoundingBox><Properties/></MiscObject>
+    </ScenarioObject>
+    <ScenarioObject name="walker">
+      <Pedestrian name="walker" pedestrianCategory="pedestrian" mass="60"><BoundingBox><Center x="0" y="0" z="0.9"/><Dimensions length="0.4" width="0.5" height="1.8"/></BoundingBox><Properties/></Pedestrian>
+      <ObjectController><Controller name="model"><Properties>
+        <Property name="model" value="scensim.behaviour:gap_acceptance_walker"/>
+        <Property name="speed" value="$walk_speed"/>
+        <Property name="style" value="$behaviour"/>
+      </Properties></Controller></ObjectController>
+    </ScenarioObject>
+  </Entities>
+  <Storyboard>
+    <Init><Actions>
+      <Private entityRef="ego"><PrivateAction><TeleportAction><Position>
+        <LanePosition roadId="" laneId="$ego_lane" s="$ego_local_s" offset="0"/></Position></TeleportAction></PrivateAction>
+        <PrivateAction><LongitudinalAction><SpeedAction>
+          <SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time"/>
+          <SpeedActionTarget><AbsoluteTargetSpeed value="$ego_speed"/></SpeedActionTarget>
+        </SpeedAction></LongitudinalAction></PrivateAction></Private>
+      <Private entityRef="van"><PrivateAction><TeleportAction><Position>
+        <LanePosition roadId="" laneId="$van_lane" s="$van_local_s" offset="$van_offset"/></Position></TeleportAction></PrivateAction></Private>
+      <Private entityRef="walker"><PrivateAction><TeleportAction><Position>
+        <LanePosition roadId="" laneId="$walker_lane" s="$walker_local_s" offset="$walker_offset"/></Position></TeleportAction></PrivateAction></Private>
+    </Actions></Init>
+    <Story name="main"><Act name="act">
+      <ManeuverGroup name="dart" maximumExecutionCount="1">
+        <Actors selectTriggeringEntities="false"><EntityRef entityRef="walker"/></Actors>
+        <Maneuver name="dart"><Event name="dart" priority="override" maximumExecutionCount="1">
+          <Action name="dart"><PrivateAction><LongitudinalAction><SpeedAction>
+            <SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time"/>
+            <SpeedActionTarget><AbsoluteTargetSpeed value="$walk_speed"/></SpeedActionTarget>
+          </SpeedAction></LongitudinalAction></PrivateAction></Action>
+          <StartTrigger><ConditionGroup><Condition name="dart" delay="0" conditionEdge="rising">
+            <ByEntityCondition><TriggeringEntities triggeringEntitiesRule="any">
+              <EntityRef entityRef="ego"/></TriggeringEntities><EntityCondition>
+              <RelativeDistanceCondition entityRef="walker" relativeDistanceType="longitudinal"
+                  coordinateSystem="lane" freespace="false" value="$trigger_distance" rule="lessThan"/>
+            </EntityCondition></ByEntityCondition>
+          </Condition></ConditionGroup></StartTrigger>
+        </Event></Maneuver>
+      </ManeuverGroup>
+      <StartTrigger><ConditionGroup><Condition name="t0" delay="0" conditionEdge="none">
+        <ByValueCondition><SimulationTimeCondition value="0" rule="greaterThan"/></ByValueCondition>
+      </Condition></ConditionGroup></StartTrigger>
+    </Act></Story>
+    <StopTrigger><ConditionGroup><Condition name="end" delay="0" conditionEdge="none">
+      <ByValueCondition><SimulationTimeCondition value="30" rule="greaterThan"/></ByValueCondition>
+    </Condition></ConditionGroup></StopTrigger>
+  </Storyboard>
+</OpenSCENARIO>

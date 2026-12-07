@@ -1,0 +1,26 @@
+# The joint model of CS2 bound to anchors (093 D2). INVENTED FOR ILLUSTRATION, NOT FITTED FROM
+# DATA: plausible guesses that show the format. The braking onset is not drawn: the scenario
+# binds it to the curve's apex (scensim.anchor.onset_s = cs2_bend.apex_s).
+model: 1
+header:
+  name: cs2_anchored
+  dataset: "none: invented for illustration, not fitted from data"
+  version: "0"
+  licence: CC0-1.0
+variables:
+  - name: ego_speed
+    normal: {mean: 20.0, sd: 2.0}
+    range: [14.0, 26.0]
+  - name: lead_speed
+    normal: {mean: 20.0, sd: 2.0}
+    range: [14.0, 26.0]
+  - name: headway
+    lognormal: {mean: 1.6, sd: 0.4}
+    range: [0.8, 3.0]
+  - name: decel
+    normal: {mean: 6.0, sd: 1.0}
+    range: [3.0, 8.0]
+derived:
+  headway_band: "'close' if headway < 1.5 else 'normal'"
+cell:
+  headway_band: {parameter: headway_band}
