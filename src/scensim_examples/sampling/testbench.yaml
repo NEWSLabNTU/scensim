@@ -1,5 +1,6 @@
 # The batch search's settings (Tutorial 9). search_run.py reads only `purpose` here. Its aeb_ttc
 # senses the walker through the car's lidar (scensim issue 225) and its ego's pose comes from its
-# sensors (issue 204); `purpose: debug` lets a run choose either one's truth instead
-# (--walker-source truth_debug, --pose-source truth_debug), each run then marked.
-purpose: debug
+# sensors (issue 204): no pilot reads the truth, so this is an evaluation, and the truth options
+# (--walker-source truth_debug, --pose-source truth_debug) are refused here; they need a project
+# that says `purpose: debug`.
+purpose: evaluation
