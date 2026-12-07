@@ -1496,6 +1496,10 @@ class _Compiler:
         from .faults import ECU_CHANNELS
         n, P = self.n, self.i.P
         words = text.split()
+        try:
+            fault_line.check_grammar(words)   # #253: key=$name only, as on seats
+        except fault_line.FaultError as e:
+            raise StoryboardError(f"{where}: {e}") from None
         dur, per = None, []         # per: [(key or None, word, N values)]
         for w in words[1:]:
             key, eq, val = w.partition("=")

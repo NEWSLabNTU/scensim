@@ -70,6 +70,14 @@ The first word is the kind; then `key=value` pairs, no spaces in a value (SSv2 s
 whitespace). Onset is when the action starts: the scenario's trigger decides it, as for any
 action. There is no onset parameter.
 
+A value may be a scenario parameter, written `key=$name` and only so (scensim #253). SSv2 does
+not substitute parameters in a command's text: it runs it as written. So `scensim run` gives
+`scensim.fault` the run's values (the scenario's declared defaults with the run's `--param` or
+suite overrides; none for a distribution, whose values SSv2 picks), and `scensim.fault`
+substitutes them; the batch substitutes its slots' values the same way. Any other `$` word (a
+bare `$name`, the kind, an expression `${...}`, a `$` inside a value) and a name the scenario
+does not declare are refused by name, and the run is `fault_refused` (#251).
+
 | Kind | Parameters | Effect on the sensor's output |
 |---|---|---|
 | `sensor_dropout` | `entity`, `sensor`, `duration` (s, sim time, > 0) | no message for the duration; afterwards it resumes on its own schedule |
