@@ -15,8 +15,14 @@ file's `heading_max_error`; refused inside one of the lane's `reversed` stretche
 s along a resolved lane is a LanePosition through `anchor.<name>.lanelet_at(s)` (the lanelet
 holding it, the later one at a join) and `anchor.<name>.local_s(s)` (s in that lanelet). A
 resolved conflict's numbers are `s_<lane>` (where it lies along each of its two lanes), `x`,
-`y`, `angle` and `position_error`; a curve's `from_s`, `to_s`, `length`, `turn`, `min_radius`;
+`y`, `angle` and `position_error`; a curve's `from_s`, `to_s`, `length`, `turn`, `min_radius` and its apex (`apex_s`, `apex_x`, `apex_y`,
+`apex_heading`; 093 D2);
 a region's `area`, `x`, `y`, and `from_<lane>`, `to_<lane>` for each lane entering it once.
+
+An occluder (093 D2) is a box beside a lane, from a scenario entity (`scensim.occluder.<name> =
+<lane>:<entity>`, xosc.Scenario.occluders): its `near_s`, `far_s`, `edge_offset`, `reveal_s`,
+`reveal_offset`, `reveal_x`, `reveal_y` are functions of the entity's s along the lane,
+`anchor.<name>.<field>(s)` (OCCLUDER_FIELDS, occluder_fields).
 """
 import hashlib
 import json
