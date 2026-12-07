@@ -49,17 +49,34 @@ def why(run_dir):
     return None
 
 
-def find(roots):
-    """[(run_dir, why)] under roots, sorted by path."""
+def find(roots, read=None):
+    """[(run_dir, why)] under roots, sorted by path. `read`, a dict, gets each root's count of
+    result.json files."""
     out = []
     for root in map(Path, roots):
+        n = 0
         for here, dirs, files in os.walk(root):
             dirs.sort()
             if "result.json" in files:
+                n += 1
                 w = why(here)
                 if w:
                     out.append((Path(here), w))
+        if read is not None:
+            read[str(root)] = n
     return sorted(out)
+
+
+def bad_roots(roots, read):
+    """A message per root that is gone or holds no run: an empty mount must not read as no
+    truth-fed runs."""
+    out = []
+    for r in roots:
+        if not Path(r).is_dir():
+            out.append(f"{r}: no such directory")
+        elif not read.get(str(Path(r))):
+            out.append(f"{r}: no result.json under it")
+    return out
 
 
 def label(run_dir, reason, day):
@@ -84,7 +101,12 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="list, write no label")
     ap.add_argument("--list", help="write the labelled runs as a Markdown list here")
     a = ap.parse_args(argv)
-    found = find(a.dirs)
+    read = {}
+    found = find(a.dirs, read)
+    bad = bad_roots(a.dirs, read)
+    if bad:
+        print("\n".join(bad) + "\nnothing labelled or listed", file=sys.stderr)
+        return 2
     day = date.today().isoformat()
     written = 0
     for d, w in found:
@@ -93,7 +115,8 @@ def main(argv=None):
         print(f"{'would label' if a.dry_run else ('labelled' if new else 'already')}  {d}  ({w})")
     if a.list:
         Path(a.list).write_text("".join(f"- `{d}`: {w}\n" for d, w in found))
-    print(f"{len(found)} truth-fed run(s); {written} label(s) written", file=sys.stderr)
+    print(f"{sum(read.values())} run(s) read; {len(found)} truth-fed; {written} label(s) "
+          "written", file=sys.stderr)
     return 0
 
 
