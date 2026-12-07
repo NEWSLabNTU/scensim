@@ -1,4 +1,8 @@
 # multi_pilot: four pilots of three kinds in one scenario on CARLA's Town01.
+# purpose: debug: cut_in.py drives on CARLA's BasicAgent, which reads CARLA's true state, so
+# it declares inputs [ground_truth] and every run here is a debug run (issue 229), until it
+# drives on the car's own sensors (issue 230).
+purpose: debug
 simulator: carla
 assets:
   - dataset: carla-town-autoware-maps
@@ -6,10 +10,11 @@ assets:
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
   bg_av_*: {kind: autoware, vehicle: tesla_model3}   # a second Autoware, its own domain
-  lead: {kind: carla_basic}                          # CARLA's BasicAgent
+  lead: {kind: simple, vehicle: tesla_model3, args: {max_speed_kmh: 30}}
   cut_in:                                            # your own program: pilots/cut_in.py
     kind: command
     run: [python3, pilots/cut_in.py, --trigger-m, "40"]
+    inputs: [ground_truth]                           # CARLA's BasicAgent (issue 230)
     lifetime: run                                    # a fresh process, --seed and --run-dir per run
 logging:
   keep: {passed: standard, failed: full, error: full}   # standard keeps logs/, cut_in.json

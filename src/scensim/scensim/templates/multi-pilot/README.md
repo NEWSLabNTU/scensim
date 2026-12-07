@@ -1,8 +1,9 @@
 # @PROJECT@
 
 A scensim project with three pilots of different kinds in one scenario on
-CARLA's Town01: Autoware drives the ego, CARLA's BasicAgent the car ahead, and your own
-program (`pilots/follower.py`, an agent on the scensim_agent SDK) the car behind.
+CARLA's Town01: Autoware drives the ego, scensim's simple pilot (on the car's own
+sensors) the car ahead, and your own program (`pilots/follower.py`, an agent on the
+scensim_agent SDK) the car behind.
 
 | File | Holds |
 |---|---|

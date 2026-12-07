@@ -6,7 +6,7 @@ a program of your own, on CARLA's Town01.
 | Entity | Pilot (`testbench.yaml`) | Does |
 |---|---|---|
 | `ego` | `autoware` | comes down the north arm of a T junction, turns right, drives west to its goal |
-| `lead` | `carla_basic`: CARLA's BasicAgent | drives west ahead of the ego |
+| `lead` | `simple`: scensim's simple pilot, on the car's own GNSS and heading | drives west ahead of the ego at up to 30 km/h |
 | `bg_av_1` | `autoware`, a second Autoware in its own ROS domain (pattern `bg_av_*`) | drives east in the oncoming lane |
 | `cut_in` | `command`: `pilots/cut_in.py`, an agent on the scensim_agent SDK | waits at the south arm's stop line, then turns into the ego's road just ahead of it |
 
@@ -18,6 +18,12 @@ a program of your own, on CARLA's Town01.
 | `pilots/cut_in.py` | the `command` pilot |
 
 ## Your own pilot
+
+`cut_in.py` drives on CARLA's BasicAgent, which reads CARLA's true state of the car and of
+the actors around it, not the car's sensors. It therefore declares `inputs: [ground_truth]`, and
+the testbench says `purpose: debug`: every run here is a debug run, marked in `result.json`,
+which scensim's evaluation tools refuse to cite. Moving `cut_in.py` to the car's own sensors
+is scensim issue 230.
 
 `cut_in.py` subclasses the SDK's `carla_basic` adapter and adds a policy: it holds the
 goal the scenario gives it until the ego is within its trigger distance, then goes. scensim
@@ -57,7 +63,7 @@ scensim testbench check multi_pilot
 
 CARLA 0.9.16 must be serving on the host settings' `carla.host` and `carla.port`
 (default `localhost:2000`), or `carla.root` must name its install so that the stack
-starts it. The stack starts both Autowares and the BasicAgent, each in its own domain.
+starts it. The stack starts both Autowares and the simple pilot, each in its own domain.
 
 ```bash
 scensim run multi_pilot/scenarios/four_pilots.xosc

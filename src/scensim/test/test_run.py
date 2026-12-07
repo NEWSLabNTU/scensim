@@ -444,8 +444,10 @@ def test_a_runs_provenance_keeps_what_the_simulator_did_not_apply(live, where):
 
 def test_fingerprint_mismatch_refused(live, capsys):
     d, _ = live
-    (d / "testbench.yaml").write_text((d / "testbench.yaml").read_text().replace("kind: carla_basic",
-                                                                       "kind: none"))
+    tb = (d / "testbench.yaml").read_text()
+    lead = "{kind: simple, vehicle: tesla_model3, args: {max_speed_kmh: 30}}"   # the template's
+    assert lead in tb
+    (d / "testbench.yaml").write_text(tb.replace(lead, "{kind: none}"))
     assert run.main(["scenarios/three_pilots.xosc", "--project", str(d)]) == 3
     err = capsys.readouterr().err
     assert "testbench.yaml (stack sha256:" in err and "pilots: (stack" in err
@@ -604,7 +606,7 @@ assets:
     take: [Town01, Town05]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3}
   follower: {kind: command, run: [python3, pilots/follower.py]}
 """
 
@@ -786,7 +788,7 @@ assets:
     take: [Town01]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3}
   follower: {kind: command, lifetime: run,
              run: [python3, pilots/follower.py, --policy, "{param:policy}"]}
 """
@@ -843,7 +845,7 @@ assets:
     take: [Town01]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3}
   follower: {kind: command, run: [python3, pilots/follower.py]}
 judges:
   - {name: gap, version: "2", run: [python3, judge.py]}

@@ -25,7 +25,7 @@ assets:
     take: [Town01]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3}
   follower: {kind: command, lifetime: run,
              run: [python3, pilots/follower.py, --seed, "{seed}"]}
 """

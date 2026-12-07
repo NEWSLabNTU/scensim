@@ -5,7 +5,7 @@ assets:
     take: [Town01]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3, args: {max_speed_kmh: 30}}   # on its sensors
   follower: {kind: command, run: [python3, pilots/follower.py]}
 # The contact judge (issue 189) runs by default, before the verdict; it is listed here so a
 # reader sees it. An undeclared contact fails the run: with an actor at any impulse, with the
