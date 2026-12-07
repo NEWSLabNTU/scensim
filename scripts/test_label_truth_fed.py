@@ -51,3 +51,18 @@ def test_dry_run_writes_nothing(tmp_path, capsys):
     assert L.main([str(tmp_path), "--list", str(tmp_path / "list.md")]) == 0
     assert (a / "LABEL-truth-fed.md").is_file()
     assert str(a) in (tmp_path / "list.md").read_text()
+
+
+def test_a_carla_basic_pilot_drove_on_carlas_truth(tmp_path):
+    # issue 229: carla_basic reads CARLA's true state; a run already marked debug is not
+    # labelled again
+    old = _run(tmp_path / "runs", "a", {"ego": {"kind": "carla_basic", "inputs": []}})
+    marked = _run(tmp_path / "runs", "b", {"ego": {"kind": "carla_basic",
+                                                   "inputs": ["ground_truth"]}},
+                  debug=["pilot_truth_pose"])
+    assert L.why(old) == "pilot ego: kind carla_basic, CARLA's true state (issue 229)"
+    assert L.why(marked) is None
+    assert [d.name for d, _ in L.find([tmp_path])] == ["a"]
+    L.label(old, L.why(old), "2026-12-07")
+    text = (old / "LABEL-truth-fed.md").read_text()
+    assert "simple pilot" not in text and "pilot drove on" in text
