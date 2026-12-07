@@ -243,4 +243,4 @@ when a campaign does.
 - Background AVs: the path works for any entity with an agent. Acceptance covers a fault on
   one (section 5, item 8).
 - Actuator faults (a stuck throttle, a brake losing pressure) would follow the same path to
-  the ECU. They are a follow-up, outside scope B: #196.
+  the ECU. They are a follow-up, outside scope B: #196, designed in [actuator-faults.md](actuator-faults.md).
