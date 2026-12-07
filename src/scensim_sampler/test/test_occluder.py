@@ -25,7 +25,8 @@ def straight(length=100.0, step=0.5):
     ss = [i * step for i in range(n + 1)]
     return {"kind": "lane", "length": length, "heading_s": ss, "heading": [0.0] * len(ss),
             "x": list(ss), "y": [0.0] * len(ss), "lanelets": [{"id": 7, "from_s": 0.0,
-                                                               "to_s": length}]}
+                                                               "to_s": length}],
+            "speed_limit": 13.9, "start_x": 0.0, "start_y": 0.0, "end_x": length, "end_y": 0.0}
 
 
 R = 30.0
@@ -112,6 +113,39 @@ class Curved(unittest.TestCase):
         self.assertAlmostEqual(f["reveal_x"], (R - f["reveal_offset"]) * math.sin(a), delta=2e-3)
         self.assertAlmostEqual(f["reveal_y"], R - (R - f["reveal_offset"]) * math.cos(a),
                                delta=2e-3)
+
+
+class InExpressions(unittest.TestCase):
+    """An occluder anchor {kind: occluder, lane, center, dimensions, offset, h} (its box from a
+    scenario entity: its BoundingBox and its Init LanePosition's offset and heading) gives each
+    field as a function of the entity's s along the lane, `anchor.<name>.<field>(s)`, so a
+    drawn position is read per sample, as a lane's heading(s) is."""
+
+    def anchors(self, **kw):
+        occ = {"kind": "occluder", "lane": "road", "center": VAN["center"],
+               "dimensions": VAN["dimensions"], "offset": 3.0, "h": 0.0, **kw}
+        return {"road": straight(), "van_occl": occ}
+
+    def test_each_field_is_a_function_of_the_entitys_s(self):
+        numbers, functions = A.env(self.anchors())
+        for field in A.OCCLUDER_FIELDS:
+            self.assertIn(f"anchor.van_occl.{field}", functions)
+        self.assertAlmostEqual(functions["anchor.van_occl.far_s"](40.0), 42.6, places=9)
+        self.assertAlmostEqual(functions["anchor.van_occl.reveal_offset"](25.0), 2.0, places=9)
+        self.assertFalse([k for k in numbers if k.startswith("anchor.van_occl.")])
+
+    def test_an_occluder_on_an_undeclared_or_unresolved_lane_is_refused(self):
+        with self.assertRaisesRegex(A.AnchorError, "occluder van_occl: lane 'nowhere'"):
+            A.env(self.anchors(lane="nowhere"))
+        a = self.anchors()
+        a["road"] = {"kind": "lane", "lanelet": 7}
+        with self.assertRaisesRegex(A.AnchorError, "centreline"):
+            A.env(a)
+
+    def test_a_box_across_the_centreline_is_refused_when_read(self):
+        _, functions = A.env(self.anchors(offset=0.5))
+        with self.assertRaisesRegex(A.AnchorError, "crosses the lane's centreline"):
+            functions["anchor.van_occl.far_s"](40.0)
 
 
 class TheLayoutsRule(unittest.TestCase):
