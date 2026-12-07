@@ -70,3 +70,18 @@ def test_a_carla_basic_pilot_drove_on_carlas_truth(tmp_path):
     L.label(old, L.why(old), "2026-12-07")
     text = (old / "LABEL-truth-fed.md").read_text()
     assert "simple pilot" not in text and "pilot drove on" in text
+
+
+def test_a_missing_root_or_one_with_no_runs_is_refused(tmp_path, capsys):
+    # a NAS mount gone empty must not read as "0 truth-fed runs"
+    _run(tmp_path / "ok", "a", {"ego": {"kind": "simple"}})
+    (tmp_path / "empty").mkdir()
+    for bad, why in ((tmp_path / "gone", "no such directory"),
+                     (tmp_path / "empty", "no result.json under it")):
+        assert L.main([str(tmp_path / "ok"), str(bad), "--dry-run",
+                       "--list", str(tmp_path / "list.md")]) == 2
+        err = capsys.readouterr().err
+        assert f"{bad}: {why}" in err
+        assert not (tmp_path / "list.md").exists()
+    assert L.main([str(tmp_path / "ok"), "--dry-run"]) == 0
+    assert "1 run(s) read" in capsys.readouterr().err
