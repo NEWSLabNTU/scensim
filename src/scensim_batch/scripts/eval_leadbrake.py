@@ -30,6 +30,9 @@ ap.add_argument("--seed", type=int, default=20261122)
 ap.add_argument("--out", default="")
 ap.add_argument("--row", choices=("joints", "ecu"), default="joints")
 ap.add_argument("--engine", choices=("B", "A"), default="B")
+ap.add_argument("--pose-source", choices=("sensors", "truth_debug"), default="sensors",
+                help="issue 204: the ego as the policy observes it: its sensors (the GNSS "
+                     "receiver and the pose filter) or truth_debug (only under purpose: debug)")
 ap.add_argument("--conditions-from", default="",
                 help="stock's evaluator's --samples-out file: its episodes, replayed in env order "
                      "(their count is the conditions'), and each paired with stock's outcome")
@@ -78,6 +81,7 @@ def main():
     env_cfg.train_headway = "record"         # the evaluation is at h exactly, as stock's
     env_cfg.row, env_cfg.engine_name = args.row, args.engine
     env_cfg.project_dir = args.project_dir
+    env_cfg.pose_source = args.pose_source
     env_cfg.__post_init__()
     configure_seed(args.seed)
     env = RslRlVecEnvWrapper(gym.make(TASK, cfg=env_cfg), clip_actions=agent_cfg.clip_actions)
@@ -125,6 +129,8 @@ def main():
     res = {
         "checkpoint": args.checkpoint, "conditions": n, "seed": args.seed,
         "row": args.row, "engine": args.engine,
+        # issue 204: the observation's source and the run's debug marks (the lead: #227)
+        "pose_source": env_cfg.pose_source, "debug": env_cfg.debug,
         "successes": int(ok.sum()), "success_rate": round(rate, 4), "pass": rate >= BAR,
         "end_reasons": reasons,
         "end_gap_m": {"min": round(float(end_gap.min()), 2),

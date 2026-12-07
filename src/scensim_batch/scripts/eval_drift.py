@@ -149,6 +149,7 @@ def main():
     res = dict(
         run_path=os.path.abspath(args_cli.run_path), checkpoint=it, envs=n,
         seconds=args_cli.seconds, step_dt=dt, bar=BAR, row=args_cli.row, starts=args_cli.starts,
+        debug=env_cfg.debug,              # issue 204: the true state, a debug run (#226)
         share_clean=float(clean.float().mean()), laps_median=float(laps.median()),
         laps_min=float(laps.min()), off_track=int(off.sum()), spun=int(spun.sum()),
         slip_deg_median=float(slip_deg.median()), slip_deg_max=float(slip_deg.max()),

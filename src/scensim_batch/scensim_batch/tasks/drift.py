@@ -294,6 +294,9 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
       scenarios/projects/mushr_drift), as leadbrake's (#134)."""
     num_envs: int = 1024
     project_dir: str = ""
+    # issue 204: the run's marks, set by resolve (ego_state_truth_debug: the task observes the
+    # car's true state, mushr_nano's spec having no sensors, issue 226)
+    debug: list = None
     starts: str = "stock"
     starts_log: str = ""
     pool_seed: int = -1
@@ -347,6 +350,9 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
                 raise ValueError(f"{name} is retired: a project setting, pass {arg} to "
                                  "train_rl.py instead")
         project_ = project(self.project_dir)
+        from scensim_batch import ego_pose
+        ego_pose.require_debug(self.project_dir, STATE_TRUTH, STATE_ISSUE)
+        self.debug = ["ego_state_truth_debug"]
         scen = project_ / "scenarios"
         if self.starts == "stock":
             self.start_pool = {"distribution": str(scen / "mushr_drift_dist.xosc"),
@@ -379,6 +385,13 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
             if getattr(self.events, "randomize_gains", None) is not None:
                 self.events.randomize_gains = None
                 self.vesc_gain_range = (1.0 / 3.0, 5.0 / 3.0)
+
+
+# issue 204: the policy observes the car's true state (position, attitude, velocities): its
+# spec describes no sensor yet (issue 226), so the task is a debug run until then
+STATE_TRUTH = ("the drift task observes the car's true state (mushr_nano's spec describes no "
+               "sensors yet)")
+STATE_ISSUE = 226
 
 
 RETIRED_ENV = {"SCENSIM_DRIFT_STARTS_UNIFORM": "env.starts=uniform",

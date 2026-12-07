@@ -111,6 +111,61 @@ BODY_NAME = "carla-0.9.16"                   # the spec's body stock's car copie
 BODY = f"articulation_{BODY_NAME}.yaml"      # its generated articulation file
 
 
+# issue 204: the policy observes the ego through its sensors; the lead's terms are its true
+# state until the batch has a sensed lead (issue 227), so the task is a debug run until then
+LEAD_TRUTH = ("the leadbrake task observes the lead's true gap, closing speed and acceleration "
+              "(the batch has no sensed lead yet)")
+LEAD_ISSUE = 227
+
+
+def observation_marks(project_dir, pose_source):
+    """Issue 204: the ego's pose source (sensors, the default, or truth_debug) and the run's
+    debug marks; refused unless the project's settings say purpose: debug (the lead, #227)."""
+    from scensim_batch import ego_pose
+    ego_pose.require_debug(project_dir, LEAD_TRUTH, LEAD_ISSUE)
+    source = ego_pose.pose_source(project_dir, pose_source or None)
+    return source, ["lead_truth_debug"] + (["pilot_truth_pose"] if source == "truth_debug"
+                                           else [])
+
+
+class SensedEgo:
+    """Issue 204: the ego's observed (y, yaw, v, yaw rate) per env, through the Model 3's GNSS
+    receiver (its spec's mount) and the pose filter. Before a slot's filter starts (the first
+    frame of an episode) it sees y 0 and yaw 0, the lane's centre line where every episode
+    starts; the speed and yaw rate are the velocity report, as the bridges give it. Each
+    episode draws its own noise: a slot's receiver seed is (seed, slot, episode)."""
+
+    def __init__(self, n, seed=0, device=None, vehicle=SPEC):
+        import torch
+        from scensim_batch import gnss
+        from scensim_batch.ego_pose import SensedPose
+        lever, mount_yaw = gnss.mount(vehicle)
+        self.seed = int(seed)
+        self.slot = torch.arange(n, dtype=torch.int64)
+        self.episode = torch.zeros(n, dtype=torch.int64)
+        self.pose = SensedPose(self._seeds(), lever=lever, mount_yaw=mount_yaw, device=device)
+
+    def _seeds(self):
+        return (self.seed << 40) + (self.slot << 20) + self.episode
+
+    def reset(self, mask):
+        import torch
+        mask = mask.to("cpu", torch.bool)
+        self.episode = self.episode + mask.to(torch.int64)
+        self.pose.reset(mask, self._seeds())
+
+    def __call__(self, t_ns, x, y, yaw, v, yaw_rate):
+        import torch
+        dev, dt = x.device, x.dtype
+        f = lambda a: a.to(self.pose.gnss.device, torch.float64)   # noqa: E731
+        z = torch.zeros_like(f(x))
+        e = self.pose(t_ns.to(self.pose.gnss.device, torch.int64), f(x), f(y), z, f(yaw), f(v),
+                      z, f(yaw_rate))
+        oy = torch.where(e.valid, e.y, z).to(dev, dt)
+        oyaw = torch.where(e.valid, e.yaw, z).to(dev, dt)
+        return oy, oyaw, v, yaw_rate
+
+
 def aib_ego():
     """aib's ego config: the Model 3 rig engine A drives (094 P4's engine A row)."""
     return Path(__file__).resolve().parents[3] / "autoware_isaac_bridge" / "src" / "aib" / \
