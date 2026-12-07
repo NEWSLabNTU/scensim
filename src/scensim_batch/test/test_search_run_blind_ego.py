@@ -23,6 +23,8 @@ try:
 except ImportError:
     torch = None
 
+# issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
+DEBUG = HERE / "data" / "batch_debug"
 CASE = HERE.parents[1] / "scensim_sampler" / "examples" / "cases" / "cs1_walker_gap_acceptance.xosc"
 RECS = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
          "scenario": {"path": "cases/cs1.xosc", "sha256": "0" * 64},
@@ -62,8 +64,10 @@ class BlindEgo(unittest.TestCase):
     def test_the_light_is_played_back_and_the_outcomes_are_bit_exact(self):
         sr = _search_run()
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            sr.run(RECS, CASE, StraightWorld(), Path(a) / "out", steps=240, step_time=DT)
-            sr.run(RECS, lit(b), StraightWorld(), Path(b) / "out", steps=240, step_time=DT)
+            sr.run(RECS, CASE, StraightWorld(), Path(a) / "out", steps=240, step_time=DT,
+                   project=DEBUG)
+            sr.run(RECS, lit(b), StraightWorld(), Path(b) / "out", steps=240, step_time=DT,
+                   project=DEBUG)
             plain = Path(a, "out", "outcomes.jsonl").read_text()
             night = Path(b, "out", "outcomes.jsonl").read_text()
             run = json.loads(Path(b, "out", "run.json").read_text())

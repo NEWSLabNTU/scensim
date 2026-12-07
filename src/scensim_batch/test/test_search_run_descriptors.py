@@ -27,6 +27,8 @@ try:
 except ImportError:
     torch = None
 
+# issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
+DEBUG = HERE / "data" / "batch_debug"
 CASE = HERE.parents[1] / "scensim_sampler" / "examples" / "cases" / "cs1_walker_gap_acceptance.xosc"
 RECS = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
          "scenario": {"path": "cases/cs1.xosc", "sha256": "0" * 64},
@@ -49,7 +51,8 @@ def _search_run():
 class Descriptors(unittest.TestCase):
     def run_batch(self, out, **kw):
         sr = _search_run()
-        sr.run(RECS, CASE, StraightWorld(), Path(out), steps=240, step_time=DT, **kw)
+        sr.run(RECS, CASE, StraightWorld(), Path(out), steps=240, step_time=DT, project=DEBUG,
+               **kw)
         return [json.loads(x) for x in Path(out, "outcomes.jsonl").read_text().splitlines()]
 
     def test_behaviour_is_search_seats_on_the_slots_truth(self):
@@ -87,7 +90,7 @@ class Descriptors(unittest.TestCase):
         self.assertTrue(all(s == systems[0] for s in systems))
         s = systems[0]
         self.assertEqual(set(s), set(claim.SYSTEM_KEYS))
-        self.assertEqual(s["pilot"]["kind"], "aeb_ttc")
+        self.assertEqual(s["pilot"]["kind"], "aeb_ttc (truth_debug)")   # #204, #225
         self.assertEqual(s["simulator"]["name"], "scensim_batch")
 
     def test_without_descriptors_the_rows_still_carry_the_system(self):

@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
+DEBUG = HERE / "data" / "batch_debug"
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
 sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
@@ -107,7 +109,7 @@ class Runner(unittest.TestCase):
                 for i, t in enumerate((0.5, 3.0, 6.0))]
         with tempfile.TemporaryDirectory() as d:
             s = sr.run(recs, CASE, StraightWorld(), Path(d), steps=240, step_time=DT,
-                         truth=True)
+                         truth=True, project=DEBUG)
             rows = [json.loads(x) for x in Path(d, "outcomes.jsonl").read_text().splitlines()]
             named = {json.loads(p.read_text())["scenario"]
                      for p in Path(d, "truth").glob("slot_*_ep0/outcome.json")}
@@ -136,7 +138,7 @@ class Runner(unittest.TestCase):
                 for i, t in enumerate((0.5, 1.5, 3.0, 6.0))]
         with tempfile.TemporaryDirectory() as d:
             sr.run(recs, CASE, StraightWorld(), Path(d), steps=240, step_time=DT, margin_k=1.0,
-                   truth=True)
+                   truth=True, project=DEBUG)
             rows = [json.loads(x) for x in Path(d, "outcomes.jsonl").read_text().splitlines()]
             for k, r in enumerate(rows):
                 o = r["outcome"]
