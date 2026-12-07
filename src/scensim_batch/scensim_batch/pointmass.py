@@ -15,7 +15,9 @@ and `aeb_ttc`, the invented emergency-braking ego K11c's search runs against.
   braking. The time to collision is the box-to-box gap along the ego's heading over its speed,
   counted while the walker's box overlaps the ego's corridor (its width); the walker's own
   motion is not predicted. INVENTED: both numbers are ours, not a fitted or a standard
-  system's. The poses it reads are the entities' (the batch's own state, issue 130's frame).
+  system's. The poses it reads are the entities' (the batch's own state, issue 130's frame),
+  the ego's unless it is given another (`ego_pose`: its sensors', issue 204). The walker's is
+  always the truth: a debug pilot, `aeb_ttc (truth_debug)`, until issue 225.
 """
 import math
 
@@ -144,11 +146,14 @@ class AebTtc:
     # (obs["sensor_ok"]["top"] False) it keeps its last decision and starts no new one
     sensors = ("top",)
 
-    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL):
+    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL, ego_pose=None):
         from .faults import check_policy
         check_policy(run, self.name, self.sensors)
         c = run.c
         self.run, self.ego, self.walker = run, run.ego, walker
+        # issue 204: the ego's pose, (x, y, yaw, valid) per slot from the observation (numpy),
+        # e.g. its sensors' (search_run's SensedPose); None: the batch's own state, the truth
+        self.ego_pose = ego_pose
         self.ttc_s, self.decel = ttc_s, decel
         e, w = c.entities[run.ego], c.entities[walker]
         self.ebox = (e.cx, e.length, e.width)
@@ -163,14 +168,18 @@ class AebTtc:
         col = lambda k, i: obs[k][:, i].detach().cpu().numpy().astype(float)   # noqa: E731
         n = len(self.braking)
         v = col("v", self.ego)
-        ego = (col("x", self.ego), col("y", self.ego), col("yaw", self.ego),
-               *(np.full(n, float(b)) for b in self.ebox))
+        if self.ego_pose is None:
+            ex, ey, eyaw, valid = (col("x", self.ego), col("y", self.ego), col("yaw", self.ego),
+                                   np.ones(n, bool))
+        else:     # no pose yet (the filter not started): no new decision on that slot
+            ex, ey, eyaw, valid = self.ego_pose(obs)
+        ego = (ex, ey, eyaw, *(np.full(n, float(b)) for b in self.ebox))
         walker = (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
                   *(np.full(n, float(b)) for b in self.wbox))
         ok = (obs.get("sensor_ok") or {}).get("top")
         seen = (np.ones(n, bool) if ok is None
                 else np.asarray(ok.detach().cpu().numpy() if hasattr(ok, "detach") else ok,
                                 bool))
-        self.braking |= (ttc(ego, walker, v) < self.ttc_s) & seen
+        self.braking |= valid & (ttc(ego, walker, v) < self.ttc_s) & seen
         a = np.where(self.braking & (v > 0), -self.decel, 0.0)
         return commands(a)
