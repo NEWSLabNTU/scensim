@@ -1,6 +1,8 @@
 """scensim #198, plan tasks R1 and R5: `scensim.fault`, the command SSv2's
 CustomCommandAction runs, and the environment a run gives SSv2 for it."""
 
+import math
+
 import pytest
 
 from scensim import fault
@@ -8,7 +10,8 @@ from scensim import fault
 
 def test_a_dropout_line_parses():
     f = fault.parse(["sensor_dropout", "entity=ego", "sensor=top", "duration=1.5"])
-    assert f == {"kind": "sensor_dropout", "entity": "ego", "sensor": "top", "duration_s": 1.5}
+    assert f == {"kind": "sensor_dropout", "entity": "ego", "sensor": "top", "duration_s": 1.5,
+                 "value": None}
 
 
 @pytest.mark.parametrize("argv, why", [
@@ -59,6 +62,30 @@ def test_main_sends_the_fault_through_the_relay_and_exits_0(capsys):
     assert (entity, name) == ("ego", "sensor_fault") and timeout <= 5.0
     assert args["id"].startswith("r7-") and args["sensor"] == "top"
     assert args["kind"] == "sensor_dropout" and args["duration_s"] == 1.5
+    # a kind without a parameter: NaN, Fault.srv's none (the agent protocol writes it null)
+    assert math.isnan(args["value"])
+
+
+def test_main_sends_an_actuator_fault_with_its_value(capsys):
+    """scensim #196 R1: the target rides in `sensor` (Fault.srv's field) and the parameter in
+    `value`, the kind's default when the line gives none."""
+    c = FakeCommander()
+    line = ["brake_loss", "entity=ego", "target=brake.front", "remaining=0.3", "duration=2"]
+    assert fault.main(line, env=ENV, commander=c) == 0
+    (_, name, _, args), = c.sent
+    assert name == "sensor_fault"
+    assert (args["kind"], args["sensor"], args["value"], args["duration_s"]) == \
+        ("brake_loss", "brake.front", 0.3, 2.0)
+    c = FakeCommander()
+    fault.main(["steer_assist_loss", "entity=ego", "target=steering", "duration=1"], env=ENV,
+               commander=c)
+    assert c.sent[0][3]["value"] == 0.2
+
+
+def test_an_actuator_line_that_is_refused_exits_2_by_name(capsys):
+    line = ["drive_stuck", "entity=ego", "target=drive", "remaining=0.5", "duration=1"]
+    assert fault.main(line, env=ENV, commander=FakeCommander()) == 2
+    assert "remaining=: drive_stuck takes no parameter" in capsys.readouterr().err
 
 
 def test_a_refused_fault_exits_1_with_the_reason(capsys):
