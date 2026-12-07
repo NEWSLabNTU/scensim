@@ -1,10 +1,13 @@
 {
- "_note": "scensim #202: what results.not_evaluable says of each run here; scensim_sampler's and scripts/t3.py's copies of the check are pinned to the same answers",
+ "_note": "scensim #202, #234: what results.not_evaluable says of each run here; scensim_sampler's and scripts/t3.py's copies of the check are pinned to the same answers",
  "clean": null,
  "pose": "its simple pilot drove on the car's true pose (pose_source truth_debug: ego)",
  "debugopt": "its simple pilot drove on the car's true pose (debug option pilot_truth_pose)",
  "label": "labelled truth-fed (LABEL-truth-fed.md): its simple pilot drove on the car's true pose",
- "aeb": null,
+ "aeb": "a debug run, its pilot read the ground truth (aeb_ttc_truth_debug)",
  "noresult": null,
- "labelonly": "labelled truth-fed (LABEL-truth-fed.md): its simple pilot drove on the car's true pose"
+ "labelonly": "labelled truth-fed (LABEL-truth-fed.md): its simple pilot drove on the car's true pose",
+ "dloc": "a debug run, its pilot read the ground truth (direct_localization)",
+ "lead": "a debug run, its pilot read the ground truth (lead_truth_debug)",
+ "egostate": "a debug run, its pilot read the ground truth (direct_localization, ego_state_truth_debug)"
 }

@@ -1,0 +1,1 @@
+{"schema": "swb.result/1", "run_id": "egostate", "verdict": "failed", "debug": ["ego_state_truth_debug", "direct_localization"]}
