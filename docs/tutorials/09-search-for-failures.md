@@ -42,6 +42,11 @@ time to the crossing falls to `ttc_entry`. It then decides whether to take the g
 published gap-acceptance model.
 
 **The ego.** It is a point mass braking on time to collision (`aeb_ttc`), an invented pilot.
+It reads its own pose from its sensors: a GNSS receiver with the bridges' noise and the pose
+filter that seats use. It reads the walker's true box, because the batch has no sensed walker
+yet (issue 225). That makes every run a debug run, never an evaluation: `search_run.py` runs
+only from a project whose `testbench.yaml` says `purpose: debug` (`--project .`, this
+directory's), and it marks each outcome `aeb_ttc_truth_debug`.
 
 **The world.** It is a straight three-lane road, so no map data is needed.
 
@@ -67,7 +72,7 @@ while [ -n "$stage" ]; do
   run=runs/$(basename "$stage" .jsonl)
   python3 ../../scensim_batch/scripts/search_run.py --records "$stage" \
       --scenario cs1_walker_search.xosc --world straight_world.json \
-      --margin-k 1.0 --out "$run" > "$run.json"
+      --margin-k 1.0 --project . --out "$run" > "$run.json"
   stage=$(scensim-sample search next search --outcomes "$run/outcomes.jsonl" \
       | grep -o 'search/[a-z0-9]*\.jsonl' | tail -1)
 done
@@ -87,7 +92,7 @@ within 1e-9 m are the same level). Either way it still draws the fresh stage, bu
 then gives no rate (step 3).
 
 **Check**: the loop ends by itself after a few generations. `runs/` holds `g0` up to about
-`g6`, and `fresh`.
+`g5`, and `fresh`.
 
 ## 3. Read the estimate
 
@@ -96,8 +101,14 @@ scensim-sample search report search
 ```
 
 **Check**: the report says `stopped: the level reached the threshold`. The level falls from
-about 1.0 at g0 to 0 by g6. The fresh stage has 74 failures of 200: a rate of 0.0265, with an
-interval of [0.0163, 0.0367] and n_eff 24.
+about 1.0 at g0 to 0 by g5. The fresh stage has 64 failures of 200: a rate of 0.0135, with an
+interval of [0.0100, 0.0169] and n_eff 22.
+
+With `--pose-source truth_debug` (the ego on its true pose, a debug option), the same search
+takes another path: it reaches 0 by g6, and the fresh stage has 74 failures, a rate of 0.0265
+in [0.0163, 0.0367]. The pose itself changes little. On those same 200 fresh records the ego on
+its sensors fails 72 times, and only 2 records change outcome. The difference between the two
+rates comes mostly from the search path.
 
 The rate is the base distribution's failure probability. Each fresh record's weight (base
 over proposal, capped at 10) corrects for having drawn where failures are frequent. The
@@ -116,7 +127,7 @@ run it like a stage, and read it back:
 scensim-sample search next search --fallback mc 10000   # writes search/fallback.jsonl
 python3 ../../scensim_batch/scripts/search_run.py --records search/fallback.jsonl \
     --scenario cs1_walker_search.xosc --world straight_world.json \
-    --margin-k 1.0 --out runs/fallback > runs/fallback.json
+    --margin-k 1.0 --project . --out runs/fallback > runs/fallback.json
 scensim-sample search next search --outcomes runs/fallback/outcomes.jsonl
 scensim-sample search report search    # the fallback's rate, with an exact interval
 ```
@@ -137,7 +148,7 @@ for o in open('runs/fresh/outcomes.jsonl'):
 grep -F -f one.txt search/fresh.jsonl > one.jsonl
 python3 ../../scensim_batch/scripts/search_run.py --records one.jsonl \
     --scenario cs1_walker_search.xosc --world straight_world.json \
-    --margin-k 1.0 --out runs/one > runs/one.json
+    --margin-k 1.0 --project . --out runs/one > runs/one.json
 ```
 
 **Check**: the one row of `runs/one/outcomes.jsonl` has the same score, to the last digit,
@@ -170,8 +181,8 @@ that command exists, this step will use it.
 
 1. **Easy.** Change `seed: 11` to `seed: 12` in `cs1_search.yaml`, remove `search` and `runs`,
    and run again. Check: another estimate and interval. Compare the two intervals.
-2. **Medium.** Run step 2 without `--margin-k 1.0`. Check: g0 to g5's levels stay near 0.55,
-   and the level reaches 0 at g6.
+2. **Medium.** Run step 2 without `--margin-k 1.0`. Check: g0 to g9's levels stay near 0.55,
+   and the level reaches 0 at g10.
 3. **Open.** Replay the fresh stage's failures on a CARLA seat with `scensim run --replay`
    (Tutorial 1's testbench, on Town01). Check: whether they still fail there is the
    batch-to-seats gap.
@@ -181,6 +192,7 @@ that command exists, this step will use it.
 | Symptom | Fix |
 |---|---|
 | `ModuleNotFoundError: torch` | install PyTorch for the system Python; a CPU build suffices |
+| `... purpose: debug ..., until #225 lands` | pass `--project .` (this directory says `purpose: debug`) |
 | `<dir>: not empty` from `search_run.py` | a generation was run twice: remove `runs/<stage>` and run step 2 again |
 | `cs1_search.yaml: changed since the search started` | the spec was edited during a search: start again in a new directory |
 

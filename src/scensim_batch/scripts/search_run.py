@@ -88,6 +88,46 @@ def descriptors_for(records_path, given):
         raise SystemExit(str(e)) from None
 
 
+# issue 204: aeb_ttc reads the walker's true box (a debug pilot, as seats' aeb_ttc (truth_debug))
+# until issue 225 gives the batch a sensed walker; the ego's pose is its sensors' by default
+WALKER_TRUTH = "aeb_ttc reads the walker's true box (the batch has no sensed walker yet)"
+WALKER_ISSUE = 225
+
+
+def debug_marks(pose_source):
+    """The run's debug options (scensim.results.DEBUG_OPTIONS), as seats mark theirs."""
+    return ["aeb_ttc_truth_debug"] + (["pilot_truth_pose"] if pose_source == "truth_debug"
+                                      else [])
+
+
+class SensedEgo:
+    """issue 204: the ego's pose from its sensors, AebTtc's `ego_pose`: the GNSS receiver and
+    the pose filter per slot, a frame per call at the run's step (the first call is t = 0). The
+    point mass has no car spec: its antenna is at its reference point (lever 0), the receiver
+    the bridges' defaults; each slot's noise is drawn from its record's scenario seed."""
+
+    def __init__(self, run, records, step_time):
+        import torch
+        from scensim_batch.ego_pose import SensedPose
+        seeds = torch.tensor([int((x.get("seeds") or {}).get("scenario") or i)
+                              for i, x in enumerate(records)], dtype=torch.int64)
+        self.run, self.ego = run, run.ego
+        self.step_ns = int(round(step_time * 1e9))
+        self.k = 0
+        self.pose = SensedPose(seeds)
+
+    def __call__(self, obs):
+        import torch
+        f = lambda k: torch.as_tensor(obs[k][:, self.ego]).detach().cpu().to(  # noqa: E731
+            torch.float64)
+        x, y, yaw, v = f("x"), f("y"), f("yaw"), f("v")
+        t = torch.full(x.shape, self.k * self.step_ns, dtype=torch.int64)
+        self.k += 1
+        z = torch.zeros_like(x)      # the point mass: no height, no side slip, no yaw rate
+        e = self.pose(t, x, y, z, yaw, v, z, z)
+        return (e.x.numpy(), e.y.numpy(), e.yaw.numpy(), e.valid.numpy())
+
+
 def surrogate_system(world_path=None):
     """The surrogate's system under test by the claim's keys (issue 254): aeb_ttc on the point
     mass, no car spec, the world export's sha256, the batch and this checkout's commit."""
@@ -102,7 +142,7 @@ def surrogate_system(world_path=None):
         commit = None
     world = (hashlib.sha256(Path(world_path).read_bytes()).hexdigest()
              if world_path else None)
-    return {"pilot": {"kind": "aeb_ttc", "overlays": None, "autoware_overlay": None,
+    return {"pilot": {"kind": "aeb_ttc (truth_debug)", "overlays": None, "autoware_overlay": None,
                       "component": {"vehicle": "point mass (scensim_batch.pointmass)",
                                     "ttc_s": TTC, "decel": DECEL}},
             "car": None, "world": world,
@@ -111,7 +151,7 @@ def surrogate_system(world_path=None):
 
 def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker",
         margin_k=None, anchors=None, ttc_length=None, corridor=None, truth=False,
-        descriptors=None, world_path=None):
+        descriptors=None, world_path=None, project=None, pose_source=None):
     from sim_vehicle_ecu import batch as ecu_batch
     from scensim import truth as T
     from scensim_batch import core
@@ -121,6 +161,12 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     from scensim_batch.truth import TruthRecorder
 
     from scensim import search_seats
+    from scensim_batch import ego_pose
+    try:   # issue 204: a debug run until the walker is sensed (225); the ego on its sensors
+        ego_pose.require_debug(project, WALKER_TRUTH, WALKER_ISSUE)
+        pose_source = ego_pose.pose_source(project, pose_source)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     descriptors = search_seats.check_descriptors(descriptors or [])
     behaviours = [d for d in descriptors if d["kind"] == "behaviour"]
     if behaviours and not truth:
@@ -139,7 +185,8 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     # anchors: the map's resolved anchors, a car-follower's lane (092 K13 step v)
     r = core.BatchRun(c, world, PointMass(c.n), comp, step_time=step_time, anchors=anchors)
     r.reset()
-    pilot = AebTtc(r, names.index(walker))
+    pilot = AebTtc(r, names.index(walker), ego_pose=(
+        SensedEgo(r, records, step_time) if pose_source == "sensors" else None))
     # outcome.json names the scenario as the records do (the search spec's written path), so a
     # run's files do not depend on where this checkout is
     paths = {(x.get("scenario") or {}).get("path") for x in records}
@@ -207,6 +254,8 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     for x in rows:
         o = x["outcome"]
         o["system"] = system
+        o["debug"] = debug_marks(pose_source)          # issue 204, as a seat's result
+        o["pose_source"] = {"ego": pose_source}
         if descriptors:
             slot = out / "truth" / o["run"]
             try:   # a batch slot's truth is one episode's truth.jsonl (T.slot_outcome)
@@ -232,6 +281,7 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
                          f"sloped: closest gap + {margin_k} m per logit of decision margin"),
                "scored": "in the batch" + (", the export agreeing" if truth else ""),
                "outcomes": {o: ends.count(o) for o in sorted(set(ends))},
+               "debug": debug_marks(pose_source), "pose_source": {"ego": pose_source},
                "failed": sum(1 for x in rows if x["outcome"].get("failed")),
                "errors": sum(1 for x in rows if x["outcome"].get("error")),
                "seconds": round(time.time() - t0, 1),
@@ -317,7 +367,7 @@ class Ttc:
         return list(self.best)
 
 
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--records", required=True, help="a generation's records (JSONL)")
     ap.add_argument("--scenario", required=True)
@@ -344,7 +394,16 @@ def main(argv=None):
     ap.add_argument("--truth", action="store_true",
                     help="092 K11f: also export the batch's truth to <out>/truth/ (for K3's "
                          "replays and audits) and stop unless its score agrees with the batch's")
-    a = ap.parse_args(argv)
+    ap.add_argument("--project", help="issue 204: the project whose settings say purpose: debug "
+                    "(aeb_ttc reads the walker's true box until issue 225: a debug run)")
+    ap.add_argument("--pose-source", choices=("sensors", "truth_debug"), default="sensors",
+                    help="issue 204: the ego's pose: its sensors (GNSS and the pose filter, the "
+                         "default) or truth_debug (the true pose, marked pilot_truth_pose)")
+    return ap
+
+
+def main(argv=None):
+    a = parser().parse_args(argv)
     from scensim_batch.world_lanelet import LaneletWorld
     out = Path(a.out)
     if out.exists() and any(out.iterdir()):
@@ -356,7 +415,8 @@ def main(argv=None):
     descriptors = descriptors_for(a.records, a.descriptor)
     print(json.dumps(run(recs, a.scenario, world, out, a.steps, a.step_time, a.walker,
                          a.margin_k, anchors, a.ttc_length, a.corridor, a.truth,
-                         descriptors=descriptors, world_path=a.world)))
+                         descriptors=descriptors, world_path=a.world, project=a.project,
+                         pose_source=a.pose_source)))
     return 0
 
 
