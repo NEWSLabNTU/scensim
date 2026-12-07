@@ -269,3 +269,47 @@ def test_a_record_with_a_bad_value_or_approximation_is_refused():
     for bad in ({"value": "0.5"}, {"approximation": 3}):
         with pytest.raises(ResultError, match="faults"):
             RunResult("r", "passed", faults=[{**entry, **bad}]).to_json()
+
+
+# --- #251: a line the parser refuses is a refused fault, not a silent one ------------------------
+
+@pytest.mark.parametrize("argv, why", [
+    (["brake_fade", "entity=ego", "target=brake", "duration=2"], "brake_fade"),
+    (["brake_loss", "entity=ego", "target=brake.middle", "duration=2"], "brake.middle"),
+    (["drive_stuck", "entity=ego", "target=drive", "duration=2", "remaining=0.5"],
+     "takes no parameter"),
+])
+def test_a_refused_line_writes_its_attempt_and_exits_2(tmp_path, argv, why):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    sent = FakeCommander()
+    assert fault.main(argv, env=env, commander=sent) == 2
+    assert sent.sent == []
+    [a] = fault.attempts(tmp_path)
+    assert a["exit"] == 2 and why in a["message"] and a["id"].startswith("r7-")
+    assert a["kind"] == argv[0] and a["entity"] == "ego"
+
+
+def test_a_refused_line_makes_the_run_fault_refused_with_the_parsers_reason(tmp_path):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    fault.main(["brake_loss", "entity=ego", "target=brake.middle", "duration=2"], env=env,
+               commander=FakeCommander())
+    block, why = fault.check(fault.attempts(tmp_path), [])
+    assert why.kind == "fault_refused" and "brake.middle" in why
+    assert "never reached the relay" not in why
+    [f] = block
+    assert f["status"] == "refused" and f["kind"] == "brake_loss" and f["sensor"] == "brake.middle"
+    assert f["entity"] == "ego" and "its line was refused" in f["reason"]
+
+
+def test_a_line_without_words_still_leaves_an_attempt(tmp_path):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    assert fault.main([], env=env, commander=FakeCommander()) == 2
+    [a] = fault.attempts(tmp_path)
+    assert a["kind"] == "" and a["entity"] == "" and a["sensor"] == "" and a["exit"] == 2
+    _, why = fault.check([a], [])
+    assert why.kind == "fault_refused"
+
+
+def test_the_ledger_is_not_asked_about_an_entity_a_refused_line_did_not_name():
+    assert fault.ledger_entities([{"entity": "ego", "exit": 0}, {"entity": "", "exit": 2},
+                                  {"entity": "bg_av_1", "exit": 2}]) == ["ego"]
