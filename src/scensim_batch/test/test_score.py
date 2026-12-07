@@ -45,11 +45,12 @@ def _search_run():
 
 def _scored(path):
     """search_run's rows without what explore reads beside the score (issue 254: the system
-    and the descriptors) and the run's marks (issue 204: debug, pose_source), which the truth
+    and the descriptors) and the run's marks (issues 204, 225: debug, pose_source, walker_source), which the truth
     export's rows do not carry."""
     rows = [json.loads(x) for x in Path(path).read_text().splitlines()]
     return [dict(r, outcome={k: v for k, v in r["outcome"].items()
-                             if k not in ("system", "descriptors", "debug", "pose_source")})
+                             if k not in ("system", "descriptors", "debug", "pose_source",
+                                           "walker_source")})
             for r in rows]
 
 
