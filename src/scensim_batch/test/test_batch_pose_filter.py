@@ -10,7 +10,13 @@ reference through estimate_frame_ns: the same pose or None, in float64, within 1
 """
 import math
 import random
+import sys
 import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE.parents[1] / "scensim_agent"))
 
 try:
     import torch

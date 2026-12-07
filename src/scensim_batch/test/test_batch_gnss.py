@@ -8,7 +8,9 @@ index, never from a shared stream, so a replay of a record draws the same noise,
 the same alone or in any batch, and a reset slot starts its sequence again.
 """
 import math
+import sys
 import unittest
+from pathlib import Path
 
 try:
     import torch
@@ -17,6 +19,12 @@ except ImportError:
 
 NS = 1_000_000_000
 FRAME_NS = 50_000_000
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+# this checkout's sim_vehicle_spec (the gnss mount): Isaac's Python has no install of it
+SVS = Path(__file__).resolve().parents[2] / "sim_vehicle_spec"
+if str(SVS) not in sys.path:
+    sys.path.insert(0, str(SVS))
 LEVER = (0.797, 0.0, 1.80)
 
 
