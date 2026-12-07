@@ -67,7 +67,7 @@
 - **`multi_pilot`'s cut-in pilot drives on its car's own sensors** (#230). `pilots/cut_in.py`
   is now built on the simple pilot, with its hold-then-go policy kept. It learns where the ego
   is from the pose the ego's own agent reports through the relay, as a V2V message would carry
-  it. `multi_pilot` is an evaluation again. A `command` pilot with `vehicle_side: true` is now
+  it. `multi_pilot` is an evaluation again. A `command` pilot with `args: {vehicle_side: true}` is now
   also given what a `simple` pilot gets: robot_state_publisher with the car's description, and
   `--config` with the map directory, the simulator and the car. Without a vehicle side a
   `command` pilot is started as before.

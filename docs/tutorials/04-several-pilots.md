@@ -65,12 +65,12 @@ pilots:
     kind: command
     run: [python3, pilots/cut_in.py, --trigger-m, "40"]
     vehicle: tesla_model3                     # its car, on its own sensors
-    vehicle_side: true                        # the car's vehicle side, its domain
+    args: {vehicle_side: true}                # the car's vehicle side, its domain
     inputs: [map, sensors]
     lifetime: run                             # a fresh process per run
 ```
 
-The cut-in pilot has a vehicle side of its own (`vehicle_side: true`), so it drives on its
+The cut-in pilot has a vehicle side of its own (`args: {vehicle_side: true}`), so it drives on its
 car's own sensors, as the simple pilot does: the GNSS fix, the receiver's heading and the
 velocity report. It learns where the ego is the way a car with a vehicle-to-vehicle (V2V) radio
 would: from the pose that the ego's own agent reports through the relay, which for an Autoware
