@@ -217,7 +217,12 @@ class CorridorGap:
     lidar hit in its corridor (lidar_gap's), inf for none, as numpy. The sweep is cast from the
     ego's TRUE pose in the observation (`x`, `y`, `yaw`: physics, the sensor rides on the car)
     against every other entity's box; nothing else of the observation is read, and no pilot pose
-    enters it (lidar_gap is in base_link)."""
+    enters it (lidar_gap is in base_link).
+
+    OPEN (#225): which world frame of the observation matches the cloud seats' pilot reads at
+    the same step is not pinned yet; it waits for a seats lidar capture (town01_pedestrian with
+    the lidar topic and the truth, GPU1's queue) and a test pinning it. Until then the sweep
+    sees the observation's own frame."""
 
     def __init__(self, run, spec, dtype=torch.float32, device="cpu", seeds=None, **noise):
         c = run.c
