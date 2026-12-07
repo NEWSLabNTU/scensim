@@ -260,6 +260,38 @@ def start_plus(c, k):
 
 
 @unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class AnEndedSlot(unittest.TestCase):
+    """#254: a slot whose storyboard has ended (exitSuccess, exitFailure) keeps its clock where
+    it ended, which may be inside a fault's window; the batch still steps it. It gets no fault
+    and no count from its end on: `affected` covers only the steps the slot ran. A sensor's
+    mask is the same: an ended slot's sensors read ok."""
+
+    def end_slot_0(self, line, k=5, more=10):
+        c = compiled(line, recs=({"values": {}}, {"values": {}}))
+        spy = Spy(c.n)
+        run, _, _, _ = drive(c, spy, steps=start_plus(c, k))
+        run.storyboard.outcome[0] = 1          # slot 0's storyboard ends here (a success)
+        spy.seen.clear()
+        obs = []
+        for _ in range(more):
+            obs.append(run.step(cmds(2, 0.0), DT))
+        return run, spy, obs
+
+    def test_its_actuator_fault_and_count_stop_at_its_end(self):
+        run, spy, _ = self.end_slot_0(BRAKE)
+        key = ("brake_loss", "brake.front")
+        self.assertEqual(run.faults.affected[key].tolist(), [5, 15])
+        for f in spy.seen:
+            self.assertIsNotNone(f)                       # slot 1 is still in its window
+            self.assertEqual(f["brake_factor"][:, 0].tolist(), [1.0, 0.3])
+
+    def test_its_sensor_reads_ok_from_its_end(self):
+        _, _, obs = self.end_slot_0("sensor_dropout entity=ego sensor=top duration=1")
+        for o in obs:
+            self.assertEqual(o["sensor_ok"]["top"].tolist(), [True, False])
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
 class Scalar(unittest.TestCase):
     """The onset matches the scalar path: aib's fault gate (seats on Isaac), told the frame the
     fault was asked at (the start tick's time) and asked each step at the time it steps to,
