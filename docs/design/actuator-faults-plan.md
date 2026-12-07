@@ -1,25 +1,27 @@
 # Actuator faults: the implementation plan (#196)
 
 For [actuator-faults.md](actuator-faults.md), scope A (the user, 2026-12-07). 133 approved this plan
-on 2026-12-07 with four changes, folded in below: the landing route (section 1), `value` as null in
+on 2026-12-07 with four changes, folded in below: the landing route (section 1, as corrected), `value` as null in
 result.json (R3), the held values' edges (E1, C2) and the no-fault twin's seed (section 3).
 
 Every task is red first: the failing test lands before the change that makes it pass.
 
 ## 1. Landing route
 
-The route 243 used for #237:
+#198's route. 133 first proposed #237's same-SHA fast-forward, then corrected it: component mains
+sit behind merge queues that rebase, so a landed SHA is never the branch's.
 
-1. Each component's work stays on its issue branch, `issue-196-actuator-faults`, with a draft PR for its
-   own CI. Nothing is merged to a component's main yet.
-2. scensim's branch pins those branch SHAs, and every component's `deps/` pins them too. Before the
-   gate, a check_pins replica runs over every component's `deps/` against scensim's pins. #237 found
-   that scensim_isaac_world's `deps/autoware_isaac_bridge` needed a move as well.
-3. One stack gate (`just gate`) runs on scensim's branch head.
-4. After it passes, each component's main is fast-forwarded to the gated SHA, bottom-up:
-   autoware_sim_vehicle, sim_vehicle_ecu, autoware_isaac_bridge, scensim_isaac_world,
-   autoware_carla_bridge, scensim_carla_world. Each is checked with
-   `git branch -r --contains <sha>` (it must list `origin/main`). Then scensim's PR is enqueued.
+1. Each component PR goes through its own merge queue, bottom-up: autoware_sim_vehicle,
+   sim_vehicle_ecu, autoware_isaac_bridge, autoware_carla_bridge.
+2. As each one lands, its dependants' `deps/` move to the landed SHA:
+   - autoware_isaac_bridge and autoware_carla_bridge follow autoware_sim_vehicle and
+     sim_vehicle_ecu;
+   - scensim_isaac_world and scensim_carla_world follow them in turn, as pin-only PRs through
+     their own queues.
+3. scensim's branch pins every landed SHA.
+4. A check_pins replica runs over every component's `deps/` against scensim's pins. #237 found that
+   scensim_isaac_world's `deps/autoware_isaac_bridge` needed a move too.
+5. The stack gate (`just gate`) runs on scensim's head, then scensim's PR goes into its queue.
 
 ## 2. Pull requests
 
