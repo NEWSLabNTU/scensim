@@ -243,6 +243,29 @@ class Resolve(unittest.TestCase):
                 with self.assertRaisesRegex(RES.AnchorError, why):
                     self.resolved(d, f"exit_n: {{lanelets: [1, 2]}}\ncurves:\n  {curves}")
 
+    def test_a_curves_apex_is_the_middle_of_its_tightest_stretch(self):
+        """093 D2: the apex is the middle of the stretch whose 2 m windows turn within 1 % of
+        the tightest (a circular arc's middle); x, y and heading are the lane's there. exit_n's
+        quarter circle starts at s 20 and is 10 pi / 2 long; a straight has no apex."""
+        arc_end = 20.0 + 10.0 * math.pi / 2
+        lanes = "exit_n: {lanelets: [1, 2]}\ncurves:\n  bend: {lane: exit_n, from_s: 15.0, " \
+                "to_s: 35.0}\n  flat: {lane: exit_n, from_s: 2.0, to_s: 18.0}"
+        with tempfile.TemporaryDirectory() as d:
+            d, export, doc = self.resolved(d, lanes)
+            bend, flat = doc["anchors"]["bend"], doc["anchors"]["flat"]
+            lane = doc["anchors"]["exit_n"]
+            self.assertAlmostEqual(bend["apex_s"], (20.0 + arc_end) / 2, delta=0.3)
+            x, y, h = A.lane_point(lane, bend["apex_s"])
+            self.assertAlmostEqual(bend["apex_x"], x, places=9)
+            self.assertAlmostEqual(bend["apex_y"], y, places=9)
+            self.assertAlmostEqual(bend["apex_heading"],
+                                   A.env({"exit_n": lane})[1]["anchor.exit_n.heading"](
+                                       bend["apex_s"]), places=9)
+            # a quarter circle about (20, 10): its middle at 45 degrees
+            self.assertAlmostEqual(bend["apex_heading"], math.pi / 4, delta=0.03)
+            for k in ("apex_s", "apex_x", "apex_y", "apex_heading"):
+                self.assertIsNone(flat[k])
+
     def test_a_region_is_a_polygon_and_where_lanes_cross_it(self):
         lanes = "exit_n: {lanelets: [1, 2]}\n  north: {lanelets: [4]}\nregions:\n" \
                 "  box: {polygon: [[5, -2], [15, -2], [15, 2], [5, 2]]}"
