@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Label the runs whose simple pilot drove on the car's true pose (scensim issue 202).
+"""Label the runs whose pilot drove on the car's true pose (scensim issues 202, 229).
 
     scripts/label_truth_fed.py <dir>... [--dry-run] [--list <file.md>]
 
@@ -9,9 +9,11 @@ gets a LABEL-truth-fed.md beside its result.json, and every scensim tool that ci
 evaluation (scensim.results.not_evaluable) refuses a labelled one. The run's own files are not
 touched, and an existing label is never overwritten.
 
-A run is truth-fed when its result.json (found anywhere under the directories given) has no
+A run is truth-fed when its result.json (found anywhere under the directories given) is not
+already marked a debug run (`debug: [pilot_truth_pose]`) and either one of its pilots is a
+`carla_basic` one (CARLA's BasicAgent on CARLA's true state, issue 229), or it has no
 `pose_source` (results from after issue 202 say where each pilot's pose came from) and one of
-its pilots is a `simple` one, or names `ground_truth` among its inputs (a launch pilot running
+its pilots is a `simple` one or names `ground_truth` among its inputs (a launch pilot running
 simple_pilot). --list writes the labelled runs as a Markdown list, for the issue.
 """
 import argparse
@@ -30,8 +32,13 @@ def why(run_dir):
         r = json.loads((Path(run_dir) / "result.json").read_text())
     except (OSError, ValueError):
         return None
-    if not isinstance(r, dict) or "pose_source" in r:
-        return None
+    if not isinstance(r, dict) or "pilot_truth_pose" in (r.get("debug") or []):
+        return None   # already marked a debug run (issues 202, 229)
+    for entity, p in sorted((r.get("pilots") or {}).items()):
+        if isinstance(p, dict) and p.get("kind") == "carla_basic":
+            return f"pilot {entity}: kind carla_basic, CARLA's true state (issue 229)"
+    if "pose_source" in r:
+        return None   # after issue 202: its own record says where each pose came from
     for entity, p in sorted((r.get("pilots") or {}).items()):
         if not isinstance(p, dict):
             continue
@@ -62,10 +69,10 @@ def label(run_dir, reason, day):
         return False
     p.write_text(
         "# Truth-fed run\n\n"
-        "This run's simple pilot drove on the car's true pose (the simulator's ground truth), "
-        "not on the car's own sensors. That was the simple pilot's only mode before scensim "
-        "#202. The run is kept as it is; it is not an evaluation, and scensim's tools refuse "
-        "to cite it as one.\n\n"
+        "This run's pilot drove on the car's true pose (the simulator's ground truth), not on "
+        "the car's own sensors, before scensim #202 and #229 marked such runs as debug runs. "
+        "The run is kept as it is; it is not an evaluation, and scensim's tools refuse to cite "
+        "it as one.\n\n"
         f"- Why: {reason}\n"
         f"- Labelled: {day} (scripts/label_truth_fed.py)\n")
     return True

@@ -490,6 +490,7 @@ def own_car_args(car: dict, kind: str, sim: str) -> dict:
 aeb_truth_debug = projectmod.aeb_truth_debug
 # issue 202: a simple pilot on the car's true pose (scensim.project's)
 pose_truth_debug = projectmod.pose_truth_debug
+pilot_inputs = projectmod.pilot_inputs
 
 
 def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
@@ -1093,7 +1094,8 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
                                "pose estimator's topic); drop isaac.ego, or drop "
                                "direct_localization (issue 195)")
         if direct or any((b.kind in GROUND_TRUTH_KINDS and pose_truth_debug(b.spec, project))
-                         or "ground_truth" in (b.spec.get("inputs") or []) for b in sided):
+                         or "ground_truth" in pilot_inputs({**b.spec, "kind": b.kind})
+                         for b in sided):
             isaac_ego = {"path": str(stack_dir / ISAAC_EGO),
                          "config": isaac_ego_with_ground_truth(pose_estimate=direct)}
             ego = isaac_ego["path"]
@@ -1244,7 +1246,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
                                      "runtime": str(zenoh_host.get("runtime") or "")}}
                           if rmw == "zenoh" else {}),
                        "vehicle": b.spec.get("vehicle"),
-                       "inputs": b.spec.get("inputs") or [],
+                       "inputs": pilot_inputs({**b.spec, "kind": b.kind}),
                        "ready": ready_command(b.spec, b.entity,
                                               f"tcp://localhost:{s.relay_port}"),
                        "spec": b.spec,

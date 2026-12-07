@@ -567,12 +567,28 @@ POSE_TRUTH_TAIL = (" (a debug pilot); a run refuses it unless the testbench says
 POSE_TRUTH_REFUSAL = "pose_source truth_debug drives on the car's true pose" + POSE_TRUTH_TAIL
 
 
+# Issue 229 (the user's ruling): what a kind reads whatever its spec says. carla_basic is
+# CARLA's BasicAgent on the simulator's own state of the car and of the actors around it.
+KIND_INPUTS = {"carla_basic": ("ground_truth",)}
+
+
+def pilot_inputs(spec) -> list:
+    """A pilot's inputs: its spec's `inputs`, then what its kind reads (KIND_INPUTS)."""
+    spec = spec or {}
+    declared = list(spec.get("inputs") or [])
+    return declared + [i for i in KIND_INPUTS.get(spec.get("kind"), ()) if i not in declared]
+
+
 def truth_reason(spec, project):
     """Issue 202: how a pilot would get the car's true pose (a simple pilot's pose_source
-    truth_debug; any pilot's inputs [ground_truth], 133's ruling (c)), or None."""
+    truth_debug; any pilot's inputs [ground_truth], 133's ruling (c); a kind that reads the
+    truth, issue 229), or None."""
     if pose_truth_debug(spec, project):
         return "pose_source truth_debug drives on the car's true pose"
-    if "ground_truth" in ((spec or {}).get("inputs") or []):
+    if (spec or {}).get("kind") == "carla_basic":
+        return ("kind carla_basic drives on CARLA's true state of the car (its inputs are "
+                "[ground_truth], issue 229)")
+    if "ground_truth" in pilot_inputs(spec):
         return "inputs [ground_truth] gives the pilot the car's true pose"
     return None
 
