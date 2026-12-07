@@ -1,0 +1,3 @@
+# issue 204: the task reads truth it has no sensor for yet (#227 the lead, #226 MuSHR),
+# so it runs only from a project whose settings say purpose: debug
+purpose: debug

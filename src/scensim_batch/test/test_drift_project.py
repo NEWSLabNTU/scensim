@@ -91,5 +91,26 @@ class ProjectDir(unittest.TestCase):
         self.assertNotIn("scenarios\" / \"projects", src)
 
 
+
+@unittest.skipIf(D is None, "no torch or no Isaac Lab")
+class TheTrueStateIsDebugOnly(unittest.TestCase):
+    """Issue 204: the drift task observes the car's true state (mushr_nano's spec has no
+    sensors, #226), so it resolves only in a project whose settings say purpose: debug, and its
+    cfg names the mark."""
+
+    def test_a_debug_project_resolves_with_its_mark(self):
+        c = cfg(project_dir=str(FIXTURE))
+        D.MushrDriftRLEnvCfg.resolve(c)
+        self.assertEqual(c.debug, ["ego_state_truth_debug"])
+
+    def test_an_evaluation_project_is_refused_naming_the_issue(self):
+        import shutil
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(FIXTURE / "scenarios", Path(d) / "scenarios")
+            with self.assertRaisesRegex(ValueError, r"purpose: debug.*#226"):
+                D.MushrDriftRLEnvCfg.resolve(cfg(project_dir=d))
+
+
 if __name__ == "__main__":
     unittest.main()
