@@ -131,3 +131,50 @@ def test_in_a_debug_testbench_it_starts_marked(host):
     pilots = [{"entity": "ego", "spec": _bound(d).spec}]
     assert run.debug_options(pilots, d) == ["pilot_truth_pose"]
     assert run.pose_sources(pilots, d) == {}   # not a simple pilot: no pose_source of its own
+
+
+# --- issue 229 (the user's ruling, through 133): carla_basic drives on CARLA's true state ------
+
+TB_BASIC = ("simulator: carla\nassets: []\n{purpose}pilots:\n  ego: {{kind: carla_basic, "
+            "vehicle: tesla_model3{inputs}}}\n")
+
+
+def _basic_project(host, purpose=None, inputs=""):
+    from test_project import make
+    return make(host["tmp"], TB_BASIC.format(
+        purpose=f"purpose: {purpose}\n" if purpose else "", inputs=inputs))
+
+
+@pytest.mark.parametrize("spec,want", [
+    ({"kind": "carla_basic"}, ["ground_truth"]),
+    ({"kind": "carla_basic", "inputs": ["map"]}, ["map", "ground_truth"]),
+    ({"kind": "carla_basic", "inputs": ["ground_truth"]}, ["ground_truth"]),
+    ({"kind": "simple", "inputs": ["map", "sensors"]}, ["map", "sensors"]),
+    ({"kind": "autoware"}, []),
+    (None, []),
+])
+def test_a_kinds_inputs_include_what_the_kind_reads(spec, want):
+    assert project.pilot_inputs(spec) == want
+
+
+def test_carla_basic_is_refused_outside_a_debug_testbench(host):
+    d = _basic_project(host)
+    assert project.pilot_truth(_bound(d).spec, d)
+    with pytest.raises(stack.StackRefused) as e:
+        stack.pilot_entry(_bound(d), d, CTX)
+    assert str(e.value) == (
+        "pilots.ego (ego): kind carla_basic drives on CARLA's true state of the car (its inputs "
+        "are [ground_truth], issue 229) (a debug pilot); a run refuses it unless the testbench "
+        "says purpose: debug (issue 202)")
+    from test_project import scenario_checks
+    assert [f for f in scenario_checks(d) if "kind carla_basic" in f.what and not f.note]
+
+
+def test_carla_basic_in_a_debug_testbench_starts_marked(host):
+    d = _basic_project(host, purpose="debug")
+    stack.pilot_entry(_bound(d), d, CTX)
+    pilots = [{"entity": "ego", "spec": _bound(d).spec}]
+    assert run.debug_options(pilots, d) == ["pilot_truth_pose"]
+    from test_project import scenario_checks
+    notes = [f for f in scenario_checks(d) if "kind carla_basic" in f.what]
+    assert notes and all(f.note for f in notes)
