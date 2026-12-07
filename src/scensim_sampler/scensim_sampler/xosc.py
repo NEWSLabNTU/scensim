@@ -17,6 +17,8 @@ from . import dist, plugins
 from .dist import SpecError
 from .plugins.independent import Independent
 
+OCCLUDER = "scensim.occluder."   # 093 D2: <name> = <lane anchor>:<entity>
+
 INTEGER = ("integer", "int", "unsignedInt", "unsignedShort")
 TYPES = INTEGER + ("double", "string", "boolean", "dateTime")
 
@@ -179,7 +181,75 @@ class Scenario:
                 if r and r.startswith("$") and r[1:] not in self.parameters:
                     raise SpecError(f"{where}: param:{r[1:]} is not a declared parameter")
             self.anchor_bindings[param] = v.strip()
+        # scensim.occluder.<name> = <lane anchor>:<entity> (093 D2): an occluder anchor of
+        # that entity's box where its Init puts it
+        self.occluders = self._occluders(root, path)
         self.is_distribution = root.find("ParameterValueDistribution") is not None
+
+    def _occluders(self, root, path):
+        out = {}
+        for k, v in self.properties.items():
+            if not k or not k.startswith(OCCLUDER):
+                continue
+            name, where = k[len(OCCLUDER):], f"{path}: FileHeader {k}"
+            lane, sep, entity = (v or "").strip().partition(":")
+            if not (name and sep and lane.strip() and entity.strip()):
+                raise SpecError(f"{where} = {v!r}: <lane anchor>:<entity>")
+            lane, entity = lane.strip(), entity.strip()
+            obj = next((o for o in root.findall("Entities/ScenarioObject")
+                        if o.get("name") == entity), None)
+            if obj is None:
+                raise SpecError(f"{where}: no entity {entity!r} in the scenario")
+            box = next((b for b in (obj.find(t + "/BoundingBox") for t in
+                                    ("Vehicle", "MiscObject", "Pedestrian")) if b is not None),
+                       None)
+            if box is None:
+                raise SpecError(f"{where}: entity {entity} needs an inline BoundingBox (a "
+                                "catalog entity's is not read yet)")
+            c, d = box.find("Center"), box.find("Dimensions")
+            center = [_float(c, a, where) for a in ("x", "y", "z")]
+            dims = [_float(d, a, where) for a in ("length", "width", "height")]
+            init = [pa for pr in root.findall("Storyboard/Init/Actions/Private")
+                    if pr.get("entityRef") == entity for pa in pr.findall("PrivateAction")]
+            lp = next((x for pa in init
+                       for x in pa.findall("TeleportAction/Position/LanePosition")), None)
+            if lp is None:
+                raise SpecError(f"{where}: entity {entity} has no Init TeleportAction to a "
+                                "LanePosition, which places its box on the lane")
+            for pa in init:
+                for t in pa.findall("LongitudinalAction/SpeedAction/SpeedActionTarget/"
+                                    "AbsoluteTargetSpeed"):
+                    if self._number(t.get("value"), where) != 0.0:
+                        raise SpecError(f"{where}: entity {entity}: its Init moves it (an "
+                                        f"AbsoluteTargetSpeed of {t.get('value')}); an occluder "
+                                        "stands still")
+            off_text = (lp.get("offset") or "0").strip()
+            offset_param = off_text[1:] if off_text.startswith("$") else None
+            offset = self._number(off_text, where)
+            h = 0.0
+            o = lp.find("Orientation")
+            if o is not None:
+                if (o.get("type") or "relative") != "relative":
+                    raise SpecError(f"{where}: entity {entity}: a relative Orientation (to the "
+                                    f"lane), not {o.get('type')!r}")
+                h = self._number(o.get("h") or "0", where)
+            out[name] = {"kind": "occluder", "lane": lane, "entity": entity, "center": center,
+                         "dimensions": dims, "offset": offset, "offset_param": offset_param,
+                         "h": h}
+        return out
+
+    def _number(self, text, where):
+        """A literal number, or a declared parameter's value."""
+        text = (text or "").strip()
+        if text.startswith("$"):
+            p = self.parameters.get(text[1:])
+            if p is None:
+                raise SpecError(f"{where}: {text} is not a declared parameter")
+            text = p[1]
+        try:
+            return float(text)
+        except (TypeError, ValueError):
+            raise SpecError(f"{where}: {text!r} is not a number") from None
 
     def cell_source(self, attribute, derived_ok=()):
         """Where a cell attribute's value comes from: ("knob", parameter), ("parameter", name),
