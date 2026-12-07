@@ -57,8 +57,14 @@ class SensedPose:
         self.filter = BatchPoseFilter(len(seeds), lever=lever, mount_yaw=mount_yaw,
                                       dtype=dtype, device=self.gnss.device)
 
-    def reset(self, mask):
-        self.filter.reset(mask.to(self.gnss.device))
+    def reset(self, mask, seeds=None):
+        """Forget the masked slots' filters; `seeds` [N], when given, the masked slots' new
+        receiver seeds (a new episode, a new noise draw)."""
+        mask = mask.to(self.gnss.device)
+        self.filter.reset(mask)
+        if seeds is not None:
+            self.gnss.seeds = torch.where(mask, seeds.to(self.gnss.device, torch.int64),
+                                          self.gnss.seeds)
 
     def __call__(self, t_ns, x, y, z, yaw, v, v_lat, yaw_rate):
         r = self.gnss.measure(t_ns, x, y, z, yaw)

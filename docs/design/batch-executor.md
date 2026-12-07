@@ -1198,3 +1198,35 @@ reference, and every torch form is held to it on the CPU.
 - **Not ported.** The V2I predictions (no NPC reads them). A pedestrian's response to lights:
   SSv2's pedestrian tree has no StopAtTrafficLight. The ego's response: its pilot reads lights
   through its own stack.
+
+## 17. The ego's pose from its sensors (issue 204; built 2026-12-07)
+
+The batch's ego reads its pose through its own sensors, the counterpart of the seats' rule
+(issue 202). The rule and its parts are in `scensim_batch.ego_pose`.
+
+- **The receiver.** `scensim_batch.gnss.GnssModel` gives each slot a fix of its antenna
+  (gnss_link) and the receiver's dual-antenna heading. It runs at the spec's 10 Hz, on the
+  frames whose stamp is a multiple of 100 ms, with the bridges' defaults: 0.02 m horizontal and
+  0.04 m vertical noise, 0.2 deg on the heading, no bias. The noise is a counter-based draw from
+  (the slot's seed, the fix's index, the component). A replay draws the same noise, and a slot
+  draws the same alone or in any batch. The mount comes from the vehicle's spec
+  (`gnss.mount`).
+- **The filter.** `scensim_batch.pose_filter.BatchPoseFilter` is the seats' pose filter (#202,
+  with #218's timing) in torch, held to the scalar one frame by frame within 1e-12. Frame k
+  folds in the velocity reports stamped up to k and the fixes and headings stamped before k.
+  It gives no pose until it starts: from a fix with a heading within 0.2 s, or else from 2 m
+  of motion above 1 m/s.
+- **The rule.** `pose_source` is `sensors` by default. `truth_debug` (the batch's own state)
+  is allowed only when the project's `testbench.yaml` says `purpose: debug`, and its runs are
+  marked `pilot_truth_pose`. A part that reads the truth and has no sensed form yet is refused
+  outside `purpose: debug`, naming its issue (`require_debug`), and its runs are marked:
+  - search_run's `aeb_ttc` reads the walker's true box: `aeb_ttc_truth_debug`, until #225;
+  - the leadbrake task's lead terms (gap, closing speed, the lead's acceleration) are the
+    lead's true state: `lead_truth_debug`, until #227 (which reuses #225's sensor);
+  - the drift task observes the car's true state, because `mushr_nano`'s spec describes no
+    sensors: `ego_state_truth_debug`, until #226.
+- **Where it applies.** search_run's ego uses `--pose-source` (its rows carry `debug` and
+  `pose_source`). The leadbrake task observes the ego's y, yaw, speed and yaw rate through
+  `LB.SensedEgo`; its terminations and rewards still read the truth, because they judge the
+  episode. Each episode gets its own noise draw, and before the filter starts the task sees y 0
+  and yaw 0, the lane's centre line where every episode starts.

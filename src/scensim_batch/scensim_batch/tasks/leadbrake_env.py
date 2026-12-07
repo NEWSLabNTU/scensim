@@ -54,6 +54,11 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
     engine_name: str = "B"
     # the task's project (scensim #134): its scenarios/, read by leadbrake.project; no default
     project_dir: str = ""
+    # issue 204: the ego's observed pose, its sensors (the GNSS receiver and the pose filter,
+    # LB.SensedEgo) or truth_debug (only under purpose: debug); `debug`, the run's marks, set by
+    # resolve (lead_truth_debug: the lead's terms are its true state until issue 227)
+    pose_source: str = "sensors"
+    debug: list = None
 
     def __post_init__(self):
         super().__post_init__()
@@ -99,6 +104,7 @@ class LeadBrakeEnvCfg(ScensimEnvCfg):
         self.catalogs = {"vehicles": str(root / "catalogs" / "vehicles.xosc")}
         self.world_factory = LB.straight_world
         self._resolve_pool(LB.project(self.project_dir) / "scenarios")
+        self.pose_source, self.debug = LB.observation_marks(self.project_dir, self.pose_source)
         if self.train_headway not in ("record", "stock"):
             raise ValueError(f"train_headway {self.train_headway!r}: record or stock")
         if self.row not in ("joints", "ecu"):
@@ -136,6 +142,10 @@ class LeadBrakeEnv(ScensimEnv):
     def __init__(self, cfg, render_mode=None, **kwargs):
         if hasattr(cfg, "resolve"):     # the trainer's arguments set: the project required
             cfg.resolve()
+        # issue 204: the ego as the policy sees it (before the base class's first reset)
+        self.sensed = (LB.SensedEgo(cfg.scene.num_envs, seed=int(cfg.seed or 0),
+                                    device=cfg.sim.device)
+                       if cfg.pose_source == "sensors" else None)
         super().__init__(cfg, render_mode, **kwargs)
         n, dev = self.num_envs, self.device
         self.lead = self.compiled.index("lead")
@@ -218,6 +228,17 @@ class LeadBrakeEnv(ScensimEnv):
         r = T(d.root_ang_vel_b)[:, 2]
         return pos[:, 0] - LB.EGO_S, pos[:, 1], yaw, v, r     # s from the ego's start, as stock
 
+    def _ego_observed(self):
+        """Issue 204: the ego as the policy observes it: y, yaw, speed and yaw rate through its
+        sensors (LB.SensedEgo, a frame per observation at the episode's time), or _ego()'s with
+        pose_source truth_debug. Terminations and rewards keep reading the truth (_ego)."""
+        s, y, yaw, v, r = self._ego()
+        if self.sensed is None:
+            return s, y, yaw, v, r
+        t = self.episode_length_buf.to(torch.int64) * int(round(self.step_dt * 1e9))
+        y, yaw, v, r = self.sensed(t, s, y, yaw, v, r)
+        return s, y, yaw, v, r
+
     def _lead(self):
         """The lead's rear along the route from the ego's start, its speed and acceleration (the
         step's world: BatchRun's observation after the physics)."""
@@ -239,7 +260,7 @@ class LeadBrakeEnv(ScensimEnv):
     # --- observations (stock's obs_ego, obs_lead, last_action) ----------------------------------
 
     def _get_observations(self):
-        _, y, yaw, v, r = self._ego()
+        _, y, yaw, v, r = self._ego_observed()
         lead = self._lead()
         _, lv, la = lead
         obs = torch.cat([torch.stack([v, r, y, yaw], 1),
@@ -288,6 +309,10 @@ class LeadBrakeEnv(ScensimEnv):
 
     def _reset_idx(self, env_ids):
         super()._reset_idx(env_ids)
+        if self.sensed is not None:           # issue 204: a new episode, a new filter and draw
+            mask = torch.zeros(self.num_envs, dtype=torch.bool)
+            mask[torch.as_tensor(env_ids, dtype=torch.long).cpu()] = True
+            self.sensed.reset(mask)
         self.raw[env_ids] = 0.0
         self.proc[env_ids] = 0.0
         self.s_prev[env_ids] = 0.0
