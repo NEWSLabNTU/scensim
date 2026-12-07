@@ -162,7 +162,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `command_foreign` | under lockstep, a process other than the run's attachments sent commands for a commanded entity, or an entity passed to another sender: a leftover attachment, say (`commands` below; scensim #178) |
 | `pilot_lag` | a pilot in lockstep missed a frame: its control was not applied before the frame was answered, or it was computed on late inputs (`pilots.<entity>.lockstep`: `frames`, `misses`, `not_started` (frames before the pilot's first command, not misses), `input_misses`, `wait_ms` p50/p95/max; scensim #201) |
 | `knob_profile` | a knob profile the world did not follow within its tolerance, or whose read-back the gap trace lacks |
-| `fault_refused` | a sensor or actuator fault the scenario asked for did not happen: the vehicle side or the relay refused it, or the call never reached the relay (`faults` below; scensim #198, #196) |
+| `fault_refused` | a sensor or actuator fault the scenario asked for did not happen: the vehicle side or the relay refused it, `scensim.fault` refused its line, or the call never reached the relay (`faults` below; scensim #198, #196, #251) |
 
 `debug` is present on a debug run only: the debug options its stack had, today
 `["direct_localization"]` (the autopilot was given the true pose). Its verdict is judged as any
@@ -218,8 +218,12 @@ present and `null` where they do not apply, a sensor fault's both:
 | `approximation` | what the simulator does in the fault's place, where the vehicle side names it: CARLA's, which acts on its one throttle, brake and steer (`throttle x remaining`, ...); `null` on Isaac, where the fault acts in the car's ECU |
 
 The run reads the calls from `scensim_fault.jsonl` and their outcome from the relay's ledger. A
-refused fault, or a call the relay never saw (`scensim.fault` could not reach it, say), makes
-the run an error run, `fault_refused`: the scenario did not happen as written.
+refused fault, a call the relay never saw (`scensim.fault` could not reach it, say), or a line
+`scensim.fault` itself refused (an unknown kind or target, a value out of range, a parameter on
+a kind that takes none: its entry's `reason` is `its line was refused: ...`, with the kind,
+entity and target as far as the line gave them, else `""`, and `duration_s` `null` when the line
+gave none; scensim #251) makes the run an error run, `fault_refused`: the scenario did not
+happen as written.
 
 ## The timeline
 

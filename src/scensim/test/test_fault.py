@@ -313,3 +313,17 @@ def test_a_line_without_words_still_leaves_an_attempt(tmp_path):
 def test_the_ledger_is_not_asked_about_an_entity_a_refused_line_did_not_name():
     assert fault.ledger_entities([{"entity": "ego", "exit": 0}, {"entity": "", "exit": 2},
                                   {"entity": "bg_av_1", "exit": 2}]) == ["ego"]
+
+
+def test_a_refused_lines_record_is_strict_json(tmp_path):
+    import json
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    for argv in (["sensor_dropout", "entity=ego", "sensor=top", "duration=nan"],
+                 ["sensor_dropout", "entity=ego", "sensor=top", "duration=x"], []):
+        fault.main(argv, env=env, commander=FakeCommander())
+    block, _ = fault.check(fault.attempts(tmp_path), [])
+
+    def no(c):
+        raise ValueError(f"not JSON: {c}")
+    json.loads(json.dumps(block), parse_constant=no)
+    assert [f["duration_s"] for f in block] == [None, None, None]
