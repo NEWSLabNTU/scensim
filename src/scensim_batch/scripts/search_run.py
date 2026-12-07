@@ -88,16 +88,26 @@ def descriptors_for(records_path, given):
         raise SystemExit(str(e)) from None
 
 
-# issue 204: aeb_ttc reads the walker's true box (a debug pilot, as seats' aeb_ttc (truth_debug))
-# until issue 225 gives the batch a sensed walker; the ego's pose is its sensors' by default
-WALKER_TRUTH = "aeb_ttc reads the walker's true box (the batch has no sensed walker yet)"
+# issue 225: aeb_ttc senses the walker through the car's lidar (scensim_batch.lidar, seats'
+# lidar_gap) by default; the walker's true box is a debug pilot, as seats' aeb_ttc (truth_debug).
+# The ego's pose is its sensors' by default (issue 204).
+WALKER_TRUTH = "aeb_ttc reads the walker's true box (--walker-source truth_debug)"
 WALKER_ISSUE = 225
+WALKER_SOURCES = ("lidar", "truth_debug")
+# the car whose top lidar the point mass carries: seats' ego (sim_vehicle_spec)
+LIDAR_CAR, LIDAR_SENSOR = "tesla_model3", "top"
 
 
-def debug_marks(pose_source):
+def debug_marks(pose_source, walker_source="lidar"):
     """The run's debug options (scensim.results.DEBUG_OPTIONS), as seats mark theirs."""
-    return ["aeb_ttc_truth_debug"] + (["pilot_truth_pose"] if pose_source == "truth_debug"
-                                      else [])
+    return ((["aeb_ttc_truth_debug"] if walker_source == "truth_debug" else [])
+            + (["pilot_truth_pose"] if pose_source == "truth_debug" else []))
+
+
+def lidar_spec_path():
+    """sim_vehicle_spec's spec of LIDAR_CAR (the installed share's, else the workspace's)."""
+    from scensim.vehicles import _spec_share
+    return _spec_share() / "vehicles" / f"{LIDAR_CAR}.yaml"
 
 
 class SensedEgo:
@@ -128,7 +138,7 @@ class SensedEgo:
         return (e.x.numpy(), e.y.numpy(), e.yaw.numpy(), e.valid.numpy())
 
 
-def surrogate_system(world_path=None):
+def surrogate_system(world_path=None, walker_source="lidar"):
     """The surrogate's system under test by the claim's keys (issue 254): aeb_ttc on the point
     mass, no car spec, the world export's sha256, the batch and this checkout's commit."""
     import hashlib
@@ -142,16 +152,21 @@ def surrogate_system(world_path=None):
         commit = None
     world = (hashlib.sha256(Path(world_path).read_bytes()).hexdigest()
              if world_path else None)
-    return {"pilot": {"kind": "aeb_ttc (truth_debug)", "overlays": None, "autoware_overlay": None,
-                      "component": {"vehicle": "point mass (scensim_batch.pointmass)",
-                                    "ttc_s": TTC, "decel": DECEL}},
+    component = {"vehicle": "point mass (scensim_batch.pointmass)", "ttc_s": TTC, "decel": DECEL}
+    if walker_source == "lidar":
+        spec = lidar_spec_path()
+        component["lidar"] = {"car": LIDAR_CAR, "sensor": LIDAR_SENSOR,
+                              "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest()}
+    return {"pilot": {"kind": f"aeb_ttc ({walker_source})", "overlays": None,
+                      "autoware_overlay": None, "component": component},
             "car": None, "world": world,
             "simulator": {"name": "scensim_batch", "version": commit}, "scensim": commit}
 
 
 def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker",
         margin_k=None, anchors=None, ttc_length=None, corridor=None, truth=False,
-        descriptors=None, world_path=None, project=None, pose_source=None):
+        descriptors=None, world_path=None, project=None, pose_source=None,
+        walker_source="lidar"):
     from sim_vehicle_ecu import batch as ecu_batch
     from scensim import truth as T
     from scensim_batch import core
@@ -162,8 +177,12 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
 
     from scensim import search_seats
     from scensim_batch import ego_pose
-    try:   # issue 204: a debug run until the walker is sensed (225); the ego on its sensors
-        ego_pose.require_debug(project, WALKER_TRUTH, WALKER_ISSUE)
+    walker_source = walker_source or "lidar"
+    if walker_source not in WALKER_SOURCES:
+        raise SystemExit(f"walker_source {walker_source!r}: one of {', '.join(WALKER_SOURCES)}")
+    try:   # issue 225: the walker's true box only in a debug run; the ego on its sensors (204)
+        if walker_source == "truth_debug":
+            ego_pose.require_debug(project, WALKER_TRUTH, WALKER_ISSUE)
         pose_source = ego_pose.pose_source(project, pose_source)
     except ValueError as e:
         raise SystemExit(str(e)) from None
@@ -185,8 +204,14 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     # anchors: the map's resolved anchors, a car-follower's lane (092 K13 step v)
     r = core.BatchRun(c, world, PointMass(c.n), comp, step_time=step_time, anchors=anchors)
     r.reset()
+    gap = None
+    if walker_source == "lidar":       # issue 225: seats' aeb_ttc's evidence, the lidar gap
+        from scensim_batch import lidar as L
+        seeds = [int((x.get("seeds") or {}).get("scenario") or i) for i, x in enumerate(records)]
+        gap = L.CorridorGap(r, L.LidarSpec.from_vehicle(lidar_spec_path(), LIDAR_SENSOR),
+                            seeds=seeds)
     pilot = AebTtc(r, names.index(walker), ego_pose=(
-        SensedEgo(r, records, step_time) if pose_source == "sensors" else None))
+        SensedEgo(r, records, step_time) if pose_source == "sensors" else None), gap=gap)
     # outcome.json names the scenario as the records do (the search spec's written path), so a
     # run's files do not depend on where this checkout is
     paths = {(x.get("scenario") or {}).get("path") for x in records}
@@ -248,13 +273,14 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
                 json.dumps(d, sort_keys=True) + "\n")
         compare_outcomes(rows, T.slot_outcomes(out / "truth", margin_k=margin_k))
     # issue 254: what explore reads, after the export's audit (its fields are the batch's)
-    system = surrogate_system(world_path)
+    system = surrogate_system(world_path, walker_source)
     values = {x.get("id"): x.get("values") or {} for x in records}
     gt = T._module("gap_trace") if descriptors else None
     for x in rows:
         o = x["outcome"]
         o["system"] = system
-        o["debug"] = debug_marks(pose_source)          # issue 204, as a seat's result
+        o["debug"] = debug_marks(pose_source, walker_source)   # issues 204, 225, as a seat's
+        o["walker_source"] = walker_source
         o["pose_source"] = {"ego": pose_source}
         if descriptors:
             slot = out / "truth" / o["run"]
@@ -281,7 +307,8 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
                          f"sloped: closest gap + {margin_k} m per logit of decision margin"),
                "scored": "in the batch" + (", the export agreeing" if truth else ""),
                "outcomes": {o: ends.count(o) for o in sorted(set(ends))},
-               "debug": debug_marks(pose_source), "pose_source": {"ego": pose_source},
+               "debug": debug_marks(pose_source, walker_source),
+               "pose_source": {"ego": pose_source}, "walker_source": walker_source,
                "failed": sum(1 for x in rows if x["outcome"].get("failed")),
                "errors": sum(1 for x in rows if x["outcome"].get("error")),
                "seconds": round(time.time() - t0, 1),
@@ -394,8 +421,12 @@ def parser():
     ap.add_argument("--truth", action="store_true",
                     help="092 K11f: also export the batch's truth to <out>/truth/ (for K3's "
                          "replays and audits) and stop unless its score agrees with the batch's")
-    ap.add_argument("--project", help="issue 204: the project whose settings say purpose: debug "
-                    "(aeb_ttc reads the walker's true box until issue 225: a debug run)")
+    ap.add_argument("--project", help="issues 204, 225: the project whose settings say purpose: "
+                    "debug, needed for a true pose or the walker's true box")
+    ap.add_argument("--walker-source", choices=WALKER_SOURCES, default="lidar",
+                    help="issue 225: what aeb_ttc brakes on: the car's lidar (the gap ahead in "
+                         "its corridor, the default) or truth_debug (the walker's true box, "
+                         "marked aeb_ttc_truth_debug)")
     ap.add_argument("--pose-source", choices=("sensors", "truth_debug"), default="sensors",
                     help="issue 204: the ego's pose: its sensors (GNSS and the pose filter, the "
                          "default) or truth_debug (the true pose, marked pilot_truth_pose)")
@@ -416,7 +447,7 @@ def main(argv=None):
     print(json.dumps(run(recs, a.scenario, world, out, a.steps, a.step_time, a.walker,
                          a.margin_k, anchors, a.ttc_length, a.corridor, a.truth,
                          descriptors=descriptors, world_path=a.world, project=a.project,
-                         pose_source=a.pose_source)))
+                         pose_source=a.pose_source, walker_source=a.walker_source)))
     return 0
 
 
