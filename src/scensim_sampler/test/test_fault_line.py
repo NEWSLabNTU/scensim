@@ -160,3 +160,54 @@ def test_a_bad_actuator_line_is_refused_by_name():
             assert str(e) == message, (argv, str(e))
         else:
             raise AssertionError(f"{argv}: not refused")
+
+
+# --- #253: one parameter grammar on seats and in the batch: key=$name, nothing else -----------
+
+def _refused(fn, why):
+    try:
+        fn()
+    except fault_line.FaultError as e:
+        assert why in str(e), (why, str(e))
+        return
+    raise AssertionError(f"not refused: {why}")
+
+
+def test_key_dollar_name_takes_the_runs_value():
+    argv = ["sensor_dropout", "entity=ego", "sensor=$s", "duration=$d"]
+    assert fault_line.substitute(argv, {"s": "top", "d": "1.5"}) == \
+        ["sensor_dropout", "entity=ego", "sensor=top", "duration=1.5"]
+
+
+def test_a_line_without_parameters_is_unchanged_and_needs_no_values():
+    argv = ["drive_stuck", "entity=ego", "target=drive", "duration=2"]
+    assert fault_line.substitute(argv, None) == argv
+
+
+def test_any_other_dollar_word_is_refused_by_name():
+    v = {"k": "drive_loss", "a": "duration=2 remaining=0", "d": "2"}
+    _refused(lambda: fault_line.substitute(["$k", "entity=ego", "target=drive", "duration=2"], v),
+             "'$k': a parameter is written key=$name")
+    _refused(lambda: fault_line.substitute(["drive_loss", "entity=ego", "target=drive", "$a"], v),
+             "'$a': a parameter is written key=$name")
+    _refused(lambda: fault_line.substitute(
+        ["drive_loss", "entity=ego", "target=drive", "duration=${d * 2}"], v),
+        "an expression")
+    _refused(lambda: fault_line.substitute(
+        ["drive_loss", "entity=ego", "target=drive", "duration=2$d"], v),
+        "a parameter is written key=$name")
+
+
+def test_an_undeclared_name_and_a_run_without_values_are_refused_by_name():
+    argv = ["sensor_dropout", "entity=ego", "sensor=top", "duration=$fault_duration"]
+    _refused(lambda: fault_line.substitute(argv, {"d": "1"}),
+             "duration=$fault_duration: the scenario declares no parameter 'fault_duration'")
+    _refused(lambda: fault_line.substitute(argv, None),
+             "duration=$fault_duration: this run gave scensim.fault no parameter values")
+
+
+def test_the_grammar_check_alone_refuses_what_substitute_refuses():
+    fault_line.check_grammar(["sensor_dropout", "entity=ego", "sensor=$s", "duration=$d"])
+    _refused(lambda: fault_line.check_grammar(["$k", "entity=ego"]),
+             "'$k': a parameter is written key=$name")
+    _refused(lambda: fault_line.check_grammar(["drive_loss", "duration=${x}"]), "an expression")

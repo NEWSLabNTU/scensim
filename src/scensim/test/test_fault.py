@@ -327,3 +327,44 @@ def test_a_refused_lines_record_is_strict_json(tmp_path):
         raise ValueError(f"not JSON: {c}")
     json.loads(json.dumps(block), parse_constant=no)
     assert [f["duration_s"] for f in block] == [None, None, None]
+
+
+# --- #253: the run gives scensim.fault its parameter values; key=$name takes them ---------------
+
+def test_ssv2_env_carries_the_runs_parameter_values(tmp_path):
+    import json
+    env = fault.ssv2_env({"ports": {"relay": 5561}}, "r7", tmp_path, params={"d": "1.5"})
+    assert json.loads(env["SCENSIM_FAULT_PARAMS"]) == {"d": "1.5"}
+    assert "SCENSIM_FAULT_PARAMS" not in fault.ssv2_env({"ports": {"relay": 5561}}, "r7",
+                                                        tmp_path)
+
+
+def test_a_parameterised_line_reaches_the_relay_with_its_values(tmp_path):
+    import json
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path),
+           "SCENSIM_FAULT_PARAMS": json.dumps({"fault_sensor": "top", "fault_duration": "1.5"})}
+    sent = FakeCommander()
+    line = ["sensor_dropout", "entity=ego", "sensor=$fault_sensor", "duration=$fault_duration"]
+    assert fault.main(line, env=env, commander=sent) == 0
+    [(entity, _, _, args)] = sent.sent
+    assert entity == "ego" and args["sensor"] == "top" and args["duration_s"] == 1.5
+
+
+def test_a_dollar_word_without_the_runs_values_is_fault_refused(tmp_path):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    line = ["sensor_dropout", "entity=ego", "sensor=top", "duration=$fault_duration"]
+    assert fault.main(line, env=env, commander=FakeCommander()) == 2
+    _, why = fault.check(fault.attempts(tmp_path), [])
+    assert why.kind == "fault_refused" and "no parameter values" in why
+
+
+def test_the_runs_values_are_the_declared_defaults_with_its_overrides(tmp_path):
+    x = tmp_path / "s.xosc"
+    x.write_text('<OpenSCENARIO><ParameterDeclarations>'
+                 '<ParameterDeclaration name="a" parameterType="string" value="top"/>'
+                 '<ParameterDeclaration name="d" parameterType="double" value="1.5"/>'
+                 '</ParameterDeclarations></OpenSCENARIO>')
+    assert fault.run_parameters(x, {"d": 2}) == {"a": "top", "d": "2"}
+    assert fault.run_parameters(x, None) == {"a": "top", "d": "1.5"}
+    # a distribution's values are SSv2's to pick: scensim.fault is given none
+    assert fault.run_parameters(x, {"d": 2}, distribution=True) is None
