@@ -107,7 +107,12 @@ marked (`debug: [pilot_truth_pose]` and `pose_source` in `result.json`, exit cod
 run with a `simple` pilot records its `pose_source`. Runs from before this rule, whose simple
 pilot always drove on the true pose, carry a `LABEL-truth-fed.md`, and the tools that cite runs
 (`scensim runs coverage` and `fidelity`, `scensim confirm`, `scensim claim`, `scensim search`)
-refuse them, naming each.
+refuse them, naming each. The same tools refuse a run with any debug option, not only the true
+pose: a pilot that read another road user's true state (`aeb_ttc_truth_debug`), the car's own
+true state, or `direct_localization` (#234). Such runs stay readable; `scensim runs list` marks
+them `(debug)`. A batch search over debug rows still runs. Its report and an explore's say
+`debug: true` under a banner, and a confirm whose elites such a search chose carries
+`debug_source`, so nothing built on them is cited either.
 
 The car's GNSS receiver has an error model, RTK-like by default: white noise of 0.02 m
 horizontally and 0.04 m vertically per fix, and no bias. A pilot's `args` set it with

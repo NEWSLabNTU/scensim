@@ -54,6 +54,11 @@
   without `pose_source: truth_debug` is refused. Earlier runs of a `simple` pilot are labelled
   `LABEL-truth-fed.md` (`scripts/label_truth_fed.py`), and the tools that cite runs refuse them.
   The relay's reply to a query now names the registered agent (`agent`).
+- **Breaking: no tool cites a run whose pilot read any ground truth** (#234). The tools that
+  cite runs now refuse every debug option (`direct_localization`, `aeb_ttc_truth_debug`, the
+  batch's `lead_truth_debug` and `ego_state_truth_debug`), not only the true pose. A batch
+  search or an explore over such rows reports `debug: true` under a banner, a confirm whose
+  elites they chose carries `debug_source`, and `samples_to_pass` keeps an evaluation's marks.
 
 - **Breaking: every port a stack opens binds 127.0.0.1 by default** (#179; the user approved
   the design, `docs/design/network-exposure.md`). None of them has authentication.
