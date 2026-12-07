@@ -2,7 +2,7 @@
 
 **Ruling (the user, 2026-12-07): scope A** (section 7): all five kinds on Isaac and the batch, and
 on CARLA all but per-axle and per-wheel brake loss, at the control and named approximations. An
-implementation plan follows before any code.
+implementation plan, approved by 133, is [actuator-faults-plan.md](actuator-faults-plan.md).
 
 Issue #196, the follow-up to [sensor faults](sensor-faults.md) (#198, built). The user deferred it
 on 2026-12-06 ("later") and chose its scope on 2026-12-07. This document lays out the faults, where
