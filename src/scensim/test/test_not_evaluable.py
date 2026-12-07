@@ -1,5 +1,5 @@
-"""Issue 202: a run whose simple pilot drove on the car's true pose is never cited as an
-evaluation. results.not_evaluable says why (None: it may be); the tools that cite runs refuse
+"""Issues 202 and 234: a run whose pilot read any ground truth (its pose, another road user, its
+own state; any debug option) is never cited as an evaluation. results.not_evaluable says why (None: it may be); the tools that cite runs refuse
 such a run, naming it. The fixtures (data/not_evaluable) are shared with the copies of the check
 in scensim_sampler and scripts/t3.py, which cannot import scensim."""
 import io
@@ -34,7 +34,7 @@ def test_refuse_names_every_such_run(tmp_path):
         results.refuse_not_evaluable([tmp_path / n for n in ("clean", "pose", "label")],
                                      "runs coverage")
     assert str(e.value) == (
-        "runs coverage cites no run whose pilot drove on the car's true pose (issue 202); "
+        "runs coverage cites no run whose pilot read the ground truth (issues 202, 234); "
         f"leave out: {tmp_path / 'pose'} ({EXPECTED['pose']}); "
         f"{tmp_path / 'label'} ({EXPECTED['label']})")
     results.refuse_not_evaluable([tmp_path / "clean"], "runs coverage")
@@ -100,3 +100,40 @@ def test_a_claim_draw_refuses_a_truth_fed_run():
         claim_run.check_draw(DATA / "pose", None)
     claim_run.check_draw(DATA / "clean", None)
     claim_run.check_draw(None, None)   # a lost draw is the claim's to count, not refused
+
+
+# --- issue 234: every truth mark, and the JSON documents built from such runs ----------------
+
+def test_every_debug_option_is_a_truth_mark():
+    assert set(results.DEBUG_OPTIONS) == {
+        "direct_localization", "aeb_ttc_truth_debug", "pilot_truth_pose", "lead_truth_debug",
+        "ego_state_truth_debug"}
+
+
+@pytest.mark.parametrize("doc,want", [
+    ({"success_rate": 0.9}, None),
+    ({"debug": []}, None),
+    ({"debug": ["lead_truth_debug"]}, "a debug run, its pilot read the ground truth "
+                                      "(lead_truth_debug)"),
+    ({"debug": True}, "a debug report: built from runs whose pilot read the ground truth"),
+    ({"debug_source": {"why": "elites chosen by a truth-fed search (#225)"}},
+     "a debug source: elites chosen by a truth-fed search (#225)"),
+])
+def test_a_document_built_from_truth_fed_runs_is_not_evaluable(doc, want):
+    """An RL evaluation's JSON (eval_leadbrake, eval_drift), a search's or an explore's report,
+    a confirm's report: readable, never cited."""
+    assert results.not_evaluable_doc(doc) == want
+
+
+def test_refuse_a_document_names_it(tmp_path):
+    p = tmp_path / "eval.json"
+    p.write_text('{"debug": ["ego_state_truth_debug"]}')
+    with pytest.raises(results.NotEvaluable) as e:
+        results.refuse_not_evaluable_doc(p, "claim")
+    assert str(e.value) == (
+        f"claim cites no document built from runs whose pilot read the ground truth (issue 234): "
+        f"{p} (a debug run, its pilot read the ground truth (ego_state_truth_debug))")
+    clean = tmp_path / "clean.json"
+    clean.write_text('{"success_rate": 1.0}')
+    results.refuse_not_evaluable_doc(clean, "claim")
+
