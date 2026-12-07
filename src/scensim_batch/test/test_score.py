@@ -12,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 HERE = Path(__file__).resolve().parent
+# issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
+DEBUG = HERE / "data" / "batch_debug"
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
 sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
@@ -43,10 +45,12 @@ def _search_run():
 
 def _scored(path):
     """search_run's rows without what explore reads beside the score (issue 254: the system
-    and the descriptors), which the truth export's rows do not carry."""
+    and the descriptors) and the run's marks (issue 204: debug, pose_source), which the truth
+    export's rows do not carry."""
     rows = [json.loads(x) for x in Path(path).read_text().splitlines()]
     return [dict(r, outcome={k: v for k, v in r["outcome"].items()
-                             if k not in ("system", "descriptors")}) for r in rows]
+                             if k not in ("system", "descriptors", "debug", "pose_source")})
+            for r in rows]
 
 
 def _ref(b):
@@ -278,9 +282,10 @@ class Runner(unittest.TestCase):
     def test_without_the_export_the_outcomes_equal_the_exports(self):
         sr = _search_run()
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            sr.run(self.RECS, CASE, StraightWorld(), Path(a), steps=240, step_time=DT)
+            sr.run(self.RECS, CASE, StraightWorld(), Path(a), steps=240, step_time=DT,
+                   project=DEBUG)
             sr.run(self.RECS, CASE, StraightWorld(), Path(b), steps=240, step_time=DT,
-                   truth=True)
+                   truth=True, project=DEBUG)
             self.assertFalse(Path(a, "truth").exists())
             self.assertTrue(Path(b, "truth").is_dir())
             ra = _scored(Path(a, "outcomes.jsonl"))
@@ -292,9 +297,9 @@ class Runner(unittest.TestCase):
         sr = _search_run()
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
             sr.run(self.RECS, CASE, StraightWorld(), Path(a), steps=240, step_time=DT,
-                   margin_k=1.0)
+                   margin_k=1.0, project=DEBUG)
             sr.run(self.RECS, CASE, StraightWorld(), Path(b), steps=240, step_time=DT,
-                   margin_k=1.0, truth=True)
+                   margin_k=1.0, truth=True, project=DEBUG)
             ra = _scored(Path(a, "outcomes.jsonl"))
             exp = T.slot_outcomes(Path(b, "truth"), margin_k=1.0)
         Tracking.assertSame(self, exp, ra, bar=1e-9)
