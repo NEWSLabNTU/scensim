@@ -98,3 +98,43 @@ the profile runs 1.5.0, 2.0.0 and 2.1.0.
 If you use NEWSLab's Autoware 1.5.0 binary packages with `autoware_profile: scensim`, as
 scensim's own testbed does, the fixes and the TensorRT runtime it adds are on the
 [testbed page](../design/autoware-testbed.md). Your own Autoware needs neither.
+
+## Experimental planner shutdown workaround
+
+Autoware 1.5.0's `manual_lane_change_handler` can segfault while destroying its node's
+CallbackGroup after the Lanelet2 planner plugin has unloaded. The optional
+[`autoware_shutdown_setup.bash`](../../scripts/autoware_shutdown_setup.bash) setup file keeps
+that plugin loaded until the pilot processes exit, using `LD_PRELOAD`. The setting is
+inherited by the launcher and every pilot child process, with either play_launch or native
+ros2 launch. The reproduced lifetime problem and validation results
+are in [the investigation note](../design/autoware-planner-shutdown.md).
+
+Add a setup file to your testbench, for example `env/shutdown_setup.bash`, that sources the
+script from your scensim checkout:
+
+```bash
+source /path/to/scensim/scripts/autoware_shutdown_setup.bash
+```
+
+Then add that file to the pilot's existing `overlays` list:
+
+```yaml
+pilots:
+  ego:
+    kind: autoware
+    vehicle: tesla_model3
+    overlays: [env/shutdown_setup.bash]
+```
+
+The existing compiled Autoware overlay is loaded first. This additional setup file applies
+the plugin lifetime workaround to the pilot's environment. It finds the library through
+`AMENT_PREFIX_PATH`, preserves existing `LD_PRELOAD` entries and logs the selected library.
+The setup script returns an error for an unsupported Autoware release or a missing plugin.
+The current pilot wrapper continues after extra setup-file errors, so check for the
+selected-library message in the pilot log to confirm activation. Use it on the validated
+Autoware 1.5.0 environment. Remove the setup file's entry from `overlays` for a
+baseline comparison.
+
+The file lives in the scensim checkout, so this experimental option requires that checkout on
+the host running the pilot. Check both the scenario result and the pilot's shutdown exit
+statuses when comparing runs.
