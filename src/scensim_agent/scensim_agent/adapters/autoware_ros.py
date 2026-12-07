@@ -8,6 +8,7 @@ scenario_simulator_v2 concealer/field_operator_application.cpp), now called loca
         [--config agent.yaml]          # use_sim_time: true in the config for a simulator
 """
 
+import math
 import struct
 import sys
 import threading
@@ -408,9 +409,12 @@ class AutowarePort(AutopilotPort):
     def sensor_faults_offered(self):
         return "sensor_fault" in self.clients
 
-    def sensor_fault(self, fault_id, kind, sensor, duration_s):
+    def sensor_fault(self, fault_id, kind, sensor, duration_s, value=None):
+        # value: an actuator fault's parameter (scensim #196); NaN, Fault.srv's none, for a
+        # kind without one, which the vehicle side then ignores (an unset field is ROS's 0.0)
         request = Fault.Request(id=fault_id, kind=kind, sensor=sensor,
-                                duration_s=float(duration_s))
+                                duration_s=float(duration_s),
+                                value=math.nan if value is None else float(value))
         response, error = self._call("sensor_fault", request, FAULT_TIMEOUT)
         if response is None:
             return {"applied": False, "reason": error, "onset_sim_ns": 0, "end_sim_ns": 0}
@@ -422,11 +426,20 @@ class AutowarePort(AutopilotPort):
         try:
             d = json.loads(msg.data)
             done = (str(d["id"]), str(d["sensor"]), int(d["affected"]))
+            # an actuator fault's record (scensim #196; acb's): the value it ran with (null for
+            # a kind without one) and what the simulator does in its place
+            record = {k: d[k] for k in ("value", "approximation") if k in d}
+            v = record.get("value")
+            if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool)
+                                      and math.isfinite(v)):
+                raise ValueError(v)
+            if record.get("approximation") is not None:
+                record["approximation"] = str(record["approximation"])
         except (ValueError, KeyError, TypeError):
             self.node.get_logger().warning(f"{FAULT_DONE}: not a fault record: {msg.data!r}")
             return
         if self.on_sensor_fault_done is not None:
-            self.on_sensor_fault_done(*done)
+            self.on_sensor_fault_done(*done, **record)
 
     @staticmethod
     def _adapi(result):

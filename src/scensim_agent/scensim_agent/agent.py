@@ -116,18 +116,26 @@ class Agent:
         """RTC auto mode for `module`."""
         raise NotImplementedError
 
-    def on_sensor_fault(self, fault_id, kind, sensor, duration_s):
+    def on_sensor_fault(self, fault_id, kind, sensor, duration_s, value=None):
         """A sensor fault for the vehicle side (capability `sensor_fault`, scensim #198):
         return {applied, reason, onset_sim_ns, end_sim_ns}. Report its end with
-        `sensor_fault_done`."""
+        `sensor_fault_done`. An actuator fault (scensim #196) comes the same way, `sensor` its
+        target and `value` its parameter (None for a kind without one); a hook without
+        `value` is refused a fault that has one."""
         raise NotImplementedError
 
-    def sensor_fault_done(self, fault_id, sensor, affected):
-        """A sensor fault ended, `affected` messages held back: in the next state (the relay
-        completes its ledger with it). The last 32 are kept."""
+    def sensor_fault_done(self, fault_id, sensor, affected, **record):
+        """A sensor fault ended, `affected` messages held back (an actuator fault: steps or
+        frames covered): in the next state (the relay completes its ledger with it). `record`:
+        what the vehicle side's record adds for an actuator fault, `value` and
+        `approximation` (scensim #196), each only when it has it. The last 32 are kept."""
+        extra = sorted(set(record) - {"value", "approximation"})
+        if extra:
+            raise TypeError(f"sensor_fault_done: no argument {', '.join(extra)} (value, "
+                            "approximation)")
         with self._lock:
             done = self._state.setdefault("sensor_faults_done", [])
-            done.append({"id": fault_id, "sensor": sensor, "affected": int(affected)})
+            done.append({"id": fault_id, "sensor": sensor, "affected": int(affected), **record})
             del done[:-32]
         self._on_report()
 

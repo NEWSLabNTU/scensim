@@ -257,8 +257,14 @@ class Client:
         elif name == P.COOPERATE_AUTO:
             a.on_cooperate_auto(args["module"], args["enable"])
         elif name == P.SENSOR_FAULT:
-            ans = a.on_sensor_fault(args["id"], args["kind"], args["sensor"],
-                                    float(args["duration_s"]))
+            value = args.get("value")
+            if value is not None and not _takes(a.on_sensor_fault, "value"):
+                # an agent written for sensor faults (#198) would apply the fault without its
+                # parameter (scensim #196): refused, naming why
+                raise Failed(f"{args['kind']} {value}: this agent's on_sensor_fault takes no "
+                             "value (an actuator fault's parameter; add value=None to it)")
+            ans = _call(a.on_sensor_fault, args["id"], args["kind"], args["sensor"],
+                        float(args["duration_s"]), value=value)
             if not ans.get("applied"):
                 raise Failed(ans.get("reason") or "the vehicle side refused the fault")
             return json.dumps({"onset_sim_ns": int(ans["onset_sim_ns"]),
@@ -266,6 +272,12 @@ class Client:
         else:
             raise NotImplementedError
         return ""
+
+
+def _takes(hook, name):
+    """Whether `hook` accepts the keyword `name`."""
+    params = inspect.signature(hook).parameters.values()
+    return any(p.kind is p.VAR_KEYWORD or p.name == name for p in params)
 
 
 def _call(hook, *args, **options):
