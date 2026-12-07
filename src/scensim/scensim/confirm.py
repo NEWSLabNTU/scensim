@@ -91,6 +91,14 @@ def _outcome_rows(path):
     return flagged, passed
 
 
+DEBUG_SOURCE = {"why": "elites chosen by a truth-fed search (#225)"}
+
+
+def _debug_rows(path):
+    """Issue 234: whether any row of a batch's outcomes JSONL carries debug options."""
+    return any((row.get("outcome") or {}).get("debug") for row in _jsonl(path))
+
+
 def _failing(run):
     score = run.get("score")
     return score is not None and not run.get("error") and float(score) <= 0
@@ -210,6 +218,12 @@ def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid
         flagged, passed = _outcome_rows(source)
         if outcomes:
             passed = passed + [p for p in _outcome_rows(outcomes)[1] if p not in passed]
+    # issue 234 (the user's ruling, 133's (b)): elites a truth-fed search chose may be replayed,
+    # but they are a biased pick for the sensed pilot: the confirm is marked, never cited
+    debug = ((ranking is not None and bool(json.loads(Path(ranking).read_text()).get("debug")))
+             or (kind == "archive" and any(v["elite"].get("debug") for v in arch.bins.values()))
+             or (kind == "outcomes" and _debug_rows(source))
+             or (outcomes is not None and _debug_rows(outcomes)))
     if max_flagged is not None:
         if max_flagged < 1:
             raise ConfirmRefused(f"--max-flagged {max_flagged}: at least 1")
@@ -244,6 +258,8 @@ def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid
             "system": system, "flagged": flagged,
             "pass_sample": {"size": pass_sample, "seed": seed, "of": len(passed), "ids": sample},
             "records": {r: recs[r] for r in flagged + sample}}
+    if debug:
+        plan["debug_source"] = dict(DEBUG_SOURCE)
     d.mkdir(parents=True)
     data = _canonical(plan)
     (d / PLAN).write_bytes(data)
@@ -459,6 +475,7 @@ def report(confirm_dir) -> dict:
             "passed_fail_on_seats": _share(sum(v["x"] >= 1 for v in p_judged), len(p_judged))},
         "slots": {"void": sum(v["void"] for v in (*flagged.values(), *sampled.values())),
                   "pending": sum(v["pending"] for v in (*flagged.values(), *sampled.values()))},
+        **({"debug_source": plan["debug_source"]} if plan.get("debug_source") else {}),
     }
 
 
@@ -559,6 +576,8 @@ def main(argv=None) -> int:
                 print(json.dumps(rep, indent=1, sort_keys=True))
             else:
                 fl, ag = rep["flagged"], rep["agreement"]
+                if rep.get("debug_source"):     # issue 234
+                    print(f"DEBUG source, not an evaluation: {rep['debug_source']['why']}")
                 print(f"confirm {rep['id']}: k = {rep['k']}; flagged x/k "
                       f"{fl['x_counts']}, reproduced {fl['reproduced']}, stable {fl['stable']}")
                 for name, s in ag.items():

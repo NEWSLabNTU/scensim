@@ -82,6 +82,8 @@ def main(argv=None):
         o = {"iteration": it, "phase": phase, "passed": res["passed"],
              "share_clean": res["share_clean"], "slip_deg_median": res["slip_deg_median"],
              "speed_mean": res["speed_mean"], "laps_median": res["laps_median"]}
+        if res.get("debug"):    # issue 234: the evaluator's marks (drift: the true state, #226)
+            o["debug"] = list(res["debug"])
         done[it] = o
         with open(lines, "a") as f:
             f.write(json.dumps(o) + "\n")
@@ -123,6 +125,12 @@ def main(argv=None):
            else (first + 1) * a.steps_per_env * a.envs_train,
            "result": (f"passed at iteration {first}" if first is not None
                       else f"no pass by {final} iterations")}
+    # issue 234: an evaluation whose policy read the ground truth: readable, never cited
+    debug = sorted({m for o in done.values() for m in o.get("debug") or ()})
+    if debug:
+        out["debug"] = debug
+        print(f"DEBUG, not an evaluation: the policy read the ground truth ({', '.join(debug)})",
+              flush=True)
     Path(a.out + ".json").write_text(json.dumps(out, indent=1))
     print("SAMPLES_TO_PASS", json.dumps(out), flush=True)
 

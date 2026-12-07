@@ -421,6 +421,17 @@ def read_outcomes(path, records):
     return got
 
 
+def _note_debug(state, got):
+    """Issue 234: the debug options any row carries (a run whose pilot read the ground truth:
+    search_run's aeb_ttc on the walker's true box until scensim issue 225). The search still
+    steers on them; its report says debug."""
+    seen = set(state.get("debug_options") or ())
+    for _, _, o in got.values():
+        seen.update(o.get("debug") or ())
+    if seen:
+        state["debug_options"] = sorted(seen)
+
+
 def _records(path):
     return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
 
@@ -584,6 +595,7 @@ def _estimate(out, gen, state, rows, th):
 def _scored(out, gen, outcomes_path, spec, state):
     recs = _records(out / gen["records"])
     got = read_outcomes(outcomes_path, recs)
+    _note_debug(state, got)
     th = spec["threshold"]
     base_model = _joint(_sampler(spec)).model
     rows, errors, avoided = [], 0, set()
@@ -697,6 +709,7 @@ def next_step(out, outcomes_path, fallback=None):
             gen["fingerprint_differs"] = diff
         recs = _records(out / gen["records"])
         got = read_outcomes(outcomes_path, recs)
+        _note_debug(state, got)
         th = spec["threshold"]
         rows = [(r, float(got[r["id"]][0])) for r in recs if got[r["id"]][0] is not None]
         if not rows:
@@ -798,7 +811,10 @@ def report(out):
             **_presented(out, state), "diagnostic": state.get("diagnostic"),
             "fingerprint": state.get("fingerprint"),
             "fingerprint_differs": _check_fingerprint(state, "the report is made"),
-            "failures": fails}
+            "failures": fails,
+            # issue 234: rows whose pilot read the ground truth: readable, never cited
+            **({"debug": True, "debug_options": state["debug_options"]}
+               if state.get("debug_options") else {})}
 
 
 def _presented(out, state):
@@ -818,8 +834,14 @@ def _presented(out, state):
             "diagnostic_estimate": e, "fallback": fb}
 
 
+DEBUG_BANNER = "DEBUG, not an evaluation"
+
+
 def print_report(rep, file):
     p = print
+    if rep.get("debug"):
+        p(f"{DEBUG_BANNER}: its runs' pilot read the ground truth "
+          f"({', '.join(rep.get('debug_options') or ())}; issue 234)", file=file)
     p(f"search {rep['id']}: {rep['phase']}" + (f", stopped: {rep['stop']}" if rep["stop"]
                                                 else ""), file=file)
     for g in rep["generations"]:

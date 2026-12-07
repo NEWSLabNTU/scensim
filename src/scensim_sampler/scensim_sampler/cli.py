@@ -176,6 +176,10 @@ def explore_cmd(a):
         rep = X.report(a.dir, pooled=a.pooled, summed=a.summed, mass_draws=a.mass_draws)
         if a.json:
             Path(a.json).write_text(json.dumps(rep, indent=1, sort_keys=True) + "\n")
+        if rep.get("debug"):     # issue 234
+            from . import search as S
+            print(f"{S.DEBUG_BANNER}: its runs' pilot read the ground truth "
+                  f"({', '.join(rep['debug_options'])}; issue 234)")
         for c in rep["cells"]:
             cond = c["conditional"]
             print(f"{c['key']}: {c['steps']} steps" + ("" if cond is None else

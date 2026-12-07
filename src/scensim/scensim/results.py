@@ -26,7 +26,11 @@ VERDICTS = (PASSED, FAILED, ERROR)
 # `direct_localization` gives the autopilot the truth pose; `aeb_ttc_truth_debug` (092 E1b row
 # 2) a simple pilot's aeb_ttc the walker's true box; `pilot_truth_pose` (issue 202) a simple
 # pilot's pose the car's true pose (pose_source truth_debug, only in a purpose: debug testbench).
-DEBUG_OPTIONS = ("direct_localization", "aeb_ttc_truth_debug", "pilot_truth_pose")
+# Issue 204: the batch RL tasks' marks, `lead_truth_debug` (leadbrake's lead terms, the lead's
+# true state until issue 227) and `ego_state_truth_debug` (drift's observation, the car's true
+# state until issue 226). Issue 234: every one of them makes a result not evaluable.
+DEBUG_OPTIONS = ("direct_localization", "aeb_ttc_truth_debug", "pilot_truth_pose",
+                 "lead_truth_debug", "ego_state_truth_debug")
 # issue 202: where a simple pilot's pose came from (the result's `pose_source`)
 POSE_SOURCES = ("sensors", "truth_debug")
 DEBUG_NOTE = "not an evaluation"
@@ -702,6 +706,7 @@ if __name__ == "__main__":
 
 TRUTH_FED_LABEL = "LABEL-truth-fed.md"
 TRUTH_POSE = "its simple pilot drove on the car's true pose"
+DEBUG_RUN = "a debug run, its pilot read the ground truth"
 
 
 class NotEvaluable(Exception):
@@ -709,15 +714,17 @@ class NotEvaluable(Exception):
 
 
 def not_evaluable(run_dir, result=None):
-    """Why the run at ``run_dir`` may not be cited as an evaluation (issue 202), or None.
+    """Why the run at ``run_dir`` may not be cited as an evaluation (issues 202, 234), or None.
 
     - its result (``result``, else its result.json) names a simple pilot on the car's true pose:
       ``pose_source`` truth_debug, or the debug option ``pilot_truth_pose``;
+    - its result has any other debug option (DEBUG_OPTIONS): its pilot read the ground truth,
+      another road user's or its own state (the user's ruling on issue 234, 2026-12-07);
     - a LABEL-truth-fed.md lies beside it: a run from before issue 202 whose simple pilot drove
       on the truth (the label is added afterwards; the run's data is not touched).
 
-    Other debug options (direct_localization, aeb_ttc_truth_debug) keep their mark and are not
-    refused here. Not called by design (133): replaying a recorded ego (replay_pilot, the batch
+    A debug run stays readable (runs list marks it); no claim tool cites it. Not called by
+    design (133): replaying a recorded ego (replay_pilot, the batch
     agreement fixtures) is not a pilot deciding from the truth, so those readers stay as they
     are. scensim_sampler.coverage and scripts/t3.py carry copies of this check (they do not
     import scensim), pinned to the same fixtures (test/data/not_evaluable)."""
@@ -732,8 +739,11 @@ def not_evaluable(run_dir, result=None):
                    if s == "truth_debug")
     if truth:
         return f"{TRUTH_POSE} (pose_source truth_debug: {', '.join(truth)})"
-    if "pilot_truth_pose" in (result.get("debug") or ()):
+    debug = result.get("debug") or ()
+    if "pilot_truth_pose" in debug:
         return f"{TRUTH_POSE} (debug option pilot_truth_pose)"
+    if debug:
+        return f"{DEBUG_RUN} ({', '.join(sorted(debug))})"
     if (d / TRUTH_FED_LABEL).is_file():
         return f"labelled truth-fed ({TRUTH_FED_LABEL}): {TRUTH_POSE}"
     return None
@@ -744,6 +754,30 @@ def refuse_not_evaluable(run_dirs, tool: str):
     bad = [(d, why) for d in run_dirs if d is not None
            for why in [not_evaluable(d)] if why]
     if bad:
-        raise NotEvaluable(f"{tool} cites no run whose pilot drove on the car's true pose "
-                           f"(issue 202); leave out: "
+        raise NotEvaluable(f"{tool} cites no run whose pilot read the ground truth "
+                           f"(issues 202, 234); leave out: "
                            + "; ".join(f"{d} ({why})" for d, why in bad))
+
+
+def not_evaluable_doc(doc):
+    """Why a JSON document built from runs may not be cited (issue 234), or None: an RL
+    evaluation (eval_leadbrake, eval_drift: `debug` its options), a search's or an explore's
+    report (`debug: true`), a confirm whose elites a truth-fed search chose (`debug_source`)."""
+    doc = doc if isinstance(doc, dict) else {}
+    src = doc.get("debug_source")
+    if src:
+        return f"a debug source: {src.get('why') if isinstance(src, dict) else src}"
+    debug = doc.get("debug")
+    if debug is True:
+        return "a debug report: built from runs whose pilot read the ground truth"
+    if debug:
+        return f"{DEBUG_RUN} ({', '.join(sorted(debug))})"
+    return None
+
+
+def refuse_not_evaluable_doc(path, tool: str):
+    """NotEvaluable naming the JSON document at ``path`` if not_evaluable_doc refuses it."""
+    why = not_evaluable_doc(json.loads(Path(path).read_text()))
+    if why:
+        raise NotEvaluable(f"{tool} cites no document built from runs whose pilot read the "
+                           f"ground truth (issue 234): {path} ({why})")
