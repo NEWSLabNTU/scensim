@@ -250,3 +250,95 @@ def bind(text, values, numbers, functions, where="binding"):
         return fn(v)
     except AnchorError as e:
         raise AnchorError(f"{where}: {e}") from None
+
+
+# --- the occluder anchor (093 D2; the field names agreed with K9f-b's layout props) ----------
+#
+# A box beside a lane: its footprint corners projected onto the lane's centreline (a resolved
+# lane's x, y at heading_s, SSv2's arc length, K9a). near_s and far_s are the least and greatest
+# s of the corners that project onto the lane, along its direction; edge_offset is the signed
+# offset (+ left, OpenSCENARIO's) of the one nearest the centreline, the box's lane-side edge;
+# the reveal point is exactly (far_s, edge_offset): a clearance belongs in a binding's arithmetic.
+
+OCCLUDER_FIELDS = ("near_s", "far_s", "edge_offset", "reveal_s", "reveal_offset", "reveal_x",
+                   "reveal_y")
+
+
+def _centreline(lane, what="lane"):
+    xs, ys, ss = lane.get("x"), lane.get("y"), lane.get("heading_s")
+    if not (xs and ys and ss and len(xs) == len(ys) == len(ss) >= 2):
+        raise AnchorError(f"{what}: a resolved lane with its centreline (x, y at heading_s) is "
+                          "needed; re-resolve the map's anchors")
+    return xs, ys, ss
+
+
+def lane_point(lane, s, offset=0.0):
+    """(x, y, heading) of lane position (s, offset): the centreline at arc position s, offset
+    to the left, the heading its segment's there. scensim.layouts places a prop by the same rule
+    (its `_lane_xy`)."""
+    xs, ys, ss = _centreline(lane)
+    i = max(0, min(len(ss) - 2, next((k for k in range(len(ss) - 1) if ss[k + 1] >= s),
+                                     len(ss) - 2)))
+    f = 0.0 if ss[i + 1] == ss[i] else (s - ss[i]) / (ss[i + 1] - ss[i])
+    x = xs[i] + f * (xs[i + 1] - xs[i])
+    y = ys[i] + f * (ys[i + 1] - ys[i])
+    h = math.atan2(ys[i + 1] - ys[i], xs[i + 1] - xs[i])
+    return x - offset * math.sin(h), y + offset * math.cos(h), h
+
+
+def box_on_lane(lane, s, offset, center, dimensions, h=0.0):
+    """The footprint {x, y, yaw, length, width} of a box whose frame stands at lane position
+    (s, offset), turned `h` from the lane's heading, its centre at `center` (x, y[, z]) in its
+    own frame (an OpenSCENARIO BoundingBox's Center: not the entity's origin)."""
+    px, py, lh = lane_point(lane, float(s), float(offset))
+    yaw = lh + float(h)
+    c, sn = math.cos(yaw), math.sin(yaw)
+    cx, cy = float(center[0]), float(center[1])
+    return {"x": px + c * cx - sn * cy, "y": py + sn * cx + c * cy, "yaw": yaw,
+            "length": float(dimensions[0]), "width": float(dimensions[1])}
+
+
+def _project(xs, ys, ss, px, py):
+    """(s, offset, on): the nearest point of the centreline to (px, py), and whether it lies
+    on the lane (not beyond either end)."""
+    best = None
+    last = len(ss) - 2
+    for k in range(len(ss) - 1):
+        ax, ay, dx, dy = xs[k], ys[k], xs[k + 1] - xs[k], ys[k + 1] - ys[k]
+        L2 = dx * dx + dy * dy
+        if L2 == 0:
+            continue
+        t = ((px - ax) * dx + (py - ay) * dy) / L2
+        beyond = (t < 0 and k == 0) or (t > 1 and k == last)
+        tc = min(1.0, max(0.0, t))
+        qx, qy = ax + tc * dx, ay + tc * dy
+        d2 = (px - qx) ** 2 + (py - qy) ** 2
+        if best is None or d2 < best[0]:
+            L = math.sqrt(L2)
+            off = (dx * (py - ay) - dy * (px - ax)) / L
+            best = (d2, ss[k] + tc * (ss[k + 1] - ss[k]), off, not beyond)
+    return best[1], best[2], best[3]
+
+
+def occluder_fields(lane, box, name="occluder"):
+    """The occluder's fields (OCCLUDER_FIELDS) of footprint `box` {x, y, yaw, length, width}
+    beside `lane` (a resolved lane). AnchorError when no corner projects onto the lane, or when
+    the box crosses its centreline (corners on both sides)."""
+    xs, ys, ss = _centreline(lane, f"occluder {name}")
+    c, sn = math.cos(box["yaw"]), math.sin(box["yaw"])
+    hl, hw = box["length"] / 2, box["width"] / 2
+    corners = [(box["x"] + c * u - sn * v, box["y"] + sn * u + c * v)
+               for u, v in ((hl, hw), (hl, -hw), (-hl, hw), (-hl, -hw))]
+    on = [p for p in (_project(xs, ys, ss, x, y) for x, y in corners) if p[2]]
+    if not on:
+        raise AnchorError(f"occluder {name}: no corner of the box projects onto its lane")
+    offs = [p[1] for p in on]
+    if min(offs) < 0 < max(offs) or 0 in offs:
+        raise AnchorError(f"occluder {name}: the box crosses the lane's centreline (corners at "
+                          f"offsets {min(offs):.3f} to {max(offs):.3f} m), so it has no "
+                          "lane-side edge")
+    near_s, far_s = min(p[0] for p in on), max(p[0] for p in on)
+    edge = min(offs, key=abs)
+    rx, ry, _ = lane_point(lane, far_s, edge)
+    return {"near_s": near_s, "far_s": far_s, "edge_offset": edge, "reveal_s": far_s,
+            "reveal_offset": edge, "reveal_x": rx, "reveal_y": ry}
