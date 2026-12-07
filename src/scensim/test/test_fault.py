@@ -179,3 +179,92 @@ def test_the_cs4_example_faults_a_sensor_the_model3_has():
     words = re.sub(r"\$(\w+)", lambda m: params[m.group(1)], action.text).split()
     f = fault.parse(words)
     assert f["sensor"] in MODEL3_SENSORS, f
+
+
+# --- scensim #196 R3: result.json's faults gain value and approximation ------------------------
+
+def _strict(text):
+    """JSON as the standard has it: NaN and Infinity are not JSON."""
+    import json
+
+    def refuse(c):
+        raise ValueError(f"not JSON: {c}")
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_every_entry_has_value_and_approximation_null_where_there_is_none():
+    """A sensor fault's entry keeps its shape, with value and approximation null; an actuator
+    fault's takes the vehicle side's value and approximation (acb's record) where the relay
+    kept them, else the asked value and a null approximation (aib's record has none)."""
+    att = [{"id": "r7-a", "entity": "ego", "kind": "sensor_dropout", "sensor": "top",
+            "duration_s": 1.5, "value": None, "exit": 0, "message": ""},
+           {"id": "r7-b", "entity": "ego", "kind": "brake_loss", "sensor": "brake",
+            "duration_s": 2.0, "value": 0.3, "exit": 0, "message": ""},
+           {"id": "r7-c", "entity": "ego", "kind": "steer_stuck", "sensor": "steering",
+            "duration_s": 1.0, "value": None, "exit": 0, "message": ""},
+           {"id": "r7-d", "entity": "ego", "kind": "drive_loss", "sensor": "drive",
+            "duration_s": 1.0, "value": 0.5, "exit": 0, "message": ""}]
+    base = {"status": "applied", "reason": "", "onset_sim_ns": 1, "end_sim_ns": 2}
+    led = [{"id": "r7-a", "kind": "sensor_dropout", "sensor": "top", "duration_s": 1.5,
+            **base, "affected": 30},
+           {"id": "r7-b", "kind": "brake_loss", "sensor": "brake", "duration_s": 2.0,
+            "value": 0.3, **base, "affected": 40, "approximation": "brake x remaining"},
+           {"id": "r7-c", "kind": "steer_stuck", "sensor": "steering", "duration_s": 1.0,
+            "value": None, **base, "affected": 20, "approximation": "steer held"},
+           {"id": "r7-d", "kind": "drive_loss", "sensor": "drive", "duration_s": 1.0,
+            "value": 0.5, **base, "affected": 240}]
+    block, why = fault.check(att, led)
+    assert why is None
+    got = {f["id"]: (f["value"], f["approximation"]) for f in block}
+    assert got == {"r7-a": (None, None), "r7-b": (0.3, "brake x remaining"),
+                   "r7-c": (None, "steer held"), "r7-d": (0.5, None)}
+    assert block[0] == {**led[0], "entity": "ego", "value": None, "approximation": None}
+
+
+def test_a_nan_value_is_null_in_the_record():
+    att = [{"id": "r7-c", "entity": "ego", "kind": "steer_stuck", "sensor": "steering",
+            "duration_s": 1.0, "value": float("nan"), "exit": 0, "message": ""}]
+    led = [{"id": "r7-c", "kind": "steer_stuck", "sensor": "steering", "duration_s": 1.0,
+            "value": float("nan"), "status": "applied", "reason": "", "onset_sim_ns": 1,
+            "end_sim_ns": 2}]
+    block, _ = fault.check(att, led)
+    assert block[0]["value"] is None
+    block, _ = fault.check(att, [])         # never reached the relay: the attempt's
+    assert block[0]["value"] is None and block[0]["approximation"] is None
+
+
+def test_a_refused_actuator_fault_keeps_the_asked_value():
+    att = [{"id": "r7-b", "entity": "ego", "kind": "brake_loss", "sensor": "brake.fl",
+            "duration_s": 2.0, "value": 0.3, "exit": 1, "message": "refused on CARLA"}]
+    led = [{"id": "r7-b", "kind": "brake_loss", "sensor": "brake.fl", "duration_s": 2.0,
+            "value": 0.3, "status": "refused", "reason": "brake.fl: not on CARLA"}]
+    block, why = fault.check(att, led)
+    assert why.kind == "fault_refused" and "brake.fl: not on CARLA" in why
+    assert (block[0]["value"], block[0]["approximation"]) == (0.3, None)
+    block, why = fault.check(att, [])
+    assert (block[0]["value"], block[0]["approximation"]) == (0.3, None)
+
+
+def test_result_json_with_faults_is_strict_json(tmp_path):
+    """A NaN value is written null, never NaN: result.json parses with a strict reader."""
+    from scensim.results import RunResult
+    entry = {"id": "r7-c", "kind": "steer_stuck", "sensor": "steering", "duration_s": 1.0,
+             "entity": "ego", "status": "applied", "reason": "", "onset_sim_ns": 1,
+             "end_sim_ns": 2, "affected": 20, "value": float("nan"), "approximation": None}
+    sensor = {"id": "r7-a", "kind": "sensor_dropout", "sensor": "top", "duration_s": 1.5,
+              "entity": "ego", "status": "applied", "reason": "", "value": None,
+              "approximation": None}
+    p = RunResult("r", "passed", faults=[entry, sensor]).write(tmp_path / "result.json")
+    d = _strict(p.read_text())
+    assert d["faults"][0]["value"] is None and d["faults"][1]["value"] is None
+    assert RunResult.read(p).faults[0]["approximation"] is None
+
+
+def test_a_record_with_a_bad_value_or_approximation_is_refused():
+    from scensim.results import ResultError, RunResult
+    entry = {"id": "r7-c", "kind": "drive_loss", "sensor": "drive", "duration_s": 1.0,
+             "entity": "ego", "status": "applied", "value": 0.5, "approximation": None}
+    RunResult("r", "passed", faults=[entry]).to_json()
+    for bad in ({"value": "0.5"}, {"approximation": 3}):
+        with pytest.raises(ResultError, match="faults"):
+            RunResult("r", "passed", faults=[{**entry, **bad}]).to_json()
