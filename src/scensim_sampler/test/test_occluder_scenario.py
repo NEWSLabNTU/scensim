@@ -5,6 +5,7 @@ the position's offset (a number, or a parameter the sampler does not draw) and i
 Orientation h. Its s along the lane is the expression's argument (anchor.<name>.<field>(s)).
 Refused by name: an entity the scenario lacks, one without such an Init, one whose Init moves
 it, one from a catalog (not read yet), and a malformed declaration."""
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,12 +13,17 @@ from pathlib import Path
 from scensim_sampler import xosc
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 CS1 = HERE.parent / "examples" / "cases" / "cs1_walker_dartout.xosc"
 VAN_INIT = ('<LanePosition roadId="" laneId="34513" s="40" offset="0"/></Position>'
             '</TeleportAction></PrivateAction></Private>')
 
 
-def scenario(declare="cs1_lane:van", init=None, extra_header="", entity_box=None):
+CATEGORY = ('<Property name="scensim.category" value="R2.dart_out.occluded"/>'
+            '<Property name="scensim.cell_attributes" value="behaviour"/>')
+
+
+def scenario(declare="cs1_lane:van", init=None, extra_header=CATEGORY, entity_box=None):
     text = CS1.read_text()
     header = (f'<Property name="scensim.occluder.van_occl" value="{declare}"/>'
               if declare is not None else "") + extra_header
@@ -96,6 +102,39 @@ class Refused(unittest.TestCase):
         self.check("an inline BoundingBox",
                    entity_box='<CatalogReference catalogName="MiscObjectCatalog" '
                               'entryName="van"/>')
+
+
+class InTheSampler(unittest.TestCase):
+    """The sampler merges a scenario's occluders into the world's anchors: an expression reads
+    anchor.<name>.<field>(s); a drawn offset is refused (an anchor call takes s alone)."""
+
+    def test_the_scenarios_occluder_reads_in_expressions(self):
+        from scensim_sampler.sampler import Sampler
+        from test_occluder import straight
+        sc = scenario(init='<LanePosition roadId="" laneId="34513" s="40" offset="$van_offset"/>'
+                           '</Position></TeleportAction></PrivateAction></Private>')
+        smp = Sampler(sc, [], anchors={"cs1_lane": straight()})
+        self.assertAlmostEqual(smp._functions["anchor.van_occl.far_s"](40.0), 42.6, places=9)
+        self.assertAlmostEqual(smp._functions["anchor.van_occl.edge_offset"](40.0), 1.0,
+                               places=9)
+
+    def test_a_drawn_offset_is_refused(self):
+        from scensim_sampler.plugins import Plugin
+        from scensim_sampler.sampler import Sampler
+        from test_occluder import straight
+
+        class Draws(Plugin):
+            name = "draws"
+            names = ("van_offset",)
+
+            def draw(self, rng, index, values):
+                return {"van_offset": 2.0}
+
+        sc = scenario(init='<LanePosition roadId="" laneId="34513" s="40" offset="$van_offset"/>'
+                           '</Position></TeleportAction></PrivateAction></Private>')
+        with self.assertRaisesRegex(xosc.SpecError, "occluder van_occl: its offset "
+                                                    "van_offset is drawn"):
+            Sampler(sc, [Draws()], anchors={"cs1_lane": straight()})
 
 
 if __name__ == "__main__":
