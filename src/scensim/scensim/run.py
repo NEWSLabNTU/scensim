@@ -2391,7 +2391,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     from scensim import fault as faultmod   # noqa: PLC0415
     tried = faultmod.attempts(run_dir)
     faults_block, why = faultmod.check(
-        tried, faultmod.ledger(rec, [t["entity"] for t in tried], run_id) if tried else [])
+        tried, faultmod.ledger(rec, faultmod.ledger_entities(tried), run_id) if tried else [])
     if why:
         infra.append(why)
     # scensim #201: a pilot in lockstep, its frames read from acb's and its own logs; a miss is

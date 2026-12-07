@@ -86,6 +86,28 @@ def ledger(rec: dict, entities, run_id: str) -> list:
     return out
 
 
+def _words(argv) -> dict:
+    """What a refused line's words say, as far as they say it (#251): its kind, entity, sensor
+    or target and duration, "" (None for the duration: JSON has no NaN) where they say nothing
+    usable."""
+    kv = dict(w.split("=", 1) for w in argv[1:] if "=" in w)
+    try:
+        duration = float(kv["duration"])
+    except (KeyError, ValueError):
+        duration = None
+    if duration is not None and not math.isfinite(duration):
+        duration = None
+    return {"kind": argv[0] if argv else "", "entity": kv.get("entity", ""),
+            "sensor": kv.get("target", kv.get("sensor", "")), "duration_s": duration,
+            "value": None}
+
+
+def ledger_entities(tried) -> list:
+    """The entities to ask the relay's ledger about: those of the calls that reached it, not
+    those of a line the parser refused (#251), which may name no entity, or one with no agent."""
+    return [t["entity"] for t in tried if t.get("exit") != 2 and t.get("entity")]
+
+
 def _value(v):
     """A record's value: a finite number, else None (JSON has no NaN)."""
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
@@ -109,7 +131,12 @@ def check(tried, kept) -> tuple:
     block, bad = [], []
     for t in tried:
         f = by_id.get(t["id"])
-        if f is None:
+        if f is None and t.get("exit") == 2:   # #251: its line was refused
+            f = {k: t[k] for k in ("id", "kind", "sensor", "duration_s")}
+            f.update(status="refused", reason=f"its line was refused: {t.get('message')}")
+            bad.append(f"{t['id']} ({t['kind'] or 'no kind'} on {t['entity'] or 'no entity'}'s "
+                       f"{t['sensor'] or 'nothing'}): its line was refused: {t.get('message')}")
+        elif f is None:
             f = {k: t[k] for k in ("id", "kind", "sensor", "duration_s")}
             f.update(status="refused", reason="it never reached the relay: "
                      + (t.get("message") or f"scensim.fault exited {t.get('exit')}"))
@@ -141,6 +168,9 @@ def main(argv=None, env=None, commander=None) -> int:
         f = parse(argv)
     except FaultError as e:
         print(f"scensim.fault: {e}", file=sys.stderr)
+        # #251: the run must see it, or it goes on as if the fault had happened
+        _attempt(env, {**_words(argv), "id": f"{env.get('SCENSIM_RUN_ID', '')}-"
+                       f"{uuid.uuid4().hex[:8]}", "exit": 2, "message": str(e)})
         return 2
     relay, run_id = env.get("SCENSIM_RELAY"), env.get("SCENSIM_RUN_ID")
     if not relay or not run_id:
