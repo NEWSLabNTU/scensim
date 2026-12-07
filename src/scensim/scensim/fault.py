@@ -86,10 +86,22 @@ def ledger(rec: dict, entities, run_id: str) -> list:
     return out
 
 
+def _value(v):
+    """A record's value: a finite number, else None (JSON has no NaN)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        return None
+    return v
+
+
 def check(tried, kept) -> tuple:
     """``(result.json's faults, why the run is an error run or None)``: each of the run's
     scensim.fault calls (`tried`) as the relay kept it (`kept`); a refused one, or one the
-    relay never saw, is a ``fault_refused`` error run: the scenario did not happen as written."""
+    relay never saw, is a ``fault_refused`` error run: the scenario did not happen as written.
+
+    Every entry has `value` and `approximation` (scensim #196): an actuator fault's value as
+    the vehicle side ran it (its done record's, which the relay keeps) or as it was asked, and
+    the simulator's approximation where the vehicle side names one (acb); null otherwise, a
+    sensor fault's both, and a value that is not a finite number."""
     if not tried:
         return None, None
     from scensim import results   # noqa: PLC0415
@@ -105,11 +117,15 @@ def check(tried, kept) -> tuple:
                        f"({t.get('message') or 'no message'})")
         elif f.get("status") != "applied":
             bad.append(f"{t['id']} on {t['entity']}'s {t['sensor']}: {f.get('reason')}")
+        f = dict(f)
+        f["value"] = _value(f["value"] if "value" in f else t.get("value"))
+        a = f.get("approximation")
+        f["approximation"] = a if isinstance(a, str) else None
         block.append({**f, "entity": t["entity"]})
     if not bad:
         return block, None
     return block, results.Infra("fault_refused", f"{len(bad)} of the scenario's "
-                                f"{len(tried)} sensor fault(s) did not happen: "
+                                f"{len(tried)} fault(s) did not happen: "
                                 + "; ".join(bad))
 
 

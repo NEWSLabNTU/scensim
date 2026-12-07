@@ -7,6 +7,7 @@ runner's infrastructure errors into the verdict; ``provenance`` records what ran
 import dataclasses
 import hashlib
 import json
+import math
 import os
 import re
 import socket
@@ -167,7 +168,10 @@ class RunResult:
     leftovers: list = None
     # #198, additive: the run's sensor faults (scensim.fault.check): [{id, kind, sensor,
     # duration_s, entity, status: applied|refused|done, reason?, onset_sim_ns?, end_sim_ns?,
-    # affected?}]; absent from runs that asked for none
+    # affected?}]; absent from runs that asked for none. #196, additive: actuator faults too
+    # (`sensor` their target), and every entry written by a run since has `value` (the kind's
+    # parameter, null for none) and `approximation` (what the simulator did in the fault's
+    # place, null where it names none); a non-finite value is written null
     faults: list = None
     # issue 202, additive: each simple pilot's pose source, {entity: sensors | truth_debug};
     # absent from runs with no simple pilot
@@ -181,6 +185,11 @@ class RunResult:
                   "pose_source"):
             if d.get(k) is None:
                 d.pop(k)
+        if d.get("faults"):
+            # JSON has no NaN: a value that is not a finite number is null (#196)
+            d["faults"] = [{**f, "value": None} if isinstance(f, dict) and "value" in f
+                           and isinstance(f["value"], float) and not math.isfinite(f["value"])
+                           else f for f in d["faults"]]
         return {"schema": d.pop("schema"), **d}
 
     def to_json(self, indent=2) -> str:
@@ -392,6 +401,10 @@ def problems(d) -> list:
                 and _is_num(x.get("duration_s")) for x in fs):
             out.append("faults: expected a list of {id, kind, sensor, duration_s, entity, "
                        "status, ...}")
+        elif not all((x.get("value") is None or _is_num(x["value"]))
+                     and (x.get("approximation") is None or isinstance(x["approximation"], str))
+                     for x in fs):
+            out.append("faults: value is a number or null, approximation a string or null")
     if "commands" in d:
         cm = obj("commands")
         if not isinstance(cm.get("ok"), bool):
