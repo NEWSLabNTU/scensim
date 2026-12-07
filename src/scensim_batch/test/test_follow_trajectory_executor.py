@@ -178,7 +178,7 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
             '</SpeedAction></LongitudinalAction></PrivateAction></Action><StartTrigger>'
             '<ConditionGroup><Condition name="after_path" delay="0" conditionEdge="none">'
             '<ByValueCondition><StoryboardElementStateCondition storyboardElementType="action" '
-            'storyboardElementRef="tracker_path" state="completeState" /></ByValueCondition>'
+            'storyboardElementRef="tracker_timed::tracker_path" state="completeState" /></ByValueCondition>'
             '</Condition></ConditionGroup></StartTrigger></Event>')
         text = text.replace("</Event>", "</Event>" + go_event, 1)   # after tracker_timed
         from scensim_batch import compile as C, core, playback
