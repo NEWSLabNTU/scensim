@@ -27,7 +27,7 @@ passed   2026-11-18T14-40-02_four_pilots_r0  .../multi_pilot/runs/2026-11-15T14-
   perception beside CARLA, and 32 GB of RAM or more.
 - `carla.root` in the host settings
   ([Getting started on CARLA](../getting-started/carla.md#let-the-stack-start-it-recommended)):
-  the cut-in pilot needs CARLA's Python `agents` package.
+  the stack starts CARLA from it.
 - `autoware.tensorrt_lib` and Autoware's overlay in the host settings
   ([host settings](../reference/host-settings.md); `scensim autoware tensorrt` and `scensim
   autoware overlay` fetch and build them). Without the TensorRT 10.8.0 runtime a pilot builds
@@ -64,16 +64,18 @@ pilots:
   cut_in:                                     # your own program: pilots/cut_in.py
     kind: command
     run: [python3, pilots/cut_in.py, --trigger-m, "40"]
-    inputs: [ground_truth]                    # CARLA's BasicAgent (issue 230)
+    vehicle: tesla_model3                     # its car, on its own sensors
+    vehicle_side: true                        # the car's vehicle side, its domain
+    inputs: [map, sensors]
     lifetime: run                             # a fresh process per run
 ```
 
-The file also says `purpose: debug`. The cut-in pilot is built on CARLA's BasicAgent, which
-drives on CARLA's true state of the car and of the actors around it rather than on the car's
-sensors, so it declares `inputs: [ground_truth]`. A testbench with such a pilot must say
-`purpose: debug`: its runs are marked as debug runs, and scensim's evaluation tools refuse to
-cite them. The cut-in pilot will move to the car's own sensors (issue 230), and the project
-will then be an evaluation again.
+The cut-in pilot has a vehicle side of its own (`vehicle_side: true`), so it drives on its
+car's own sensors, as the simple pilot does: the GNSS fix, the receiver's heading and the
+velocity report. It learns where the ego is the way a car with a vehicle-to-vehicle (V2V) radio
+would: from the pose that the ego's own agent reports through the relay, which for an Autoware
+ego is Autoware's localisation estimate, and never from the simulator. No pilot in this file
+reads the simulator's true state, so every run is an evaluation.
 
 `scenarios/four_pilots.xosc` has the four entities: `ego` with the controller `Autoware`,
 the other three with `agent`, so all four are driven from outside SSv2. Each key of
@@ -87,13 +89,14 @@ entity with no pilot, or a pilot kind the simulator cannot run.
 An **agent** (the process, not the controller name) is the program that registers an
 entity with the agent relay and drives it; an entity whose controller is `agent` is driven
 by one. `pilots/cut_in.py` is an agent written with scensim's agent SDK (the `scensim_agent`
-Python package, [reference](../reference/agent-sdk.md)), on its `carla_basic` adapter: it
-withholds the goal that the scenario gives it until the ego is within its trigger
-distance, then proceeds. scensim starts it as
+Python package, [reference](../reference/agent-sdk.md)), on its simple pilot
+(`SimplePilotAgent`): it withholds the goal that the scenario gives it until the ego, by its
+own V2V report, is within its trigger distance, then proceeds. scensim starts it as
 
 ```
 python3 <testbench>/pilots/cut_in.py --trigger-m 40 \
-    --relay <url> --entity cut_in --seed <n> --run-dir <dir>
+    --relay <url> --entity cut_in --seed <n> --run-dir <dir> \
+    --config <dir>/command-cut_in.json
 ```
 
 The SDK's conformance check runs it over a stand-in world, with no CARLA:
@@ -223,7 +226,7 @@ shows `launch` and `command` for a driver of one's own; the
 
 | Symptom | Fix |
 |---|---|
-| `pilot cut_in` fails at its start; its log says `No module named 'agents'` | `carla.root` is missing from `~/.config/scensim/host.yaml`; restart the stack (`scensim stack multi_pilot --stop`) |
+| `cut_in.json` stays `"triggered": false` and the cut-in car never moves | the ego reported no pose within the trigger distance: `cut_in` reads the ego's localisation, so check that `pilot ego ready` appeared in the stack's console |
 | `pilot bg_av_1 is not ready: ... lidar_centerpoint ... Failed to setup TRT engine` | no `autoware.tensorrt_lib`, or both Autowares building the same engines at once (Before you start, issue 216): set it, restart the stack |
 | One Autoware never becomes ready | two Autowares need GPU memory and RAM: close other GPU work; read `runs why` and the pilot's log under the stack's `proc/pilot-<entity>/` |
 | `refused: entity bg_av_1 ... has no pilot in the stack` | the stack started before the pilot was added: restart it |

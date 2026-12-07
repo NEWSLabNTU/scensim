@@ -64,6 +64,14 @@
   its sensors. The example's `cut_in` pilot is built on BasicAgent, so it declares
   `inputs: [ground_truth]` and `multi_pilot` is a debug project until #230.
 
+- **`multi_pilot`'s cut-in pilot drives on its car's own sensors** (#230). `pilots/cut_in.py`
+  is now built on the simple pilot, with its hold-then-go policy kept. It learns where the ego
+  is from the pose the ego's own agent reports through the relay, as a V2V message would carry
+  it. `multi_pilot` is an evaluation again. A `command` pilot with `vehicle_side: true` is now
+  also given what a `simple` pilot gets: robot_state_publisher with the car's description, and
+  `--config` with the map directory, the simulator and the car. Without a vehicle side a
+  `command` pilot is started as before.
+
 - **Breaking: every port a stack opens binds 127.0.0.1 by default** (#179; the user approved
   the design, `docs/design/network-exposure.md`). None of them has authentication.
   - **A vehicle agent or autopilot on another host no longer reaches the relay** until the
