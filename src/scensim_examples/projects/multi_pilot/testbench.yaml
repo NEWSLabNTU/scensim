@@ -11,7 +11,7 @@ pilots:
     kind: command
     run: [python3, pilots/cut_in.py, --trigger-m, "40"]
     vehicle: tesla_model3                            # its car, on its own sensors (GNSS, heading)
-    vehicle_side: true                               # its car's vehicle side, in its own domain
+    args: {vehicle_side: true}                       # its car's vehicle side, in its own domain
     inputs: [map, sensors]
     lifetime: run                                    # a fresh process, --seed and --run-dir per run
 logging:

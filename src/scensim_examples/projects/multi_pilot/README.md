@@ -22,7 +22,7 @@ a program of your own, on CARLA's Town01.
 `cut_in.py` subclasses the SDK's simple pilot (`SimplePilotAgent`) and adds a policy: it
 holds the goal the scenario gives it until the ego is within its trigger distance, then goes.
 It drives on its car's own sensors (the GNSS fix, the receiver's heading and the velocity
-report), so its pilot has a vehicle side of its own (`vehicle_side: true`). It learns where the
+report), so its pilot has a vehicle side of its own (`args: {vehicle_side: true}`). It learns where the
 ego is as a car with a vehicle-to-vehicle (V2V) radio would: from the pose the ego's own agent
 reports through the relay, for an Autoware ego its localisation estimate, never from the
 simulator. scensim starts it per run (`lifetime: run`) as
