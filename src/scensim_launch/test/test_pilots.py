@@ -238,10 +238,39 @@ def test_carla_basic_evaluates(tmp_path):
         carla_basic._pilot(_context({**defaults, "sim": "isaac"}))
 
 
+def _cmd(process):
+    return [c.perform(_context({})) if hasattr(c, "perform") else c
+            for part in process.cmd for c in part]
+
+
 def test_command_evaluates_without_vehicle_side():
     defaults = {k: d for k, (d, _) in {**command.CONTRACT, **command.EXTRA}.items()}
     (process,) = command._pilot(_context({**defaults, "run": "true"}))
     assert [t.perform(_context({})) for t in process.name] == ["command_ego"]
+    # scensim #230: without a vehicle side, nothing more than before: no --config, no description
+    assert "--config" not in "".join(_cmd(process))
+
+
+def test_command_with_a_vehicle_side_gets_the_cars_description_and_a_config(tmp_path):
+    """scensim #230: a command pilot with its own vehicle side (vehicle_side:=true) is given what
+    simple.launch.py gives simple_pilot: robot_state_publisher with the car's description (the
+    GNSS antenna's TF lever), and --config <json> with map_path, sim and vehicle, so an agent on
+    the car's own sensors (multi_pilot's cut_in) can localise and route."""
+    defaults = {k: d for k, (d, _) in {**command.CONTRACT, **command.EXTRA}.items()}
+    values = {**defaults, "run": "python3 pilots/cut_in.py --trigger-m 40", "entity": "cut_in",
+              "vehicle_side": "true", "map_path": "/maps/Town01", "run_dir": str(tmp_path)}
+    side, rsp, process = command._pilot(_context(values))
+    assert type(side).__name__ == "IncludeLaunchDescription"
+    assert type(rsp).__name__ == "Node"
+    path = tmp_path / "command-cut_in.json"
+    assert json.loads(path.read_text()) == {"map_path": "/maps/Town01", "sim": "carla",
+                                            "vehicle": "tesla_model3", "use_sim_time": True}
+    cmd = "".join(_cmd(process)).replace(" ", "")
+    assert cmd.startswith("python3pilots/cut_in.py--trigger-m40--relay")
+    assert cmd.endswith(f"--config{path}")
+    assert len(command._pilot(_context({**values, "publish_description": "false"}))) == 2
+    with pytest.raises(RuntimeError, match="map_path"):
+        command._pilot(_context({**values, "map_path": ""}))
 
 
 def test_simple_config(tmp_path):
