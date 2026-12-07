@@ -117,7 +117,9 @@ not frame for frame.
   once (autoware_sim_vehicle, acb, aib, scensim_carla_world, scensim_isaac_world, scensim), as #198's did.
 - **The line** (`scensim_sampler.fault_line`, one parser): `drive_loss entity=ego target=drive
   remaining=0.3 duration=2`, `steer_stuck entity=ego target=steering duration=1`. `sensor=` stays
-  the sensor faults' key; actuator kinds take `target=`.
+  the sensor faults' key; actuator kinds take `target=`. A parameter is `key=$name` only, as for
+  sensor faults ([sensor-faults.md](sensor-faults.md) section 2, scensim #253): the kind cannot
+  be a parameter, and one parameter cannot stand for several words.
 - **The record**: result.json's `faults` entries gain `value` and, on CARLA, `approximation`;
   `fault_refused` as today.
 - **The protocol, the relay and the agent**: unchanged apart from the arguments they pass through.

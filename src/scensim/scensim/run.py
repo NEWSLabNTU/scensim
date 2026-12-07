@@ -2295,7 +2295,10 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             try:
                 # scensim.fault, which a CustomCommandAction runs, reaches the relay (#198)
                 from scensim import fault as faultmod   # noqa: PLC0415
-                ssv2 = _start(ssv2_argv, {**env, **faultmod.ssv2_env(rec, run_id, run_dir)},
+                fparams = faultmod.run_parameters(spec.scenario, spec.parameters,
+                                                 distribution=bool(spec.distribution))
+                ssv2 = _start(ssv2_argv, {**env, **faultmod.ssv2_env(rec, run_id, run_dir,
+                                                                     params=fparams)},
                               logs / "scenario" / "console.log", cwd=str(project))
             except OSError as e:
                 ssv2 = None

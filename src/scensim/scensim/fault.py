@@ -29,7 +29,7 @@ import sys
 import uuid
 
 # the line's grammar is scensim_sampler's, shared with the batch (scensim_batch's storyboard)
-from scensim_sampler.fault_line import KEYS, KINDS, FaultError, parse  # noqa: F401
+from scensim_sampler.fault_line import KEYS, KINDS, FaultError, parse, substitute  # noqa: F401
 
 TIMEOUT = 5.0   # s, all of it: SSv2's step waits on this command
 
@@ -37,13 +37,32 @@ TIMEOUT = 5.0   # s, all of it: SSv2's step waits on this command
 ATTEMPTS = "scensim_fault.jsonl"   # in the run directory: every scensim.fault call
 
 
-def ssv2_env(rec: dict, run_id: str, run_dir=None) -> dict:
+def ssv2_env(rec: dict, run_id: str, run_dir=None, params=None) -> dict:
     """What a run adds to SSv2's environment for this command (no relay: no SCENSIM_RELAY,
-    and scensim.fault says what is missing)."""
+    and scensim.fault says what is missing); `params`, the run's parameter values
+    (`run_parameters`), as SCENSIM_FAULT_PARAMS (#253), absent when None."""
     relay = (rec.get("ports") or {}).get("relay")
     return {**({"SCENSIM_RELAY": f"tcp://localhost:{relay}"} if relay else {}),
             "SCENSIM_RUN_ID": str(run_id),
-            **({"SCENSIM_RUN_DIR": str(run_dir)} if run_dir is not None else {})}
+            **({"SCENSIM_RUN_DIR": str(run_dir)} if run_dir is not None else {}),
+            **({"SCENSIM_FAULT_PARAMS": json.dumps(params)} if params is not None else {})}
+
+
+def run_parameters(scenario, overrides=None, distribution=False):
+    """The run's parameter values for a fault line's `key=$name` words (#253): the scenario's
+    ParameterDeclarations, with the run's overrides (`--param`, a suite's) applied, as strings;
+    None for a distribution, whose values SSv2 picks, or a scenario that cannot be read."""
+    if distribution:
+        return None
+    import xml.etree.ElementTree as ET   # noqa: PLC0415
+    try:
+        root = ET.parse(str(scenario)).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    out = {d.get("name"): d.get("value", "") for d in root.iter("ParameterDeclaration")
+           if d.get("name")}
+    out.update({k: str(v) for k, v in (overrides or {}).items()})
+    return out
 
 
 def _attempt(env, record):
@@ -165,8 +184,9 @@ def main(argv=None, env=None, commander=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
     try:
-        f = parse(argv)
-    except FaultError as e:
+        raw = env.get("SCENSIM_FAULT_PARAMS")
+        f = parse(substitute(argv, json.loads(raw) if raw else None))
+    except (FaultError, ValueError) as e:
         print(f"scensim.fault: {e}", file=sys.stderr)
         # #251: the run must see it, or it goes on as if the fault had happened
         _attempt(env, {**_words(argv), "id": f"{env.get('SCENSIM_RUN_ID', '')}-"

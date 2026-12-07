@@ -6,7 +6,10 @@ section 2; scensim #196, docs/design/actuator-faults.md section 2), read in one 
     brake_loss entity=ego target=brake.front remaining=0.3 duration=2
     steer_stuck entity=ego target=steering duration=1
 
-The kind first, then `key=value` words (SSv2 splits the content on whitespace). A sensor fault
+The kind first, then `key=value` words (SSv2 splits the content on whitespace). A value may
+be a scenario parameter, written `key=$name` and nothing else (scensim #253): SSv2 does not
+substitute a command's text, so seats take the run's values from `scensim run`
+(`substitute`), and the batch its slots' (its storyboard); any other `$` word is refused. A sensor fault
 names its `sensor=`, an actuator fault its `target=`; the actuator kinds that take a parameter
 take it by its own name (`remaining=`, `rate=`). Anything else is refused by name, a parameter
 on a kind that takes none included: Fault.srv's `value` is ignored by a kind without one, so a
@@ -33,6 +36,47 @@ KEYS = ("entity", "sensor", "target", "duration", "remaining", "rate")
 
 class FaultError(ValueError):
     pass
+
+
+def _parameter(i, w):
+    """The parameter name a word refers to, None for a word without `$`; a `$` word that is not
+    `key=$name` (scensim #253: one grammar on seats and in the batch) is refused by name."""
+    if "$" not in w:
+        return None
+    key, eq, val = w.partition("=")
+    if i > 0 and eq and key and "$" not in key and val.startswith("${"):
+        raise FaultError(f"{w!r}: an expression is not a parameter here; a parameter is "
+                         "written key=$name")
+    name = val[1:] if (i > 0 and eq and key and "$" not in key and val.startswith("$")) else ""
+    if not name.isidentifier():
+        raise FaultError(f"{w!r}: a parameter is written key=$name (one word, the whole value; "
+                         "not the kind, not a bare $name, not inside a value)")
+    return name
+
+
+def check_grammar(argv) -> None:
+    """Refuse, by name, a `$` word that is not `key=$name` (scensim #253)."""
+    for i, w in enumerate(argv):
+        _parameter(i, w)
+
+
+def substitute(argv, values) -> list:
+    """The words with each `key=$name` given the run's value of `name` (scensim #253); `values`
+    is {name: value}, None when the run gave none. Any other `$` word, a name the run does not
+    have, or a `$` word without values is refused by name."""
+    out = []
+    for i, w in enumerate(argv):
+        name = _parameter(i, w)
+        if name is None:
+            out.append(w)
+            continue
+        if values is None:
+            raise FaultError(f"{w}: this run gave scensim.fault no parameter values (a scenario "
+                             "run by `scensim run` gets them; a distribution's are SSv2's)")
+        if name not in values:
+            raise FaultError(f"{w}: the scenario declares no parameter {name!r}")
+        out.append(f"{w.partition('=')[0]}={values[name]}")
+    return out
 
 
 def _range(param):
