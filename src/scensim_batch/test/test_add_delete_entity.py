@@ -204,7 +204,7 @@ class AddDeleteAsSSv2(unittest.TestCase):
         speed = SPEED.format(k="ride").replace('value="1"', 'value="5"')
         done = ('<StartTrigger><ConditionGroup><Condition name="ride_done" delay="0" '
                 'conditionEdge="none"><ByValueCondition><StoryboardElementStateCondition '
-                'storyboardElementType="action" storyboardElementRef="ride_bob" '
+                'storyboardElementType="action" storyboardElementRef="ride::ride_m::ride_e::ride_bob" '
                 'state="completeState" /></ByValueCondition></Condition></ConditionGroup>'
                 '</StartTrigger>')
         extra = (group("ride", "bob", speed + RIDE, at(1))
