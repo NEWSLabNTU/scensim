@@ -19,25 +19,24 @@ a program of your own, on CARLA's Town01.
 
 ## Your own pilot
 
-`cut_in.py` drives on CARLA's BasicAgent, which reads CARLA's true state of the car and of
-the actors around it, not the car's sensors. It therefore declares `inputs: [ground_truth]`, and
-the testbench says `purpose: debug`: every run here is a debug run, marked in `result.json`,
-which scensim's evaluation tools refuse to cite. Moving `cut_in.py` to the car's own sensors
-is scensim issue 230.
-
-`cut_in.py` subclasses the SDK's `carla_basic` adapter and adds a policy: it holds the
-goal the scenario gives it until the ego is within its trigger distance, then goes. scensim
-starts it per run (`lifetime: run`) as
+`cut_in.py` subclasses the SDK's simple pilot (`SimplePilotAgent`) and adds a policy: it
+holds the goal the scenario gives it until the ego is within its trigger distance, then goes.
+It drives on its car's own sensors (the GNSS fix, the receiver's heading and the velocity
+report), so its pilot has a vehicle side of its own (`vehicle_side: true`). It learns where the
+ego is as a car with a vehicle-to-vehicle (V2V) radio would: from the pose the ego's own agent
+reports through the relay, for an Autoware ego its localisation estimate, never from the
+simulator. scensim starts it per run (`lifetime: run`) as
 
 ```
 python3 <testbench>/pilots/cut_in.py --trigger-m 40 \
-    --relay <url> --entity cut_in --seed <n> --run-dir <dir>
+    --relay <url> --entity cut_in --seed <n> --run-dir <dir> --config <dir>/command-cut_in.json
 ```
 
-The SDK reads `--relay`, `--entity`, `--seed` and `--run-dir` (`self.entity`, `self.seed`,
-`self.run_dir`); the trigger distance is 40 m plus up to 5 m drawn from the seed, and what
-it chose goes to `logs/pilot-cut_in/cut_in.json` in the run directory. It finds CARLA
-through the host settings (`carla: {root, host, port}`). Check it without a simulator:
+The SDK reads `--relay`, `--entity`, `--seed`, `--run-dir` and `--config` (`self.entity`,
+`self.seed`, `self.run_dir`, `self.config`). With a vehicle side, the config holds the map
+directory, the simulator and the car, which the simple pilot routes and localises with. The
+trigger distance is 40 m plus up to 5 m drawn from the seed, and what it chose goes to
+`logs/pilot-cut_in/cut_in.json` in the run directory. Check it without a simulator:
 
 ```bash
 echo '{"world": "fake"}' > fake.json
