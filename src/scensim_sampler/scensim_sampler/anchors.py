@@ -158,6 +158,9 @@ def env(anchors):
     for name, a in (anchors or {}).items():
         if not isinstance(a, dict):
             raise AnchorError(f"anchor {name}: {{attribute: value}}, not {a!r}")
+        if a.get("kind") == "occluder":       # 093 D2: its fields, per entity s
+            functions.update(_occluder_functions(name, a, anchors))
+            continue
         if a.get("kind") in RESOLVED_KINDS:   # only a map's file has these: its numbers
             for k, v in a.items():
                 if isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -342,3 +345,28 @@ def occluder_fields(lane, box, name="occluder"):
     rx, ry, _ = lane_point(lane, far_s, edge)
     return {"near_s": near_s, "far_s": far_s, "edge_offset": edge, "reveal_s": far_s,
             "reveal_offset": edge, "reveal_x": rx, "reveal_y": ry}
+
+
+def _occluder_functions(name, a, anchors):
+    """{"anchor.<name>.<field>": f(s)} of an occluder anchor {kind: occluder, lane, center,
+    dimensions, offset, h}: the fields of its box with the box's frame at lane position
+    (s, offset), turned h from the lane."""
+    lane_name = a.get("lane")
+    lane = (anchors or {}).get(lane_name)
+    if not isinstance(lane, dict) or lane.get("kind", "lane") != "lane":
+        raise AnchorError(f"occluder {name}: lane {lane_name!r} is not a lane anchor of this "
+                          f"world (its anchors: {', '.join(sorted(anchors or {}))})")
+    _centreline(lane, f"occluder {name}: lane {lane_name}")
+    try:
+        center = [float(v) for v in a["center"]]
+        dims = [float(v) for v in a["dimensions"]]
+        offset, h = float(a.get("offset", 0.0)), float(a.get("h", 0.0))
+    except (KeyError, TypeError, ValueError):
+        raise AnchorError(f"occluder {name}: {{lane, center, dimensions, offset, h}}, with "
+                          "center and dimensions lists of numbers") from None
+
+    def field(f):
+        def at(s):
+            return occluder_fields(lane, box_on_lane(lane, s, offset, center, dims, h), name)[f]
+        return at
+    return {f"anchor.{name}.{f}": field(f) for f in OCCLUDER_FIELDS}
