@@ -62,8 +62,16 @@ class Sampler:
         # the world's anchor attributes (093 gap 7): read-only values an expression reads as
         # anchor.<name>.<attribute>, {name: {attribute: value}} as testbench.yaml's
         # world.anchors declares them; a derived value may read them and still feed the cell
+        # the scenario's own occluders (093 D2: scensim.occluder.<name>), merged by name
+        occluders = dict(getattr(scenario, "occluders", None) or {})
+        drawn = {n for p in self.plugins for n in getattr(p, "names", ())}
+        for name, occ in occluders.items():
+            if occ.get("offset_param") in drawn:
+                raise SpecError(f"occluder {name}: its offset {occ['offset_param']} is drawn; "
+                                "an anchor call takes s alone, so give the occluder's offset as "
+                                "a number or a parameter the sampler does not draw")
         try:
-            numbers, functions = A.env(anchors)
+            numbers, functions = A.env(A.merge(anchors, occluders) if occluders else anchors)
         except A.AnchorError as e:
             raise SpecError(str(e)) from None
         self.anchors = numbers
