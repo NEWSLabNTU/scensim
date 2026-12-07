@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The distribution of CS1 bound to anchors (093 D2): one joint model gives every parameter. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-12-07T00:00:00" author="scensim"
+              description="walker dart-out from behind a van, bound to anchors: the joint model"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="cs1_walker_dartout_anchored.xosc"/>
+    <Stochastic numberOfTestRuns="100" randomSeed="11">
+      <StochasticDistribution parameterName="van_s">
+        <UserDefinedDistribution type="scensim.sampler:joint">models/cs1_anchored.yaml</UserDefinedDistribution>
+      </StochasticDistribution>
+    </Stochastic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>
