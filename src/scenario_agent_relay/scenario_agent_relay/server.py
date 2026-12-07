@@ -566,6 +566,8 @@ class AgentServer:
     # -- sensor faults (scensim #198) -------------------------------------------------------
     def _fault_asked(self, entity, args, status, text):
         entry = {k: args[k] for k in ("id", "kind", "sensor", "duration_s")}
+        if "value" in args:     # an actuator fault's parameter, null for none (scensim #196)
+            entry["value"] = args["value"]
         if status == P.OK:
             try:
                 window = json.loads(text)
@@ -594,6 +596,11 @@ class AgentServer:
                 e = by_id.get(d["id"])
                 if e is not None and "affected" not in e:
                     e["affected"] = d["affected"]
+                    # an actuator fault's record (scensim #196): the value the vehicle side ran
+                    # with and what the simulator did in the fault's place, where it has them
+                    for k in ("value", "approximation"):
+                        if k in d:
+                            e[k] = d[k]
                     self.log.info(f"sensor fault {d['id']} for {entity!r} ended: "
                                   f"{d['affected']} held back")
 

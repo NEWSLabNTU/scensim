@@ -59,7 +59,10 @@ RESET = "reset"  # capability: a scenario boundary, instead of stop + clear_goal
 EPISODE_END = "episode_end"  # an event: the scenario's verdict
 RESTART = "restart"  # capability: restart the autopilot in place, then re-register
 # scensim #198: a sensor fault for the entity's vehicle side (capability; reply OK with its
-# window as JSON, FAILED with the reason); an ended one rides in the state, sensor_faults_done
+# window as JSON, FAILED with the reason); an ended one rides in the state, sensor_faults_done.
+# scensim #196: an actuator fault too, its target in `sensor` and its parameter in `value` (a
+# finite number, or null or absent for none); its done record may add `value` and
+# `approximation`
 SENSOR_FAULT = "sensor_fault"
 
 REQUIRED_COMMANDS = (SET_GOAL, CLEAR_GOAL, SET_SPEED_LIMIT, STOP, TELEPORTED)
@@ -266,6 +269,19 @@ def validate(message: dict) -> None:
                         and not isinstance(d.get("affected"), bool)):
                     raise ProtocolError("state: a sensor_faults_done entry is {id, sensor, "
                                         "affected}")
+                if "value" in d and not _value_ok(d["value"]):
+                    raise ProtocolError("state: a sensor_faults_done entry's value is a finite "
+                                        "number or null")
+                if d.get("approximation") is not None and \
+                        not isinstance(d["approximation"], str):
+                    raise ProtocolError("state: a sensor_faults_done entry's approximation is "
+                                        "a string or null")
+
+
+def _value_ok(v):
+    """An actuator fault's value: null, or a finite number (scensim #196)."""
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)
+                         and math.isfinite(v))
 
 
 def _validate_args(command, args):
@@ -277,6 +293,8 @@ def _validate_args(command, args):
         if not isinstance(d, (int, float)) or isinstance(d, bool) or not d > 0 \
                 or not math.isfinite(d):
             raise ProtocolError("sensor_fault: duration_s is a positive number of seconds")
+        if not _value_ok(args.get("value")):
+            raise ProtocolError("sensor_fault: value is a finite number or null (none)")
     if command == SET_GOAL:
         validate_pose(args.get("goal"), "set_goal.goal")
         for i, waypoint in enumerate(args.get("waypoints", [])):

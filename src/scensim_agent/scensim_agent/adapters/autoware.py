@@ -144,12 +144,14 @@ class AutopilotPort:
     #: whether the vehicle side serves sensor faults (scensim #198): the agent offers
     #: `sensor_fault` only then
     sensor_faults_offered = False
-    #: set by the agent: called (fault_id, sensor, affected) when the vehicle side says a
-    #: fault ended
+    #: set by the agent: called (fault_id, sensor, affected, **record) when the vehicle side
+    #: says a fault ended; record: an actuator fault's value and approximation, where the
+    #: vehicle side's record has them (scensim #196)
     on_sensor_fault_done = None
 
-    def sensor_fault(self, fault_id, kind, sensor, duration_s):
-        """The vehicle side's answer: {applied, reason, onset_sim_ns, end_sim_ns}."""
+    def sensor_fault(self, fault_id, kind, sensor, duration_s, value=None):
+        """The vehicle side's answer: {applied, reason, onset_sim_ns, end_sim_ns}. `value`: an
+        actuator fault's parameter, None for none (scensim #196)."""
         raise NotImplementedError
 
     def close(self):
@@ -444,13 +446,15 @@ class AutowareAgent(scensim_agent.Agent):
         if not ok:
             raise scensim_agent.Failed(message)
 
-    def on_sensor_fault(self, fault_id, kind, sensor, duration_s):
-        """A sensor fault for the vehicle side (scensim #198), through the port's fault
-        service."""
+    def on_sensor_fault(self, fault_id, kind, sensor, duration_s, value=None):
+        """A sensor or actuator fault for the vehicle side (scensim #198, #196), through the
+        port's fault service; `value` the actuator fault's parameter (None: none)."""
         if not self.port.sensor_faults_offered:
             raise scensim_agent.Failed("the vehicle side serves no sensor faults "
                                        "(/scensim/vehicle/fault)")
-        return self.port.sensor_fault(fault_id, kind, sensor, duration_s)
+        # a port written for #198 takes no value, and gets none when there is none
+        return self.port.sensor_fault(fault_id, kind, sensor, duration_s,
+                                      **({} if value is None else {"value": value}))
 
     def capabilities(self):
         """RTC only when this Autoware offers its services; sensor_fault only when the
