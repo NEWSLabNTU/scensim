@@ -63,6 +63,7 @@ HEADING_STEP = 0.5
 HEADING_TOLERANCE = 1e-3   # rad: an interval off by more is halved
 HEADING_MIN_STEP = 0.01    # m: but not below
 KINDS_LATER = ("points",)   # stated in testbench.yaml's world.anchors, not resolved
+APEX_TOLERANCE = 0.01     # a curve's apex: the middle of its windows within 1 % of the tightest
 CURVE_STEP = 0.1           # m: a curve's heading sampled this finely
 CURVE_WINDOW = 2.0         # m: its radius from the heading's change over this much lane (a
                            # centreline of points 0.25 m apart wiggles: shorter chords read noise)
@@ -334,11 +335,25 @@ def resolve_curve(world, name, spec, lanes):
         cum.append(cum[-1] + _wrap(hs[i + 1] - hs[i]))
     turn = cum[-1]
     w = max(1, min(k, int(round(CURVE_WINDOW / ((b - a) / k)))))
-    kappa = max(abs(cum[i + w] - cum[i]) / (ss[i + w] - ss[i]) for i in range(k - w + 1))
+    ks = [abs(cum[i + w] - cum[i]) / (ss[i + w] - ss[i]) for i in range(k - w + 1)]
+    kappa = max(ks)
+    apex = dict.fromkeys(("apex_s", "apex_x", "apex_y", "apex_heading"))
+    if kappa > 1e-9:
+        # 093 D2: the middle of the stretch whose windows turn within APEX_TOLERANCE of the
+        # tightest (a circular arc's middle); the lane's own x, y and heading there, as the
+        # sampler reads a lane (lane_point, heading(s))
+        from scensim_sampler import anchors as SA  # noqa: PLC0415
+        tight = [i for i, v in enumerate(ks) if v >= (1.0 - APEX_TOLERANCE) * kappa]
+        mid = lambda i: (ss[i] + ss[i + w]) / 2   # noqa: E731
+        s_apex = (mid(tight[0]) + mid(tight[-1])) / 2
+        x, y, _ = SA.lane_point(lane, s_apex)
+        heading = SA.Heading(n, lane["heading_s"], lane["heading"], lane["length"],
+                             lane.get("reversed"))(s_apex)
+        apex = {"apex_s": s_apex, "apex_x": x, "apex_y": y, "apex_heading": heading}
     return {"kind": "curve", "lane": n, "from_s": a, "to_s": b, "length": b - a, "turn": turn,
             "direction": "left" if turn > 0 else "right",
             "min_radius": (1.0 / kappa) if kappa > 1e-9 else None,
-            "mean_radius": ((b - a) / abs(turn)) if abs(turn) > 1e-9 else None}
+            "mean_radius": ((b - a) / abs(turn)) if abs(turn) > 1e-9 else None, **apex}
 
 
 def _inside(poly, x, y):
