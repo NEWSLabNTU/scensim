@@ -1221,7 +1221,10 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
   is allowed only when the project's `testbench.yaml` says `purpose: debug`, and its runs are
   marked `pilot_truth_pose`. A part that reads the truth and has no sensed form yet is refused
   outside `purpose: debug`, naming its issue (`require_debug`), and its runs are marked:
-  - search_run's `aeb_ttc` reads the walker's true box: `aeb_ttc_truth_debug`, until #225;
+  - search_run's `aeb_ttc` senses the walker through the car's lidar by default (#225,
+    `scensim_batch.lidar`: seats' ray-cast lidar against the entities' boxes, then seats'
+    `lidar_gap`); `--walker-source truth_debug`, the walker's true box, is
+    `aeb_ttc_truth_debug`;
   - the leadbrake task's lead terms (gap, closing speed, the lead's acceleration) are the
     lead's true state: `lead_truth_debug`, until #227 (which reuses #225's sensor);
   - the drift task observes the car's true state, because `mushr_nano`'s spec describes no

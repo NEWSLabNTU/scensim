@@ -1,5 +1,5 @@
-# The batch search's settings (Tutorial 9). search_run.py reads only `purpose` here: its
-# aeb_ttc reads the walker's true box, which makes every run a debug run until the batch has a
-# sensed walker (scensim issue 225), so it runs only from a project that says so. The ego's own
-# pose comes from its sensors (a GNSS receiver and the pose filter, issue 204).
+# The batch search's settings (Tutorial 9). search_run.py reads only `purpose` here. Its aeb_ttc
+# senses the walker through the car's lidar (scensim issue 225) and its ego's pose comes from its
+# sensors (issue 204); `purpose: debug` lets a run choose either one's truth instead
+# (--walker-source truth_debug, --pose-source truth_debug), each run then marked.
 purpose: debug

@@ -43,10 +43,13 @@ published gap-acceptance model.
 
 **The ego.** It is a point mass braking on time to collision (`aeb_ttc`), an invented pilot.
 It reads its own pose from its sensors: a GNSS receiver with the bridges' noise and the pose
-filter that seats use. It reads the walker's true box, because the batch has no sensed walker
-yet (issue 225). That makes every run a debug run, never an evaluation: `search_run.py` runs
-only from a project whose `testbench.yaml` says `purpose: debug` (`--project .`, this
-directory's), and it marks each outcome `aeb_ttc_truth_debug`.
+filter that seats use. It senses the walker through the car's lidar, as the seats pilot does
+(issue 225): the Model 3's top lidar is cast against every box in the scene, and the pilot
+brakes on the gap to the nearest point ahead in its lane. Each outcome names its
+`walker_source` (`lidar`). Reading the walker's true box instead (`--walker-source
+truth_debug`) is a debug option: it runs only from a project whose `testbench.yaml` says
+`purpose: debug` (`--project .`, this directory's), and it marks each outcome
+`aeb_ttc_truth_debug`.
 
 **The world.** It is a straight three-lane road, so no map data is needed.
 
@@ -192,7 +195,7 @@ that command exists, this step will use it.
 | Symptom | Fix |
 |---|---|
 | `ModuleNotFoundError: torch` | install PyTorch for the system Python; a CPU build suffices |
-| `... purpose: debug ..., until #225 lands` | pass `--project .` (this directory says `purpose: debug`) |
+| `... purpose: debug ... #225` with `--walker-source truth_debug` | pass `--project .` (this directory says `purpose: debug`) |
 | `<dir>: not empty` from `search_run.py` | a generation was run twice: remove `runs/<stage>` and run step 2 again |
 | `cs1_search.yaml: changed since the search started` | the spec was edited during a search: start again in a new directory |
 
