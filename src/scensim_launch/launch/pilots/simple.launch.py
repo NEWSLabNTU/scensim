@@ -131,6 +131,27 @@ def agent_config(values):
     return config
 
 
+def description_node(values, passed):
+    """robot_state_publisher with the car's description: its TF, the GNSS antenna's lever
+    among it. `description` (a URDF file) when given, else the car's Autoware description
+    through pilot_vehicle.xacro. command.launch.py's vehicle side uses it too (scensim #230)."""
+    vehicle = values["vehicle"]
+    if values.get("description"):
+        with open(values["description"]) as f:
+            description = f.read()
+    else:
+        # Autoware's car on the simulator's body (the stack's vehicle_model, roadmap 083)
+        model = passed.get("vehicle_model") or vehicle
+        description = Command(["xacro ", XACRO,
+                               f" vehicle_model:={model}",
+                               f" sensor_model:={vehicle}_sensor_kit"])
+    return Node(package="robot_state_publisher", executable="robot_state_publisher",
+                name="robot_state_publisher", output="screen",
+                parameters=[{"use_sim_time": values["use_sim_time"] == "true",
+                             "robot_description": ParameterValue(description,
+                                                                 value_type=str)}])
+
+
 def command(values, config_path):
     return ["ros2", "run", "scensim_agent", "simple_pilot", "--relay", values["relay"],
             "--entity", values["entity"], "--config", config_path]
@@ -152,21 +173,7 @@ def _pilot(context):
         os.path.join(HERE, "vehicle_side.launch.xml")),
         launch_arguments=list(passed.items()))]
     if values["publish_description"] == "true":
-        vehicle = values["vehicle"]
-        if values.get("description"):
-            with open(values["description"]) as f:
-                description = f.read()
-        else:
-            # Autoware's car on the simulator's body (the stack's vehicle_model, roadmap 083)
-            model = passed.get("vehicle_model") or vehicle
-            description = Command(["xacro ", XACRO,
-                                   f" vehicle_model:={model}",
-                                   f" sensor_model:={vehicle}_sensor_kit"])
-        actions.append(Node(package="robot_state_publisher", executable="robot_state_publisher",
-                            name="robot_state_publisher", output="screen",
-                            parameters=[{"use_sim_time": values["use_sim_time"] == "true",
-                                         "robot_description": ParameterValue(description,
-                                                                             value_type=str)}]))
+        actions.append(description_node(values, passed))
     folder = values["run_dir"] or tempfile.mkdtemp(prefix=f"scensim-simple-{values['entity']}-")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, f"simple_pilot-{values['entity']}.json")
