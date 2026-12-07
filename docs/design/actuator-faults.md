@@ -1,8 +1,12 @@
 # Actuator faults: `scensim.fault` for the drive unit, the brakes and the steering (design, not built)
 
+**Ruling (the user, 2026-12-07): scope A** (section 7): all five kinds on Isaac and the batch, and
+on CARLA all but per-axle and per-wheel brake loss, at the control and named approximations. An
+implementation plan follows before any code.
+
 Issue #196, the follow-up to [sensor faults](sensor-faults.md) (#198, built). The user deferred it
-on 2026-12-06 ("later"). This document chooses nothing; it lays out the faults, where each one acts on
-each simulator, and the scope options, for the user to choose from before any code.
+on 2026-12-06 ("later") and chose its scope on 2026-12-07. This document lays out the faults, where
+each one acts on each simulator, and the scope options the user chose from.
 
 A sensor fault holds back a measurement. An actuator fault changes what the car does with a
 command: the drive unit gives less torque or will not let go, a brake circuit loses pressure, the
