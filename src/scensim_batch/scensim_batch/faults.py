@@ -93,13 +93,17 @@ class SlotFaults:
             self.affected[a] = torch.where(mask, torch.zeros_like(self.affected[a]),
                                            self.affected[a])
 
-    def actuator_faults(self, at):
+    def actuator_faults(self, at, live=None):
         """sim_vehicle_ecu's batch faults dict for the step applied at `at` [N] (s), each
-        window counting it in `affected`, or None when no slot's window holds it."""
+        window counting it in `affected`, or None when no slot's window holds it. `live` [N]
+        bool: the slots still running; a slot whose storyboard has ended keeps its clock where
+        it ended, maybe inside a window, and gets no fault and no count from then on (#254)."""
         if not self.actuators:
             return None
         ns = _ns(at)
         held = {a: (self.onset[a] < ns) & (ns <= self.end[a]) for a in self.actuators}
+        if live is not None:
+            held = {a: m & live for a, m in held.items()}
         if not bool(torch.stack(list(held.values())).any()):    # one host sync a step
             return None
         n, dev = ns.shape[0], ns.device
@@ -131,16 +135,18 @@ class SlotFaults:
                                  "drive_stuck, brake_loss, steer_stuck, steer_assist_loss")
         return out
 
-    def ok(self, sensor, t):
-        """[N] bool: a reading of `sensor` stamped `t` [N] (s) is there."""
+    def ok(self, sensor, t, live=None):
+        """[N] bool: a reading of `sensor` stamped `t` [N] (s) is there. `live` [N] bool: the
+        slots still running; an ended slot's sensors read ok whatever its frozen clock (#254)."""
         ns = _ns(t)
-        return ~((self.onset[sensor] < ns) & (ns <= self.end[sensor]))
+        held = (self.onset[sensor] < ns) & (ns <= self.end[sensor])
+        return ~(held & live) if live is not None else ~held
 
-    def observed(self, t):
+    def observed(self, t, live=None):
         """`obs["sensor_ok"]`: {sensor: [N] bool} for the sensors a policy may perceive."""
-        return {s: self.ok(s, t) for s in self.sensors if s not in ECU_CHANNELS}
+        return {s: self.ok(s, t, live) for s in self.sensors if s not in ECU_CHANNELS}
 
-    def ecu(self, t):
+    def ecu(self, t, live=None):
         """(valid_wheels [N, 4], valid_imu [N]) for the ECU readings stamped `t`, or None when
         the scenario faults no ECU channel."""
         ecu = [s for s in self.sensors if s in ECU_CHANNELS]
@@ -151,7 +157,7 @@ class SlotFaults:
         imu = torch.ones(n, dtype=torch.bool, device=t.device)
         for s in ecu:
             key, col = ECU_CHANNELS[s]
-            ok = self.ok(s, t)
+            ok = self.ok(s, t, live)
             if key == "wheels":
                 wheels[:, col] = wheels[:, col] & ok
             else:

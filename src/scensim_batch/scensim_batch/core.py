@@ -329,7 +329,7 @@ class BatchRun:
         self.obs["route"] = self.route.update(self.obs)
         if self.faults is not None and self.faults.sensors:
             # what the policy may see of this observation, stamped ctx.t (scensim #198)
-            self.obs["sensor_ok"] = self.faults.observed(self.ctx.t)
+            self.obs["sensor_ok"] = self.faults.observed(self.ctx.t, self._live())
         self.obs["outcome"] = sb.outcome.clone()
         self.obs["storyboard_complete"] = sb.complete.clone()
         self.obs["storyboard_stopped"] = sb.stopped.clone()
@@ -586,7 +586,7 @@ class BatchRun:
         out = {"wheel_speeds": conv(st["wheel_speeds"]), "yaw_rate": conv(st["yaw_rate"]),
                "accel_x": conv(st["accel_x"]), "accel_y": conv(st["accel_y"]),
                "valid": valid}
-        ecu = self.faults.ecu(self.ctx.t) if self.faults is not None else None
+        ecu = self.faults.ecu(self.ctx.t, self._live()) if self.faults is not None else None
         if ecu is not None:
             # an ecu.* fault (scensim #198): the channel missing for the readings stamped in
             # its window; this reading is the state at ctx.t, the last step's
@@ -631,7 +631,7 @@ class BatchRun:
         sensors = self._sensors(st)
         # the actuator faults of the step applied now, at ctx.t + dt (scensim #196): a dict
         # only when some slot's window holds the step
-        faults = (self.faults.actuator_faults(self.ctx.t + dt)
+        faults = (self.faults.actuator_faults(self.ctx.t + dt, self._live())
                   if self.faults is not None and self.faults.actuators else None)
         if faults is None:
             act = self.component.step_batch(commands, sensors, dt)
@@ -711,6 +711,11 @@ class BatchRun:
             self._check()
         self._ticks += 1
         return self.obs
+
+    def _live(self):
+        """[N] bool, the slots whose storyboard is still running, or None without one (#254: an
+        ended slot's clock stops, maybe inside a fault's window; its faults stop with it)."""
+        return self.storyboard.outcome == 0 if self.storyboard is not None else None
 
     def _lazy(self):
         """Whether this step skips its host checks (a device run between its checks)."""
