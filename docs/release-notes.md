@@ -55,6 +55,15 @@
   `LABEL-truth-fed.md` (`scripts/label_truth_fed.py`), and the tools that cite runs refuse them.
   The relay's reply to a query now names the registered agent (`agent`).
 
+- **Breaking: a `carla_basic` pilot runs only in a debug testbench** (#229). CARLA's BasicAgent
+  drives on CARLA's true state, so the kind's inputs always include `ground_truth`, and #202's
+  rule applies: a testbench without `purpose: debug` is refused, and its runs are marked
+  `pilot_truth_pose` and exit 4. `k12_commanded`, `k23_static` and `k23_follow_trajectory` say
+  `purpose: debug`. `scripts/label_truth_fed.py` labels earlier `carla_basic` runs. The
+  `multi-pilot` template's and the `multi_pilot` example's lead car is now a `simple` pilot on
+  its sensors. The example's `cut_in` pilot is built on BasicAgent, so it declares
+  `inputs: [ground_truth]` and `multi_pilot` is a debug project until #230.
+
 - **Breaking: every port a stack opens binds 127.0.0.1 by default** (#179; the user approved
   the design, `docs/design/network-exposure.md`). None of them has authentication.
   - **A vehicle agent or autopilot on another host no longer reaches the relay** until the

@@ -2,7 +2,8 @@
 
 **Goal**: one run on Town01 in which four vehicles are driven by four pilots of three
 kinds: the ego and a second car by Autoware, each in its own ROS domain, a lead car by
-CARLA's BasicAgent, and a car that cuts in by a user-written Python program.
+scensim's simple pilot on the car's own sensors, and a car that cuts in by a user-written
+Python program.
 
 ```
 $ scensim run multi_pilot/scenarios/four_pilots.xosc
@@ -26,7 +27,7 @@ passed   2026-11-18T14-40-02_four_pilots_r0  .../multi_pilot/runs/2026-11-15T14-
   perception beside CARLA, and 32 GB of RAM or more.
 - `carla.root` in the host settings
   ([Getting started on CARLA](../getting-started/carla.md#let-the-stack-start-it-recommended)):
-  the BasicAgent and the cut-in pilot need CARLA's Python `agents` package.
+  the cut-in pilot needs CARLA's Python `agents` package.
 - `autoware.tensorrt_lib` and Autoware's overlay in the host settings
   ([host settings](../reference/host-settings.md); `scensim autoware tensorrt` and `scensim
   autoware overlay` fetch and build them). Without the TensorRT 10.8.0 runtime a pilot builds
@@ -59,12 +60,20 @@ pilots:
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
   bg_av_*: {kind: autoware, vehicle: tesla_model3}   # a second Autoware, its own domain
-  lead: {kind: carla_basic}                          # CARLA's BasicAgent
+  lead: {kind: simple, vehicle: tesla_model3, args: {max_speed_kmh: 30}}
   cut_in:                                     # your own program: pilots/cut_in.py
     kind: command
     run: [python3, pilots/cut_in.py, --trigger-m, "40"]
+    inputs: [ground_truth]                    # CARLA's BasicAgent (issue 230)
     lifetime: run                             # a fresh process per run
 ```
+
+The file also says `purpose: debug`. The cut-in pilot is built on CARLA's BasicAgent, which
+drives on CARLA's true state of the car and of the actors around it rather than on the car's
+sensors, so it declares `inputs: [ground_truth]`. A testbench with such a pilot must say
+`purpose: debug`: its runs are marked as debug runs, and scensim's evaluation tools refuse to
+cite them. The cut-in pilot will move to the car's own sensors (issue 230), and the project
+will then be an evaluation again.
 
 `scenarios/four_pilots.xosc` has the four entities: `ego` with the controller `Autoware`,
 the other three with `agent`, so all four are driven from outside SSv2. Each key of
@@ -214,7 +223,7 @@ shows `launch` and `command` for a driver of one's own; the
 
 | Symptom | Fix |
 |---|---|
-| `pilot lead` restarts again and again; its log says `No module named 'agents'` | `carla.root` is missing from `~/.config/scensim/host.yaml`; restart the stack (`scensim stack multi_pilot --stop`) |
+| `pilot cut_in` fails at its start; its log says `No module named 'agents'` | `carla.root` is missing from `~/.config/scensim/host.yaml`; restart the stack (`scensim stack multi_pilot --stop`) |
 | `pilot bg_av_1 is not ready: ... lidar_centerpoint ... Failed to setup TRT engine` | no `autoware.tensorrt_lib`, or both Autowares building the same engines at once (Before you start, issue 216): set it, restart the stack |
 | One Autoware never becomes ready | two Autowares need GPU memory and RAM: close other GPU work; read `runs why` and the pilot's log under the stack's `proc/pilot-<entity>/` |
 | `refused: entity bg_av_1 ... has no pilot in the stack` | the stack started before the pilot was added: restart it |

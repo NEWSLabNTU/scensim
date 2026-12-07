@@ -105,12 +105,15 @@ seats, the most its domains allow.
 BasicAgent instead, which costs almost nothing beside CARLA:
 
 ```yaml
+purpose: debug
 pilots:
   ego: {kind: carla_basic}
 ```
 
 The same scenarios run, and perception is not tested (BasicAgent knows where everything
-is). This variant has not been run through every tutorial.
+is). Because BasicAgent drives on the simulator's true state, such a testbench must say
+`purpose: debug`, and every run in it is a debug run that scensim's evaluation tools refuse
+to cite. This variant has not been run through every tutorial.
 
 ## Twenty students, two hosts
 

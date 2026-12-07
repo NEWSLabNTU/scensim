@@ -4,6 +4,9 @@
 # trajectory and an untimed pedestrian one, followingMode="position" (the only mode SSv2 has).
 # The ego is CARLA's BasicAgent; FollowTrajectoryAction ignores other entities, so it only has to
 # stay clear.
+# purpose: debug: the ego is CARLA's BasicAgent (carla_basic), which drives on CARLA's true
+# state, so every run here is a debug run, marked and never an evaluation (issue 229).
+purpose: debug
 simulator: carla
 assets:
   - dataset: carla-town-autoware-maps
