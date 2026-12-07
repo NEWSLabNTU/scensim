@@ -30,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-from scensim import launcher as launchermod, simulator as simmod
+from scensim import launcher as launchermod, project as projectmod, simulator as simmod
 from scensim import results, run as runmod, signals as signalsmod, stack as stackmod
 
 DEFAULT_TIMEOUT = 600.0
@@ -203,7 +203,8 @@ def drive(ctx, entity: str, spawn: tuple, goal: tuple = None, map_name: str = No
                 for e in events if e["type"] in results.EVENT_TYPES],
         metrics={"duration_s": round(duration, 1)},
         pilots={entity: {"kind": pilot["kind"], "vehicle": vehicle,
-                         "inputs": (pilot.get("spec") or {}).get("inputs") or []}},
+                         "inputs": projectmod.pilot_inputs(
+                             {**(pilot.get("spec") or {}), "kind": pilot["kind"]})}},
         provenance=prov)
     (run_dir / "result.json").write_text(result.to_json())
     out.write(runmod.line(result, run_dir) + "\n")
