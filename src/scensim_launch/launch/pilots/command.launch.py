@@ -8,11 +8,18 @@ the driver and its own agent: it registers the entity with the relay itself (sce
 It runs `run` (shell words, not a shell) with `--relay R --entity E --seed S` appended, and
 `--run-dir D` when run_dir is given. No ROS vehicle side unless vehicle_side:=true
 (vehicle_side.launch.xml: CARLA's acb_bridge in this domain; on Isaac the world server's rig),
-for a program that drives Autoware's vehicle interface. respawn:=true (the default) starts the
+for a program that drives Autoware's vehicle interface. With a vehicle side the program is also
+given what simple.launch.py gives simple_pilot (scensim #230): robot_state_publisher with the
+car's description (its TF, the GNSS antenna's lever among it; publish_description:=false drops
+it) and `--config F`, a JSON file with map_path, sim, vehicle and use_sim_time, so a program on
+the car's own sensors can localise and route. map_path is then required. respawn:=true (the default) starts the
 program again when it ends, as the stack's other pilots are.
 """
+import importlib.util
+import json
 import os
 import shlex
+import tempfile
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -20,6 +27,8 @@ from launch.actions import (DeclareLaunchArgument, ExecuteProcess, IncludeLaunch
                             OpaqueFunction, SetEnvironmentVariable)
 from launch.launch_description_sources import AnyLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 CONTRACT = {
     "entity": ("ego", "the scenario entity this pilot drives"),
@@ -39,7 +48,26 @@ EXTRA = {
     "run": ("", "the program and its arguments, as shell words"),
     "vehicle_side": ("false", "true: start the simulator's ROS vehicle side too"),
     "respawn": ("true", "start the program again when it ends"),
+    "publish_description": ("true", "with a vehicle side: robot_state_publisher with the car's "
+                                    "description"),
+    "description": ("", "with a vehicle side: a URDF of the car to publish; empty: the car's "
+                        "Autoware description, as simple.launch.py"),
 }
+
+
+def _simple():
+    """simple.launch.py beside this file: its description_node (one rule for both kinds)."""
+    spec = importlib.util.spec_from_file_location("scensim_pilot_simple",
+                                                  os.path.join(HERE, "simple.launch.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def agent_config(values):
+    """What a command pilot with a vehicle side is given as --config (scensim #230)."""
+    return {"map_path": values["map_path"], "sim": values["sim"], "vehicle": values["vehicle"],
+            "use_sim_time": values["use_sim_time"] == "true"}
 
 
 def argv(values):
@@ -56,15 +84,27 @@ def argv(values):
 def _pilot(context):
     values = {k: LaunchConfiguration(k).perform(context) for k in (*CONTRACT, *EXTRA)}
     actions = []
+    cmd = argv(values)
     if values["vehicle_side"] == "true":
-        scensim = get_package_share_directory("scensim_launch")
+        if not values["map_path"]:
+            raise RuntimeError("pilot command: with vehicle_side:=true, map_path:= the map "
+                               "directory (its program is given it to route on)")
+        passed = {**context.launch_configurations, "sim": values["sim"]}
         actions.append(IncludeLaunchDescription(AnyLaunchDescriptionSource(
-            os.path.join(scensim, "launch", "pilots", "vehicle_side.launch.xml")),
+            os.path.join(HERE, "vehicle_side.launch.xml")),
             # every argument given here reaches the vehicle side (as simple.launch.py)
-            launch_arguments=list({**context.launch_configurations,
-                                   "sim": values["sim"]}.items())))
+            launch_arguments=list(passed.items())))
+        if values["publish_description"] == "true":
+            actions.append(_simple().description_node(values, passed))
+        folder = values["run_dir"] or tempfile.mkdtemp(
+            prefix=f"scensim-command-{values['entity']}-")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"command-{values['entity']}.json")
+        with open(path, "w") as f:
+            json.dump(agent_config(values), f, indent=2)
+        cmd += ["--config", path]
     respawn = values["respawn"] == "true"
-    actions.append(ExecuteProcess(cmd=argv(values), name=f"command_{values['entity']}",
+    actions.append(ExecuteProcess(cmd=cmd, name=f"command_{values['entity']}",
                                   output="screen", respawn=respawn,
                                   respawn_delay=3.0 if respawn else 0.0))
     return actions
