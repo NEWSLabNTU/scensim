@@ -176,9 +176,10 @@ _TRUTH_POSE = "its simple pilot drove on the car's true pose"
 
 
 def not_evaluable(run_dir, result=None):
-    """Why the run at ``run_dir`` may not be cited as an evaluation (issue 202), or None: its
+    """Why the run at ``run_dir`` may not be cited as an evaluation (issues 202, 234), or None: its
     result names a simple pilot on the car's true pose (pose_source truth_debug, debug option
-    pilot_truth_pose), or a LABEL-truth-fed.md lies beside it."""
+    pilot_truth_pose), any other debug option (its pilot read the ground truth), or a
+    LABEL-truth-fed.md lies beside it."""
     d = Path(run_dir)
     if result is None:
         try:
@@ -190,8 +191,11 @@ def not_evaluable(run_dir, result=None):
                    if s == "truth_debug")
     if truth:
         return f"{_TRUTH_POSE} (pose_source truth_debug: {', '.join(truth)})"
-    if "pilot_truth_pose" in (result.get("debug") or ()):
+    debug = result.get("debug") or ()
+    if "pilot_truth_pose" in debug:
         return f"{_TRUTH_POSE} (debug option pilot_truth_pose)"
+    if debug:   # issue 234: any debug option, its pilot read the ground truth
+        return f"a debug run, its pilot read the ground truth ({', '.join(sorted(debug))})"
     if (d / TRUTH_FED_LABEL).is_file():
         return f"labelled truth-fed ({TRUTH_FED_LABEL}): {_TRUTH_POSE}"
     return None
@@ -211,8 +215,8 @@ def outcomes_from_runs(paths):
             raise CoverageError(f"{p}: not a run or a directory of runs")
     bad = [(d, why) for d in dirs for why in [not_evaluable(d)] if why]
     if bad:
-        raise CoverageError("coverage cites no run whose pilot drove on the car's true pose "
-                            "(issue 202); leave out: "
+        raise CoverageError("coverage cites no run whose pilot read the ground truth "
+                            "(issues 202, 234); leave out: "
                             + "; ".join(f"{d} ({why})" for d, why in bad))
     out = []
     for d in dirs:

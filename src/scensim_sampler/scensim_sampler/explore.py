@@ -313,6 +313,8 @@ def _apply(spec, out, state, cur, outcomes_path):
                 missing.add(d.name)
         run = {"record_id": r["id"], "values": values, "score": o.get("score"),
                "error": bool(o.get("error")), "system": o.get("system") or {}, "run": r["id"]}
+        if o.get("debug"):     # issue 234: kept with an elite, so confirm can mark its source
+            run["debug"] = list(o["debug"])
         results.append((run, arch.insert(run) if arch is not None else "error"))
     if arch is not None:
         save_archive(arch, out / (ARCHIVE + ".tmp"))
@@ -343,7 +345,7 @@ def report(out, pooled=False, summed=False, mass_draws=100_000):
     out = Path(out)
     state = json.loads((out / STATE).read_text())
     spec = read_spec((out / state["spec"]).resolve())
-    cells = []
+    cells, debug = [], set()
     for i, k in enumerate(state["cells"]):
         fixed = CM.fixed_attributes(S._sampler(S.read_spec(out / "cells" / f"c{i}.yaml")))
         weight = spec["exposure"].get(i)
@@ -354,6 +356,7 @@ def report(out, pooled=False, summed=False, mass_draws=100_000):
              "done": k in state["done"], "conditional": None, "joint": None, "search": None}
         if k in state["started"]:
             rep = S.report(out / "cells" / f"c{i}")
+            debug.update(rep.get("debug_options") or ())    # issue 234
             c["search"] = {"phase": rep["phase"], "stop": rep["stop"],
                            "generations": len(rep["generations"]), "failures": len(rep["failures"]),
                            "converged": rep["converged"], "not_converged": rep["not_converged"],
@@ -415,4 +418,6 @@ def report(out, pooled=False, summed=False, mass_draws=100_000):
                       "means": state["bandit_means"]}}
     if summed_joint is not None:
         rep["summed_joint"] = summed_joint
+    if debug:   # issue 234: a cell's runs read the ground truth: readable, never cited
+        rep.update(debug=True, debug_options=sorted(debug))
     return rep
