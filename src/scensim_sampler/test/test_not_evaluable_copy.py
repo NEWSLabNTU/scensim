@@ -25,7 +25,7 @@ class NotEvaluableCopy(unittest.TestCase):
             (Path(t) / "label" / "sample.json").write_text('{"id": "r1"}\n')
             with self.assertRaises(cov.CoverageError) as e:
                 cov.outcomes_from_runs([t])
-            self.assertIn("coverage cites no run whose pilot drove on the car's true pose",
+            self.assertIn("coverage cites no run whose pilot read the ground truth",
                           str(e.exception))
             self.assertIn(str(Path(t) / "label"), str(e.exception))
 

@@ -459,3 +459,46 @@ def test_open_keeps_a_relative_scenario_it_cannot_find_beside_its_record(tmp_pat
     d = C.open_confirm(outcomes_file(tmp_path, ["f1"], []), [tmp_path / "records.jsonl"],
                        tmp_path / "confirms", k=3, pass_sample=0, seed=0, cid="c")
     assert C.load_plan(d)["records"]["f1"]["scenario"]["path"] == "scenarios/a.xosc"
+
+
+# --- issue 234: elites chosen by a truth-fed search ---------------------------------------------
+
+DEBUG_WHY = "elites chosen by a truth-fed search (#225)"
+
+
+def test_a_debug_ranking_is_replayed_but_marks_the_confirm(tmp_path):
+    """The user's ruling (2026-12-07, 133's (b)): confirm may replay elites a debug search chose,
+    but they are a biased pick for the sensed pilot, so its plan and report carry debug_source
+    and no claim tool cites the report (results.not_evaluable_doc)."""
+    from scensim import results
+    arch, rep = explore_archive(tmp_path, RUNS, MASSES)
+    doc = json.loads(rep.read_text())
+    doc.update(debug=True, debug_options=["aeb_ttc_truth_debug"])
+    rep.write_text(json.dumps(doc))
+    recs = records_file(tmp_path, ["f0", "f2", "f3", "q1", "w2", "p1", "p2"])
+    out = outcomes_file(tmp_path, [], ["p1", "p2"])
+    d = C.open_confirm(arch, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="a",
+                       outcomes=out, ranking=rep)
+    plan = json.loads((d / C.PLAN).read_text())
+    assert plan["debug_source"] == {"why": DEBUG_WHY}
+    r = C.report(d)
+    assert r["debug_source"] == {"why": DEBUG_WHY}
+    assert results.not_evaluable_doc(r) == f"a debug source: {DEBUG_WHY}"
+
+
+def test_debug_outcome_rows_mark_the_confirm(tmp_path):
+    recs = records_file(tmp_path, ["f1", "p1", "p2"])
+    p = tmp_path / "out.jsonl"
+    rows = [{"record": "f1", "outcome": {"score": -0.5, "error": False,
+                                         "debug": ["aeb_ttc_truth_debug"]}},
+            {"record": "p1", "outcome": {"score": 2.0, "error": False}},
+            {"record": "p2", "outcome": {"score": 2.0, "error": False}}]
+    p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    d = C.open_confirm(p, [recs], tmp_path / "confirms", pass_sample=1, seed=0, cid="o")
+    assert json.loads((d / C.PLAN).read_text())["debug_source"] == {"why": DEBUG_WHY}
+
+
+def test_a_clean_source_leaves_no_mark(tmp_path):
+    d = opened(tmp_path)
+    assert "debug_source" not in json.loads((d / C.PLAN).read_text())
+    assert "debug_source" not in C.report(d)
