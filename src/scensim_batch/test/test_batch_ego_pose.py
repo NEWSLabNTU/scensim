@@ -135,37 +135,58 @@ class SearchRunIsADebugRun(unittest.TestCase):
         rows = [json.loads(x) for x in Path(out, "outcomes.jsonl").read_text().splitlines()]
         return rows, json.loads(Path(out, "run.json").read_text())
 
-    def test_outside_a_debug_project_it_is_refused_naming_the_walker_issue(self):
+    def test_on_the_lidar_it_runs_outside_a_debug_project_unmarked(self):
+        """#225: the walker sensed through the car's lidar is the default; the run is no longer
+        a debug run, and its pilot says so."""
+        for project in (EVALUATION, None):
+            with tempfile.TemporaryDirectory() as d:
+                rows, summary = self.run_batch(d, project=project)
+            self.assertEqual(len(rows), len(RECS))
+            for r in rows:
+                self.assertEqual(r["outcome"]["debug"], [])
+                self.assertEqual(r["outcome"]["pose_source"], {"ego": "sensors"})
+                self.assertEqual(r["outcome"]["walker_source"], "lidar")
+                self.assertEqual(r["outcome"]["system"]["pilot"]["kind"], "aeb_ttc (lidar)")
+            self.assertEqual(summary["debug"], [])
+
+    def test_the_walkers_true_box_is_refused_outside_a_debug_project(self):
         for project in (EVALUATION, None):
             with tempfile.TemporaryDirectory() as d, \
                     self.assertRaisesRegex(SystemExit, r"purpose: debug.*#225"):
-                self.run_batch(d, project=project)
+                self.run_batch(d, project=project, walker_source="truth_debug")
 
-    def test_every_row_is_marked_debug_and_names_the_egos_pose_source(self):
+    def test_the_walkers_true_box_and_the_true_pose_add_their_marks(self):
         with tempfile.TemporaryDirectory() as d:
-            rows, summary = self.run_batch(d, project=DEBUG)
-        self.assertEqual(len(rows), len(RECS))
+            rows, summary = self.run_batch(d, project=DEBUG, walker_source="truth_debug")
         for r in rows:
             self.assertEqual(r["outcome"]["debug"], ["aeb_ttc_truth_debug"])
-            self.assertEqual(r["outcome"]["pose_source"], {"ego": "sensors"})
             self.assertEqual(r["outcome"]["system"]["pilot"]["kind"], "aeb_ttc (truth_debug)")
-        self.assertEqual(summary["debug"], ["aeb_ttc_truth_debug"])
-        self.assertEqual(summary["pose_source"], {"ego": "sensors"})
-
-    def test_the_true_pose_adds_its_own_mark(self):
         with tempfile.TemporaryDirectory() as d:
-            rows, summary = self.run_batch(d, project=DEBUG, pose_source="truth_debug")
+            rows, summary = self.run_batch(d, project=DEBUG, walker_source="truth_debug",
+                                           pose_source="truth_debug")
         for r in rows:
             self.assertEqual(r["outcome"]["debug"], ["aeb_ttc_truth_debug", "pilot_truth_pose"])
             self.assertEqual(r["outcome"]["pose_source"], {"ego": "truth_debug"})
         self.assertEqual(summary["debug"], ["aeb_ttc_truth_debug", "pilot_truth_pose"])
 
+    def test_the_lidar_pilot_ends_each_record_as_the_truth_pilot(self):
+        """The walker stands in the lane: the lidar sees its near face, as the true box gives it,
+        so every record ends the same way, the closest gaps within a column's sampling."""
+        with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
+            lidar, _ = self.run_batch(a, project=DEBUG)
+            truth, _ = self.run_batch(b, project=DEBUG, walker_source="truth_debug")
+        for s, t in zip(lidar, truth):
+            self.assertEqual(s["record"], t["record"])
+            self.assertEqual(s["outcome"].get("failed"), t["outcome"].get("failed"))
+            self.assertLess(abs(s["outcome"]["score"] - t["outcome"]["score"]), 0.3)
+
     def test_the_sensed_ego_brakes_as_the_true_one_within_the_noise(self):
         """The filter's pose is the truth within centimetres: every record ends the same way,
         and the closest gaps agree within 0.2 m (the noise over the braking distance)."""
         with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b:
-            sensed, _ = self.run_batch(a, project=DEBUG)
-            truth, _ = self.run_batch(b, project=DEBUG, pose_source="truth_debug")
+            truth, _ = self.run_batch(b, project=DEBUG, pose_source="truth_debug",
+                                      walker_source="truth_debug")
+            sensed, _ = self.run_batch(a, project=DEBUG, walker_source="truth_debug")
         for s, t in zip(sensed, truth):
             self.assertEqual(s["record"], t["record"])
             self.assertEqual(s["outcome"].get("failed"), t["outcome"].get("failed"))
@@ -176,7 +197,10 @@ class SearchRunIsADebugRun(unittest.TestCase):
         base = ["--records", "g0.jsonl", "--scenario", "s.xosc", "--world", "w.json",
                 "--out", "out"]
         a = ap.parse_args(base + ["--project", str(DEBUG)])
-        self.assertEqual((a.project, a.pose_source), (str(DEBUG), "sensors"))
+        self.assertEqual((a.project, a.pose_source, a.walker_source),
+                         (str(DEBUG), "sensors", "lidar"))
+        a = ap.parse_args(base + ["--walker-source", "truth_debug"])
+        self.assertEqual(a.walker_source, "truth_debug")
         a = ap.parse_args(base + ["--project", str(DEBUG), "--pose-source", "truth_debug"])
         self.assertEqual(a.pose_source, "truth_debug")
 

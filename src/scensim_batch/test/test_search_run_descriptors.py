@@ -90,7 +90,7 @@ class Descriptors(unittest.TestCase):
         self.assertTrue(all(s == systems[0] for s in systems))
         s = systems[0]
         self.assertEqual(set(s), set(claim.SYSTEM_KEYS))
-        self.assertEqual(s["pilot"]["kind"], "aeb_ttc (truth_debug)")   # #204, #225
+        self.assertEqual(s["pilot"]["kind"], "aeb_ttc (lidar)")   # #225: the sensed walker
         self.assertEqual(s["simulator"]["name"], "scensim_batch")
 
     def test_without_descriptors_the_rows_still_carry_the_system(self):
