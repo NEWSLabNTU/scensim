@@ -135,9 +135,33 @@ class Sweep(unittest.TestCase):
         self.assertTrue(torch.allclose(p1[h1], p2[h2], atol=1e-9))
         # the mount turns the sensor 1.575 rad: a point straight ahead of the car is at its -y
         ahead = p1[0][h1[0]]
-        ahead = ahead[(ahead[:, 2] > -1.0)]
+        ahead = ahead[self.L.to_base_link(ahead, self.spec.mount)[:, 2] > 0.05]   # the walker's
+        self.assertGreater(len(ahead), 0)
         self.assertLess(float(ahead[:, 1].mean()), -10.0)
         self.assertLess(float(ahead[:, 0].abs().max()), 2.0)
+
+    def test_casting_only_the_corridors_rays_gives_the_whole_turns_gap(self):
+        # random walkers and cars around the corridor, near and far: the same gap either way
+        g = torch.Generator().manual_seed(225)
+        n, e = 64, 4
+        ego = torch.zeros(n, 3, dtype=torch.float64)
+        u = lambda lo, hi, *shape: lo + (hi - lo) * torch.rand(*shape, generator=g,  # noqa
+                                                                 dtype=torch.float64)
+        boxes = torch.stack([u(2.0, 60.0, n, e), u(-4.0, 4.0, n, e), u(-math.pi, math.pi, n, e),
+                             torch.zeros(n, e, dtype=torch.float64),
+                             torch.zeros(n, e, dtype=torch.float64),
+                             u(0.4, 5.0, n, e), u(0.4, 2.2, n, e), u(0.3, 2.5, n, e)], -1)
+        valid = torch.ones(n, e, dtype=torch.bool)
+        full = self.L.Lidar(self.spec, n=n, dtype=torch.float64)
+        part = self.L.Lidar(self.spec, n=n, dtype=torch.float64, corridor=EGO_BOX)
+        self.assertLess(part.d_sensor.shape[0], full.d_sensor.shape[0] // 8)
+        gaps = []
+        for lid in (full, part):
+            pts, hit = lid.sweep(ego, boxes, valid)
+            gaps.append(self.L.corridor_gap(self.L.to_base_link(pts, self.spec.mount), hit,
+                                            *EGO_BOX))
+        self.assertTrue(torch.isfinite(gaps[0]).sum() > n // 4)
+        self.assertTrue(torch.equal(gaps[0], gaps[1]))
 
 
 @unittest.skipIf(torch is None, "torch is not importable here")
