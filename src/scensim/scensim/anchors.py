@@ -72,7 +72,9 @@ def binding_problems(scenario_path: Path, anchors) -> list:
     if not sc.anchor_bindings:
         return []
     try:
-        numbers, functions = A.env(anchors or {})
+        # the scenario's own occluders (093 D2), as the sampler merges them
+        numbers, functions = A.env(A.merge(anchors, sc.occluders) if sc.occluders
+                                   else (anchors or {}))
     except A.AnchorError as e:
         return [(str(e), "fix testbench.yaml world.anchors")]
     known = sorted({k.split(".")[1] for k in list(numbers) + list(functions)})

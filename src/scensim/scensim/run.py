@@ -466,6 +466,8 @@ def bind_anchors(spec, project: Path):
                       f"distribution cannot set per run: draw it with a suite's sample: instead")
     try:
         anchors = _anchors_for(project, spec.scenario) or {}
+        if sc.occluders:      # the scenario's own (093 D2), as the sampler merges them
+            anchors = A.merge(anchors, sc.occluders)
         numbers, functions = A.env(anchors)
     except A.AnchorError as e:
         raise Refused(f"{where}: {e}") from None
