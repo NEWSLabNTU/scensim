@@ -51,3 +51,18 @@ def test_dry_run_writes_nothing(tmp_path, capsys):
     assert L.main([str(tmp_path), "--list", str(tmp_path / "list.md")]) == 0
     assert (a / "LABEL-truth-fed.md").is_file()
     assert str(a) in (tmp_path / "list.md").read_text()
+
+
+def test_a_missing_root_or_one_with_no_runs_is_refused(tmp_path, capsys):
+    # a NAS mount gone empty must not read as "0 truth-fed runs"
+    _run(tmp_path / "ok", "a", {"ego": {"kind": "simple"}})
+    (tmp_path / "empty").mkdir()
+    for bad, why in ((tmp_path / "gone", "no such directory"),
+                     (tmp_path / "empty", "no result.json under it")):
+        assert L.main([str(tmp_path / "ok"), str(bad), "--dry-run",
+                       "--list", str(tmp_path / "list.md")]) == 2
+        err = capsys.readouterr().err
+        assert f"{bad}: {why}" in err
+        assert not (tmp_path / "list.md").exists()
+    assert L.main([str(tmp_path / "ok"), "--dry-run"]) == 0
+    assert "1 run(s) read" in capsys.readouterr().err
