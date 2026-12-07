@@ -192,6 +192,20 @@ class SearchRunIsADebugRun(unittest.TestCase):
             self.assertEqual(s["outcome"].get("failed"), t["outcome"].get("failed"))
             self.assertLess(abs(s["outcome"]["score"] - t["outcome"]["score"]), 0.2)
 
+    def test_tutorial_9s_project_is_an_evaluation(self):
+        """The sampling example (Tutorial 9's `--project .`) reads no truth by default (#225), so
+        it is an evaluation (the tutorial-04 ruling): its default run carries no debug marks,
+        and either truth option is refused there."""
+        example = HERE.parents[1] / "scensim_examples" / "sampling"
+        with tempfile.TemporaryDirectory() as d:
+            rows, summary = self.run_batch(d, project=example)
+        self.assertTrue(all(r["outcome"]["debug"] == [] for r in rows))
+        self.assertEqual(summary["debug"], [])
+        for kw in ({"pose_source": "truth_debug"}, {"walker_source": "truth_debug"}):
+            with tempfile.TemporaryDirectory() as d, \
+                    self.assertRaisesRegex(SystemExit, "purpose: debug"):
+                self.run_batch(d, project=example, **kw)
+
     def test_the_flags(self):
         ap = _search_run().parser()
         base = ["--records", "g0.jsonl", "--scenario", "s.xosc", "--world", "w.json",
