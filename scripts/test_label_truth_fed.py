@@ -61,8 +61,12 @@ def test_a_carla_basic_pilot_drove_on_carlas_truth(tmp_path):
                                                    "inputs": ["ground_truth"]}},
                   debug=["pilot_truth_pose"])
     assert L.why(old) == "pilot ego: kind carla_basic, CARLA's true state (issue 229)"
+    between = _run(tmp_path / "other", "c", {"ego": {"kind": "simple"},
+                                             "npc": {"kind": "carla_basic"}},
+                   pose_source={"ego": "sensors"})   # after 202, before 229
+    assert L.why(between) == "pilot npc: kind carla_basic, CARLA's true state (issue 229)"
     assert L.why(marked) is None
-    assert [d.name for d, _ in L.find([tmp_path])] == ["a"]
+    assert [d.name for d, _ in L.find([tmp_path / "runs"])] == ["a"]
     L.label(old, L.why(old), "2026-12-07")
     text = (old / "LABEL-truth-fed.md").read_text()
     assert "simple pilot" not in text and "pilot drove on" in text
