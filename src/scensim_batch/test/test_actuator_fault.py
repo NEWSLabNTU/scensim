@@ -331,3 +331,15 @@ class Ecu(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
+class Grammar(unittest.TestCase):
+    """#253: the batch reads a line's parameters as seats do, key=$name only."""
+
+    def test_a_bare_or_expression_parameter_is_refused_by_name(self):
+        from scensim_batch.compile import CompileError
+        with self.assertRaisesRegex(CompileError, r"'\$k': a parameter is written key=\$name"):
+            compiled("$k entity=ego target=brake duration=1")
+        with self.assertRaisesRegex(CompileError, "an expression"):
+            compiled("brake_loss entity=ego target=brake duration=${fault_duration}")
