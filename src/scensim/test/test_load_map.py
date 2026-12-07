@@ -18,7 +18,8 @@ def where(host):
     return host
 
 
-TWO_TOWNS = """simulator: carla
+TWO_TOWNS = """purpose: debug   # lead is carla_basic, on CARLA's truth (issue 229)
+simulator: carla
 maps: [Town01, Town05]
 assets:
   - dataset: carla-town-autoware-maps

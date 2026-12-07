@@ -3,7 +3,7 @@
 	Town01, one westbound lane, three externally driven vehicles (controller `agent` or
 	`Autoware`), each bound to a pilot by name in testbench.yaml:
 
-	  lead      90 m ahead of the ego, x = 230 to 110 (pilot kind carla_basic)
+	  lead      90 m ahead of the ego, x = 230 to 110 (pilot kind simple)
 	  ego       x = 320 to 135 (pilot kind autoware)
 	  follower  40 m behind the ego, x = 360 to 160 (pilot kind command, pilots/follower.py)
 

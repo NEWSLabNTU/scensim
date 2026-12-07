@@ -9,7 +9,8 @@ import yaml
 
 from scensim import assets, pilot_maps, project, results, run, stack
 
-TB = """simulator: carla
+TB = """purpose: debug   # lead is carla_basic, on CARLA's truth (issue 229)
+simulator: carla
 maps: [Town01, Town05]
 assets:
   - dataset: carla-town-autoware-maps

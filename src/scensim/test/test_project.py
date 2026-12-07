@@ -343,7 +343,12 @@ def test_example_projects_check_clean_after_fetch(host, examples_hub, name):
     assert project.main(["check", str(d)]) == 3  # nothing fetched yet: refused
     assets.fetch(d, out=lambda s: None)
     assert (d / "scensim.lock").is_file()
-    assert project.check_project(d) == []
+    found = project.check_project(d)
+    assert [f for f in found if not f.note] == []
+    # issue 229: multi_pilot's cut_in drives on CARLA's BasicAgent until issue 230, so it is
+    # a debug example, and the check says so in a note; no other example has one
+    assert [f.what.split(":")[0] for f in found if f.note] == (
+        ["pilots.cut_in"] if name == "multi_pilot" else [])
 
 
 def test_new_from_copies_a_project_without_host_state(tmp_path):

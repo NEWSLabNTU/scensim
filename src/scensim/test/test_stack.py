@@ -81,7 +81,7 @@ def test_plan_multi_pilot(where, maps_hub):
     assert a["log_dir"] == str(where["tmp"] / "logs" / "proj" / "stacks" / p.stack_id / "proc")
     pilots = p.record["pilot_entries"]
     assert [(x["entity"], x["kind"], x["domain"]) for x in pilots] == [
-        ("ego", "autoware", 18), ("follower", "command", 19), ("lead", "carla_basic", 20)]
+        ("ego", "autoware", 18), ("follower", "command", 19), ("lead", "simple", 20)]
     follower = pilots[1]
     assert follower["run"] == ["python3", str((d / "pilots" / "follower.py").resolve())]
     assert pilots[0]["vehicle"] == "tesla_model3" and pilots[0]["seed"] == 0
@@ -92,7 +92,7 @@ def test_plan_multi_pilot(where, maps_hub):
     r = p.record
     assert r["ports"]["web"] == 8100 and r["domains"]["pilots"]["lead"] == 20
     assert r["pilots"][0]["ready"] == stack.EGO_READY
-    # a carla_basic pilot is ready when its agent registered the entity with the relay
+    # a command pilot is ready when its agent registered the entity with the relay
     assert r["pilots"][1]["ready"][-4:] == ["registered", "--relay", "tcp://localhost:5760",
                                            r["pilots"][1]["entity"]]
     assert r["fingerprint"]["testbench_yaml"].startswith("sha256:")
@@ -119,7 +119,7 @@ assets:
 maps: [Town05, Town01]
 pilots:
   ego: {kind: autoware, vehicle: tesla_model3}
-  lead: {kind: carla_basic}
+  lead: {kind: simple, vehicle: tesla_model3}
   follower: {kind: command, run: [python3, pilots/follower.py]}
 """
 
@@ -186,7 +186,8 @@ def test_seat_auto_skips_held(where, maps_hub):
 
 
 def test_param_in_stack_pilot_refused(where, maps_hub):
-    d = make(where, testbench_yaml="""simulator: carla
+    d = make(where, testbench_yaml="""purpose: debug   # lead is carla_basic (issue 229)
+simulator: carla
 assets:
   - dataset: carla-town-autoware-maps
     take: [Town01]
@@ -535,7 +536,7 @@ def test_source_id_ignores_docs_and_commits(tmp_path):
 
 
 def test_carla_root_gives_carla_basic_its_agents(where, maps_hub):
-    d = make(where, maps_hub=maps_hub)
+    d = make_basic(where, maps_hub=maps_hub)
     sysf = where["tmp"] / "system" / "host.yaml"
     h = yaml.safe_load(sysf.read_text())
     root = where["tmp"] / "CARLA_0.9.16"
@@ -628,7 +629,7 @@ def test_seat_carla_port_is_the_stacks(where, maps_hub):
 
 
 def test_autoware_pilot_runs_in_the_autoware_environment(where, maps_hub, tmp_path):
-    d = make(where, maps_hub=maps_hub)
+    d = make_basic(where, maps_hub=maps_hub)
     p = stack.plan(project_arg=str(d), map_name="Town01")
     env = p.record["autoware_env"]
     assert env["setup"] == "/opt/autoware/1.5.0/setup.bash" and env["use_overlay"] == "true"
@@ -682,6 +683,18 @@ def test_check_ready_keeps_the_checks_reason():
 # --- roadmap 077: world:, isaac:, the gap trace, the weather --------------------------------
 
 MULTI = (project.TEMPLATES / "multi-pilot" / "testbench.yaml").read_text()
+# the template's lead (issue 229: the simple pilot on its sensors), and a carla_basic one, which
+# runs on CARLA's truth and so only in a purpose: debug testbench
+SIMPLE_LEAD = ("lead: {kind: simple, vehicle: tesla_model3, args: {max_speed_kmh: 30}}"
+               "   # on its sensors")
+BASIC_LEAD = "lead: {kind: carla_basic}"
+
+
+def make_basic(where, maps_hub=None):
+    """The multi-pilot template with a carla_basic lead, in a purpose: debug testbench."""
+    d = make(where, maps_hub=maps_hub)
+    (d / "testbench.yaml").write_text("purpose: debug\n" + MULTI.replace(SIMPLE_LEAD, BASIC_LEAD))
+    return d
 
 
 def test_world_reaches_the_side_beside_swbs(where, maps_hub):
@@ -1148,7 +1161,7 @@ def test_a_stock_autoware_pilot_gets_no_release_switch(where, maps_hub, any_inst
 
 def test_the_autoware_pilot_runs_the_release_of_the_hosts_autoware(where, maps_hub,
                                                                    any_install):
-    d = _profiled(make(where, maps_hub=maps_hub))
+    d = _profiled(make_basic(where, maps_hub=maps_hub))
     p = stack.plan(project_arg=str(d), map_name="Town01")
     assert _ego_args(p)["autoware_release"] == "1.5.0"      # the default setup's
     _autoware_setup(where, "/opt/autoware/2.1.0/setup.bash")
@@ -1228,7 +1241,7 @@ def test_ros_env_puts_the_servers_carla_client_first(monkeypatch):
 
 def test_plan_refuses_carla_basic_on_another_carla_client(where, maps_hub, monkeypatch):
     """The 1.0 server, 0.9.16's client, no carla.root to take 1.0's from (T3 on 1.0)."""
-    d = make(where, maps_hub=maps_hub)   # multi-pilot: lead is carla_basic
+    d = make_basic(where, maps_hub=maps_hub)   # lead is carla_basic
     monkeypatch.setattr(stack, "CARLA_DECIDE", lambda c, m, p, launch=None: simmod.decide(
         {**c, "start": "external"}, "external", lambda h, port: (simmod.CARLA, "1.0")))
     monkeypatch.setattr(simmod, "installed_client", lambda: "0.9.16")
@@ -1678,7 +1691,7 @@ def test_a_lockstep_pilot_turns_carlas_tick_gate_on(where, maps_hub):
     """scensim #201: a pilot in lockstep follows the gate through acb, as an attachment does."""
     d = make(where)
     (d / "testbench.yaml").write_text(MULTI.replace(
-        "lead: {kind: carla_basic}",
+        SIMPLE_LEAD,
         "lead: {kind: simple, vehicle: tesla_model3, lifetime: run, lockstep: true}"))
     p = stack.plan(project_arg=str(d))
     gate = f"127.0.0.1:{p.seat.ssv2_port + 6}"
@@ -1711,7 +1724,7 @@ def test_a_stack_refuses_a_lockstep_pilot_whose_waits_are_out_of_order(where, ma
                       ("substeps: 2\n", "one CARLA tick per SSv2 step")):
         (d / "config" / "carla.yaml").write_text(text)
         (d / "testbench.yaml").write_text(
-            MULTI.replace("lead: {kind: carla_basic}", pilot)
+            MULTI.replace(SIMPLE_LEAD, pilot)
             + "world:\n  world_config_file: config/carla.yaml\n")
         with pytest.raises(stack.StackRefused, match=why):
             stack.plan(project_arg=str(d))

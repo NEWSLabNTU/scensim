@@ -7,7 +7,7 @@
 
 	  ego      Autoware (pilot kind autoware): southbound on the north arm from y = -80,
 	           turns right at the junction, west to x = 145.
-	  lead     CARLA's BasicAgent (pilot kind carla_basic): westbound ahead, x = 250 to 110.
+	  lead     scensim's simple pilot (pilot kind simple): westbound ahead, x = 250 to 110.
 	  bg_av_1  a second Autoware (pilot kind autoware, its own domain): eastbound in the
 	           oncoming lane, x = 130 to 300.
 	  cut_in   pilots/cut_in.py (pilot kind command): waits at the south arm's stop line,
