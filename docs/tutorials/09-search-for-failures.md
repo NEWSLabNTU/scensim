@@ -46,10 +46,13 @@ It reads its own pose from its sensors: a GNSS receiver with the bridges' noise 
 filter that seats use. It senses the walker through the car's lidar, as the seats pilot does
 (issue 225): the Model 3's top lidar is cast against every box in the scene, and the pilot
 brakes on the gap to the nearest point ahead in its lane. Each outcome names its
-`walker_source` (`lidar`). Reading the walker's true box instead (`--walker-source
-truth_debug`) is a debug option: it runs only from a project whose `testbench.yaml` says
-`purpose: debug` (`--project .`, this directory's), and it marks each outcome
-`aeb_ttc_truth_debug`.
+`walker_source` (`lidar`). No pilot reads the truth, so this directory's project (`--project
+.`) is an evaluation (`purpose: evaluation`) and its runs carry no debug marks. Reading the
+walker's true box (`--walker-source truth_debug`) or the ego's true pose (`--pose-source
+truth_debug`) is a debug option, refused here: it needs a project whose `testbench.yaml` says
+`purpose: debug`, and it marks each outcome. Which simulated frame the lidar sweep should see,
+to match the cloud a seats pilot reads at the same step, is still to be pinned against a seats
+capture (#225); until then the sweep sees the step's own frame.
 
 **The world.** It is a straight three-lane road, so no map data is needed.
 
@@ -195,7 +198,7 @@ that command exists, this step will use it.
 | Symptom | Fix |
 |---|---|
 | `ModuleNotFoundError: torch` | install PyTorch for the system Python; a CPU build suffices |
-| `... purpose: debug ... #225` with `--walker-source truth_debug` | pass `--project .` (this directory says `purpose: debug`) |
+| `... purpose: debug ...` with `--walker-source truth_debug` or `--pose-source truth_debug` | these read the truth: run them from a project whose `testbench.yaml` says `purpose: debug`, not this one |
 | `<dir>: not empty` from `search_run.py` | a generation was run twice: remove `runs/<stage>` and run step 2 again |
 | `cs1_search.yaml: changed since the search started` | the spec was edited during a search: start again in a new directory |
 
