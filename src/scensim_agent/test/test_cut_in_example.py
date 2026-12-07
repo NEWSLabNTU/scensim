@@ -66,7 +66,7 @@ def test_cut_in_triggers_on_the_egos_reported_pose_not_its_truth(tmp_path, repor
                                                                    goes):
     m = _module()
     agent = m.CutIn({"world": "fake", "fake_realtime": False, "trigger_m": 40.0,
-                     "run_dir": str(tmp_path)})
+                     "entity": "cut_in", "run_dir": str(tmp_path)})
     relay = FakeRelay(pose(*reported), pose(*truth))
     agent.ego_source = relay
     try:
@@ -90,7 +90,8 @@ def test_cut_in_triggers_on_the_egos_reported_pose_not_its_truth(tmp_path, repor
 
 def test_cut_in_holds_while_the_ego_has_reported_no_pose(tmp_path):
     m = _module()
-    agent = m.CutIn({"world": "fake", "fake_realtime": False, "trigger_m": 40.0})
+    agent = m.CutIn({"world": "fake", "fake_realtime": False, "trigger_m": 40.0,
+                     "entity": "cut_in"})
     agent.ego_source = FakeRelay(None, pose(5.0, 0.0))
     try:
         agent.world.advance(0.05)
@@ -101,3 +102,9 @@ def test_cut_in_holds_while_the_ego_has_reported_no_pose(tmp_path):
         assert agent.pending is not None and agent.mode == "hold"
     finally:
         agent.close()
+
+
+def test_cut_in_refuses_to_follow_itself():
+    with pytest.raises(ValueError, match="ego_entity"):
+        _module().CutIn({"world": "fake", "fake_realtime": False, "entity": "cut_in",
+                         "ego_entity": "cut_in"})
