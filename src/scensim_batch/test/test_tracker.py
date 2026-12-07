@@ -80,11 +80,13 @@ class Tracking(unittest.TestCase):
         g = torch.Generator().manual_seed(227)
         gaps = [40.0 - 5.0 * DT * k + 0.05 * float(torch.randn(1, generator=g))
                 for k in range(80)]
-        a = drive(self.tracker(sigma_meas=0.05), gaps)
+        t = self.tracker(sigma_meas=0.05)
+        a = drive(t, gaps)
         b = drive(self.tracker(sigma_meas=0.05), gaps)
         self.assertEqual([float(x.closing[0]) for x in a], [float(x.closing[0]) for x in b])
+        # consistent with its own covariance: within 4 of its steady-state sigmas of g'
         err = [abs(float(x.closing[0]) - 5.0) for x in a[40:]]
-        self.assertLess(max(err), 0.5)
+        self.assertLess(max(err), 4 * float(t.covariance[1, 1]) ** 0.5)
 
 
 @unittest.skipIf(torch is None, "torch is not importable here")
