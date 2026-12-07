@@ -1225,8 +1225,15 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
     `scensim_batch.lidar`: seats' ray-cast lidar against the entities' boxes, then seats'
     `lidar_gap`); `--walker-source truth_debug`, the walker's true box, is
     `aeb_ttc_truth_debug`;
-  - the leadbrake task's lead terms (gap, closing speed, the lead's acceleration) are the
-    lead's true state: `lead_truth_debug`, until #227 (which reuses #225's sensor);
+  - the leadbrake task's lead terms (gap, closing speed, the lead's acceleration) come from the
+    car's lidar and a lead tracker by default (#227, `LB.SensedLead`): #225's `CorridorGap`
+    gives the gap, and `scensim_batch.tracker.LeadTracker`, an alpha-beta-gamma tracker (the
+    steady-state Kalman filter of a constant-acceleration target, sigma_jerk 10 m/s^3,
+    sigma_meas the lidar's range noise with a 0.01 m floor), gives the closing speed and the
+    lead's acceleration (its gap acceleration plus the ego's own). It coasts 0.5 s through a
+    missed hit; with no track the terms are the free road (the lidar's range, 0, 0), and each
+    episode's frames with no track are in the evaluation's JSON with the tracker's settings.
+    `lead_source truth_debug`, the lead's true state, is `lead_truth_debug`;
   - the drift task observes the car's true state, because `mushr_nano`'s spec describes no
     sensors: `ego_state_truth_debug`, until #226.
 - **Where it applies.** search_run's ego uses `--pose-source` (its rows carry `debug` and
