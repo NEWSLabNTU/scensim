@@ -18,6 +18,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE.parents[1] / "scensim_agent"))
+# this checkout's sim_vehicle_spec (the gnss mount): Isaac's Python has no install of it
+SVS = Path(__file__).resolve().parents[2] / "sim_vehicle_spec"
+if str(SVS) not in sys.path:
+    sys.path.insert(0, str(SVS))
 DEBUG = HERE / "data" / "leadbrake_rl"         # its testbench.yaml says purpose: debug
 NS = 1_000_000_000
 STEP = 50_000_000                              # the task's 20 Hz policy step
