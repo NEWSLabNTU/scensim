@@ -55,3 +55,45 @@ def test_refused_faults_are_kept_with_their_reason(server):  # noqa: F811
     assert got["r1-f3"]["reason"] == "no sensor 'lidar_top'"
     agent.close()
     commander.close()
+
+
+# --- scensim #196 R2: an actuator fault's value, and its done record's -----------------------
+
+ACT = {"id": "r1-f4", "kind": "brake_loss", "sensor": "brake", "duration_s": 2.0, "value": 0.3}
+
+
+def test_an_actuator_faults_value_is_forwarded_and_kept(server):  # noqa: F811
+    agent = FakeAgent(server.port, entity="ego", capabilities=CAPS)
+    commander = FakeCommander(server.port)
+    commander.send(P.command_for(1, "ego", P.SENSOR_FAULT, timeout=5.0, **ACT))
+    command = agent.recv()
+    assert command["args"] == ACT
+    agent.send(P.reply(command["id"], P.OK, json.dumps({"onset_sim_ns": 10,
+                                                        "end_sim_ns": 20})))
+    assert commander.recv()["status"] == P.OK
+    assert ledger(commander, "ego", 2) == [{**ACT, "status": "applied", "reason": "",
+                                            "onset_sim_ns": 10, "end_sim_ns": 20}]
+    # the vehicle side's record: the value it ran with and what it did in the fault's place
+    agent.send({**P.state(P.DRIVING), "sensor_faults_done": [
+        {"id": "r1-f4", "sensor": "brake", "affected": 40, "value": 0.25,
+         "approximation": "brake x remaining"}]})
+    assert wait_until(lambda: "affected" in (ledger(commander, "ego", 3) or [{}])[0])
+    (e,) = ledger(commander, "ego", 4)
+    assert (e["affected"], e["value"], e["approximation"]) == (40, 0.25, "brake x remaining")
+    agent.close()
+    commander.close()
+
+
+def test_a_sensor_faults_entry_has_no_value_of_its_own(server):  # noqa: F811
+    """A #198 commander sends no value; the ledger keeps the entry as it came, value null."""
+    agent = FakeAgent(server.port, entity="ego", capabilities=CAPS)
+    commander = FakeCommander(server.port)
+    commander.send(P.command_for(1, "ego", P.SENSOR_FAULT, timeout=5.0, **ARGS))
+    command = agent.recv()
+    agent.send(P.reply(command["id"], P.OK, json.dumps({"onset_sim_ns": 10,
+                                                        "end_sim_ns": 20})))
+    commander.recv()
+    (e,) = ledger(commander, "ego", 2)
+    assert "value" not in e or e["value"] is None
+    agent.close()
+    commander.close()
