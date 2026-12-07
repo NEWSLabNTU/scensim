@@ -408,8 +408,19 @@ class Storyboard:
         """The sensors the storyboard's scensim.fault actions fault, in order."""
         out = []
         for x in self.nodes:
-            if isinstance(x.action, SensorFaultAction) and x.action.sensor not in out:
+            if isinstance(x.action, FaultAction) and not x.action.actuator \
+                    and x.action.sensor not in out:
                 out.append(x.action.sensor)
+        return tuple(out)
+
+    def fault_actuators(self):
+        """The (kind, target) of the storyboard's actuator faults (scensim #196), in order."""
+        out = []
+        for x in self.nodes:
+            if isinstance(x.action, FaultAction) and x.action.actuator:
+                key = (x.action.kind, x.action.sensor)
+                if key not in out:
+                    out.append(key)
         return tuple(out)
 
     def by_name(self, kind, name):
@@ -772,20 +783,31 @@ class TestCommand(Instant):
             sb.test_log.extend((t[k], k, self.parameters) for k, g in enumerate(mask) if g)
 
 
-class SensorFaultAction(Instant):
-    """`scensim.fault` (scensim #198, sensor-faults.md section 4): it ends as it starts, as
-    every CustomCommand (SSv2 waits for the command, which returns once the fault is applied),
-    and from that tick the run masks the sensor in its slots (`BatchRun.faults`,
-    scensim_batch.faults): the readings stamped in (now, now + duration]. `sensor` is the
-    same in every slot, `duration` [N] s."""
+class FaultAction(Instant):
+    """`scensim.fault` (scensim #198, sensor-faults.md section 4; #196, actuator-faults.md
+    section 3): it ends as it starts, as every CustomCommand (SSv2 waits for the command, which
+    returns once the fault is applied), and from that tick the run faults its slots
+    (`BatchRun.faults`, scensim_batch.faults). A sensor fault masks the readings stamped in
+    (now, now + duration]; an actuator fault hands the ECU component its ActuatorFaults for the
+    steps applied in that window. `kind` and `sensor` (the line's sensor or target) are the
+    same in every slot; `duration` [N] s, `value` [N] (the kind's parameter; None for a kind
+    without one)."""
 
-    def __init__(self, n, sensor, duration):
+    def __init__(self, n, kind, sensor, duration, value=None):
         super().__init__(n)
-        self.sensor, self.duration = sensor, duration
+        self.kind, self.sensor, self.duration, self.value = kind, sensor, duration, value
+
+    @property
+    def actuator(self):
+        return self.kind != "sensor_dropout"
 
     def start(self, sb, go):
         super().start(sb, go)
-        sb.ctx.run.faults.start(self.sensor, go, sb.ctx.t, self.duration)
+        if self.actuator:
+            sb.ctx.run.faults.start_actuator(self.kind, self.sensor, go, sb.ctx.t,
+                                             self.duration, self.value)
+        else:
+            sb.ctx.run.faults.start(self.sensor, go, sb.ctx.t, self.duration)
 
 
 class ParameterSet(Instant):
@@ -1464,10 +1486,11 @@ class _Compiler:
             raise _pending(where, "a maximumExecutionCount that differs between slots")
         return int(v[0])
 
-    def sensor_fault(self, text, where):
+    def fault(self, text, where):
         """A `scensim.fault` line (scensim_sampler.fault_line, seats' grammar and refusals),
         its `$parameter` values per slot. The entity must be the ego (the batch's only entity
-        with sensors) and the sensor the same in every slot; the duration may differ."""
+        with sensors and actuators), the kind and the sensor or target the same in every slot;
+        the duration and the value may differ."""
         from scensim_sampler import fault_line
         from .compile import CompileError
         from .faults import ECU_CHANNELS
@@ -1499,23 +1522,31 @@ class _Compiler:
             except fault_line.FaultError as e:
                 raise StoryboardError(f"{where}: {e}" + (f" (slot {k})" if n > 1 else "")) \
                     from None
+        kind = lines[0]["kind"]
+        actuator = kind in fault_line.ACTUATOR_KINDS
         for key in ("entity", "sensor"):
             vals = list(dict.fromkeys(f[key] for f in lines))
             if len(vals) > 1:
-                raw = next(w for k_, w, _ in per if k_ == key)
+                word = "target" if key == "sensor" and actuator else key
+                raw = next(w for k_, w, _ in per if k_ == word)
+                one = "faults one target" if word == "target" else f"masks one {key}"
                 raise StoryboardError(
                     f"{where}: scensim.fault's {raw} is {', '.join(map(repr, vals))} across "
-                    f"the slots: the batch masks one {key} per action, the same in every slot")
+                    f"the slots: the batch {one} per action, the same in every slot")
         entity, sensor = lines[0]["entity"], lines[0]["sensor"]
         egos = [e.name for e in self.i.entities if e.role == "ego"]
         if entity not in egos:
             raise StoryboardError(
-                f"{where}: scensim.fault entity={entity}: the batch faults the ego's sensors "
-                f"only ({', '.join(egos) or 'no ego'}); the other entities have none")
-        if sensor.startswith("ecu.") and sensor not in ECU_CHANNELS:
+                f"{where}: scensim.fault entity={entity}: the batch faults the ego's "
+                f"{'actuators' if actuator else 'sensors'} only ({', '.join(egos) or 'no ego'}); "
+                f"the other entities have none")
+        if not actuator and sensor.startswith("ecu.") and sensor not in ECU_CHANNELS:
             raise StoryboardError(f"{where}: scensim.fault sensor={sensor}: the ECU's channels "
                                   f"are {', '.join(ECU_CHANNELS)}")
-        return SensorFaultAction(n, sensor, dur)
+        value = None
+        if lines[0]["value"] is not None:
+            value = torch.tensor([f["value"] for f in lines], dtype=torch.float64)
+        return FaultAction(n, kind, sensor, dur, value)
 
     # actions
     def action_body(self, el, here, actors):
@@ -1555,8 +1586,8 @@ class _Compiler:
             if key == ":":
                 return Instant(n)
             if t == "scensim.fault":
-                return self.sensor_fault(u.text or "", here + "/UserDefinedAction/"
-                                         "CustomCommandAction[@type='scensim.fault']")
+                return self.fault(u.text or "", here + "/UserDefinedAction/"
+                                  "CustomCommandAction[@type='scensim.fault']")
             call = function_call(t)
             if call is not None and call[0] == "test":
                 return TestCommand(n, call[1])

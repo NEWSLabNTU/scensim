@@ -53,7 +53,7 @@ executor refuses.
 | TrafficSignalStateAction, TrafficSignalControllerAction | a per-slot signal state |
 | CustomCommandAction `exitSuccess`, `exitFailure`, `:` | the slot's end |
 | CustomCommandAction `test(...)` | SSv2's TestCommand: logs its parameters and ends; the batch logs them per slot (`Storyboard.test_log`). Any other command name is refused by name: SSv2 runs it as a command or a process, and the batch never does |
-| CustomCommandAction `scensim.fault` | a tensor mask over the sensor for the duration (CS4) |
+| CustomCommandAction `scensim.fault` | a sensor fault: a tensor mask over the sensor for the duration (CS4); an actuator fault (#196): the ECU component's per-slot ActuatorFaults for the steps in its window |
 
 **derived**
 
@@ -247,6 +247,12 @@ False for round(duration / dt) steps from the step after the start, and an `ecu.
 the ECU's `valid_wheels` or `valid_imu` for the same stamps. A policy declares the sensors it
 perceives through (`AebTtc.sensors = ("top",)`) and is refused when bound to a run that faults
 an ego sensor it does not declare (`velocity`, `steering` and `ecu.*` need no declaration).
+An actuator fault (scensim #196, `actuator-faults.md` section 3) reads the same way, its
+target and kind the same in every slot (its value may differ): from that tick the ECU
+component's `step_batch` gets the slot's ActuatorFaults for the steps applied in (onset, onset
++ duration], round(duration / dt) of them from the step after the start, and a component that
+takes no `faults=` is refused by name. The point mass engine sums the wheels' torque, so a
+per-wheel or per-axle brake loss there is that share of the whole car's braking.
 
 `AcquirePositionAction` runs on default vehicles in the story (`NpcRouteAction`, roadmap
 092): it ends on its start tick; a goal on no lanelet ends the slot with outcome `error` and
