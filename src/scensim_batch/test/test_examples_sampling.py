@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
+DEBUG = HERE / "data" / "batch_debug"
 SRC = HERE.parents[1]
 SAMPLING = SRC / "scensim_examples" / "sampling"
 sys.path.insert(0, str(HERE.parent))
@@ -62,6 +64,7 @@ class SearchAndCoverage(unittest.TestCase):
             recs = rows(cls.out / g["records"])
             run_dir = cls.d / f"run-{g['records']}"
             sr.run(recs, SAMPLING / "cs1_walker_search.xosc", world, run_dir, margin_k=1.0,
+                   project=DEBUG,
                    truth=not cls.stages)          # the first stage audited (092 K11f)
             cls.stages.append((g, recs, rows(run_dir / "outcomes.jsonl")))
             st = S.next_step(cls.out, run_dir / "outcomes.jsonl")
@@ -94,7 +97,8 @@ class SearchAndCoverage(unittest.TestCase):
         _, recs, outs = self.stages[-1]
         k = next(i for i, o in enumerate(outs) if o["outcome"]["failed"])
         d = self.d / "alone"
-        self.sr.run([recs[k]], SAMPLING / "cs1_walker_search.xosc", self.world, d, margin_k=1.0)
+        self.sr.run([recs[k]], SAMPLING / "cs1_walker_search.xosc", self.world, d, margin_k=1.0,
+                    project=DEBUG)
         (alone,) = rows(d / "outcomes.jsonl")
         self.assertEqual(alone["outcome"]["score"], outs[k]["outcome"]["score"])
 
