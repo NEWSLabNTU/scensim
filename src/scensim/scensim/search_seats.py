@@ -520,7 +520,9 @@ def main(argv=None, out=None) -> int:
                         "true pose; purpose: debug only)")
     b.add_argument("--record", action="append", metavar="ID",
                    help="rerun this record of the search (repeatable; with --out)")
-    b.add_argument("--out", help="where --record's rerun goes (a new directory)")
+    b.add_argument("--out", help="where --record's rerun, or a records file's run, goes (a "
+                                 "new directory); the batch also takes a records file in "
+                                 "place of the search directory")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
