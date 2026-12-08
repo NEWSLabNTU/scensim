@@ -137,3 +137,22 @@ def test_refuse_a_document_names_it(tmp_path):
     clean.write_text('{"success_rate": 1.0}')
     results.refuse_not_evaluable_doc(clean, "claim")
 
+
+
+# issue 259 (133's check, 2026-12-08): a mark need not be one of DEBUG_OPTIONS; another
+# simulator's runner writes its own (E1c's esmini runner: aeb_storyboard_truth)
+UNLISTED = "aeb_storyboard_truth"
+
+
+def test_an_unlisted_mark_is_refused_on_a_run():
+    assert UNLISTED not in results.DEBUG_OPTIONS
+    assert UNLISTED in results.not_evaluable(".", {"verdict": "passed", "debug": [UNLISTED]})
+
+
+def test_an_unlisted_mark_is_refused_on_a_document():
+    assert UNLISTED in results.not_evaluable_doc({"debug": [UNLISTED]})
+
+
+def test_a_debug_coverage_report_is_refused():
+    rep = {"schema": "scensim.coverage/1", "debug": True, "debug_options": [UNLISTED]}
+    assert results.not_evaluable_doc(rep)
