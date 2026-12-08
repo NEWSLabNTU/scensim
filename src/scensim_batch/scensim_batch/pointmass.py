@@ -152,7 +152,7 @@ class AebTtc:
         c = run.c
         self.run, self.ego, self.walker = run, run.ego, walker
         # issue 204: the ego's pose, (x, y, yaw, valid) per slot from the observation (numpy),
-        # e.g. its sensors' (search_run's SensedPose); None: the batch's own state, the truth
+        # e.g. its sensors' (search_exec's SensedEgo); None: the batch's own state, the truth
         self.ego_pose = ego_pose
         # issue 225: the obstacle source, a callable obs -> gap (m) ahead per slot (numpy, inf for
         # none), e.g. lidar.CorridorGap, seats' lidar_gap; None: the walker's true box

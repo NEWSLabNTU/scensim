@@ -476,8 +476,8 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     played back, in the result's verdict.played_back. `project`: the testbench, whose
     world.knobs say which knobs are prop layouts and whose layouts and anchors place them
     (issue 245; `map_name`: the map, else the scenario's LogicFile's); without it such a knob is
-    refused as any other world knob. `camera`: False for an ego with no camera (search_run's
-    point mass, scensim #53): the bindings only a camera reads (subset.CAMERA_INPUTS) are
+    refused as any other world knob. `camera`: False for an ego with no camera (the batch
+    search's point mass, scensim #53): the bindings only a camera reads (subset.CAMERA_INPUTS) are
     played back, in verdict.played_back, instead of needing a slot camera."""
     if not records:
         raise CompileError(f"{path}: no records (a batch of no slots)")

@@ -16,7 +16,7 @@ and 5a). It lives in `src/scensim_batch`. This note grows with its milestones:
 | K2.2 | The environment: a DirectRLEnv from a compiled scenario and sample records, the ego from aib's rig, the control component through `step_batch`, resets per slot | open |
 | K2.3 | The compiled storyboard (conditions, actions) and the truth export (truth-stream.md, schema 2) (section 6) | in progress: the state machine, 10 conditions, SpeedAction and the exits, truth per slot; the rest executor pending |
 | K2.4 | Agreement: each "batch" row of the subset on seats and in batch, on the same sample (Town01); each seats run records S, its frames before startNpcLogic, and the batch replays with `start_frames=S` (section 6, scenario time) | open |
-| K2.5 | `scensim bench`: throughput at N = 256 and 1024 against a hand-written Isaac Lab environment (the RoboRacer indoor field) | open |
+| K2.5 | `scensim bench`: throughput at N = 256 and 1024 against a hand-written Isaac Lab environment (the RoboRacer indoor field) | open; the interim search runner it was to absorb is `scensim search run --on batch` since 2026-12-08 (the user's ruling: bench stays the throughput benchmark) |
 | K2.6 | The world adapter on a Lanelet2 map (section 7): any map exported once (`map_export`), its queries answered as SSv2's (`world_lanelet`); a polyline world with the same interface | in progress |
 
 ## 1. Shape
@@ -725,8 +725,9 @@ callers, as `scensim_batch.follow_trajectory` is SSv2's.
   camera is the exception (scensim #53): for it the light (TimeOfDay and the illumination
   knob, `subset.CAMERA_INPUTS`) reaches no input, so `compile_scenario(..., camera=False)` plays
   those bindings back by name (`verdict.played_back`, "the ego has no camera") instead of
-  needing a slot camera. `search_run.py`'s point mass passes it and names them in `run.json`,
-  as does the seats walker's compile (`scensim.behaviour.seats`), which drives no ego. Any other
+  needing a slot camera. The batch search's point mass (`scensim search run --on batch`,
+  `scensim_batch.search_exec`) passes it and names them in `run.json`, as does the seats
+  walker's compile (`scensim.behaviour.seats`), which drives no ego. Any other
   ego is checked as before.
 - Built (`scensim_batch.road`, `compile.road_condition`, `storyboard.RoadConditionAction`,
   `BatchRun.road`). A Story's condition is checked against the slot's map in force at the Init
@@ -1221,7 +1222,7 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
   is allowed only when the project's `testbench.yaml` says `purpose: debug`, and its runs are
   marked `pilot_truth_pose`. A part that reads the truth and has no sensed form yet is refused
   outside `purpose: debug`, naming its issue (`require_debug`), and its runs are marked:
-  - search_run's `aeb_ttc` senses the walker through the car's lidar by default (#225,
+  - the batch search's `aeb_ttc` senses the walker through the car's lidar by default (#225,
     `scensim_batch.lidar`: seats' ray-cast lidar against the entities' boxes, then seats'
     `lidar_gap`); `--walker-source truth_debug`, the walker's true box, is
     `aeb_ttc_truth_debug`;
@@ -1236,8 +1237,11 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
     `lead_source truth_debug`, the lead's true state, is `lead_truth_debug`;
   - the drift task observes the car's true state, because `mushr_nano`'s spec describes no
     sensors: `ego_state_truth_debug`, until #226.
-- **Where it applies.** search_run's ego uses `--pose-source` (its rows carry `debug` and
-  `pose_source`). The leadbrake task observes the ego's y, yaw, speed and yaw rate through
+- **Where it applies.** The batch search's ego uses `--pose-source` (its rows carry `debug` and
+  `pose_source`). With the lidar walker (the default, #225) its `aeb_ttc` brakes on the lidar's
+  gap over its own speed and reads no pose, so `--pose-source` changes nothing in that pilot's
+  decisions today: tutorial 9's search with `truth_debug` is the default one to the last digit
+  (2026-12-08). `truth_debug` still marks the run (`pilot_truth_pose`). The leadbrake task observes the ego's y, yaw, speed and yaw rate through
   `LB.SensedEgo`; its terminations and rewards still read the truth, because they judge the
   episode. Each episode gets its own noise draw, and before the filter starts the task sees y 0
   and yaw 0, the lane's centre line where every episode starts.

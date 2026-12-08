@@ -25,12 +25,12 @@ R2.walker_crossing.dart_out  2  3  12  25.0%  catalogue
 
 ## 1. Pair the records with their outcomes
 
-The runner's `outcomes.jsonl` names each record by its id. A coverage report needs the
+A stage's outcomes (`search/fresh.out.jsonl`) name each record by its id. A coverage report needs the
 records themselves, for their category, cell and weight. `join_outcomes.py` pairs them, and
 it refuses a stage with a record missing or an outcome without its record.
 
 ```bash
-python3 join_outcomes.py search/fresh.jsonl runs/fresh/outcomes.jsonl \
+python3 join_outcomes.py search/fresh.jsonl search/fresh.out.jsonl \
     -o fresh.joined.jsonl
 ```
 
@@ -95,7 +95,7 @@ reason the report prints n_eff/n beside it.
 
 | Symptom | Fix |
 |---|---|
-| `line 1: {record, outcome} with the sample record itself, not str ...` | the input is the runner's `outcomes.jsonl`: join it first (step 1) |
+| `line 1: {record, outcome} with the sample record itself, not str ...` | the input is the stage's `<stage>.out.jsonl`: join it first (step 1) |
 | `N records without an outcome` from `join_outcomes.py` | the stage's run was interrupted: rerun that stage |
 
 ## Next
