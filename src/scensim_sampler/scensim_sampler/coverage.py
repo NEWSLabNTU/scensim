@@ -138,6 +138,9 @@ def outcomes_from_jsonl(path):
                                     "npc_seeds_not_applied": bool(o.get("npc_seeds_not_applied")),
                                     # the search's score (092 K11): lower is more critical
                                     "score": o.get("score"),
+                                    # issue 259: the runner's debug marks (its pilot read the
+                                    # ground truth), any name; the report carries them
+                                    "debug": sorted(o.get("debug") or ()),
                                     "run": o.get("run") or f"{Path(path).name}:{i + 1}"}))
     return out
 
@@ -598,6 +601,12 @@ def report(items, catalogue=None, failure="verdict", t=None, min_runs=3):
            "non_risk": dict(sorted(non_risk.items()))}
     if catalogue and catalogue.get("exposure"):
         out["overall"] = _overall(catalogue["exposure"], by_cat, failure)
+    # issue 259 (133, 2026-12-08): rows whose pilot read the ground truth keep the report
+    # readable under the banner, as a search report does; scensim.results.not_evaluable_doc
+    # refuses citing it. (Run directories are refused before this: outcomes_from_runs.)
+    marks = sorted({m for _, o in items for m in (o.get("debug") or ())})
+    if marks:
+        out.update(debug=True, debug_options=marks)
     return out
 
 
@@ -659,7 +668,12 @@ def _by_kind(items) -> dict:
 
 
 def format_report(rep):
-    lines = [f"coverage: {rep['records']} records, {rep['errors']} errors, "
+    lines = []
+    if rep.get("debug"):    # issue 259: the search report's banner
+        from .search import DEBUG_BANNER  # noqa: PLC0415
+        lines.append(f"{DEBUG_BANNER}: its runs' pilot read the ground truth "
+                     f"({', '.join(rep['debug_options'])}; issue 234)")
+    lines += [f"coverage: {rep['records']} records, {rep['errors']} errors, "
              f"{rep['seeds_not_applied']} with seeds not applied; failure = {rep['failure']}"
              + (f"; {len(rep['replays'])} replays left out (the same samples again)"
                 if rep["replays"] else "")]

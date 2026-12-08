@@ -86,6 +86,12 @@ categories have runs, the t-wise coverage of their conditions, and the failure r
 and cell, with its interval (self-normalised for runs drawn from a proposal). The catalogue and
 its optional `exposure:` weights are the study's own; see the spec, section 8.
 
+Another simulator's runs come as JSONL rows, `{record, outcome}`. A row whose pilot read the
+ground truth says so in `outcome.debug`, a list of marks with any names. The report still runs,
+but it opens with the debug banner and carries `debug: true` and the marks, as a search report
+does, so no claim tool cites it (issue 259). scensim run directories whose pilot read the truth
+are refused outright.
+
 ## Does it compile for a batch?
 
 `scensim-sample compilable scenario.xosc` says whether a batch executor can run the scenario
