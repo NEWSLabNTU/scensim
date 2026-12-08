@@ -200,8 +200,9 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     if any(d["source"] == "min_ttc" for d in behaviours) and not world_path:
         raise SystemExit("descriptor min_ttc needs the map: the world export (--world)")
     t0 = time.time()
-    # the point mass has no camera (scensim #53): the light (illumination knob, TimeOfDay)
-    # reaches no input of it, so its bindings are played back and named in run.json
+    # the point mass has no camera (scensim #53): the light and the time of day
+    # (subset.CAMERA_INPUTS) reach no input of it, so their bindings are played back and named
+    # in run.json
     c = compile_scenario(scenario, records, world, camera=False)
     names = [e.name for e in c.entities]
     if walker not in names:
