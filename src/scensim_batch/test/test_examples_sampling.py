@@ -4,6 +4,7 @@ fresh stage (10-coverage.md). The tutorial's search has N 200; this one N 100.""
 import importlib.util
 import json
 import math
+import os
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,13 @@ def _module(name, path):
     return m
 
 
+def search(*argv):
+    """`scensim search ...` (092 K2.5: the batch's stage, as Tutorial 9 runs it)."""
+    from scensim import search_seats
+    with open(os.devnull, "w") as out:
+        return search_seats.main(list(map(str, argv)), out=out)
+
+
 def rows(path):
     return [json.loads(x) for x in Path(path).read_text().splitlines() if x.strip()]
 
@@ -41,7 +49,6 @@ def rows(path):
 class SearchAndCoverage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from scensim_batch.world_lanelet import LaneletWorld
         from scensim_sampler import search as S
         cls.d = Path(tempfile.mkdtemp())
         world_file = cls.d / "straight_world.json"
@@ -49,27 +56,25 @@ class SearchAndCoverage(unittest.TestCase):
         world_file.write_text(json.dumps(mk.export(), separators=(",", ":")) + "\n")
         cls.shipped = (SAMPLING / "straight_world.json").read_text()
         cls.made = world_file.read_text()
-        world = LaneletWorld.load(world_file)
-        from scensim_batch import search_exec as sr
         spec = (SAMPLING / "cs1_search.yaml").read_text().replace("n: 200", "n: 100")
         cls.spec = cls.d / "cs1_search.yaml"
         cls.spec.write_text(spec.replace("scenario: cs1_walker_search.xosc",
                                          f"scenario: {SAMPLING / 'cs1_walker_search.xosc'}")
                                 .replace("model: ../../", f"model: {SRC}/"))
         cls.out = cls.d / "search"
+        cls.batch = ("--on", "batch", "--world", world_file, "--margin-k", "1.0",
+                     "--project", DEBUG)
         st = S.init(cls.spec, cls.out)
         cls.stages = []
         while st["phase"] != "done" and len(cls.stages) < 12:
             g = st["generations"][-1]
             recs = rows(cls.out / g["records"])
-            run_dir = cls.d / f"run-{g['records']}"
-            sr.run(recs, SAMPLING / "cs1_walker_search.xosc", world, run_dir, margin_k=1.0,
-                   project=DEBUG,
-                   truth=not cls.stages)          # the first stage audited (092 K11f)
-            cls.stages.append((g, recs, rows(run_dir / "outcomes.jsonl")))
-            st = S.next_step(cls.out, run_dir / "outcomes.jsonl")
+            # the first stage audited (092 K11f)
+            assert search("run", cls.out, *cls.batch, *(() if cls.stages else ("--truth",))) == 0
+            outcomes = cls.out / f"{Path(g['records']).stem}.out.jsonl"
+            cls.stages.append((g, recs, rows(outcomes)))
+            st = S.next_step(cls.out, outcomes)
         cls.state = st
-        cls.sr, cls.world = sr, world
 
     def test_the_shipped_world_is_the_script_s(self):
         self.assertEqual(self.shipped, self.made)
@@ -97,8 +102,8 @@ class SearchAndCoverage(unittest.TestCase):
         _, recs, outs = self.stages[-1]
         k = next(i for i, o in enumerate(outs) if o["outcome"]["failed"])
         d = self.d / "alone"
-        self.sr.run([recs[k]], SAMPLING / "cs1_walker_search.xosc", self.world, d, margin_k=1.0,
-                    project=DEBUG)
+        self.assertEqual(search("run", self.out, *self.batch, "--record", recs[k]["id"],
+                                "--out", d), 0)
         (alone,) = rows(d / "outcomes.jsonl")
         self.assertEqual(alone["outcome"]["score"], outs[k]["outcome"]["score"])
 
@@ -108,7 +113,7 @@ class SearchAndCoverage(unittest.TestCase):
         join = _module("join_outcomes", SAMPLING / "join_outcomes.py")
         f = self.d / "fresh.joined.jsonl"
         sys.argv = ["join_outcomes", str(self.out / g["records"]),
-                    str(self.d / f"run-{g['records']}" / "outcomes.jsonl"), "-o", str(f)]
+                    str(self.out / "fresh.out.jsonl"), "-o", str(f)]
         join.main()
         items = C.outcomes_from_jsonl(f)
         self.assertEqual(sorted(r["id"] for r, _ in items), sorted(r["id"] for r in recs))

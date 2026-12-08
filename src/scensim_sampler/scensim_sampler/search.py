@@ -423,7 +423,7 @@ def read_outcomes(path, records):
 
 def _note_debug(state, got):
     """Issue 234: the debug options any row carries (a run whose pilot read the ground truth:
-    search_run's aeb_ttc on the walker's true box until scensim issue 225). The search still
+    the batch search's aeb_ttc on the walker's true box until scensim issue 225). The search still
     steers on them; its report says debug."""
     seen = set(state.get("debug_options") or ())
     for _, _, o in got.values():

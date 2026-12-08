@@ -43,12 +43,15 @@ the batch on the CPU, with the truth exported, so every frame can be compared la
 ```bash
 cd ~/scensim/scenarios/projects/k12_commanded
 python3 -m scensim_batch.map_export -o town01.json assets/maps/Town01
-python3 ~/scensim/src/scensim_batch/scripts/search_run.py \
-    --records searches/k11c_fresh_failures.jsonl \
-    --scenario scenarios/cs1_town01_k11c.xosc --world town01.json --out batch --truth
+scensim search run searches/k11c_fresh_failures.jsonl --on batch --world town01.json \
+    --out batch --truth
+cat batch/run.json
 ```
 
-**Check**: the summary line ends `"failed": 14, "errors": 0`. In the batch, every one of the
+The records file stands in for a search's directory: its records run in one batch into
+`batch/`, and the scenario is the one the records name, found from the project.
+
+**Check**: `batch/run.json` says `"failed": 14` and `"errors": 0`. In the batch, every one of the
 14 walkers accepts the gap and is hit.
 
 ## 2. The wrong replay first: carla_basic

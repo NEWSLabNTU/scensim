@@ -4,7 +4,8 @@
         RUN_DIR...
 
 RUN_DIR: the `scensim run --replay` run directories, in any order (paired by the record id in
-each run's sample.json). --batch: search_run.py's `--out` directory, run with `--truth`. Per
+each run's sample.json). --batch: the batch's `--out` directory (`scensim search run
+<records> --on batch --out DIR --truth`). Per
 record: the seats verdict; the ego's speed at the record's pose (a pre-roll's check, or the
 start frame's when the ego started there, scensim issue 204) against the record's; how far its
 pose moved before the start, horizontally; the walker's decision on both; its corridor entry on

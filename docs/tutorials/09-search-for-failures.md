@@ -23,11 +23,11 @@ search e1_cs1_straight: done, stopped: the level reached the threshold
 - [Tutorial 8](08-sample-scenarios.md): sample records, weights and seeds.
 - The scensim source checkout of Tutorial 8, with PyTorch importable (`python3 -c "import
   torch"`). No GPU is needed.
-- About 5 minutes. The search took about 30 s on a 32-thread workstation.
+- About 5 minutes. The search took about 3.5 min on a 32-thread workstation (load about 10,
+  the system Python's PyTorch 1.8, 2026-12-08); the lidar is most of it.
 
 ```bash
 cd ~/scensim/src/scensim_examples/sampling
-mkdir -p runs
 ```
 
 The directory holds:
@@ -75,18 +75,18 @@ The command draws generation 0, 200 records, from the base distribution and writ
 ```bash
 stage=search/g0.jsonl
 while [ -n "$stage" ]; do
-  run=runs/$(basename "$stage" .jsonl)
-  python3 ../../scensim_batch/scripts/search_run.py --records "$stage" \
-      --scenario cs1_walker_search.xosc --world straight_world.json \
-      --margin-k 1.0 --project . --out "$run" > "$run.json"
-  stage=$(scensim-sample search next search --outcomes "$run/outcomes.jsonl" \
+  out=$(scensim search run search --on batch --world straight_world.json \
+      --margin-k 1.0 --project .)
+  stage=$(scensim-sample search next search --outcomes "${out#outcomes }" \
       | grep -o 'search/[a-z0-9]*\.jsonl' | tail -1)
 done
 ```
 
-**`search_run.py`** runs one generation as one batch, one slot per record. Each record gets a
-score: the closest gap between ego and walker, in metres. A score of 0 or less is a contact,
-which is a failure.
+**`scensim search run --on batch`** runs the search's current stage as one batch, one slot per
+record, on the CPU. Each record gets a score: the closest gap between ego and walker, in
+metres. A score of 0 or less is a contact, which is a failure. The scores go to
+`search/<stage>.out.jsonl`, and the batch's own files to `search/<stage>.batch/`. Without
+`--on batch` the same command runs the stage on this host's seats instead.
 
 **`search next`** reads the scores. It refits the proposal to the elite (the 10 % with the
 lowest scores) and draws the next generation, until the elite's level reaches 0. It then draws
@@ -97,8 +97,8 @@ cap), or when the level has not moved for 5 generations (`stalled at level ...`;
 within 1e-9 m are the same level). Either way it still draws the fresh stage, but its report
 then gives no rate (step 3).
 
-**Check**: the loop ends by itself after a few generations. `runs/` holds `g0` up to about
-`g5`, and `fresh`.
+**Check**: the loop ends by itself after a few generations. `search/` holds `g0.out.jsonl` up
+to about `g5.out.jsonl`, and `fresh.out.jsonl`.
 
 ## 3. Read the estimate
 
@@ -107,14 +107,14 @@ scensim-sample search report search
 ```
 
 **Check**: the report says `stopped: the level reached the threshold`. The level falls from
-about 1.0 at g0 to 0 by g5. The fresh stage has 64 failures of 200: a rate of 0.0135, with an
-interval of [0.0100, 0.0169] and n_eff 22.
+about 1.0 at g0 to 0 by g6. The fresh stage has 56 failures of 200: a rate of 0.0158, with an
+interval of [0.0112, 0.0204] and n_eff 24 (measured 2026-12-08, as above).
 
-With `--pose-source truth_debug` (the ego on its true pose, a debug option), the same search
-takes another path: it reaches 0 by g6, and the fresh stage has 74 failures, a rate of 0.0265
-in [0.0163, 0.0367]. The pose itself changes little. On those same 200 fresh records the ego on
-its sensors fails 72 times, and only 2 records change outcome. The difference between the two
-rates comes mostly from the search path.
+The ego's pose does not enter this search. `aeb_ttc` brakes on the lidar's gap over its own
+speed, as the seats pilot does, and reads no pose. In a project that says `purpose: debug`,
+`--pose-source truth_debug` (the ego on its true pose) gives the same search to the last digit:
+every level, and the same 56 fresh failures. Its outcomes are still marked
+`pilot_truth_pose`.
 
 The rate is the base distribution's failure probability. Each fresh record's weight (base
 over proposal, capped at 10) corrects for having drawn where failures are frequent. The
@@ -131,10 +131,9 @@ run it like a stage, and read it back:
 
 ```bash
 scensim-sample search next search --fallback mc 10000   # writes search/fallback.jsonl
-python3 ../../scensim_batch/scripts/search_run.py --records search/fallback.jsonl \
-    --scenario cs1_walker_search.xosc --world straight_world.json \
-    --margin-k 1.0 --project . --out runs/fallback > runs/fallback.json
-scensim-sample search next search --outcomes runs/fallback/outcomes.jsonl
+scensim search run search --on batch --world straight_world.json --margin-k 1.0 \
+    --project .
+scensim-sample search next search --outcomes search/fallback.out.jsonl
 scensim-sample search report search    # the fallback's rate, with an exact interval
 ```
 
@@ -147,18 +146,16 @@ under 1.
 ```bash
 python3 -c "
 import json
-for o in open('runs/fresh/outcomes.jsonl'):
+for o in open('search/fresh.out.jsonl'):
     o = json.loads(o)
     if o['outcome']['failed']:
         print(o['record']); break" > one.txt
-grep -F -f one.txt search/fresh.jsonl > one.jsonl
-python3 ../../scensim_batch/scripts/search_run.py --records one.jsonl \
-    --scenario cs1_walker_search.xosc --world straight_world.json \
-    --margin-k 1.0 --project . --out runs/one > runs/one.json
+scensim search run search --on batch --world straight_world.json --margin-k 1.0 \
+    --project . --record "$(cat one.txt)" --out one
 ```
 
-**Check**: the one row of `runs/one/outcomes.jsonl` has the same score, to the last digit,
-as that record's row in `runs/fresh/outcomes.jsonl`. The record's values and seeds determine
+**Check**: the one row of `one/outcomes.jsonl` has the same score, to the last digit, as that
+record's row in `search/fresh.out.jsonl`. The record's values and seeds determine
 the run.
 
 ## What happened
@@ -176,19 +173,17 @@ give the score an order:
 - the score is sloped on the waiting branch (`--margin-k 1.0`): a walker that waited adds the
   margin by which it declined, in metres per logit.
 
-With neither change, the elite's level stays near 0.55 here for 13 generations, as K11c's did.
-With `accept_u` alone, it stays near 0.55 for six generations before reaching 0. With both,
-it falls from 1.0 to 0.65 by g2 (K11e).
-
-**The runner is interim.** `search_run.py` stands in for the batch command `scensim bench`. When
-that command exists, this step will use it.
+With both, the level falls from 1.0 to 0.75 by g2 and 0.65 by g4, and reaches 0 at g6.
+With `accept_u` alone (no `--margin-k`), it stays near 0.55 for all 20 generations: the search
+stops at its cap, not converged (both measured 2026-12-08, with the lidar). With neither change,
+it stayed near 0.55 for 13 generations, as K11c's did (measured before the lidar, #225).
 
 ## Exercises
 
-1. **Easy.** Change `seed: 11` to `seed: 12` in `cs1_search.yaml`, remove `search` and `runs`,
+1. **Easy.** Change `seed: 11` to `seed: 12` in `cs1_search.yaml`, remove `search` and `one`,
    and run again. Check: another estimate and interval. Compare the two intervals.
-2. **Medium.** Run step 2 without `--margin-k 1.0`. Check: g0 to g9's levels stay near 0.55,
-   and the level reaches 0 at g10.
+2. **Medium.** Run step 2 without `--margin-k 1.0`. Check: every level stays near 0.55, the
+   search stops at the generation cap (20), and the report says `not converged`.
 3. **Open.** Replay the fresh stage's failures on a CARLA seat with `scensim run --replay`
    (Tutorial 1's testbench, on Town01). Check: whether they still fail there is the
    batch-to-seats gap.
@@ -199,7 +194,8 @@ that command exists, this step will use it.
 |---|---|
 | `ModuleNotFoundError: torch` | install PyTorch for the system Python; a CPU build suffices |
 | `... purpose: debug ...` with `--walker-source truth_debug` or `--pose-source truth_debug` | these read the truth: run them from a project whose `testbench.yaml` says `purpose: debug`, not this one |
-| `<dir>: not empty` from `search_run.py` | a generation was run twice: remove `runs/<stage>` and run step 2 again |
+| `... the stage has its outcomes ...` | the stage was run already: step the search with `scensim-sample search next` |
+| `search/<stage>.batch: not empty` | a stage stopped half way: remove that directory and run step 2 again |
 | `cs1_search.yaml: changed since the search started` | the spec was edited during a search: start again in a new directory |
 
 ## Next
