@@ -62,6 +62,8 @@ first, Isaac Sim from tutorial 6.
    catalogue
 11. [Replay on a seat](tutorials/11-replay-on-a-seat.md): batch failures replayed on CARLA with
    the batch's pilot, and which column measures what
+12. [Another simulator](tutorials/12-another-simulator.md): the sampler's records run in esmini,
+   read back with the coverage report
 
 ## How-to guides
 

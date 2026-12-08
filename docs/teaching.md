@@ -154,9 +154,10 @@ student can paste.
 | 9 | [Search for failures](tutorials/09-search-for-failures.md) | a search's estimate with its interval, and one failure rerun alone |
 | 10 | [Coverage](tutorials/10-coverage.md) | the conditions a set of runs left uncovered |
 | 11 | [Replay on a seat](tutorials/11-replay-on-a-seat.md) | a batch failure replayed on CARLA, read record by record against the batch |
+| 12 | [Another simulator](tutorials/12-another-simulator.md) | 50 records run in esmini, and the coverage report under its debug banner |
 
 Labs 1 to 5 run on CARLA; 6 and 7 need an Isaac seat; 8 to 10 need neither, only a
-scensim source checkout (and PyTorch for 9 and 10); 11 runs on CARLA and the CPU batch. Tutorial 4 runs two Autowares in one
+scensim source checkout (and PyTorch for 9 and 10); 11 runs on CARLA and the CPU batch; 12 needs esmini, on the CPU. Tutorial 4 runs two Autowares in one
 stack: it needs a seat with room for both (32 GB of RAM or more, and the GPU memory of two).
 
 ## A six-week schedule
