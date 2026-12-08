@@ -51,8 +51,12 @@ cat batch/run.json
 The records file stands in for a search's directory: its records run in one batch into
 `batch/`, and the scenario is the one the records name, found from the project.
 
-**Check**: `batch/run.json` says `"failed": 14` and `"errors": 0`. In the batch, every one of the
-14 walkers accepts the gap and is hit.
+**Check**: `batch/run.json` says `"failed": 13` and `"errors": 0`. In the batch, every one of the
+14 walkers accepts the gap, and 13 are hit. On record 7f24e016 the ego stops 0.12 m short.
+`aeb_ttc` senses the walker through the car's lidar (issue 225), and the lidar sees the walker's
+near edge in the ego's path a frame or two before its true box would trigger the brake. With
+`--walker-source truth_debug` (this project says `purpose: debug`) all 14 are hit, as when K11c
+ran (measured 2026-12-08).
 
 ## 2. The wrong replay first: carla_basic
 
@@ -151,7 +155,10 @@ Read these columns, not the verdict first:
 - **Speed at the record's pose**: within 0.003 m/s of the record's on all 14, and the pose held
   (0.0 m) before the start.
 - **box_gap**: the ego's box-to-box gap to the walker, the batch's own score. 13 of 14 overlap,
-  by 0.23 to 1.27 m. The batch's 14 overlap by 0.23 to 1.26 m.
+  by 0.23 to 1.27 m. The batch's 13 overlap by 0.09 to 1.28 m, and its record 7f24e016 is
+  0.12 m clear. Seats and batch both brake on a lidar here, but they differ by up to 1.2 m on a
+  record. Which simulated frame the batch's lidar sweep should see is still open (issue 225),
+  so read this column as that gap, not as agreement.
 
 **Check**: the last line reads `the walker's decision agrees with the batch on 13 of 14`.
 
