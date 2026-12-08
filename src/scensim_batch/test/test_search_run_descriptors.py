@@ -5,7 +5,6 @@ The batch's own small case, as test_score's runner tests: CS1's gap-acceptance w
 straight world, four records. A behaviour descriptor's value is `scensim.search_seats.behaviour`
 on the slot's exported truth, so the batch and seats read one definition; a parameter comes
 from the record; the system is the surrogate's, the same on every row."""
-import importlib.util
 import json
 import sys
 import tempfile
@@ -40,11 +39,9 @@ DESC = [{"name": "delay", "kind": "behaviour", "source": "brake_onset_delay"},
 
 
 def _search_run():
-    spec = importlib.util.spec_from_file_location("search_run",
-                                                  HERE.parent / "scripts" / "search_run.py")
-    sr = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sr)
-    return sr
+    """The batch's search executor (092 K2.5: search_run.py's, moved)."""
+    from scensim_batch import search_exec
+    return search_exec
 
 
 @unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")

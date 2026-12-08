@@ -1,7 +1,6 @@
 """092 K11f: the batch's score in the batch (scensim_batch.score). The signed distance against
 gap_geometry's, the running minimum against closest() on the truth export of the same steps,
 and search_run scoring without the export, its --truth audit and its fail-stop."""
-import importlib.util
 import json
 import math
 import random
@@ -36,11 +35,9 @@ CASE = HERE.parents[1] / "scensim_sampler" / "examples" / "cases" / "cs1_walker_
 
 
 def _search_run():
-    spec = importlib.util.spec_from_file_location("search_run",
-                                                  HERE.parent / "scripts" / "search_run.py")
-    sr = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sr)
-    return sr
+    """The batch's search executor (092 K2.5: search_run.py's, moved)."""
+    from scensim_batch import search_exec
+    return search_exec
 
 
 def _scored(path):

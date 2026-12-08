@@ -98,11 +98,7 @@ class PointMassEgo(unittest.TestCase):
 @unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
 class Runner(unittest.TestCase):
     def test_a_generation_gives_one_scored_outcome_per_record(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("search_run",
-                                                      HERE.parent / "scripts" / "search_run.py")
-        sr = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sr)
+        from scensim_batch import search_exec as sr
         recs = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
                  "scenario": {"path": "cases/cs1.xosc", "sha256": "0" * 64},
                  "seeds": {"scenario": 1 + i, "pilots": {"walker": 2 + i}}}
@@ -126,12 +122,8 @@ class Runner(unittest.TestCase):
         """092 K11e: with margin_k, each outcome carries closest_gap, decision_margin and the
         score; scensim.truth.sloped_score on the saved slot directory (truth, record,
         decision) gives the same, and a failure is still exactly gap <= 0."""
-        import importlib.util
         from scensim import truth as T
-        spec = importlib.util.spec_from_file_location("search_run",
-                                                      HERE.parent / "scripts" / "search_run.py")
-        sr = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sr)
+        from scensim_batch import search_exec as sr
         recs = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
                  "scenario": {"path": "cases/cs1.xosc", "sha256": "0" * 64},
                  "seeds": {"scenario": 1 + i, "pilots": {"walker": 2 + i}}}
