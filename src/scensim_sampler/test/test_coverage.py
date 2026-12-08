@@ -377,6 +377,52 @@ class Inputs(unittest.TestCase):
 
 
 
+class DebugRows(unittest.TestCase):
+    """Issue 259: another simulator's rows (JSONL) that carry `debug` (a pilot that read the
+    ground truth) keep their marks: the report runs, under the banner, as a search report does
+    (133's ruling, 2026-12-08), and says which marks; not_evaluable_doc then refuses citing it.
+    A mark need not be one of scensim.results.DEBUG_OPTIONS."""
+
+    def rows(self, debug_of):
+        b = Sampler.from_file(EXAMPLES / "walker_dartout_dist.xosc").draw(n=6)
+        d = Path(tempfile.mkdtemp())
+        f = d / "o.jsonl"
+        f.write_text("".join(json.dumps({"record": r, "outcome": {
+            "failed": i % 3 == 0, **({"debug": debug_of(i)} if debug_of(i) is not None
+                                     else {})}}) + "\n" for i, r in enumerate(b.records)))
+        return d, f
+
+    def test_a_marked_row_makes_the_report_a_debug_one(self):
+        _, f = self.rows(lambda i: ["aeb_storyboard_truth"] if i == 2 else None)
+        rep = cov.report(cov.outcomes_from_jsonl(f))
+        self.assertIs(rep["debug"], True)
+        self.assertEqual(rep["debug_options"], ["aeb_storyboard_truth"])
+
+    def test_every_mark_is_named_once_and_sorted(self):
+        _, f = self.rows(lambda i: [["zeta_truth", "aeb_storyboard_truth"], ["zeta_truth"]][i % 2])
+        rep = cov.report(cov.outcomes_from_jsonl(f))
+        self.assertEqual(rep["debug_options"], ["aeb_storyboard_truth", "zeta_truth"])
+
+    def test_rows_without_a_mark_give_no_debug_key(self):
+        _, f = self.rows(lambda i: [] if i == 0 else None)
+        rep = cov.report(cov.outcomes_from_jsonl(f))
+        self.assertNotIn("debug", rep)
+        self.assertNotIn("debug_options", rep)
+
+    def test_the_printed_report_says_so_first(self):
+        d, f = self.rows(lambda i: ["aeb_storyboard_truth"])
+        import io
+        from contextlib import redirect_stdout
+        s = io.StringIO()
+        with redirect_stdout(s):
+            self.assertEqual(main(["coverage", str(f), "--json", str(d / "c.json")]), 0)
+        first = s.getvalue().splitlines()[0]
+        self.assertIn("DEBUG", first.upper())
+        self.assertIn("aeb_storyboard_truth", first)
+        self.assertIn("issue 234", first)
+        self.assertIs(json.loads((d / "c.json").read_text())["debug"], True)
+
+
 class NonRisk(unittest.TestCase):
     """X is not a risk family (133, 2026-12-02): its runs are left out of every risk table and
     named apart, so an acceptance route never reads as risk coverage."""
