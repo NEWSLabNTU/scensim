@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tutorial 12 (092 E1c): the lead-brake scenario's base distribution, for the sampler. esmini
+     never reads this file: run_esmini.py gives it one record at a time. Values invented. -->
+<OpenSCENARIO>
+  <FileHeader revMajor="1" revMinor="3" date="2026-12-08T00:00:00" author="scensim"
+              description="the lead car brakes: the base distribution"/>
+  <ParameterValueDistribution>
+    <ScenarioFile filepath="lead_brake.xosc"/>
+    <Stochastic numberOfTestRuns="50" randomSeed="12">
+      <StochasticDistribution parameterName="ego_speed">
+        <UniformDistribution><Range lowerLimit="8" upperLimit="20"/></UniformDistribution>
+      </StochasticDistribution>
+      <StochasticDistribution parameterName="gap">
+        <UniformDistribution><Range lowerLimit="8" upperLimit="30"/></UniformDistribution>
+      </StochasticDistribution>
+      <StochasticDistribution parameterName="lead_decel">
+        <UniformDistribution><Range lowerLimit="3" upperLimit="9"/></UniformDistribution>
+      </StochasticDistribution>
+      <StochasticDistribution parameterName="brake_time">
+        <UniformDistribution><Range lowerLimit="0.5" upperLimit="3"/></UniformDistribution>
+      </StochasticDistribution>
+    </Stochastic>
+  </ParameterValueDistribution>
+</OpenSCENARIO>

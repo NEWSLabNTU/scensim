@@ -56,9 +56,12 @@ class TheFiles(unittest.TestCase):
         self.assertEqual({r["category"] for r in recs}, {"R1.rear_end.lead_brakes"})
 
     def test_the_runner_imports_nothing_from_scensim(self):
-        text = (ESMINI_DIR / "run_esmini.py").read_text()
-        self.assertNotIn("import scensim", text)
-        self.assertNotIn("from scensim", text)
+        import ast
+        tree = ast.parse((ESMINI_DIR / "run_esmini.py").read_text())
+        names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
+        names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
+        self.assertTrue(names)
+        self.assertEqual([x for x in names if x.split(".")[0].startswith("scensim")], [])
 
     def test_the_road_is_its_script_s(self):
         mk = importlib.util.spec_from_file_location("make_road", ESMINI_DIR / "make_road.py")
