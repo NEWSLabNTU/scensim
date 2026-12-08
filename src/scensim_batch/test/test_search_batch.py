@@ -121,6 +121,26 @@ class AStageOnTheBatch(unittest.TestCase):
         self.assertEqual(x["record"], rid)
         self.assertEqual(x["outcome"]["score"], y["outcome"]["score"])
 
+    def test_a_records_file_runs_into_out(self):
+        """Records outside a search (Tutorial 11's failures file): the file in place of the
+        directory, with --out."""
+        f = self.root / "some.jsonl"
+        f.write_text("".join(json.dumps(r) + "\n" for r in self.records[:2]))
+        d = self.root / "file_out"
+        rc, _, err = search("run", f, *BATCH, "--project", SAMPLING, "--out", d)
+        self.assertEqual(rc, 0, err)
+        got = {x["record"]: x["outcome"]["score"] for x in rows(d / "outcomes.jsonl")}
+        want = {x["record"]: x["outcome"]["score"] for x in rows(self.d / "g0.out.jsonl")}
+        self.assertEqual(got, {k: want[k] for k in got})
+        self.assertEqual(len(got), 2)
+
+    def test_a_records_file_without_out_is_refused(self):
+        f = self.root / "some2.jsonl"
+        f.write_text(json.dumps(self.records[0]) + "\n")
+        rc, _, err = search("run", f, *BATCH, "--project", SAMPLING)
+        self.assertEqual(rc, 3)
+        self.assertIn("--out", err)
+
 
 @unittest.skipIf(torch is None, "no torch or no sim_vehicle_ecu")
 class Refusals(unittest.TestCase):
