@@ -6,6 +6,7 @@ K11c's interim runner, `scripts/search_run.py`, which is retired.
         [--steps 400] [--step-time 0.05] [--walker walker] [--margin-k K] [--truth]
         [--walker-source lidar|truth_debug] [--pose-source sensors|truth_debug] ...
     scensim search run <dir> --on batch --world W --record ID [--record ID ...] --out DIR
+    scensim search run <records.jsonl> --on batch --world W --out DIR
 
 Every record of the stage is a slot of one BatchRun: the scenario the records name (found from
 the project and checked against its sha256) compiled for the records, the ego a point mass
@@ -19,7 +20,8 @@ stream, host, seat, outcome), the outcome the batch's own, for `scensim-sample s
 the batch's files (`outcomes.jsonl`, `run.json`, and with `--truth` the truth export, scored
 from the files by `scensim.truth.slot_outcomes` (092 K11b) and stopped unless the two agree,
 `compare_outcomes`) go to `<dir>/<stage>.batch/`. `--record ... --out DIR` reruns records of
-the search (any of its stages) into DIR instead, the stage untouched.
+the search (any of its stages) into DIR instead, the stage untouched; a records file in place
+of the directory (records outside a search, such as a failures file) runs into DIR too.
 
 Run it from a pinned copy (a detached worktree or a copy at one commit) that nobody edits
 while the search runs: every stage is a new process and imports the tree as it is then
@@ -457,14 +459,26 @@ def check_requirements(names):
 
 def run_stage(d, project, world_path, descriptors=(), host=None, records_ids=None,
               out_dir=None, **kw):
-    """Run the stage of the search directory `d` (or, with `records_ids`, those records into
-    `out_dir`) on the batch; the path of the outcomes written. `kw`: run()'s settings."""
+    """Run the stage of the search directory `d` on the batch (or, with `records_ids`, those
+    records of it into `out_dir`; or, `d` a records file, its records into `out_dir`); the
+    path of the outcomes written. `kw`: run()'s settings."""
     import os
     import socket
     from scensim import search_seats
     from scensim_batch.world_lanelet import LaneletWorld
     d = Path(d)
-    if records_ids:
+    if d.is_file():   # records outside a search (a failures file): into --out
+        if out_dir is None:
+            raise Refused(f"{d}: a records file, not a search directory; give --out DIR")
+        records = [json.loads(x) for x in d.read_text().splitlines() if x.strip()]
+        if records_ids:
+            have = {r["id"]: r for r in records}
+            missing = [i for i in records_ids if i not in have]
+            if missing:
+                raise Refused(f"{d}: no record {', '.join(missing)}")
+            records = [have[i] for i in records_ids]
+        stage, batch_dir = None, Path(out_dir)
+    elif records_ids:
         if out_dir is None:
             raise Refused("--record needs --out DIR: a rerun is not the stage's outcomes")
         records, stage = _records_by_id(d, records_ids), None
@@ -481,8 +495,9 @@ def run_stage(d, project, world_path, descriptors=(), host=None, records_ids=Non
     if batch_dir.exists() and any(batch_dir.iterdir()):
         raise Refused(f"{batch_dir}: not empty (a run stopped half way: remove it, then run "
                       f"again)")
-    descriptors = search_seats.descriptors_for(d, list(descriptors) or None)
-    scenario = scenario_of(records, project, d)
+    descriptors = search_seats.descriptors_for(d.parent if d.is_file() else d,
+                                               list(descriptors) or None)
+    scenario = scenario_of(records, project, None if d.is_file() else d)
     world = LaneletWorld.load(world_path)
     try:
         run(records, scenario, world, batch_dir, descriptors=descriptors, world_path=world_path,
