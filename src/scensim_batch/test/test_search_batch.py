@@ -143,7 +143,7 @@ class Refusals(unittest.TestCase):
 
     def test_the_true_pose_outside_debug(self):
         err = self.refused(*BATCH, "--project", SAMPLING, "--pose-source", "truth_debug")
-        self.assertIn("204", err)
+        self.assertIn("purpose: debug", err)
 
     def test_no_world(self):
         err = self.refused("--on", "batch", "--project", SAMPLING)

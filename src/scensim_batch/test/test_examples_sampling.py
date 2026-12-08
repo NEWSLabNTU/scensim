@@ -50,7 +50,7 @@ class SearchAndCoverage(unittest.TestCase):
         cls.shipped = (SAMPLING / "straight_world.json").read_text()
         cls.made = world_file.read_text()
         world = LaneletWorld.load(world_file)
-        sr = _module("search_run", HERE.parent / "scripts" / "search_run.py")
+        from scensim_batch import search_exec as sr
         spec = (SAMPLING / "cs1_search.yaml").read_text().replace("n: 200", "n: 100")
         cls.spec = cls.d / "cs1_search.yaml"
         cls.spec.write_text(spec.replace("scenario: cs1_walker_search.xosc",

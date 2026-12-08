@@ -2,7 +2,6 @@
 binds the illumination knob (so that seats render the cell's light) compiles for it, the binding
 played back and named in run.json; the outcomes are bit-exact with the same scenario without
 the binding. A compile for an ego that may have a camera still needs a slot camera."""
-import importlib.util
 import json
 import sys
 import tempfile
@@ -33,11 +32,9 @@ RECS = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
 
 
 def _search_run():
-    spec = importlib.util.spec_from_file_location("search_run",
-                                                  HERE.parent / "scripts" / "search_run.py")
-    sr = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sr)
-    return sr
+    """The batch's search executor (092 K2.5: search_run.py's, moved)."""
+    from scensim_batch import search_exec
+    return search_exec
 
 
 def lit(d):

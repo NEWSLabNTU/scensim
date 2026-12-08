@@ -16,7 +16,6 @@ search_run (K11c's search) runs `aeb_ttc` on the walker's true box: it is refuse
 debug project, every outcome is marked `aeb_ttc_truth_debug` (and `pilot_truth_pose` when the
 ego drives on its true pose), and each row names the ego's pose source.
 """
-import importlib.util
 import json
 import math
 import sys
@@ -52,11 +51,9 @@ RECS = [{"id": f"{i:064x}", "values": {"ttc_entry": t},
 
 
 def _search_run():
-    spec = importlib.util.spec_from_file_location("search_run",
-                                                  HERE.parent / "scripts" / "search_run.py")
-    sr = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(sr)
-    return sr
+    """The batch's search executor (092 K2.5: search_run.py's, moved)."""
+    from scensim_batch import search_exec
+    return search_exec
 
 
 @unittest.skipIf(torch is None, "no torch")
@@ -205,18 +202,6 @@ class SearchRunIsADebugRun(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, \
                     self.assertRaisesRegex(SystemExit, "purpose: debug"):
                 self.run_batch(d, project=example, **kw)
-
-    def test_the_flags(self):
-        ap = _search_run().parser()
-        base = ["--records", "g0.jsonl", "--scenario", "s.xosc", "--world", "w.json",
-                "--out", "out"]
-        a = ap.parse_args(base + ["--project", str(DEBUG)])
-        self.assertEqual((a.project, a.pose_source, a.walker_source),
-                         (str(DEBUG), "sensors", "lidar"))
-        a = ap.parse_args(base + ["--walker-source", "truth_debug"])
-        self.assertEqual(a.walker_source, "truth_debug")
-        a = ap.parse_args(base + ["--project", str(DEBUG), "--pose-source", "truth_debug"])
-        self.assertEqual(a.pose_source, "truth_debug")
 
 
 if __name__ == "__main__":

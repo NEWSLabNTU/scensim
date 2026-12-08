@@ -465,11 +465,17 @@ def _descriptor(text):
     return {"name": source, "kind": kind, "source": source}
 
 
+# `search run`'s options for --on batch (scensim_batch.search_exec), refused on seats
+BATCH_OPTIONS = ("world", "anchors", "steps", "step_time", "walker", "margin_k", "ttc_length",
+                 "corridor", "truth", "walker_source", "pose_source", "record", "out")
+
+
 def main(argv=None, out=None) -> int:
     from scensim import run as runmod
     out = out or sys.stdout
     ap = argparse.ArgumentParser(prog="scensim search",
-                                 description="Run a search's stage on this host's stack.")
+                                 description="Run a search's stage on this host's stack, or "
+                                             "on the batch (--on batch).")
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the current stage's records and write its outcomes")
     r.add_argument("dir", help="the search directory (scensim-sample search init)")
@@ -485,10 +491,48 @@ def main(argv=None, out=None) -> int:
                    help="parameter:<variable> or behaviour:<brake_onset_delay|min_ttc|"
                         "max_decel> (repeatable)")
     r.add_argument("--map-dir", help="a Lanelet2 map directory or export, for min_ttc")
+    r.add_argument("--on", choices=("seats", "batch"), default="seats",
+                   help="the executor: this host's stack (seats, the default) or the batch "
+                        "(scensim_batch.search_exec, 092 K2.5)")
+    b = r.add_argument_group("the batch's (--on batch)")
+    b.add_argument("--world", help="the map export (.json)")
+    b.add_argument("--anchors", help="the map's anchors.resolved.json (a car-follower's lane)")
+    b.add_argument("--steps", type=int, help="each slot's cap (default 400)")
+    b.add_argument("--step-time", type=float, help="s (default 0.05)")
+    b.add_argument("--walker", help="the entity aeb_ttc brakes for (default walker)")
+    b.add_argument("--margin-k", type=float,
+                   help="092 K11e: score sloped on the waiting branch, k m per logit of the "
+                        "walker's decision margin (default: the closest gap alone)")
+    b.add_argument("--ttc-length", type=float,
+                   help="092 K13 step v: each slot's minimum time to collision of the ego "
+                        "behind --walker (ttc.jsonl), the cars' length in m")
+    b.add_argument("--corridor", type=float,
+                   help="092 K13 step v (with --ttc-length): a slot whose ego leaves --walker's "
+                        "line by more than this many m is invalid, an error row, not judged")
+    b.add_argument("--truth", action="store_true",
+                   help="092 K11f: also export the batch's truth and stop unless its score "
+                        "agrees with the batch's")
+    b.add_argument("--walker-source", choices=("lidar", "truth_debug"),
+                   help="issue 225: what aeb_ttc brakes on: the car's lidar (default) or "
+                        "truth_debug (the walker's true box; purpose: debug only)")
+    b.add_argument("--pose-source", choices=("sensors", "truth_debug"),
+                   help="issue 204: the ego's pose: its sensors (default) or truth_debug (the "
+                        "true pose; purpose: debug only)")
+    b.add_argument("--record", action="append", metavar="ID",
+                   help="rerun this record of the search (repeatable; with --out)")
+    b.add_argument("--out", help="where --record's rerun goes (a new directory)")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
         return runmod.EXIT_OK if e.code == 0 else runmod.EXIT_REFUSED
+    if args.on == "batch":
+        from scensim_batch import search_exec
+        return search_exec.main_stage(args, out)
+    given = [f"--{k.replace('_', '-')}" for k in BATCH_OPTIONS if getattr(args, k) not in
+             (None, False)]
+    if given:
+        sys.stderr.write(f"scensim search: refused: {given[0]} is the batch's: add --on batch\n")
+        return runmod.EXIT_REFUSED
     ctx = None
     try:
         names = args.requirement or ["no_contact"]
