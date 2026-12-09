@@ -7,6 +7,14 @@ there (`SurfaceMap.at`), `WheelSurfaces.update`, written with the car's own sett
 (`set_wheel_friction`, `set_wheel_stiffness`, aib's Vehicle). The slot's condition and map are
 the ones in force (`road.SlotRoad`), read at every update.
 
+Before each substep `place` runs the layer's own `place`: on a world without the road layer
+(every batch world) that is the car's anti-roll bars (roadmap 066 R5,
+`scensim_isaac_world.roll_bars`), which PhysX's vehicle does not have: each bar's force on the
+body at the wheel's attachment (`apply_force`, world frame, as the seats host's
+`apply_force_at_pos`) and each wheel's friction scaled by its load with the bar, a scale
+`update` keeps. Seats' car has them on every world, so engine A runs `place` and `update` on
+every run, a road condition or not (the user's ruling of 2026-12-09, on 243's review).
+
 What the batch does not have yet is the ground label: it drives on a plane, not on SimReady's
 labelled meshes, so every collider reads unlabelled (the map's zones, else the reference class)
 until the label raster (section 11) gives `SurfaceMap.at` the label seats' wheel finds. The soil
@@ -29,13 +37,23 @@ class _Unlabelled:
 
 class SlotWheels:
     """The wheels of every slot's cars on that slot's road: `road` the slots' `road.SlotRoad`,
-    `origins` each slot's origin in the batch's world frame (x, y), m."""
+    `origins` each slot's origin in the batch's world frame (x, y), m. `apply_force(body
+    path, force, position)`, world frame, N and m: a force on a car's body for the next
+    substep (the anti-roll bars'); None: the bars scale the friction only."""
 
-    def __init__(self, road, origins):
+    def __init__(self, road, origins, apply_force=None):
         self.road = road
         self.layers = [surface_layer.SurfaceLayer(_Unlabelled(), road.map(k),
-                                                  map_origin=(-float(ox), -float(oy), 0.0))
+                                                  map_origin=(-float(ox), -float(oy), 0.0),
+                                                  apply_force=apply_force)
                        for k, (ox, oy) in enumerate(origins)]
+
+    def place(self, k, vehicles, dt):
+        """Before a substep of `dt` s: slot `k`'s cars `vehicles` (aib's Vehicle: `last`,
+        `contacts`, `p`, the setters) get their anti-roll bars' forces and friction scale."""
+        layer = self.layers[k]
+        layer.condition, layer.map = self.road.condition(k), self.road.map(k)
+        layer.place(vehicles, dt)
 
     def update(self, k, vehicle, speed, dt):
         """After a substep of `dt` s: slot `k`'s car `vehicle` (aib's Vehicle: `contacts`,

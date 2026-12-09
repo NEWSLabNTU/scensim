@@ -751,11 +751,17 @@ classes do not depend on the label needs no raster.
 *R2's CPU part, built 2026-12-09* (engine A first, the user's ruling of 2026-12-09):
 `scensim_batch.road_wheels.SlotWheels`, one seats `SurfaceLayer` per slot (its origin the
 slot's, negated), the slot's condition and map in force read at every update, the slot's
-reset its wheels' reset; every collider reads unlabelled until the raster.
+reset its wheels' reset; every collider reads unlabelled until the raster. Its `place`, before
+each substep, is the layer's: the car's anti-roll bars (roadmap 066 R5, `roll_bars`), which
+seats' Isaac car has on every world and PhysX's vehicle lacks, each bar's force on the body
+(`apply_force`) and each wheel's friction scaled by its load with the bar (243's review of
+#266; the user's ruling, 2026-12-09: the batch takes them from the same layer). So engine A
+runs `place` and `update` on every run, a road condition or not; without them its agreement
+with seats holds only below the limit, where the load transfer is small (K2.4's rows).
 `test_road_wheels.py` runs a stub car through it and through a seats layer at the map point:
 the same friction and stiffness at every step, a reset and a wheel in the air included.
-Engine A keeps `applies_road` off until the GPU part: the Isaac wiring (`SlotWheels.update`
-after each substep, `reset` with the slot's), its smoke, the label raster, and the seats
+Engine A keeps `applies_road` off until the GPU part: the Isaac wiring (`SlotWheels.place` before
+and `SlotWheels.update` after each substep, on every run, `reset` with the slot's), its smoke, the label raster, and the seats
 agreement on town01_wet (issue 265, GPU1).
 
 **R3, engine B.** Its tyre is Coulomb (section 5): each wheel's friction the same target
