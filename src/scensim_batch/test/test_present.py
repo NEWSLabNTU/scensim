@@ -205,19 +205,139 @@ class PresentRefusals(unittest.TestCase):
         self.refused(text[:start] + text[end:], "'carol'.*scensim.present.*no Init TeleportAction")
 
 
+class FakeSampler:
+    """The pool's sampler, its records drawn in the order given: `values` the carol_here of
+    each record, in draw order, chunk after chunk."""
+
+    def __init__(self, path, values):
+        from types import SimpleNamespace
+        self.scenario = SimpleNamespace(path=str(path), parameters={"carol_here": None})
+        self.values, self.drawn = list(values), 0
+
+    def draw(self, n, seed):
+        from types import SimpleNamespace
+        # past the values given, carol present (the pool refills ahead of what a test takes)
+        vals = (self.values[self.drawn:] + [True] * n)[:n]
+        out = [{"id": f"r{self.drawn + i}", "values": {"carol_here": v}}
+               for i, v in enumerate(vals)]
+        self.drawn += len(out)
+        return SimpleNamespace(records=out, summary=lambda: f"{len(out)} drawn")
+
+
+@unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class PresentInAStartPool(unittest.TestCase):
-    def test_a_pool_refuses_a_record_that_sets_presence(self):
-        """A reset writes a record's Init and storyboard values, not presence (Compiled.present0):
-        a pool whose records set the parameter is refused by name, not run on stale presence."""
-        if torch is None:
-            self.skipTest("no torch")
+    """Issue 271: a pooled reset gives each slot its record's presence (`StartPool.
+    write_presence`, before `BatchRun.reset`, beside `write_init` and `Storyboard.rebind`), as
+    a compile of those records as slots gives it."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.world, cls.why = town01_world()
+
+    def setUp(self):
+        if self.world is None:
+            self.skipTest(self.why)
+
+    def pooled(self, pool_values, chunk=2, compiled_with=BOTH):
+        """(pool, compiled, run): the env's compile of `compiled_with` (one slot each), and a
+        pool whose records carry `pool_values` in draw order."""
+        from scensim_batch import core, playback, start_pool
+        from sim_vehicle_ecu import batch as ecu_batch
+        path = case()
+        c = compile_case(self.world, path, compiled_with)
+        n = len(compiled_with)
+        comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1] * n)
+        run = core.BatchRun(c, self.world, playback.TruthPlayback([EGO] * n, n=n), comp,
+                            start_frames=START_FRAMES, step_time=DT)
+        pool = start_pool.StartPool(path, self.world, seed=7, chunk=chunk, catalogs=CATALOGS,
+                                    background=False, sampler=FakeSampler(path, pool_values))
+        pool.check_storyboard(c.storyboard)
+        return pool, c, run
+
+    def start(self, pool, c, run, ids):
+        """The env's pooled reset of slots `ids` (env.py `_draw_starts`, then `run.reset`)."""
+        rows = pool.take(len(ids))
+        pool.write_init(c, ids, rows)
+        pool.write_presence(run, ids, rows)
+        if c.storyboard is not None:
+            c.storyboard.rebind([pool.record(r) for r in rows], ids)
+        mask = [k in ids for k in range(c.n)]
+        return run.reset(mask=mask)
+
+    def frames(self, run, first, seconds=1.5):
+        out = [first]
+        for _ in range(int(round(seconds / DT))):
+            out.append(run.step(cmds(run.c.n), DT))
+            if all(o != "running" for o in run.outcome()):
+                break
+        return out
+
+    def test_a_pooled_reset_takes_each_records_presence(self):
+        """The env compiled carol present in slot 0, absent in slot 1; the pool's records swap
+        them. The run is the records', not the compile's: masks, watchers, NaN frames."""
+        pool, c, run = self.pooled([False, True])
+        carol = [e.name for e in c.entities].index("carol")
+        frames = self.frames(run, self.start(pool, c, run, [0, 1]))
+        self.assertEqual(run.storyboard.errors, {})
+        for name in WATCHERS:
+            self.assertEqual(fired(run, name), [False, True], name)
+        for f in frames[1:]:
+            self.assertTrue(math.isnan(float(f["x"][0, carol])))
+            self.assertFalse(math.isnan(float(f["x"][1, carol])))
+        self.assertEqual(run.added[:, carol].tolist(), [False, True])
+
+    def test_each_reset_takes_its_next_records_presence_both_ways(self):
+        pool, c, run = self.pooled([False, True, True, False])
+        carol = [e.name for e in c.entities].index("carol")
+        self.start(pool, c, run, [0, 1])
+        self.assertEqual(run.present[:, carol].tolist(), [False, True])
+        self.start(pool, c, run, [0, 1])
+        self.assertEqual(run.present[:, carol].tolist(), [True, False])
+        self.assertEqual(run.added[:, carol].tolist(), [True, False])
+
+    def test_one_slot_reset_alone_keeps_the_others(self):
+        pool, c, run = self.pooled([False, False])
+        carol = [e.name for e in c.entities].index("carol")
+        self.start(pool, c, run, [0])
+        self.assertEqual(run.present[:, carol].tolist(), [False, False])
+
+    def test_a_pooled_slot_runs_as_a_compile_of_its_record(self):
+        """Every entity's frames of a pooled run equal those of the same records compiled as
+        slots (NaN where absent in both)."""
+        pool, c, run = self.pooled([False, True])
+        got = self.frames(run, self.start(pool, c, run, [0, 1]))
+        _, _, want = run_case(self.world, case(), [{"values": {"carol_here": False}},
+                                                   {"values": {"carol_here": True}}])
+        self.assertEqual(len(got), len(want))
+        for g, w in zip(got, want):
+            for key in ("x", "y"):
+                self.assertTrue(torch.allclose(g[key], w[key], equal_nan=True, atol=0, rtol=0),
+                                key)
+
+    def test_a_pool_no_longer_refuses_a_record_that_sets_presence(self):
         from scensim_batch import start_pool
         pool = start_pool.StartPool.__new__(start_pool.StartPool)
         pool.scenario, pool.sampled = XOSC, {"carol_here"}
-        with self.assertRaisesRegex(start_pool.PoolError, "carol_here.*scensim.present"):
-            pool.check_storyboard(None)
-        pool.sampled = set()
         pool.check_storyboard(None)
+
+    def test_a_run_compiled_without_presence_is_refused_by_name(self):
+        from types import SimpleNamespace
+        from scensim_batch import start_pool
+        pool, c, run = self.pooled([False, True])
+        bare = SimpleNamespace(comes_and_goes=False, present0=run.present0.clone())
+        with self.assertRaisesRegex(start_pool.PoolError, "scensim.present.*presence"):
+            pool.write_presence(bare, [0], pool.take(1))
+
+    def test_the_env_writes_presence_before_the_reset(self):
+        """env.py's `_draw_starts` calls `write_presence` (its reset follows it in `_reset_idx`);
+        read from the code, since the env needs Isaac Lab."""
+        import ast
+        src = (HERE.parent / "scensim_batch" / "env.py").read_text()
+        fn = next(n for n in ast.walk(ast.parse(src))
+                  if isinstance(n, ast.FunctionDef) and n.name == "_draw_starts")
+        calls = [n.func.attr for n in ast.walk(fn)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)]
+        self.assertIn("write_presence", calls)
 
 
 if __name__ == "__main__":
