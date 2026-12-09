@@ -119,6 +119,15 @@ class DriftEnv(ScensimEnv):
         self.processed = torch.zeros(self.num_envs, 2, device=self.device)
         self.episode_sums = {k: torch.zeros(self.num_envs, device=self.device) for k in WEIGHTS}
         self.out_of_bounds = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        # issue 226: the policy observes through the D435i (scensim_batch.vio) unless the
+        # project is a debug one that asked for the truth; the VIO's noise is the stock
+        # corruption it trained on, none when corruption is off
+        self.sensed = None
+        if getattr(cfg, "state_source", "vio") == "vio":
+            from scensim_batch import vio
+            sig = vio.SIGMAS if cfg.obs_corruption else {k: 0.0 for k in vio.SIGMAS}
+            self.sensed = vio.SensedState(self.num_envs, seed=int(cfg.seed or 0), sigmas=sig,
+                                          device=self.device)
 
     # --- the action (stock's RCCarRWDAction: clip, scale, no reverse) --------------------------
 
@@ -183,13 +192,21 @@ class DriftEnv(ScensimEnv):
         pos, quat, lin_b, ang_b, _, _ = self._root()
         r, p, y = euler_xyz_from_quat(quat)
         euler = torch.stack([r, p, y], -1)
-        terms = [("pos", pos), ("euler", euler), ("lin_vel", lin_b), ("ang_vel", ang_b)]
         out = []
-        for name, t in terms:
-            t = t.float()
-            if self.cfg.obs_corruption:
-                t = t + torch.randn_like(t) * OBS_NOISE[name]
-            out.append(t)
+        if self.sensed is not None:
+            # issue 226: the D435i's VIO and gyro, each slot at its time in its episode
+            from scensim_batch.gnss import NS
+            t_ns = torch.round(self.episode_length_buf.double() * (self.step_dt * NS)).long()
+            out = [t.float() for t in self.sensed(t_ns, pos.float(), euler.float(),
+                                                  lin_b.float(), ang_b.float())]
+        else:
+            # truth_debug: the true state with stock's corruption (a debug run, marked)
+            terms = [("pos", pos), ("euler", euler), ("lin_vel", lin_b), ("ang_vel", ang_b)]
+            for name, t in terms:
+                t = t.float()
+                if self.cfg.obs_corruption:
+                    t = t + torch.randn_like(t) * OBS_NOISE[name]
+                out.append(t)
         out.append(torch.clip(self.raw_actions, -1.0, 1.0).float())
         self.run_obs = self.run.obs
         self.extras["scensim"] = self.run.obs
@@ -270,6 +287,10 @@ class DriftEnv(ScensimEnv):
                     self.weights[k] += inc
         self.raw_actions[env_ids] = 0.0
         self.processed[env_ids] = 0.0
+        if self.sensed is not None:
+            mask = torch.zeros(self.num_envs, dtype=torch.bool)
+            mask[torch.as_tensor(env_ids, dtype=torch.long).cpu()] = True
+            self.sensed.reset(mask)
         for k in self.episode_sums:
             self.episode_sums[k][env_ids] = 0.0
 
@@ -294,8 +315,10 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
       scenarios/projects/mushr_drift), as leadbrake's (#134)."""
     num_envs: int = 1024
     project_dir: str = ""
-    # issue 204: the run's marks, set by resolve (ego_state_truth_debug: the task observes the
-    # car's true state, mushr_nano's spec having no sensors, issue 226)
+    # issue 226: what the policy observes the car through: vio (the D435i's VIO and gyro,
+    # scensim_batch.vio, the default) or truth_debug (the car's true state, a debug project
+    # only); debug: the run's marks, set by resolve (ego_state_truth_debug for truth_debug)
+    state_source: str = "vio"
     debug: list = None
     starts: str = "stock"
     starts_log: str = ""
@@ -350,9 +373,9 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
                 raise ValueError(f"{name} is retired: a project setting, pass {arg} to "
                                  "train_rl.py instead")
         project_ = project(self.project_dir)
-        from scensim_batch import ego_pose
-        ego_pose.require_debug(self.project_dir, STATE_TRUTH, STATE_ISSUE)
-        self.debug = ["ego_state_truth_debug"]
+        from scensim_batch import vio
+        self.state_source, self.debug = vio.observation_marks(self.project_dir,
+                                                              self.state_source)
         scen = project_ / "scenarios"
         if self.starts == "stock":
             self.start_pool = {"distribution": str(scen / "mushr_drift_dist.xosc"),
@@ -385,13 +408,6 @@ class MushrDriftRLEnvCfg(DriftEnvCfg):
             if getattr(self.events, "randomize_gains", None) is not None:
                 self.events.randomize_gains = None
                 self.vesc_gain_range = (1.0 / 3.0, 5.0 / 3.0)
-
-
-# issue 204: the policy observes the car's true state (position, attitude, velocities): its
-# spec describes no sensor yet (issue 226), so the task is a debug run until then
-STATE_TRUTH = ("the drift task observes the car's true state (mushr_nano's spec describes no "
-               "sensors yet)")
-STATE_ISSUE = 226
 
 
 RETIRED_ENV = {"SCENSIM_DRIFT_STARTS_UNIFORM": "env.starts=uniform",
