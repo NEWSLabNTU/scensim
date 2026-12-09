@@ -8,6 +8,7 @@
         road_detail: ground/rough.yaml      # optional: the road's rocks and ruts
         surface_maps:                       # optional: maps a scenario names
           mud: ground/town01_mud.yaml       #   (RoadCondition scensim.surface_map=mud)
+        labels: ground/town01_labels.npz    # optional: the batch's label raster (issue 265)
 
 A file is the project's (a path in it) or another package's, ``pkg://<package>/<path>`` (081;
 issue 054).
@@ -27,6 +28,9 @@ KINDS = {"surfaces": "surfaces.yaml", "road_detail": "road_detail.yaml"}
 NAMED = "surface_maps"  # {<name>: <file>}: <state>/<map>/surfaces/<name>.yaml
 NAMED_DIR = "surfaces"
 NAME = re.compile(r"^[a-z0-9_-]+$")
+# the batch's own files: checked as the others, never linked (the world server does not read
+# them); `labels` is engine A's label raster (scensim_batch.ground_labels, issue 265)
+BATCH = ("labels",)
 
 
 class GroundError(RuntimeError):
@@ -71,8 +75,9 @@ def problems(project, ground) -> list:
                 continue
             pairs.append((f"{w}.{NAMED}.{n}", NAMED, f))
         for at, k, f in pairs:
-            if k not in KINDS and k != NAMED:
-                out.append((w, f"unknown key {k} (use only {', '.join([*KINDS, NAMED])})"))
+            if k not in KINDS and k != NAMED and k not in BATCH:
+                out.append((w, f"unknown key {k} (use only "
+                               f"{', '.join([*KINDS, NAMED, *BATCH])})"))
             elif not isinstance(f, str) or not f:
                 out.append((at, "a file in the project is required"))
             elif project is not None:
@@ -85,6 +90,12 @@ def problems(project, ground) -> list:
                     out.append((at, f"{f} is not a file in the project"
                                 if not f.startswith("pkg://") else f"{f} is not a file"))
     return out
+
+
+def labels_file(project, ground, map_name):
+    """The label raster ``ground.<map>.labels`` names (resolved), or None."""
+    f = ((ground or {}).get(map_name) or {}).get("labels")
+    return source(project, f).resolve() if f else None
 
 
 def _ours(path: Path, project: Path) -> bool:

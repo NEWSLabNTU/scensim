@@ -93,6 +93,15 @@ def request_motion(kind, commands):
 REACHED = 0.01      # LongitudinalSpeedPlanner::isTargetSpeedReached's tolerance
 
 
+def road_for_wheels(road, n):
+    """The road a backend's wheels run on (`use_road`): the run's own `SlotRoad`, else the
+    default road in every one of `n` slots."""
+    if road is not None:
+        return road
+    from . import road as roadmod
+    return roadmod.SlotRoad([roadmod.default()] * n)
+
+
 class BatchRun:
     def __init__(self, compiled, world, backend, component, route_length=300.0,
                  points=121, speed_limit=None, allow_loop=False, start_frames=0,
@@ -161,6 +170,10 @@ class BatchRun:
                 f"{compiled.scenario}: a road condition, and the {type(backend).__name__} "
                 "engine does not apply one to its wheels yet (batch-executor.md section 11, R2 "
                 "for engine A, R3 for B)")
+        if hasattr(backend, "use_road"):
+            # engine A's wheels run the seats surface layer on every run, the anti-roll bars
+            # with it (issue 265): each slot's road, the default one without a condition
+            backend.use_road(road_for_wheels(self.road, compiled.n))
         self._oor = None           # SSv2's out-of-range ranges per default vehicle (_out_of_range)
         # 092 section 13: each entity's presence per slot (in SSv2's entity manager) and the
         # sticky `added` (the ScenarioObject's is_added, which a delete leaves set). An absent
