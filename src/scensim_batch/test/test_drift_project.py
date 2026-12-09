@@ -27,6 +27,7 @@ def cfg(**kw):
     """The fields resolve() reads, as the trainer's arguments leave them."""
     c = SimpleNamespace(project_dir="", starts="stock", starts_log="", pool_seed=-1,
                         drift_component="", vesc_params="component/mushr_vesc.yaml",
+                        state_source="vio",
                         events=SimpleNamespace(randomize_gains=None))
     for k, v in kw.items():
         setattr(c, k, v)
@@ -93,24 +94,34 @@ class ProjectDir(unittest.TestCase):
 
 
 @unittest.skipIf(D is None, "no torch or no Isaac Lab")
-class TheTrueStateIsDebugOnly(unittest.TestCase):
-    """Issue 204: the drift task observes the car's true state (mushr_nano's spec has no
-    sensors, #226), so it resolves only in a project whose settings say purpose: debug, and its
-    cfg names the mark."""
+class TheStateSource(unittest.TestCase):
+    """Issue 226: the drift task observes the car through its D435i (vio) by default, with no
+    mark, in any project; its true state (truth_debug) resolves only in a project whose settings
+    say purpose: debug, and its cfg names the mark."""
 
-    def test_a_debug_project_resolves_with_its_mark(self):
-        c = cfg(project_dir=str(FIXTURE))
+    def evaluation_project(self, d):
+        import shutil
+        shutil.copytree(FIXTURE / "scenarios", Path(d) / "scenarios")
+        return d
+
+    def test_vio_is_the_default_with_no_mark(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            c = cfg(project_dir=self.evaluation_project(d))
+            D.MushrDriftRLEnvCfg.resolve(c)
+            self.assertEqual((c.state_source, c.debug), ("vio", []))
+
+    def test_truth_in_a_debug_project_resolves_with_its_mark(self):
+        c = cfg(project_dir=str(FIXTURE), state_source="truth_debug")
         D.MushrDriftRLEnvCfg.resolve(c)
         self.assertEqual(c.debug, ["ego_state_truth_debug"])
 
-    def test_an_evaluation_project_is_refused_naming_the_issue(self):
-        import shutil
+    def test_truth_in_an_evaluation_project_is_refused_naming_the_issue(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            shutil.copytree(FIXTURE / "scenarios", Path(d) / "scenarios")
+            c = cfg(project_dir=self.evaluation_project(d), state_source="truth_debug")
             with self.assertRaisesRegex(ValueError, r"purpose: debug.*#226"):
-                D.MushrDriftRLEnvCfg.resolve(cfg(project_dir=d))
-
+                D.MushrDriftRLEnvCfg.resolve(c)
 
 if __name__ == "__main__":
     unittest.main()

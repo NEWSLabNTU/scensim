@@ -90,8 +90,9 @@ class Noise(unittest.TestCase):
     def test_the_noise_has_its_sigma_and_independent_columns(self):
         d = self.draws([3])
         self.assertAlmostEqual(float(d.std()), 0.5, delta=0.03)
-        c = torch.corrcoef(d[:, 0, :].T)
-        self.assertLess(float((c - torch.eye(3, dtype=c.dtype)).abs().max()), 0.1)
+        import numpy as np         # apt torch 1.8 (the batch lane's) has no corrcoef
+        c = np.corrcoef(d[:, 0, :].numpy().T)
+        self.assertLess(float(np.abs(c - np.eye(3)).max()), 0.1)
 
     def test_a_slot_draws_the_same_alone_or_in_a_batch(self):
         alone = self.draws([11], steps=50)[:, 0]
