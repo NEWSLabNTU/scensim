@@ -1245,3 +1245,14 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
   `LB.SensedEgo`; its terminations and rewards still read the truth, because they judge the
   episode. Each episode gets its own noise draw, and before the filter starts the task sees y 0
   and yaw 0, the lane's centre line where every episode starts.
+- **Where it does not apply: agreement.** K2.4's and K10's agreement replays the seats ego as
+  recorded (`TruthPlayback`). That is a replay, not a pilot, so the rule exempts it. It reads no
+  sensor and no purpose, and it plays the recorded states exactly in an evaluation project as
+  in a debug one. The batch's pose source therefore cannot move the agreement tolerances
+  (`test_agreement_pose_source.py`, a guard). The seats side cannot move them either. #202
+  moved only the simple pilot onto sensors, and none of the seats fixtures
+  (`test/data/seats_*.json`) has a simple-pilot ego. Their egos are:
+  - CARLA's BasicAgent: k219 and the two k23 fixtures;
+  - `replay_pilot`'s open-loop commands: k24;
+  - Autoware: town01_pedestrian, and the 225 and k220 fixtures from its run.
+  The follow_to_goal fixture holds only the lead's pose (checked 2026-12-09).
