@@ -1251,8 +1251,15 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
     missed hit; with no track the terms are the free road (the lidar's range, 0, 0), and each
     episode's frames with no track are in the evaluation's JSON with the tracker's settings.
     `lead_source truth_debug`, the lead's true state, is `lead_truth_debug`;
-  - the drift task observes the car's true state, because `mushr_nano`'s spec describes no
-    sensors: `ego_state_truth_debug`, until #226.
+  - the drift task observes the car through its RealSense D435i by default (#226,
+    `scensim_batch.vio`). WheeledLab's real drift car steered by onboard visual-inertial
+    odometry (arXiv 2502.07380, section 4.1), so the VIO gives the position, roll/pitch/yaw
+    and body velocity at the camera's rate (30 Hz), each sample held to the next, and the gyro
+    gives the body angular rate at the IMU's rate (200 Hz). Both rates come from `mushr_nano`'s
+    spec. The noise is stock's observation corruption, counter-based as the GNSS receiver's;
+    WheeledLab states no VIO error, so there is no drift or latency. `state_source truth_debug`,
+    the true state, is `ego_state_truth_debug`. The wiring is first run by the drift task's
+    GPU smoke.
 - **Where it applies.** The batch search's ego uses `--pose-source` (its rows carry `debug` and
   `pose_source`). With the lidar walker (the default, #225) its `aeb_ttc` brakes on the lidar's
   gap over its own speed and reads no pose, so `--pose-source` changes nothing in that pilot's
