@@ -1314,6 +1314,24 @@ loose rock awake when the wheel reached it.
   only part of R5's cams across the width. Untested; to be tested later with a reference that
   covers the rock's width share of the tyre, its prediction first (133). The check is not
   changed.
+  - **Tested 2026-12-10 (#141, 118): the width share is not the cause, or not alone.** The
+    prediction was fixed first (NAS `testing-framework/118/141-embedded-share/PREDICTIONS_v1.md`,
+    sha256 ba3c284d), and only the existing records were read (#36's ten-run records,
+    `092-replay-survey/243/issue36/attempt2`). The quarter car is REF_J's, with only the road
+    under it changed: the control reproduces REF_J (654.0 N s). With R5's cams (5 along, 6
+    across) over the 3-D rock and the track over its centre, J is **535.1 N s**. The
+    measured 302 is 44 % under that, still outside the check's 30 %. So the share accounts
+    for 119 of the 352 N s gap. The cams' effective top is 13.1 cm against the profile's
+    14.7, because this hull is nearly as high at its sides as at its centre.
+  - Ruled out on the way: the 60 Hz sampling. J from the run's 480 Hz inner loads is 308.0
+    N s, against 302.1 at 60 Hz.
+  - Not predicted, so no verdict: the wheel's lateral offset from the rock moves J a lot.
+    With the track 5 cm off the centre, J is 437 N s on REF_J's quarter car, and 313 / 308
+    with the rim strike and R2's damper (`road_contact.Corner`'s defaults), near the
+    measurement. At the centre the same corner gives 524.6. The run does not log the wheel's
+    lateral position, so this is a candidate for a v2, its prediction first.
+  - The score and the script are in `results_v1/` beside the predictions. The check
+    (REF_J, TOL) is unchanged.
 - **The loose rocks did not move** (issue 122; the Haruna budget waits for it): the wheel climbed loose_15 (its load 12.7 kN) and left it
   where it lay, 1.5 cm on; R4's slice shoved the same rock 0.2-0.5 m on and 0.9-1.0 m aside, on
   a flat base without collision tiles. Not explained: the rock wakes, rests 7 mm lower on the
