@@ -199,6 +199,35 @@ class WheelsTakeTheIsaacLayers(unittest.TestCase):
             layer.update(seats_car.on(four(*GRAVEL)), 5.0, 1 / 120)
         self.assert_same(a, seats_car)
 
+    def test_a_story_map_with_its_own_class_table(self):
+        """Issue 267: a Story puts a map with its own class table in force in slot 1, whose
+        car already drives; its wheels on a class only that table has get that table's
+        friction, as a seats car's whose first update is on that map."""
+        import tempfile
+
+        import yaml
+
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "ice_classes.yaml").write_text(yaml.safe_dump(
+                {"reference": "tarmac",
+                 "classes": {"tarmac": {"mu": 1.0}, "black_ice": {"mu": 0.15}}}))
+            (Path(d) / "ice.yaml").write_text(yaml.safe_dump(
+                {"classes": "ice_classes.yaml",
+                 "defaults": {"Road": "tarmac", "Terrain": "tarmac"},
+                 "zones": [{"id": "rink", "class": "black_ice",
+                            "polygon": [[100, -150], [200, -150], [200, -110],
+                                        [100, -110]]}]}))
+            ice = surfaces.load(str(Path(d) / "ice.yaml"))
+        slot_road, wheels = self.slots([(self.dry, self.route)] * 2)
+        car = StubCar().on(shifted(four(*GRAVEL), ORIGINS[1]))
+        wheels.update(1, car, speed=5.0, dt=1 / 120)
+        slot_road.set([False, True], [None, (self.dry, ice)])
+        wheels.update(1, car, speed=5.0, dt=1 / 120)
+        seats_car = StubCar().on(four(*GRAVEL))
+        self.seats(ice).update(seats_car, 5.0, 1 / 120)
+        self.assert_same(car, seats_car)
+        self.assertLess(car.written[0], 0.5)
+
 
 @unittest.skipIf(surface_layer is None, f"the Isaac surface layer is not importable: {WHY}")
 class TheAntiRollBarsAreTheSeatsLayers(unittest.TestCase):
