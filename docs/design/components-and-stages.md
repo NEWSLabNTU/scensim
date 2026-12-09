@@ -323,10 +323,12 @@ The rules:
   declares one. Otherwise it gives `LoopBatch`: N instances, each stepped by `step`. That is
   correct but slow (one Python step per slot) and flagged `vectorised = False`, with
   `loop_of = <name>`, so an executor that needs throughput calls `require_vectorised`, which
-  refuses it by name. `ideal`, `ev` and `fmu` run as `LoopBatch` today. An FMU is N instances
-  of one unit, and a unit with `canBeInstantiatedOnlyOncePerProcess` is refused, as for two
-  cars. Vectorising `ideal` and `ev` (the onboard computers' chain, about 900 lines of branching
-  Python) is a follow-up.
+  refuses it by name. `fmu` runs as `LoopBatch`. An FMU is N instances of one unit, and a unit
+  with `canBeInstantiatedOnlyOncePerProcess` is refused, as for two cars. `ev` and `ideal` have
+  batched forms: `EvBatch`, the onboard computers' chain over arrays, and `IdealBatch`, the
+  same chain with the `ideal` powertrain (#270). Each equals its scalar car bit for bit, within
+  the tire angle's trig when the car steers. At N = 1024 IdealBatch takes about 0.5 ms a step
+  on numpy, against about 21 ms as a LoopBatch.
 - **Checks.** `checked_batch` refuses an actuation of the wrong shape, a non-finite value or a
   negative brake, naming the field and the slot.
 
