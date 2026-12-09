@@ -23,22 +23,54 @@ sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
 sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE))
 
+# Only torch's absence skips the exact replay: the batch lane runs where torch imports and says so
+# where it does not (`just test`), so in the lane a broken sim_vehicle_ecu or test_core is an
+# error here, never a silent skip (243's review of #263).
 try:
     import torch
-    from sim_vehicle_ecu import batch as ecu_batch
-    from test_core import DT, StraightWorld, cmds
 except ImportError:
     torch = None
+if torch is not None:
+    from sim_vehicle_ecu import batch as ecu_batch
+    from test_core import DT, StraightWorld, cmds
 
-# the agreement path: its comparison, the backend that replays the seats ego, and the script
+# the agreement path: its comparison, the backend that replays the seats ego, the script, and
+# engine A's Isaac Lab env, which agreement_run drives (read as source: it imports Isaac Lab)
 AGREEMENT = [PKG / "scensim_batch" / "agreement.py", PKG / "scensim_batch" / "playback.py",
-             PKG / "scripts" / "agreement_run.py"]
+             PKG / "scripts" / "agreement_run.py", PKG / "scensim_batch" / "env.py"]
+BANNED = ("pose_source", "require_debug", "purpose")
 SENSED = {"scensim_batch.ego_pose", "scensim_batch.gnss", "scensim_batch.pose_filter",
           "ego_pose", "gnss", "pose_filter"}
 CASE = (HERE.parents[1] / "scensim_sampler" / "examples" / "cases"
         / "cs1_walker_gap_acceptance.xosc")
 REC = [{"values": {}, "seeds": {"scenario": 100, "pilots": {"walker": 7}}}]
 EVALUATION = HERE.parents[1] / "scensim_examples" / "sampling"     # purpose: evaluation
+
+
+def code_words(path):
+    """Every name the code uses: identifiers, attributes, keyword and parameter names, and
+    string constants other than docstrings (a key such as cfg["purpose"]). Comments and
+    docstrings are prose and may name a rule to say the path does not read it."""
+    tree = ast.parse(Path(path).read_text())
+    docs = set()
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = n.body
+            if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                docs.add(id(body[0].value))
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            out.add(n.id)
+        elif isinstance(n, ast.Attribute):
+            out.add(n.attr)
+        elif isinstance(n, ast.keyword) and n.arg:
+            out.add(n.arg)
+        elif isinstance(n, ast.arg):
+            out.add(n.arg)
+        elif isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+            out.add(n.value)
+    return out
 
 
 def imported(path):
@@ -61,15 +93,26 @@ class TheAgreementPathReadsNoSensor(unittest.TestCase):
 
     def test_no_pose_source_or_purpose_is_read(self):
         for f in AGREEMENT:
-            text = f.read_text()
-            for word in ("pose_source", "require_debug", "purpose"):
-                self.assertNotIn(word, text, f"{f.name} reads {word}")
+            words = code_words(f)
+            for word in BANNED:
+                self.assertEqual([w for w in words if word in w], [], f"{f.name} reads {word}")
+
+    def test_the_ban_reads_code_not_prose(self):
+        """A comment or docstring naming a rule is not a read; a name or a key is."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            prose = Path(d) / "prose.py"
+            prose.write_text('"""No purpose rule here."""\n# nor pose_source\nx = 1\n')
+            code = Path(d) / "code.py"
+            code.write_text('def f(cfg):\n    return cfg["purpose"], cfg.pose_source\n')
+            self.assertFalse(any(b in w for w in code_words(prose) for b in BANNED))
+            self.assertTrue({"purpose", "pose_source"} <= code_words(code))
 
     def test_the_evaluation_project_is_one(self):
         self.assertIn("purpose: evaluation", (EVALUATION / "testbench.yaml").read_text())
 
 
-@unittest.skipIf(torch is None, "no torch or sim_vehicle_ecu")
+@unittest.skipIf(torch is None, "no torch (the batch lane says so: `just test`)")
 class AReplayIsExact(unittest.TestCase):
     def test_the_played_ego_is_the_recording_in_an_evaluation_project(self):
         """The batch's ego, compiled from the truth in an evaluation project, is each recorded
