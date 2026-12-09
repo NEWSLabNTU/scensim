@@ -9,6 +9,7 @@ batch writes what it writes.
 Engine A keeps `applies_road` off until the GPU part (the Isaac wiring, its smoke, the label
 raster, the seats agreement on town01_wet): these tests drive a stub car, as the seats layer's
 own tests do (scensim_isaac_world/test/test_surfaces.py's FakeVehicle)."""
+import ast
 import sys
 import unittest
 from pathlib import Path
@@ -44,15 +45,25 @@ class StubCar:
 
     def __init__(self, path="/World/envs/env_0/car"):
         self.path = path
-        self.p = SimpleNamespace(tire_friction=1.0, friction_vs_slip=VEHICLE_GRAPH, **RIG)
+        # aib's VehicleParams as the surface layer and its anti-roll bars read them (Model 3-like
+        # axles, scensim_isaac_world/test/test_roll_bars.py's)
+        self.p = SimpleNamespace(
+            tire_friction=1.0, friction_vs_slip=VEHICLE_GRAPH, wheel_radius=0.33,
+            suspension=lambda: (((430.0, 30000.0, 3000.0), (450.0, 32000.0, 3200.0)), 0.14),
+            travels=lambda: (0.2, 0.2), wheel_mass=20.0, wheel_base=2.875, wheel_tread=1.58,
+            **RIG)
+        self.last = None  # ((x, y, z), (w, x, y, z), (vx, vy, vz)) after the last substep
         self.contacts = None
         self.wheel_states = None
         self.written = {}
         self.stiffness = {}
 
-    def on(self, points, slip=0.05, slip_angle=0.0, on_ground=True):
-        self.contacts = [SimpleNamespace(on_ground=on_ground, position=(x, y, 0.0), shape="")
-                         for x, y in points]
+    def on(self, points, slip=0.05, slip_angle=0.0, on_ground=True, hits=None, loads=None):
+        hits = hits or [0.0] * len(points)
+        loads = loads or [4000.0] * len(points)
+        self.contacts = [SimpleNamespace(on_ground=on_ground, position=(x, y, z), shape="",
+                                         load=f)
+                         for (x, y), z, f in zip(points, hits, loads)]
         self.wheel_states = [SimpleNamespace(slip=slip, slip_angle=slip_angle,
                                              rotation_speed=0.0)] * len(points)
         return self
@@ -189,12 +200,97 @@ class WheelsTakeTheIsaacLayers(unittest.TestCase):
         self.assert_same(a, seats_car)
 
 
+@unittest.skipIf(surface_layer is None, f"the Isaac surface layer is not importable: {WHY}")
+class TheAntiRollBarsAreTheSeatsLayers(unittest.TestCase):
+    """Seats' Isaac car has anti-roll bars on every world (roadmap 066 R5,
+    `scensim_isaac_world.roll_bars`): before each substep the layer's `place` puts each bar's
+    force on the body and scales each wheel's friction by its load with the bar; `update`
+    keeps that scale. PhysX's vehicle has none, so engine A takes them from the same layer
+    (the user's ruling, 2026-12-09, on 243's review of #266)."""
+
+    def setUp(self):
+        self.route = surfaces.load(str(ROUTE))
+
+    def rolled(self, car, xy, origin):
+        """The car level at z 0 on four(xy) moved by `origin`, its left wheels' ground 2 cm
+        higher (a roll: the left side compressed), the outer wheels loaded more."""
+        x, y = xy
+        car.last = ((x + origin[0], y + origin[1], 0.0), (1.0, 0.0, 0.0, 0.0), (5.0, 0.0, 0.0))
+        return car.on(shifted(four(x, y), origin), hits=[0.02, 0.0, 0.02, 0.0],
+                      loads=[4800.0, 3200.0, 4600.0, 3400.0])
+
+    def test_place_and_update_write_the_seats_layers_bars(self):
+        from scensim_batch import road, road_wheels
+        dry = surfaces.RoadCondition()
+        forces, seats_forces = [], []
+        wheels = road_wheels.SlotWheels(road.SlotRoad([(dry, self.route)] * 2), ORIGINS,
+                                        apply_force=lambda *a: forces.append(a))
+        layer = surface_layer.SurfaceLayer(NoLabels(), self.route,
+                                           apply_force=lambda *a: seats_forces.append(a))
+        car, seats_car = StubCar(), StubCar()
+        for _ in range(3):
+            self.rolled(car, GRAVEL, ORIGINS[1])
+            self.rolled(seats_car, GRAVEL, (0.0, 0.0))
+            wheels.place(1, [car], 1 / 120)
+            layer.place([seats_car], 1 / 120)
+            self.assertEqual(car.written, seats_car.written)
+            wheels.update(1, car, speed=5.0, dt=1 / 120)
+            layer.update(seats_car, 5.0, 1 / 120)
+            self.assertEqual(car.written, seats_car.written)
+            self.assertEqual(car.stiffness, seats_car.stiffness)
+        # the bars act: a force on each wheel, the loaded side's friction up, the other's down
+        self.assertEqual(len(forces), len(seats_forces))
+        self.assertGreater(len(forces), 0)
+        for (path, f, at), (_, sf, sat) in zip(forces, seats_forces):
+            self.assertEqual(path, car.path)
+            self.assertEqual(f, sf)
+            self.assertEqual((at[0] - ORIGINS[1][0], at[1] - ORIGINS[1][1], at[2]), sat)
+        self.assertGreater(car.written[0], car.written[1])
+
+    def test_without_a_force_hook_only_the_friction_moves(self):
+        from scensim_batch import road, road_wheels
+        dry = surfaces.RoadCondition()
+        wheels = road_wheels.SlotWheels(road.SlotRoad([(dry, self.route)] * 2), ORIGINS)
+        car = self.rolled(StubCar(), GRAVEL, ORIGINS[1])
+        wheels.update(1, car, speed=5.0, dt=1 / 120)
+        wheels.place(1, [car], 1 / 120)
+        self.assertGreater(car.written[0], car.written[1])
+
+
+def assigned_true(path, name):
+    """Whether the module at `path` assigns `name = True` anywhere (a class or module
+    attribute, an instance's), however it is written."""
+    for n in ast.walk(ast.parse(Path(path).read_text())):
+        targets = (n.targets if isinstance(n, ast.Assign)
+                   else [n.target] if isinstance(n, (ast.AnnAssign, ast.AugAssign)) else [])
+        value = getattr(n, "value", None)
+        for t in targets:
+            named = (t.id if isinstance(t, ast.Name)
+                     else t.attr if isinstance(t, ast.Attribute) else None)
+            if named == name and isinstance(value, ast.Constant) and value.value is True:
+                return True
+    return False
+
+
 class EngineAStillRefusesARoad(unittest.TestCase):
     def test_engine_a_does_not_apply_the_road_yet(self):
-        """Until the GPU part (its Isaac wiring and smoke) engine A refuses a run with a road
-        condition (`core.BatchRun`, `applies_road`)."""
-        src = (REPO / "src" / "scensim_batch" / "scensim_batch" / "physx_vehicle.py").read_text()
-        self.assertNotIn("applies_road = True", src)
+        """Until the GPU part (its Isaac wiring and smoke, issue 265) engine A refuses a run
+        with a road condition (`core.BatchRun`, `applies_road`)."""
+        self.assertFalse(assigned_true(
+            REPO / "src" / "scensim_batch" / "scensim_batch" / "physx_vehicle.py",
+            "applies_road"))
+
+    def test_the_guard_reads_code_not_spacing(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            for text in ("class A:\n    applies_road=True\n",
+                         "class A:\n    applies_road: bool = True\n",
+                         "def f(self):\n    self.applies_road = True\n"):
+                f = Path(d) / "m.py"
+                f.write_text(text)
+                self.assertTrue(assigned_true(f, "applies_road"), text)
+            f.write_text("# applies_road = True, once the GPU part lands\napplies_road = False\n")
+            self.assertFalse(assigned_true(f, "applies_road"))
 
 
 if __name__ == "__main__":
