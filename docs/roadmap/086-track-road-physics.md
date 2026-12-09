@@ -1332,6 +1332,22 @@ loose rock awake when the wheel reached it.
     lateral position, so this is a candidate for a v2, its prediction first.
   - The score and the script are in `results_v1/` beside the predictions. The check
     (REF_J, TOL) is unchanged.
+  - **v2, 2026-12-10 (#141, 118): the offset with aib's corner explains it.** The prediction
+    was fixed first (`PREDICTIONS_v2.md`, sha256 d96a0a9e). The work was CPU only, from the
+    same records: the rear axle's logged `v` and the rig's geometry give the front-left
+    wheel's lateral position.
+    - **The offset.** The wheel passes the rock **4.5 cm outboard** of its centre (+0.0451 /
+      +0.0453 m, raycast / sweep). 3.35 cm of that is the course's own: fixture_c6b.yaml puts
+      the rock 0.80 m from the lane's middle, but the rig's half tread is 0.8335 m.
+    - **J at that offset.** On R5's cams with aib's corner (rim strike and R2 damper), J is
+      **323 N s**. The measured 302 is 6.6 % under it, inside the check's 30 %. REF_J's plain
+      quarter car at the same offset gives 447, still outside, so both the offset and the
+      corner are needed. P0 to P3 all held.
+    - **A logging lag.** fl_s lags the car's s by one PhysX step: 0.185 m at 11.11 m/s.
+    - **Options, none taken.** REF_J's change needs 133's OK and then the user's: (a)
+      recompute REF_J at the offset on aib's corner; (b) move the rock to the real track
+      (1.625 + 0.8335) and re-run C6b on the GPU; (c) keep the check, failing, with this
+      explanation. The score and scripts are in `results_v2/`.
 - **The loose rocks did not move** (issue 122; the Haruna budget waits for it): the wheel climbed loose_15 (its load 12.7 kN) and left it
   where it lay, 1.5 cm on; R4's slice shoved the same rock 0.2-0.5 m on and 0.9-1.0 m aside, on
   a flat base without collision tiles. Not explained: the rock wakes, rests 7 mm lower on the
