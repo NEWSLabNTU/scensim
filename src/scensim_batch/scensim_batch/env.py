@@ -429,6 +429,9 @@ class ScensimEnv(DirectRLEnv):
         rows = self.pool.take(len(ids))
         c = self.compiled
         self.pool.write_init(c, ids, rows)       # every entity's Init: the ego's and the lead's
+        # and their presence at reset (an optional entity's scensim.present; issue 271), which
+        # the run's reset below applies
+        self.pool.write_presence(self.run, ids, rows)
         # and every storyboard value the records set (its triggers' and actions' parameters,
         # its positions): written into those slots, nothing compiled again (094 P4)
         records = [self.pool.record(row) for row in rows]
