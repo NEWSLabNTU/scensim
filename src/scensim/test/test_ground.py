@@ -113,3 +113,20 @@ def test_named_surface_maps_are_checked(tmp_path):
     assert "[a-z0-9_-]+" in got["ground.Town01.surface_maps.Bad Name"]
     assert "not a file in the project" in got["ground.Town01.surface_maps.ok"]
     assert "is not a mapping" in got["ground.Town02.surface_maps"]
+
+
+def test_labels_is_the_batchs_raster_not_linked(tmp_path):
+    """ground.<map>.labels (issue 265): the label raster the batch's engine A reads
+    (scensim_batch.ground_labels), checked as any ground file but never linked into the state
+    directory: the world server does not read it."""
+    p = proj(tmp_path)
+    (p / "ground" / "town01_labels.npz").write_bytes(b"npz")
+    g = {"Town01": {"surfaces": "ground/t1.yaml", "labels": "ground/town01_labels.npz"}}
+    assert ground.problems(p, g) == []
+    msgs = [m for _, m in ground.problems(p, {"Town01": {"labels": "ground/none.npz"}})]
+    assert msgs == ["ground/none.npz is not a file in the project"]
+    made = ground.apply(p, g)
+    assert [x.name for x in made] == ["surfaces.yaml"]
+    assert ground.labels_file(p, g, "Town01") == (p / "ground" / "town01_labels.npz").resolve()
+    assert ground.labels_file(p, g, "Town02") is None
+    assert ground.labels_file(p, {"Town01": {"surfaces": "ground/t1.yaml"}}, "Town01") is None
