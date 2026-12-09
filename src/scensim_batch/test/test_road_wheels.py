@@ -6,8 +6,7 @@ the contact point in the map frame (the world's less the slot's origin), the cla
 callers: each test runs the same wheels through a seats layer at the map point and checks the
 batch writes what it writes.
 
-Engine A keeps `applies_road` off until the GPU part (the Isaac wiring, its smoke, the label
-raster, the seats agreement on town01_wet): these tests drive a stub car, as the seats layer's
+Engine A's wiring to these (issue 265) is test_engine_a_road's; these tests drive a stub car, as the seats layer's
 own tests do (scensim_isaac_world/test/test_surfaces.py's FakeVehicle)."""
 import ast
 import sys
@@ -304,13 +303,9 @@ def assigned_true(path, name):
     return False
 
 
-class EngineAStillRefusesARoad(unittest.TestCase):
-    def test_engine_a_does_not_apply_the_road_yet(self):
-        """Until the GPU part (its Isaac wiring and smoke, issue 265) engine A refuses a run
-        with a road condition (`core.BatchRun`, `applies_road`)."""
-        self.assertFalse(assigned_true(
-            REPO / "src" / "scensim_batch" / "scensim_batch" / "physx_vehicle.py",
-            "applies_road"))
+class TheGuardReadsCode(unittest.TestCase):
+    """`assigned_true`, which test_engine_a_road uses to see engine A declare `applies_road`
+    (issue 265 turned it on)."""
 
     def test_the_guard_reads_code_not_spacing(self):
         import tempfile
