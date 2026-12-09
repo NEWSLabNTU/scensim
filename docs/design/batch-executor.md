@@ -748,6 +748,16 @@ map's extent, the world USD's sha256 in it, refused when the world in use differ
 `SurfaceMap.at` the label seats' wheel would have found. A slot with no map or a map whose
 classes do not depend on the label needs no raster.
 
+*R2's CPU part, built 2026-12-09* (engine A first, the user's ruling of 2026-12-09):
+`scensim_batch.road_wheels.SlotWheels`, one seats `SurfaceLayer` per slot (its origin the
+slot's, negated), the slot's condition and map in force read at every update, the slot's
+reset its wheels' reset; every collider reads unlabelled until the raster.
+`test_road_wheels.py` runs a stub car through it and through a seats layer at the map point:
+the same friction and stiffness at every step, a reset and a wheel in the air included.
+Engine A keeps `applies_road` off until the GPU part: the Isaac wiring (`SlotWheels.update`
+after each substep, `reset` with the slot's), its smoke, the label raster, and the seats
+agreement on town01_wet (issue 265, GPU1).
+
 **R3, engine B.** Its tyre is Coulomb (section 5): each wheel's friction the same target
 (`peak_mu`) through its contact material, no stiffness and no past-the-peak fall, a named
 difference from A.
