@@ -157,12 +157,16 @@ ground:
   Town01:
     surfaces: ground/town01.yaml      # the surface map (mud, gravel, wet asphalt)
     road_detail: ground/rough.yaml    # optional: rocks and ruts on the road
+    labels: ground/town01_labels.npz  # optional: the batch's label raster (engine A)
 ```
 
 The Isaac world server reads `<state>/<map>/surfaces.yaml` and `road_detail.yaml` over the
 fetched map directory's. When a stack starts, scensim links each named file there; a link it made
 that the project no longer names is removed, and a file a user put there by hand is refused,
 never replaced. `project check` reports a named file that is missing.
+`labels` is the batch's, not the world server's: it is checked like the others but never linked.
+It is engine A's label raster (`python3 -m scensim_batch.ground_labels <map dir> -o <file>`,
+in Isaac's Python; batch-executor.md section 11).
 
 `ros2 run scensim assets prune [--dry-run]` removes the cache's commits that no project's
 `scensim.lock` names (fetch records each project in `<cache>/projects.json`); the cache is
