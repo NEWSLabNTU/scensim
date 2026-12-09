@@ -12,6 +12,14 @@ advance(dt), state(). Import after Isaac Sim's `SimulationApp`.
 
 Slots stand apart on a grid (`spacing`, m), so cars of different slots never touch. A slot's
 poses are the scenario's, offset by its origin; state() takes the origin off again.
+
+The road (092 K2.3 R2, issue 265): `core.BatchRun` hands each slot's road over (`use_road`),
+and the backend then runs `road_wheels.SlotWheels` around each physics substep, as the Isaac
+world server runs its surface layer. Before the substep, after every car's actuation, `place`
+applies the anti-roll bars' forces and friction scale. After it, after every car's sample,
+`update` sets each wheel's friction and stiffness for the next one. A slot's reset snaps its
+wheels. `labels`, the label raster (`ground_labels.Raster`), gives the wheels the SimReady
+label seats' wheel finds on its world.
 """
 import math
 
@@ -52,17 +60,22 @@ def map_velocity(quat_wxyz, velocity_body):
 
 class PhysxVehicleBackend:
     vectorised = False   # one car at a time through PhysX's vehicle interface (no vehicle view)
+    applies_road = True  # its wheels take each slot's road (road_wheels.SlotWheels; issue 265)
+    wheels = None        # the SlotWheels, once use_road has run
+    labels = None        # the label raster (ground_labels.Raster), else unlabelled ground
+    _force_sink = None   # apply_force(path, force, position); None: PhysX's (Isaac)
 
     def __init__(self, world, stage, physx, rig, n, spacing=200.0, root="/World/envs",
-                 z=0.0, velocity_set=True, origins=None):
+                 z=0.0, velocity_set=True, origins=None, labels=None):
         """`world`: what `advance` steps (None for a host that owns the physics loop and calls
         actuate, its own step, then sample); `origins` [N, 2]: each slot's place (Isaac Lab's
-        env origins), else a grid at `spacing`."""
+        env origins), else a grid at `spacing`; `labels`: the label raster."""
         from aib.isaac.vehicle import Vehicle, ensure_vehicle_scene
         from aib.control import State
 
         self.world, self.stage, self.physx, self.rig, self.n = world, stage, physx, rig, n
         self.z, self.velocity_set = z, velocity_set
+        self.labels = labels
         side = max(1, math.ceil(math.sqrt(n)))
         self.origins = (np.asarray(origins, dtype=np.float64)[:, :2] if origins is not None else
                         np.array([((i % side) * spacing, (i // side) * spacing)
@@ -110,11 +123,30 @@ class PhysxVehicleBackend:
         self.trace_steps = 0   # > 0: record slot 0's PhysX read-back for that many steps
         self.trace = []
 
+    # --- the road ----------------------------------------------------------------------------
+
+    def use_road(self, road):
+        """Each slot's road (`road.SlotRoad`) from now on: the wheels run on it."""
+        from . import road_wheels
+        self.wheels = road_wheels.SlotWheels(road, self.origins, apply_force=self._apply_force,
+                                             labels=self.labels)
+
+    def _apply_force(self, path, force, position):
+        """A force (N, world frame) at a world point on body `path` for the next physics step,
+        as the Isaac world server's own (`apply_force_at_pos` on the stage and the body)."""
+        if self._force_sink is not None:
+            self._force_sink(path, force, position)
+            return
+        import omni.physx
+        import omni.usd
+        from pxr import PhysicsSchemaTools
+        omni.physx.get_physx_simulation_interface().apply_force_at_pos(
+            omni.usd.get_context().get_stage_id(), PhysicsSchemaTools.sdfPathToInt(path),
+            force, position)
+
     # --- the contract ------------------------------------------------------------------------
 
     def reset(self, mask, x, y, yaw, speed):
-        from pxr import Gf, UsdPhysics
-
         for i in np.flatnonzero(np.asarray(mask, bool)):
             ox, oy = self.origins[i]
             h = float(yaw[i])
@@ -129,6 +161,7 @@ class PhysxVehicleBackend:
             self._landing[int(i)] = (pose[0][0], pose[0][1], float(speed[i]), h, before)
             v = float(speed[i])
             if v and self.velocity_set:
+                from pxr import Gf, UsdPhysics
                 # the Init speed: the body along its heading, the wheels rolling with it
                 body = UsdPhysics.RigidBodyAPI(self.stage.GetPrimAtPath(car.path))
                 body.GetVelocityAttr().Set(Gf.Vec3f(v * math.cos(h), v * math.sin(h), 0.0))
@@ -142,6 +175,8 @@ class PhysxVehicleBackend:
             # was at (0, 0) until the first physics step's read-back)
             self.states[i].__init__(position=pose[0], quat=pose[1],
                                     velocity=(v if self.velocity_set else 0.0, 0.0, 0.0))
+            if self.wheels is not None:
+                self.wheels.reset(int(i), car.path)
 
     def _check_landing(self, dt):
         """Each slot reset since the last sample is where its reset put it, by PhysX's own world
@@ -346,11 +381,17 @@ class PhysxVehicleBackend:
             car.actuate(Actuation(tuple(drive[i].tolist()), tuple(brake[i].tolist()),
                                   float(angle[i]), None), dt, st,
                         float(self.velocity[i]), int(self.gear[i]))
+        if self.wheels is not None:   # the bars, before the substep (seats' surface.place)
+            for i, car in enumerate(self.cars):
+                self.wheels.place(i, [car], dt)
 
     def sample(self, dt):
         """Every car read back after a physics step."""
         for car, st in zip(self.cars, self.states):
             car.sample(self.physx, dt, st)
+        if self.wheels is not None:   # each wheel for the next substep (seats' surface.update)
+            for i, (car, st) in enumerate(zip(self.cars, self.states)):
+                self.wheels.update(i, car, float(st.velocity[0]), dt)
         self._separation()
         if self.landing_log is not None and \
                 self._sep["samples"] % max(1, self.separation_every) == 0:

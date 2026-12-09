@@ -58,6 +58,13 @@ class ScensimEnvCfg(DirectRLEnvCfg):
     engine: str = "A"
     landing_log: str = ""            # engine A: every reset's landing, a jsonl (issue 113), or none
     landing_raise: bool = True       # False: a landing miss is logged, not raised (113's reproduction)
+    # the ground (092 K2.3, issue 265): the surface maps a RoadCondition's scensim.surface_map
+    # can name ({name: file}, the testbench's ground.<map>.surface_maps), the label raster engine
+    # A's wheels read (a file, ground.<map>.labels; scensim_batch.ground_labels), and the map's
+    # directory, whose isaac/world.yaml names the world the raster must come from
+    surface_maps: dict = None
+    ground_labels: str = None
+    map_dir: str = None
     # engine A's slots' route boxes (issue 113): (x0, x1, half_width) m about a slot's origin, the
     # region its car can reach in an episode; engine A lays its slots out by it (layout.py) so no
     # car reaches another's (its cars are in no per-env collision group), and refuses N > 1
@@ -242,7 +249,8 @@ class ScensimEnv(DirectRLEnv):
             self.compiled = compilemod.compile_scenario(cfg.scenario, cfg.records, world,
                                                         provides=cfg.provides,
                                                         device=dev or "cpu",
-                                                        catalogs=cfg.catalogs or None)
+                                                        catalogs=cfg.catalogs or None,
+                                                        surface_maps=cfg.surface_maps)
         if self.pool is not None:      # a storyboard that compiled in a sampled parameter
             self.pool.check_storyboard(self.compiled.storyboard)
         n = self.compiled.n
@@ -257,7 +265,8 @@ class ScensimEnv(DirectRLEnv):
         if cfg.engine == "A":
             self.backend = PhysxVehicleBackend(None, omni.usd.get_context().get_stage(),
                                                omni.physx.get_physx_interface(), cfg.rig, n,
-                                               origins=self._engine_a_origins(n))
+                                               origins=self._engine_a_origins(n),
+                                               labels=self._ground_labels())
             self.backend.separation_every = int(cfg.decimation)
             if cfg.landing_log:
                 self.backend.open_landing_log(cfg.landing_log)
@@ -274,6 +283,19 @@ class ScensimEnv(DirectRLEnv):
         self.commands = None
         self.stepped = False
         self.obs = None
+
+    def _ground_labels(self):
+        """The label raster (issue 265), checked against the map's world; None without one."""
+        cfg = self.cfg
+        if not cfg.ground_labels:
+            return None
+        from . import ground_labels as gl
+        if not cfg.map_dir:
+            raise ValueError("ground_labels needs map_dir: the raster is checked against the "
+                             "world its map's isaac/world.yaml names")
+        r = gl.load(cfg.ground_labels)
+        r.check_world(gl.map_world(cfg.map_dir)[0])
+        return r
 
     def _engine_a_origins(self, n):
         """Engine A's slots' places (issue 113): its cars collide across envs (no per-env
