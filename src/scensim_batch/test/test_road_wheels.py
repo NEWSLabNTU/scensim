@@ -244,7 +244,10 @@ class TheAntiRollBarsAreTheSeatsLayers(unittest.TestCase):
         for (path, f, at), (_, sf, sat) in zip(forces, seats_forces):
             self.assertEqual(path, car.path)
             self.assertEqual(f, sf)
-            self.assertEqual((at[0] - ORIGINS[1][0], at[1] - ORIGINS[1][1], at[2]), sat)
+            # the slot's world point less its origin: equal to the seats point but for the
+            # subtraction's rounding
+            for got, want in zip((at[0] - ORIGINS[1][0], at[1] - ORIGINS[1][1], at[2]), sat):
+                self.assertAlmostEqual(got, want, delta=1e-9)
         self.assertGreater(car.written[0], car.written[1])
 
     def test_without_a_force_hook_only_the_friction_moves(self):
