@@ -8,9 +8,9 @@ per slot and gives a wheel's friction by that server's own rule (`scensim_isaac_
 plain numpy, no Isaac in it): one rule, two callers.
 
 R1 (this module, compile and the storyboard): the condition per slot, checked against the slot's
-surface map as the world server checks it. R2 (engine A's wheels) calls `wheel_friction` per
-wheel and substep; until then an engine with physics refuses a run with a road condition
-(`BatchRun`). The soil layer (zones with `soil:`, `scensim.ruts`) is refused by name, batch
+surface map as the world server checks it. R2 (engine A's wheels, `road_wheels`) runs the
+seats surface layer per slot on it; until engine A is wired to it an engine with physics
+refuses a run with a road condition (`BatchRun`). The soil layer (zones with `soil:`, `scensim.ruts`) is refused by name, batch
 pending (R4)."""
 from scensim_isaac_world import surfaces
 
