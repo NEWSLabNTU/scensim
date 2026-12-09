@@ -9,8 +9,9 @@ logged with the slot and episode that ran it, and replayable on seats unchanged.
     x, y, yaw, speed = pool.init(rows) # the ego's Init on the device
 
 A record sets its slot's Init and, through Storyboard.rebind, every storyboard value it reads
-live (a trigger at `$onset_s`, a SpeedAction's `-$decel`; 094 P4); a storyboard that compiled in
-a sampled parameter (a lane name, an execution count) is refused (check_storyboard). The pool
+live (a trigger at `$onset_s`, a SpeedAction's `-$decel`; 094 P4), and its entities' presence
+(`write_presence`: an optional entity's `scensim.present`, issue 271); a storyboard that compiled
+in a sampled parameter (a lane name, an execution count) is refused (check_storyboard). The pool
 never reuses a record: when it runs dry the reset waits for the refill, and the wait is counted
 (`stalls`, `stall_s`). `refill` and `take` are what 094's harness times as its `sample` stage
 (wheeledlab_bench `--sample-hook scensim_batch.start_pool:StartPool.refill` and
@@ -149,6 +150,7 @@ class StartPool:
         self.stalls, self.stall_s = 0, 0.0
         self.refill_s, self.refills = 0.0, 0
         self._x = self._y = self._yaw = self._speed = None
+        self._present = None          # every row's presence at reset, [rows, E] (issue 271)
         self.ego = None
         self.entity_names = None      # the compile's entities, in its column order
         self._goal = None             # the ego's route goal per waypoint: (x, y, yaw) [rows]
@@ -176,6 +178,10 @@ class StartPool:
         # (094 P4: written for the ego only, a slot's other entities kept its first record's)
         cols = [t.to(self.device, torch.float64) for t in (c.x, c.y, c.yaw, c.speed)]
         names = [e.name for e in c.entities]
+        # each record's presence at reset, as its compile gives it (issue 271): all present
+        # where the compile has no mask
+        present = (c.present0 if c.present0 is not None
+                   else torch.ones(len(recs), len(names), dtype=torch.bool)).to(self.device)
         goal = [tuple(torch.as_tensor(t).to(self.device, torch.float64) for t in w)
                 for w in (c.goal_waypoints or [])]
         with self._lock:
@@ -190,6 +196,8 @@ class StartPool:
             self._goal = goal if self._goal is None else [
                 tuple(torch.cat([a, b]) for a, b in zip(old, new))
                 for old, new in zip(self._goal, goal)]
+            self._present = (present if self._present is None
+                             else torch.cat([self._present, present]))
             if self._x is None:
                 self._x, self._y, self._yaw, self._speed = cols
             else:
@@ -222,16 +230,8 @@ class StartPool:
         execution count, a parameter condition: Storyboard.params_fixed): a reset could not
         give a slot its record's value. The parameters it reads live (its conditions' and
         actions' values, its positions) a reset sets per slot (Storyboard.rebind; 094 P4)."""
-        # 092 K8 gap 3: an optional entity's presence is compiled per slot (Compiled.present0),
-        # and a reset does not write a record's into it yet: refused by name
-        from scensim_sampler import subset as subsetmod
-        ents = ET.parse(self.scenario).getroot().findall("Entities/ScenarioObject")
-        present = {(subsetmod.present_property(o).get("value") or "").strip().lstrip("$")
-                   for o in ents if subsetmod.present_property(o) is not None} & self.sampled
-        if present:
-            raise PoolError(f"{self.scenario.name}: a record sets {', '.join(sorted(present))}, "
-                            f"which {subsetmod.PRESENT} reads: a reset does not set an optional "
-                            "entity's presence per record yet (compile the records as slots)")
+        # an optional entity's presence (092 K8 gap 3) a reset writes per record:
+        # write_presence (issue 271)
         if storyboard is None:
             return
         # a backstop (243): every $name in the storyboard's text the compile read some other
@@ -301,6 +301,28 @@ class StartPool:
             for w, src in zip(c.goal_waypoints or [], self._goal or []):
                 for t, s in zip(w, src):
                     t[it.to(t.device)] = s[idx].to(t.device, t.dtype)
+
+    def write_presence(self, run, ids, rows):
+        """Slots `ids` take rows `rows`' presence at reset, every entity's, as a compile of those
+        records would have it (Compiled.present0: an optional entity's `scensim.present`, an
+        entity only a story adds, a layout's prop; issue 271): written into the run's own
+        `present0`, which its reset copies into `present` and `added`. So call it before
+        `run.reset`, beside `write_init` and `Storyboard.rebind`."""
+        idx = torch.as_tensor(rows, dtype=torch.int64, device=self.device) - self.offset
+        with self._lock:
+            here = self._present[idx]
+        if not run.comes_and_goes:
+            if bool(here.all()):
+                return      # every entity present in every row: nothing to write
+            from scensim_sampler import subset as subsetmod
+            raise PoolError(f"{self.scenario.name}: a record makes an entity absent at reset "
+                            f"({subsetmod.PRESENT}), and the run's compile has no presence: "
+                            "compile the env from this scenario")
+        if run.present0.shape[1] != here.shape[1]:
+            raise PoolError(f"{self.scenario.name}: the run's compile has "
+                            f"{run.present0.shape[1]} entities, the pool's {here.shape[1]}")
+        it = torch.as_tensor(list(ids), dtype=torch.long, device=run.present0.device)
+        run.present0[it] = here.to(run.present0.device)
 
     def record(self, row):
         return self.records[row - self.offset]
