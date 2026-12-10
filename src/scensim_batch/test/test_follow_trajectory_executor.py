@@ -31,6 +31,10 @@ def cmds(n):
     return {"acceleration": np.zeros(n), "velocity": np.zeros(n), "tire_angle": np.zeros(n),
             "gear": np.zeros(n, dtype=np.int64), "valid": np.ones(n, bool)}
 
+# the FollowTrajectoryAction engine every BatchRun here gets (None: the run's default); the
+# classes at the end run the same tests on the torch engines
+ENGINE = None
+
 XOSC = REPO / "scenarios" / "projects" / "k23_follow_trajectory" / "scenarios" / \
     "k23_follow_trajectory.xosc"
 CATALOGS = {"vehicles": str(REPO / "src" / "sim_vehicle_spec" / "catalogs" / "vehicles.xosc")}
@@ -49,7 +53,7 @@ def run_k23(world, xosc=XOSC, n=1, steps=None):
     c = C.compile_scenario(xosc, [{}] * n, world, catalogs=CATALOGS)
     comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1] * n)
     run = core.BatchRun(c, world, playback.TruthPlayback([EGO], n=n), comp,
-                        start_frames=START_FRAMES, step_time=DT)
+                        start_frames=START_FRAMES, step_time=DT, trajectories=ENGINE)
     run.reset()
     frames = []
     for _ in range(steps or int(round(17.3 / DT))):
@@ -187,7 +191,8 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
                                self.world, catalogs=CATALOGS)
         comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1, 1])
         run = core.BatchRun(c, self.world, playback.TruthPlayback([EGO], n=2), comp,
-                            start_frames=START_FRAMES, step_time=DT)
+                            start_frames=START_FRAMES, step_time=DT,
+                            trajectories=ENGINE)
         run.reset()
         for _ in range(int(round(17.3 / DT))):
             run.step(cmds(2), DT)
@@ -253,7 +258,8 @@ class Issue225TheWalkersStaleStart(unittest.TestCase):
         c = C.compile_scenario(self.scenario(), [{}], self.world, catalogs=CATALOGS)
         comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1])
         run = core.BatchRun(c, self.world, playback.TruthPlayback([PEDESTRIAN_EGO], n=1), comp,
-                            start_frames=fx["start_frames"], step_time=DT)
+                            start_frames=fx["start_frames"], step_time=DT,
+                            trajectories=ENGINE)
         run.reset()
         node = run.storyboard.by_name("action", "walk_across")
         i = c.index("pedestrian_0")
@@ -323,7 +329,8 @@ class Issue51TheParkedCarsStaleStart(unittest.TestCase):
         c = C.compile_scenario(ISSUE51_XOSC, [{}], self.world, catalogs=CATALOGS)
         comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1])
         run = core.BatchRun(c, self.world, playback.TruthPlayback([EGO], n=1), comp,
-                            start_frames=START_FRAMES, step_time=DT)
+                            start_frames=START_FRAMES, step_time=DT,
+                            trajectories=ENGINE)
         run.reset()
         i = c.index("parked")
         node = run.storyboard.by_name("action", "parked_path")
@@ -375,6 +382,43 @@ class TheEgosTrajectoryStaysRefused(unittest.TestCase):
         from scensim_sampler import subset
         self.assertIn("FollowTrajectoryAction", subset.EGO_OVERRIDES)
         self.assertNotIn("FollowTrajectoryAction", subset.EXECUTOR_PENDING)
+
+
+class _OnEngine:
+    """Runs a test class's tests with every BatchRun on `engine`."""
+    engine = None
+
+    def setUp(self):
+        global ENGINE
+        self._was, ENGINE = ENGINE, self.engine
+        super().setUp()
+
+    def tearDown(self):
+        global ENGINE
+        super().tearDown()
+        ENGINE = self._was
+
+
+class K23InTheBatchOnTorch(_OnEngine, K23InTheBatch):
+    engine = "torch"
+
+
+class WhatIsRefusedEndsItsSlotOnTorch(_OnEngine, WhatIsRefusedEndsItsSlot):
+    engine = "torch"
+
+
+class Issue225TheWalkersStaleStartOnTorch(_OnEngine, Issue225TheWalkersStaleStart):
+    engine = "torch"
+
+
+class Issue51TheParkedCarsStaleStartOnTorch(_OnEngine, Issue51TheParkedCarsStaleStart):
+    engine = "torch"
+
+
+class K23InTheBatchSyncFree(_OnEngine, K23InTheBatch):
+    """On a world with lanelets the sync-free engine still starts on the host and takes the
+    host's lanelet distance (until its torch form): the same results."""
+    engine = "torch_sync_free"
 
 
 if __name__ == "__main__":
