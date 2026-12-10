@@ -8,5 +8,5 @@ i3, formerly expected failures or refusals. Part B runs AssignRouteAction on def
 vehicles, in Init and the story; a pedestrian stays refused by name. The seats acceptance is a
 new Town01 k24_agreement scenario, with predictions fixed first, run in queue order.
 
-Open: the ego's route polyline is the chords between its waypoints, because no world
-implements `route_through`. That is a separate item, later (133).
+The ego's route polyline, once the chords between its waypoints, is the lanes' since
+2026-12-10: [route-through.md](route-through.md).

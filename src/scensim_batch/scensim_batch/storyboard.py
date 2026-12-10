@@ -2285,7 +2285,8 @@ class RouteGoal:
     [N, P, 2] from where the ego was when it was given to the goal, the goal pose [N, 3], and per
     step the ego's progress along it, the distance left, the distance to the goal and whether
     it has been reached (within `tolerance`, latched). The route is the world adapter's
-    (`route_through(x, y, waypoints [N, W, 2], points)`) when it has one, else the chords
+    (`route_through(x, y, yaw, waypoints [N, W, 3], points)`, the lanes' centre lines on
+    LaneletWorld: docs/roadmap/092-k23/route-through.md) when it has one, else the chords
     through the waypoints."""
 
     def __init__(self, run, points=128, tolerance=1.0):
@@ -2318,7 +2319,12 @@ class RouteGoal:
         wp = torch.stack([torch.stack([w[0], w[1]], -1) for w in waypoints], 1)   # [N, W, 2]
         through = getattr(run.world, "route_through", None)
         if through is not None:
-            pts = torch.as_tensor(through(x0, y0, wp, self.p), dtype=torch.float64)
+            yaw0 = obs["yaw"][:, e] if obs is not None else run.c.yaw[:, e]
+            wph = torch.stack([torch.stack([torch.as_tensor(w[0], dtype=torch.float64),
+                                            torch.as_tensor(w[1], dtype=torch.float64),
+                                            torch.as_tensor(w[2], dtype=torch.float64)], -1)
+                               .expand(x0.shape[0], 3) for w in waypoints], 1)  # [N, W, 3]
+            pts = torch.as_tensor(through(x0, y0, yaw0, wph, self.p), dtype=torch.float64)
         else:
             pts = _resample(torch.cat([torch.stack([x0, y0], -1)[:, None], wp], 1), self.p)
         self.points = torch.where(mask[:, None, None], pts, self.points)

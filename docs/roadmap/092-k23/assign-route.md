@@ -15,5 +15,5 @@ waypoints in the story and in Init; 133 reviewed the plan. Details:
   kashiwanoha and gate on `ego.currentState` (SEATS), so neither compiles for the batch.
 - **Seats acceptance.** A new Town01 k24_agreement scenario with an NPC routed through a junction
   turn. Its predictions are fixed first, and it runs in queue order.
-- **Open.** The ego's route polyline is the chords between its waypoints (no `route_through`): a
-  separate item, later (133).
+- **The ego's route polyline** was the chords between its waypoints; since 2026-12-10 it is
+  the lanes' ([route-through.md](route-through.md)).

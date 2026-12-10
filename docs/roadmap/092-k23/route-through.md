@@ -24,6 +24,11 @@ car does not drive.
   lane width;
 - the polyline resampled to `points` points evenly spaced by arc length.
 
+Where a junction's lanelets overlap, a point matches more than one: lanelet_pose takes the
+first, often the straight one, and a turn's waypoint then routes round the block (about 900 m
+on Town01's i1, found by prediction 4). So the ego and each waypoint are matched to the
+lanelet nearest along the lanes from where the route is.
+
 A slot keeps the chords, named, when the ego or a waypoint is on no lanelet, when two lanelets
 have no route between them, when a leg goes backwards along one lanelet, or when a lane
 change's projection misses. The polyline world (094 P2's track) is a LaneletWorld too, so it

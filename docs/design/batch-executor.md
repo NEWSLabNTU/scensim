@@ -362,8 +362,9 @@ BatchRun.step advances the clock and then evaluates, so its first evaluation is 
 
 **The route goal.** Under `--ego policy` the ego's AcquirePositionAction and AssignRouteAction
 (Init or story) are the policy's task, not actions to execute (133): the slot's
-`obs["route"]` holds the route polyline (the world adapter's `route_through`, else the chords
-through the waypoints), the goal pose, the ego's progress along it, the distance left and to
+`obs["route"]` holds the route polyline (the world adapter's `route_through`: on a LaneletWorld
+the lanes' centre lines along lanelet2's route, else the chords through the waypoints; section
+15), the goal pose, the ego's progress along it, the distance left and to
 the goal, and `goal_reached` (within 1 m, latched) with its onset `goal_reached_now`. The ego's
 FollowTrajectoryAction would drive the ego over the policy: refused (seats). Another entity's
 routing executes, and is executor pending.
@@ -1150,8 +1151,15 @@ carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
   - A lane change's target lanelet is not on the plan. There the plan continues from its state
     when it was made: an approximation, rare with a route.
   - AssignRouteAction is part B, below.
-  - The ego's route polyline is still the chords between its waypoints (no
-    `route_through`): open, a separate item (133).
+  - The ego's route polyline: `LaneletWorld.route_through` (2026-12-10,
+    [route-through.md](../roadmap/092-k23/route-through.md)). From the ego through each
+    waypoint, the route runs on the centre lines of lanelet2's shortest path with lane changes
+    (`lanelet_route`), crossing at a lane change where it is. Where a junction's lanelets
+    overlap, a waypoint (and the ego) is matched to the lanelet nearest along the lanes. A
+    slot keeps the chords when a stop is on no lanelet, there is no route, a leg goes
+    backwards along one lanelet, or a lane change misses. The progress and the distance left
+    change for a route through a junction or a bend; the distance to the goal and
+    `goal_reached` do not.
 
 **Part B: AssignRouteAction on default vehicles** (in the story and in Init).
 
