@@ -187,6 +187,27 @@ class Town01(unittest.TestCase):
         self.assertAlmostEqual(length(pts), length(one) + length(two), delta=0.5)
         self.assertLess(max(off_centre(w, [33476, 37233, 9379], pts)), 0.05)
 
+    def test_4_a_waypoint_where_a_junctions_lanelets_overlap(self):
+        """139's review of #282: every Town01 turn path A -> B -> C (A with two or more
+        followers, 72 paths), a waypoint early on B, where B and its sibling overlap and match
+        it at the same cost. The stops are matched jointly, so the next leg decides: the route
+        is A, B, C, its length theirs from the ego's s to the goal's (0.5 m). Matched one leg
+        at a time, 57 of the 72 went round the block (149, 35397, 1159: 754.6 m, not 63.0)."""
+        w = self.world
+        fol = {k: [int(f) for f in (v.get("following") or [])] for k, v in w.lanelets.items()}
+        cases = [(a, b, c) for a, fs in fol.items() if len(fs) >= 2
+                 for b in fs for c in fol.get(b, [])]
+        self.assertEqual(len(cases), 72)
+        bad = []
+        for a, b, c in cases:
+            want = w.length(a) - 1.0 + w.length(b) + 5.0
+            for s in (0.5, 1.0, 2.0):
+                got = length(through(w, self.pose(a, 1.0), [self.pose(b, s),
+                                                             self.pose(c, 5.0)]))
+                if abs(got - want) > 0.5:
+                    bad.append((a, b, c, s, round(got, 1), round(want, 1)))
+        self.assertEqual(bad, [])
+
 
 if __name__ == "__main__":
     unittest.main()
