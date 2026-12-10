@@ -45,6 +45,12 @@ GATE_ONLY = "gate-only: the lazy sync-free run in a subprocess, over 3 min on CI
 # the frame where both actions are done and the scenario still runs (it ends at 6 s; an ended
 # slot's frames no longer show its entities)
 LAST = int(round(5.7 / 0.05)) - 1
+# the lanelet run's reads the guard lets through, none of them the trajectories' (part b): the
+# default vehicles' running distance, and the truth playback's component, a numpy one (the CPU
+# contract: host arrays each step, core.BatchRun._sensors)
+LANELET_ALLOW = {"npc.py:running_distance", "core.py:_sensors"}
+# its span: the actions start (on the device) and run (the executor's tests run them to the end)
+K23_SPAN = 8.0
 
 
 class HostRead(AssertionError):
@@ -147,7 +153,7 @@ class InASubprocess(unittest.TestCase):
                            text=True, timeout=1200)
         self.assertEqual(p.returncode, 0, p.stdout[-6000:] + p.stderr[-2000:])
         last = p.stdout.strip().splitlines()[-1]
-        self.assertIn("2 passed", last)
+        self.assertIn("3 passed", last)
 
 
 @unittest.skipUnless(torch is not None and GUARDED, "run by InASubprocess")
@@ -210,6 +216,53 @@ class AFollowTrajectoryRunReadsNothingBetweenChecks(unittest.TestCase):
         self.assertTrue(bool((tr.state[:, walker] == tr.FINISHED).all()))
         self.assertLess(abs(float(lf[LAST]["x"][0, tracker]) - 75.0), 0.1)
         self.assertLess(abs(float(lf[LAST]["y"][0, walker]) + 10.5), 0.1)
+
+
+@unittest.skipUnless(torch is not None and GUARDED, "run by InASubprocess")
+class AFollowTrajectoryOnLaneletsReadsNothingBetweenChecks(unittest.TestCase):
+    """k23_follow_trajectory on Town01 (part b): the actions' distances along the lanelets and
+    their start on the device (lanelet_distance_torch), so a lazy step of the sync-free engine
+    reads nothing of them; the reads it lets through are named (`allow`) and are none of the
+    trajectories' (trajectories.py, follow_trajectory_torch.py, lanelet_distance_torch.py)."""
+
+    def run_k23(self, sync_every, guard, allow=(), allowed=None):
+        from scensim_batch import compile as C, core, playback
+        from test_follow_trajectory import town01_world
+        from test_follow_trajectory_executor import (CATALOGS, DT, EGO, START_FRAMES, XOSC as K23,
+                                                     cmds)
+        world, why = town01_world()
+        if world is None:
+            self.skipTest(why)
+        n = 2
+        c = C.compile_scenario(K23, [{}] * n, world, catalogs=CATALOGS)
+        comp = ecu_batch.load_batch(playback.NoComponent, {}, {}, [1] * n)
+        run = core.BatchRun(c, world, playback.TruthPlayback([EGO], n=n), comp,
+                            start_frames=START_FRAMES, step_time=DT, sync_every=sync_every,
+                            trajectories="torch_sync_free")
+        run.reset()
+        frames, quiet = [], 0
+        for _ in range(int(round(K23_SPAN / DT))):
+            lazy = run._lazy()
+            with (no_host_reads(allow, allowed) if guard and lazy
+                  else contextlib.nullcontext()):
+                obs = run.step(cmds(n), DT)
+            quiet += lazy
+            frames.append({k: obs[k].clone() for k in ("x", "y", "yaw", "v")})
+        run._check()
+        return c, run, frames, quiet
+
+    def test_lazy_steps_read_nothing_of_the_trajectories_and_equal_the_eager_run(self):
+        allowed = {}
+        c, lazy, lf, quiet = self.run_k23(16, guard=True, allow=LANELET_ALLOW, allowed=allowed)
+        _, eager, ef, _ = self.run_k23(1, guard=False)
+        mine = {"trajectories.py", "follow_trajectory_torch.py", "lanelet_distance_torch.py"}
+        self.assertFalse({w for w in allowed if w.split(":")[0] in mine}, allowed)
+        self.assertGreater(quiet, 100)
+        for k, (a, b) in enumerate(zip(lf, ef)):
+            for q in a:
+                self.assertTrue(torch.equal(a[q], b[q]), (k, q))
+        tr = lazy.trajectories
+        self.assertTrue(bool((tr.state != tr.NONE).any()))       # started on the device
 
 
 if __name__ == "__main__":
