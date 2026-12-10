@@ -1292,3 +1292,62 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
   - `replay_pilot`'s open-loop commands: k24;
   - Autoware: town01_pedestrian, and the 225 and k220 fixtures from its run.
   The follow_to_goal fixture holds only the lead's pose (checked 2026-12-09).
+
+## 18. FollowTrajectoryAction in torch (092 K2.3; built 2026-12-10)
+
+The batch's FollowTrajectoryAction and default pedestrians have three engines, chosen per run
+(`BatchRun(trajectories=...)`, `scensim_batch.trajectories.Trajectories`). All three give
+SSv2's behaviour as the scalar port (`follow_trajectory.py`) does, and that port stays the
+reference.
+
+| engine | what it is | a step on the CPU, N = 2 / 16 / 64 / 256 |
+|---|---|---|
+| `scalar` (the default) | the scalar port per slot and actor, on the host | 8.5 / 39 / 174 / 573 ms |
+| `torch` | `follow_trajectory_torch.Rows`, one row per slot and entity; a loop is left as soon as no row is in it, a host read each time | 22 / 29 / 54 / 151 ms |
+| `torch_sync_free` | the same rows; no host read in a step: every loop runs to its bound, and on a world without lanelets an action starts on the device | 1.6 s (N = 2), 4.7 s (64), 15.7 s (256), lazy |
+
+Measured 2026-12-10 on newslab-server243 (32 cores, shared), `ft_straight.xosc` (a default car
+on a timed polyline and a pedestrian on an untimed one). `torch` is faster than `scalar` from
+N = 16. The default is `scalar` at every N anyway: torch's vectorised atan2, sin and cos
+differ from libm's in the last bit for about 2 % of arguments, so a default chosen by N would
+make a slot's result depend on the batch it runs in. A run that wants `torch` asks for it.
+`torch_sync_free` is for a device run, where a host read is a sync; its GPU timing against
+`torch` (N = 2 to 4096) is pending on a GPU (#283), and the CPU numbers above say nothing about
+it.
+
+- **How the scalar port's control flow becomes tensor work.** Every branch is computed for
+  every row and selected with a mask. Each loop whose length depends on the data (SSv2's brake
+  until immobile, its acceleration back to zero, and the recursion after a passed vertex) runs
+  a fixed number of passes: the brake and acceleration bounds come from the scalar controller
+  run from the row's top speed at either acceleration limit, doubled with a margin; the
+  recursion bound from the vertices a step can pass (on `torch_sync_free`, from the vertices
+  as the host had them at the slot's reset). A row still looping after its bound sets
+  `Rows.overflow`, raised at the next check. The candidates of an acceleration search run side
+  by side; SSv2's choice among them is not an order (its comparison is not transitive), so it
+  is folded column by column in SSv2's order. Where several candidates would raise, the first
+  one SSv2 evaluates names the error.
+- **Errors on a lazy step.** The row's error code and the numbers its message names are kept
+  on the device; the slot ends on that step (`Storyboard.fail`), and the message is written at
+  the next check, naming the step and the scenario time it happened at
+  (`(at t=... s, step ...)`), not the step it was reported at.
+- **Lanelets.** On a world with lanelets (LaneletWorld) the torch engines take SSv2's distance
+  along the lanelets from the host (`HostDistance` over `follow_trajectory.lanelet_distance`,
+  a host read each step with an active action) and start an action on the host, until that
+  distance has its torch form (092 K2.3, part b). A held pedestrian's lanelet match is taken at
+  its slot's reset, where its pose is set.
+- **The distance.** The scalar port's Euclidean distance and norm are now libstdc++'s
+  `std::hypot` of three (`follow_trajectory.hypot3`: the largest magnitude times the root of
+  the scaled squares), which SSv2's `math::geometry::hypot` and `norm` call; Python's
+  `math.hypot` rounded differently in the last bit. The k23 fixture's worst errors are the
+  same to every digit; the tracker's last pose on Town01 moved by 2.4e-10 m.
+- **Tests.** `test_follow_trajectory_torch`: the rows against the scalar port, bit for bit
+  with torch on libm (`ATEN_CPU_CAPABILITY=default`, in a subprocess) over k23's car and
+  walker, 160 seeded random polylines (timed and untimed, relative and absolute, open and
+  closed, SSv2's errors with their messages) and Town01's lanelet distance; to 1e-9 on torch's
+  own math. `test_follow_trajectory_executor` runs its k23 cases on all three engines.
+  `test_no_host_reads` is `test_device.NoHostSync`'s CPU twin: in a subprocess it makes every
+  host read of a tensor raise (an `if` on a tensor, `float`, `int`, `item`, `tolist`, `numpy`,
+  `cpu`, `nonzero`, a mask as an index) during the lazy steps of a `torch_sync_free` run of
+  `ft_straight.xosc`. None reads the host but the default car's own planner
+  (`npc.running_distance`, the 2.5 syncs a step above), which the guard lets through and
+  counts; the pedestrian alone reads nothing. The lazy run equals the eager one bit for bit.

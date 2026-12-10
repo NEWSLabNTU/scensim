@@ -96,14 +96,18 @@ REACHED = 0.01      # LongitudinalSpeedPlanner::isTargetSpeedReached's tolerance
 class BatchRun:
     def __init__(self, compiled, world, backend, component, route_length=300.0,
                  points=121, speed_limit=None, allow_loop=False, start_frames=0,
-                 step_time=None, device=None, sync_every=None, anchors=None, model_dt=None):
+                 step_time=None, device=None, sync_every=None, anchors=None, model_dt=None,
+                 trajectories=None):
         """`allow_loop`: accept a LoopBatch component (one Python step per slot), for checking
         a component before it has a batched form; never for a throughput number, and the run
         says so (`self.looped`). `anchors`: the map's resolved anchors ({name: anchor}, K9's
         anchors.resolved.json), which a car-follower's lane is taken from (092 K13).
         `model_dt` (s; default `step_time`): the step a behaviour model decides over at reset
-        (issue 165), needed when the scenario has model entities."""
+        (issue 165), needed when the scenario has model entities. `trajectories`: the
+        FollowTrajectoryAction engine, "scalar" (None: the default), "torch" or
+        "torch_sync_free" (trajectories.Trajectories)."""
         self.anchors_resolved = dict(anchors or {})
+        self._trajectories_engine = trajectories
         self.model_dt = model_dt if model_dt is not None else step_time
         from sim_vehicle_ecu import batch as ecu_batch
         # `device` (092 K2.2c): the run's tensors live there (the compiled scenario must be
@@ -216,7 +220,8 @@ class BatchRun:
         self.seen_before = None
         self.route = sbmod.RouteGoal(self)
         from . import trajectories as trmod
-        self.trajectories = trmod.Trajectories(self)   # FollowTrajectoryAction, pedestrians
+        # FollowTrajectoryAction and the pedestrians: its engine (trajectories.Trajectories)
+        self.trajectories = trmod.Trajectories(self, self._trajectories_engine)
         # SSv2's scenario time is A(S + k) - A(S): A the frames' step summed in a double from
         # the node's start, S the frames before startNpcLogic (SimulationClock; the fork's
         # clock_source:=simulator moves ROS time only). S differs from seats run to seats run;
@@ -751,6 +756,7 @@ class BatchRun:
                     "to name the slot)")
         if self.storyboard is not None:
             self.storyboard.check()
+        self.trajectories.check()
         veh = self.vehicles
         if veh is not None and veh.lc_started and not bool(veh.lc.any()):
             veh.lc_started = False     # no lane change left: its steps skipped again
