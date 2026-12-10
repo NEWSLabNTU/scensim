@@ -241,6 +241,11 @@ class BitForBit(_Compare, unittest.TestCase):
         self.assertEqual(got, [f(p, q) for p, q in zip(a, b)])
 
 
+def _expected():
+    """The subprocess's tally: test_on_town01 skips where the Town01 map is not fetched (CI)."""
+    return "4 passed" if town01_world()[0] is not None else "3 passed, 1 skipped"
+
+
 def _subprocess(test, size):
     env = dict(os.environ, SCENSIM_LDT_EXACT=size, ATEN_CPU_CAPABILITY="default")
     p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
@@ -257,13 +262,13 @@ class TheMatchOnGlibcMath(unittest.TestCase):
     def test_a_small_draw(self):
         if EXACT:
             self.skipTest("this is that subprocess")
-        self.assertIn("4 passed", _subprocess(self, "small"))
+        self.assertIn(_expected(), _subprocess(self, "small"))
 
     @unittest.skipIf(ON_CI, GATE_ONLY)
     def test_a_large_draw(self):
         if EXACT:
             self.skipTest("this is that subprocess")
-        self.assertIn("4 passed", _subprocess(self, "large"))
+        self.assertIn(_expected(), _subprocess(self, "large"))
 
 
 if __name__ == "__main__":
