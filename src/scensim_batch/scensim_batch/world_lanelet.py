@@ -46,6 +46,31 @@ from .catmull import (  # noqa: F401 - the spline geometry, torch-free (issue 16
     _inside, _poly_dist, _wrap)
 
 
+ROUTE_STEP = 0.25       # m: route_through's sampling along a centre line, before resampling
+LANE_CHANGE_S = 10.0    # m: a lane change's projection onto the next lanelet (lanelet_wrapper's)
+
+
+def _arc(poly):
+    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(poly, poly[1:]))
+
+
+def _even(poly, points):
+    """A polyline [[x, y], ...] as `points` points evenly spaced along its arc length."""
+    cum = [0.0]
+    for a, b in zip(poly, poly[1:]):
+        cum.append(cum[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+    total, out, j = cum[-1], [], 0
+    for i in range(points):
+        want = total * i / max(points - 1, 1)
+        while j < len(poly) - 2 and cum[j + 1] < want:
+            j += 1
+        seg = cum[j + 1] - cum[j]
+        f = 0.0 if seg <= 0.0 else min(max((want - cum[j]) / seg, 0.0), 1.0)
+        a, b = poly[j], poly[min(j + 1, len(poly) - 1)]
+        out.append([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])])
+    return out
+
+
 # --- the world ---------------------------------------------------------------------------------
 
 def signals_of(doc):
@@ -381,6 +406,84 @@ class LaneletWorld:
         s0 = s0 if sj is None else sj
         pts = [list(sp.point(s0 + length * i / max(points - 1, 1))[:2]) for i in range(points)]
         return (pts, ids) if chain else pts
+
+    def route_through(self, x, y, yaw, waypoints, points):
+        """The ego's route along the lanes (092 K2.3, docs/roadmap/092-k23/route-through.md):
+        per slot, from the pose (x, y, yaw) [N] through `waypoints` [N, W, 3] (x, y, heading),
+        `points` points evenly spaced by arc length [N, points, 2]. Each leg's lanelets are
+        lanelet2's shortest path with lane changes (follow_trajectory.lanelet_route); the
+        route runs on their centre lines from the ego's s to the last waypoint's, and at a
+        lane change moves across to the next lanelet where it is. A slot whose ego or
+        waypoint is on no lanelet, whose lanelets have no route between them, whose leg goes
+        backwards along one lanelet, or whose lane change misses gets the chords through the
+        pose and the waypoints, as a world without route_through does."""
+        x = torch.as_tensor(x, dtype=torch.float64).reshape(-1)
+        y = torch.as_tensor(y, dtype=torch.float64).reshape(-1)
+        yaw = torch.as_tensor(yaw, dtype=torch.float64).reshape(-1)
+        wp = torch.as_tensor(waypoints, dtype=torch.float64)
+        out = []
+        for k in range(x.shape[0]):
+            stops = [(float(x[k]), float(y[k]), float(yaw[k]))]
+            stops += [tuple(float(v) for v in w[:3]) for w in wp[k]]
+            # the ego may stand where a junction's lanelets overlap too: the shortest route
+            # from any lanelet it matches
+            polys = [self._lane_polyline(stops, p) for p in
+                     (self.lanelet_pose(*stops[0], lanes=[c])
+                      for c in self.nearby(stops[0][0], stops[0][1])) if p is not None]
+            polys = [q for q in polys if q is not None]
+            poly = min(polys, key=_arc) if polys else None
+            if poly is None:
+                poly = [list(s[:2]) for s in stops]
+            out.append(_even(poly, int(points)))
+        return torch.tensor(out, dtype=torch.float64).reshape(x.shape[0], int(points), 2)
+
+    def _lane_polyline(self, stops, first):
+        """The centre-line polyline through `stops` [(x, y, yaw)] from the ego's lanelet pose
+        `first`, or None (route_through)."""
+        from .follow_trajectory import lanelet_route
+        segs = []                    # (lane, s from, s to), in order
+        lane, s = first[0], first[1]
+        for stop in stops[1:]:
+            # a junction's lanelets overlap: of the lanelets the waypoint matches, the one
+            # nearest along the lanes from where the route is (the straight one is matched
+            # first otherwise, and a turn's waypoint routes round the block)
+            best = None
+            for k in self.nearby(stop[0], stop[1]):
+                p = self.lanelet_pose(*stop, lanes=[k])
+                ids = lanelet_route(self, lane, k) if p is not None else None
+                if not ids or (len(ids) == 1 and p[1] < s - 1e-9):
+                    continue
+                cost = sum(self.length(c) for c in ids[:-1]) - s + p[1]
+                if best is None or cost < best[0]:
+                    best = (cost, p, ids)
+            if best is None:
+                return None
+            _, nxt, ids = best
+            for cur, step in zip(ids, ids[1:]):
+                if step in (self.lanelets[cur].get("following") or []):
+                    segs.append((cur, s, self.length(cur)))
+                    s = 0.0
+                    continue
+                # a lane change: across to `step` where the route is
+                px, py, _ = self.spline(cur).point(s)
+                m = self.spline(step).s_value(px, py, self.spline(cur).yaw(s), LANE_CHANGE_S)
+                if m is None:
+                    return None
+                segs.append((cur, s, s))
+                s = m
+            if nxt[1] < s - 1e-9:     # backwards along one lanelet: no route of its own
+                return None
+            segs.append((nxt[0], s, nxt[1]))
+            lane, s = nxt[0], nxt[1]
+        pts = []
+        for ln, a, b in segs:
+            sp = self.spline(ln)
+            n = max(2, int(math.ceil((b - a) / ROUTE_STEP)) + 1)
+            for i in range(n):
+                q = list(sp.point(a + (b - a) * i / (n - 1))[:2])
+                if not pts or math.hypot(q[0] - pts[-1][0], q[1] - pts[-1][1]) > 1e-9:
+                    pts.append(q)
+        return pts if len(pts) >= 2 else None
 
     def speed_limit(self, x, y):
         x = torch.as_tensor(x, dtype=torch.float64)
