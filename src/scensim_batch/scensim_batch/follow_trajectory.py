@@ -252,9 +252,20 @@ def is_definitely_less_than(a, b):
     return (b - a) > EPSILON * max(abs(a), abs(b))
 
 
+def hypot3(x, y, z):
+    """std::hypot(x, y, z) as libstdc++ computes it (gcc 11, cmath's __hypot3), which is what
+    SSv2's math::geometry::hypot and norm call: the largest magnitude times the root of the
+    scaled squares. Python's math.hypot rounds differently in the last bit."""
+    x, y, z = abs(x), abs(y), abs(z)
+    a = (z if y < z else y) if x < y else (z if x < z else x)
+    if a:
+        return a * math.sqrt((x / a) * (x / a) + (y / a) * (y / a) + (z / a) * (z / a))
+    return 0.0
+
+
 def euclidean(a, b):
     """math::geometry::hypot(from, to): the 3D distance."""
-    return math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    return hypot3(b[0] - a[0], b[1] - a[1], b[2] - a[2])
 
 
 def direction_angles(v):
@@ -270,7 +281,8 @@ def direction_vector(magnitude, yaw, pitch):
 
 
 def norm(v):
-    return math.sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+    """math::geometry::norm: std::hypot of the three components (hypot3)."""
+    return hypot3(v[0], v[1], v[2])
 
 
 class Status:
