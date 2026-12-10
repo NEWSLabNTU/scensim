@@ -2,8 +2,8 @@
 <!--
 	092 K2.3: FollowTrajectoryAction on a world without lanelets (test_core's StraightWorld), for
 	test_no_host_reads: k23_follow_trajectory's two actions moved onto the straight lanes, a
-	default car on a timed polyline and a pedestrian on an untimed one, both from t = 1 s, shortened; 13.5 s
-	pass.
+	default car on a timed polyline and a pedestrian on an untimed one, both from t = 0.5 s and
+	short, so the guarded lazy run stays short; 6 s pass.
 -->
 <OpenSCENARIO>
 	<FileHeader author="scensim" date="2026-12-10T00:00:00+00:00" description="K2.3 FollowTrajectory, no lanelets" revMajor="1" revMinor="2" />
@@ -75,15 +75,13 @@
 						<TrajectoryFollowingMode followingMode="position" />
 						<TrajectoryRef><Trajectory name="tracker_line" closed="false"><ParameterDeclarations />
 							<Shape><Polyline>
-								<Vertex time="1.0"><Position><WorldPosition x="80.0" y="3.5" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
-								<Vertex time="3.5"><Position><WorldPosition x="70.0" y="3.5" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
-								<Vertex time="2.5"><Position><WorldPosition x="62.0" y="4.4" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
-								<Vertex time="4.5"><Position><WorldPosition x="55.0" y="4.4" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
+								<Vertex time="0.5"><Position><WorldPosition x="80.0" y="3.5" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
+								<Vertex time="4.0"><Position><WorldPosition x="75.0" y="3.5" z="0.0" h="3.14159" p="0" r="0" /></Position></Vertex>
 							</Polyline></Shape>
 						</Trajectory></TrajectoryRef>
 					</FollowTrajectoryAction></RoutingAction></PrivateAction></Action>
 					<StartTrigger><ConditionGroup><Condition name="t1" delay="0" conditionEdge="none"><ByValueCondition>
-						<SimulationTimeCondition value="1" rule="greaterThan" />
+						<SimulationTimeCondition value="0.5" rule="greaterThan" />
 					</ByValueCondition></Condition></ConditionGroup></StartTrigger>
 				</Event></Maneuver>
 			</ManeuverGroup>
@@ -100,13 +98,13 @@
 						<TrajectoryRef><Trajectory name="walker_line" closed="false"><ParameterDeclarations />
 							<Shape><Polyline>
 								<Vertex><Position><WorldPosition x="40.0" y="-12.0" z="0.0" h="1.5708" p="0" r="0" /></Position></Vertex>
-								<Vertex><Position><WorldPosition x="40.0" y="-9.0" z="0.0" h="1.5708" p="0" r="0" /></Position></Vertex>
-								<Vertex><Position><WorldPosition x="41.5" y="-7.0" z="0.0" h="0.9505" p="0" r="0" /></Position></Vertex>
+								<Vertex><Position><WorldPosition x="40.0" y="-11.0" z="0.0" h="1.5708" p="0" r="0" /></Position></Vertex>
+								<Vertex><Position><WorldPosition x="40.5" y="-10.5" z="0.0" h="0.7854" p="0" r="0" /></Position></Vertex>
 							</Polyline></Shape>
 						</Trajectory></TrajectoryRef>
 					</FollowTrajectoryAction></RoutingAction></PrivateAction></Action>
 					<StartTrigger><ConditionGroup><Condition name="t1" delay="0" conditionEdge="none"><ByValueCondition>
-						<SimulationTimeCondition value="1" rule="greaterThan" />
+						<SimulationTimeCondition value="0.5" rule="greaterThan" />
 					</ByValueCondition></Condition></ConditionGroup></StartTrigger>
 				</Event></Maneuver>
 			</ManeuverGroup>
@@ -115,7 +113,7 @@
 				<Maneuver name="end_conditions"><Event name="time_up" priority="parallel">
 					<Action name="time_up_exit"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
 					<StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition>
-						<SimulationTimeCondition value="13.5" rule="greaterThan" />
+						<SimulationTimeCondition value="6" rule="greaterThan" />
 					</ByValueCondition></Condition></ConditionGroup></StartTrigger>
 				</Event></Maneuver>
 			</ManeuverGroup>
