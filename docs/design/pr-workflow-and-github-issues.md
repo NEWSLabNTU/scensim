@@ -56,6 +56,15 @@ what it runs depends on the event.
 | Queue | `merge_group` | `colcon build`, `just test` without the Isaac lane, `just check` | ≤ 45 min a batch |
 | Nightly / dispatch | `schedule`, `workflow_dispatch` | the cheap and queue lanes on `main`, flake counts | not required |
 
+**Gate-only tests.** A few tests run in the local gate and are skipped on GitHub's lanes
+(`GITHUB_ACTIONS`), each with a reason string that starts "gate-only:", because they would
+take the lanes past their time limit. The Isaac-Python lane is one of them. The others are the
+FollowTrajectoryAction torch engine's two subprocess tests (#284):
+`test_no_host_reads.InASubprocess`, the lazy run of the sync-free engine under the host-read
+guard, and `test_follow_trajectory_torch`'s `test_bit_for_bit_on_glibcs_math`, the
+comparison against the scalar port on libm. Each costs minutes on a hosted runner. The torch
+engine's executor cases stay in CI.
+
 Jobs run in `container:` on one image, `ghcr.io/newslabntu/scensim-ci:<tag>` (Ubuntu 22.04,
 ROS 2 Humble, the Autoware 1.5 packages our build and tests need, Rust and the colcon plugins),
 rebuilt on a schedule and when a dependency moves. Build caching: sccache with the Actions cache

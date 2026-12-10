@@ -38,6 +38,10 @@ XOSC = HERE / "data" / "ft_straight.xosc"
 # Tensor.__getitem__ put back reads a tensor index as a sequence for the rest of the process),
 # so the guarded tests run in a subprocess of their own (InASubprocess), with this set.
 GUARDED = os.environ.get("SCENSIM_NO_HOST_READS") == "1"
+# Gate-only (pr-workflow-and-github-issues.md, the lanes): the local gate runs it, GitHub's CI
+# lanes (GITHUB_ACTIONS) skip it by this name, as they skip the Isaac-Python lane
+ON_CI = os.environ.get("GITHUB_ACTIONS") == "true"
+GATE_ONLY = "gate-only: the lazy sync-free run in a subprocess, over 3 min on CI's runner"
 # the frame where both actions are done and the scenario still runs (it ends at 6 s; an ended
 # slot's frames no longer show its entities)
 LAST = int(round(5.7 / 0.05)) - 1
@@ -132,6 +136,7 @@ def no_host_reads(allow=(), allowed=None):
 
 
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
+@unittest.skipIf(ON_CI, GATE_ONLY)
 class InASubprocess(unittest.TestCase):
     def test_the_guarded_tests_pass(self):
         if GUARDED:

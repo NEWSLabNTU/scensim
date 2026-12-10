@@ -1350,4 +1350,6 @@ it.
   `cpu`, `nonzero`, a mask as an index) during the lazy steps of a `torch_sync_free` run of
   `ft_straight.xosc`. None reads the host but the default car's own planner
   (`npc.running_distance`, the 2.5 syncs a step above), which the guard lets through and
-  counts; the pedestrian alone reads nothing. The lazy run equals the eager one bit for bit.
+  counts. The lazy run equals the eager one bit for bit. The two subprocess tests are gate-only
+  (skipped on GitHub's lanes, pr-workflow-and-github-issues.md); the executor's torch cases run
+  in CI too.
