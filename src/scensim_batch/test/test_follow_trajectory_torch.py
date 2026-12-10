@@ -208,6 +208,21 @@ class TheTorchFormHoldsTheScalarPort(unittest.TestCase):
                      distance=ftt.HostDistance([fta.lanelet_distance(world, k) for k in kinds]),
                      legs=lambda c: fta.lanelet_distance(world, c["kind"]))
 
+    def test_k23_on_town01s_lanelet_distance_in_torch(self):
+        """The lanelet distance's torch form (lanelet_distance_torch, its default last hypot, the
+        scalar port's): the rows step on it as the scalar port does on its own."""
+        world, why = town01_world()
+        if world is None:
+            self.skipTest(why)
+        from scensim_batch import follow_trajectory as fta
+        from scensim_batch import lanelet_distance_torch as ldt
+        cases = fixture_cases()
+        d = ldt.LaneletDistance(world, len(cases))
+        for r, c in enumerate(cases):
+            d.set(r, c["kind"])
+        self.compare(cases, int(round(17.3 / DT)), distance=d,
+                     legs=lambda c: fta.lanelet_distance(world, c["kind"]))
+
 
 @unittest.skipUnless(EXACT, "run by test_bit_for_bit_on_glibcs_math, with "
                      "ATEN_CPU_CAPABILITY=default and SCENSIM_FTT_EXACT=1")
