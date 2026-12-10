@@ -1155,7 +1155,8 @@ carries SSv2's RoutePlanner (`traffic_simulator` `route_planner.cpp`) as
     [route-through.md](../roadmap/092-k23/route-through.md)). From the ego through each
     waypoint, the route runs on the centre lines of lanelet2's shortest path with lane changes
     (`lanelet_route`), crossing at a lane change where it is. Where a junction's lanelets
-    overlap, a waypoint (and the ego) is matched to the lanelet nearest along the lanes. A
+    overlap, the stops are matched jointly: the shortest whole route over every lanelet each
+    stop matches (a dynamic programme over the legs, ranked by the distance driven). A
     slot keeps the chords when a stop is on no lanelet, there is no route, a leg goes
     backwards along one lanelet, or a lane change misses. The progress and the distance left
     change for a route through a junction or a bend; the distance to the goal and

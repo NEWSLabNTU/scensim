@@ -26,8 +26,19 @@ car does not drive.
 
 Where a junction's lanelets overlap, a point matches more than one: lanelet_pose takes the
 first, often the straight one, and a turn's waypoint then routes round the block (about 900 m
-on Town01's i1, found by prediction 4). So the ego and each waypoint are matched to the
-lanelet nearest along the lanes from where the route is.
+on Town01's i1, found by prediction 4). So the stops are matched jointly: every lanelet each
+stop matches is a candidate, and the route is the shortest whole route over them, by dynamic
+programming over the legs. A route's cost is the distance driven along the centre lines; a lane
+change adds none (its jump, under a lane width, is in the polyline but not in the ranking).
+
+The first fix matched each waypoint greedily, one leg at a time, to the lanelet nearest along
+the lanes. 139's review (#282) found that a waypoint in a junction lanelet's first metres ties
+between it and its sibling at the same cost, and the next leg then went round the block: 57 of
+Town01's 72 turn paths, for example 149, 35397, 1159 at 754.6 m against 63.0 m. Prediction 4
+had put its waypoint at s = 2.0, where i1 happens to pass. The 72-path sweep, with the waypoint
+at s 0.5, 1 and 2, is now a test (prediction 4b). The greedy cost also counted the whole
+length of a lanelet the route only crosses at a lane change, which could rank candidates
+wrongly on a multi-lane map; the joint match ranks by the distance driven.
 
 A slot keeps the chords, named, when the ego or a waypoint is on no lanelet, when two lanelets
 have no route between them, when a leg goes backwards along one lanelet, or when a lane
@@ -47,6 +58,9 @@ needs them.
    lanelets' lengths from the ego's s to the goal's within 0.5 m. Its ends are the ego and the
    goal within 0.05 m, and somewhere it is at least 1 m from the chords.
 4. Two waypoints: the two legs joined, with the length their sum within 0.5 m.
+   4b (added after 139's review, before the fix): on every Town01 turn path A, B, C (72), a
+   waypoint on B at s 0.5, 1 and 2 and the goal on C: the length is A's, B's and C's from the
+   ego's s to the goal's within 0.5 m.
 5. A lane change on two parallel lanes: every point between the two centre lines, x never
    decreasing, and the length between the straight distance and that plus one lane width.
 6. RouteGoal takes the world's route when the world has `route_through`. At the start the

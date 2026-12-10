@@ -50,10 +50,6 @@ ROUTE_STEP = 0.25       # m: route_through's sampling along a centre line, befor
 LANE_CHANGE_S = 10.0    # m: a lane change's projection onto the next lanelet (lanelet_wrapper's)
 
 
-def _arc(poly):
-    return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(poly, poly[1:]))
-
-
 def _even(poly, points):
     """A polyline [[x, y], ...] as `points` points evenly spaced along its arc length."""
     cum = [0.0]
@@ -413,10 +409,12 @@ class LaneletWorld:
         `points` points evenly spaced by arc length [N, points, 2]. Each leg's lanelets are
         lanelet2's shortest path with lane changes (follow_trajectory.lanelet_route); the
         route runs on their centre lines from the ego's s to the last waypoint's, and at a
-        lane change moves across to the next lanelet where it is. A slot whose ego or
-        waypoint is on no lanelet, whose lanelets have no route between them, whose leg goes
-        backwards along one lanelet, or whose lane change misses gets the chords through the
-        pose and the waypoints, as a world without route_through does."""
+        lane change moves across to the next lanelet where it is. Where a junction's lanelets
+        overlap, a stop matches each of them: the stops are matched jointly, the shortest
+        whole route over every stop's matches. A slot whose ego or waypoint is on no lanelet,
+        or that has no route through its matches (none between two lanelets, a leg backwards
+        along one lanelet, a lane change that misses), gets the chords through the pose and
+        the waypoints, as a world without route_through does."""
         x = torch.as_tensor(x, dtype=torch.float64).reshape(-1)
         y = torch.as_tensor(y, dtype=torch.float64).reshape(-1)
         yaw = torch.as_tensor(yaw, dtype=torch.float64).reshape(-1)
@@ -425,56 +423,72 @@ class LaneletWorld:
         for k in range(x.shape[0]):
             stops = [(float(x[k]), float(y[k]), float(yaw[k]))]
             stops += [tuple(float(v) for v in w[:3]) for w in wp[k]]
-            # the ego may stand where a junction's lanelets overlap too: the shortest route
-            # from any lanelet it matches
-            polys = [self._lane_polyline(stops, p) for p in
-                     (self.lanelet_pose(*stops[0], lanes=[c])
-                      for c in self.nearby(stops[0][0], stops[0][1])) if p is not None]
-            polys = [q for q in polys if q is not None]
-            poly = min(polys, key=_arc) if polys else None
+            poly = self._lane_polyline(stops)
             if poly is None:
                 poly = [list(s[:2]) for s in stops]
             out.append(_even(poly, int(points)))
         return torch.tensor(out, dtype=torch.float64).reshape(x.shape[0], int(points), 2)
 
-    def _lane_polyline(self, stops, first):
-        """The centre-line polyline through `stops` [(x, y, yaw)] from the ego's lanelet pose
-        `first`, or None (route_through)."""
+    def _matches(self, stop):
+        """Every lanelet pose of a stop (x, y, yaw), one per lanelet it matches."""
+        out = []
+        for k in self.nearby(stop[0], stop[1]):
+            p = self.lanelet_pose(*stop, lanes=[k])
+            if p is not None:
+                out.append(p)
+        return out
+
+    def _leg(self, a, b):
+        """The centre-line pieces [(lane, s from, s to)] from lanelet pose `a` to `b` along
+        lanelet_route, and their length (the distance driven: a lane change adds none), or
+        None."""
         from .follow_trajectory import lanelet_route
-        segs = []                    # (lane, s from, s to), in order
-        lane, s = first[0], first[1]
-        for stop in stops[1:]:
-            # a junction's lanelets overlap: of the lanelets the waypoint matches, the one
-            # nearest along the lanes from where the route is (the straight one is matched
-            # first otherwise, and a turn's waypoint routes round the block)
-            best = None
-            for k in self.nearby(stop[0], stop[1]):
-                p = self.lanelet_pose(*stop, lanes=[k])
-                ids = lanelet_route(self, lane, k) if p is not None else None
-                if not ids or (len(ids) == 1 and p[1] < s - 1e-9):
-                    continue
-                cost = sum(self.length(c) for c in ids[:-1]) - s + p[1]
-                if best is None or cost < best[0]:
-                    best = (cost, p, ids)
-            if best is None:
+        ids = lanelet_route(self, a[0], b[0])
+        if not ids:
+            return None
+        segs, s = [], a[1]
+        for cur, step in zip(ids, ids[1:]):
+            if step in (self.lanelets[cur].get("following") or []):
+                segs.append((cur, s, self.length(cur)))
+                s = 0.0
+                continue
+            # a lane change: across to `step` where the route is
+            px, py, _ = self.spline(cur).point(s)
+            m = self.spline(step).s_value(px, py, self.spline(cur).yaw(s), LANE_CHANGE_S)
+            if m is None:
                 return None
-            _, nxt, ids = best
-            for cur, step in zip(ids, ids[1:]):
-                if step in (self.lanelets[cur].get("following") or []):
-                    segs.append((cur, s, self.length(cur)))
-                    s = 0.0
-                    continue
-                # a lane change: across to `step` where the route is
-                px, py, _ = self.spline(cur).point(s)
-                m = self.spline(step).s_value(px, py, self.spline(cur).yaw(s), LANE_CHANGE_S)
-                if m is None:
-                    return None
-                segs.append((cur, s, s))
-                s = m
-            if nxt[1] < s - 1e-9:     # backwards along one lanelet: no route of its own
-                return None
-            segs.append((nxt[0], s, nxt[1]))
-            lane, s = nxt[0], nxt[1]
+            segs.append((cur, s, s))       # the point the route leaves `cur` from
+            s = m
+        if b[1] < s - 1e-9:          # backwards along one lanelet: no route of its own
+            return None
+        segs.append((b[0], s, b[1]))
+        return segs, sum(hi - lo for _, lo, hi in segs)
+
+    def _lane_polyline(self, stops):
+        """The centre-line polyline through `stops` [(x, y, yaw)], or None (route_through):
+        the shortest whole route over each stop's matches, by dynamic programming over the
+        legs. Matched one leg at a time, a waypoint early in a junction lanelet tied between
+        it and its sibling, and the next leg went round the block (139's review of #282)."""
+        layers = [self._matches(st) for st in stops]
+        if any(not ms for ms in layers):
+            return None
+        best = [(0.0, []) for _ in layers[0]]          # per match: (cost, pieces) to it
+        for prev, cur in zip(layers, layers[1:]):
+            nxt = []
+            for b in cur:
+                pick = None
+                for a, (cost, segs) in zip(prev, best):
+                    if segs is None:
+                        continue
+                    leg = self._leg(a, b)
+                    if leg is not None and (pick is None or cost + leg[1] < pick[0]):
+                        pick = (cost + leg[1], segs + leg[0])
+                nxt.append(pick if pick is not None else (math.inf, None))
+            best = nxt
+        done = [b for b in best if b[1] is not None]
+        if not done:
+            return None
+        segs = min(done, key=lambda b: b[0])[1]
         pts = []
         for ln, a, b in segs:
             sp = self.spline(ln)
