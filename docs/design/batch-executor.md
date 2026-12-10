@@ -1304,7 +1304,7 @@ reference.
 |---|---|---|
 | `scalar` (the default) | the scalar port per slot and actor, on the host | 8.5 / 39 / 174 / 573 ms |
 | `torch` | `follow_trajectory_torch.Rows`, one row per slot and entity; a loop is left as soon as no row is in it, a host read each time | 22 / 29 / 54 / 151 ms |
-| `torch_sync_free` | the same rows; no host read in a step: every loop runs to its bound, and on a world without lanelets an action starts on the device | 1.6 s (N = 2), 4.7 s (64), 15.7 s (256), lazy |
+| `torch_sync_free` | the same rows; no host read in a step: every loop runs to its bound, and an action starts on the device | 1.6 s (N = 2), 4.7 s (64), 15.7 s (256), lazy |
 
 Measured 2026-12-10 on newslab-server243 (32 cores, shared), `ft_straight.xosc` (a default car
 on a timed polyline and a pedestrian on an untimed one). `torch` is faster than `scalar` from
@@ -1330,11 +1330,56 @@ it.
   on the device; the slot ends on that step (`Storyboard.fail`), and the message is written at
   the next check, naming the step and the scenario time it happened at
   (`(at t=... s, step ...)`), not the step it was reported at.
-- **Lanelets.** On a world with lanelets (LaneletWorld) the torch engines take SSv2's distance
-  along the lanelets from the host (`HostDistance` over `follow_trajectory.lanelet_distance`,
-  a host read each step with an active action) and start an action on the host, until that
-  distance has its torch form (092 K2.3, part b). A held pedestrian's lanelet match is taken at
-  its slot's reset, where its pose is set.
+- **Lanelets (092 K2.3 part b, built 2026-12-11).** On a world with lanelets (LaneletWorld) the
+  torch engines take SSv2's distance along the lanelets (`distance_along_lanelet`) in torch,
+  `lanelet_distance_torch.LaneletDistance`, bit for bit the scalar port's
+  (`follow_trajectory.lanelet_distance`); `torch_sync_free` starts an action on the device there
+  too, its legs from the same distance. Three parts:
+  - *Route tables*, built once per map and kept with it: for every pair of lanelets, the sum of
+    the route's steps (a follower's centre-line length, a lane change's mutual s) and of its
+    lane changes' offsets, NaN where there is no route or a lane change matches nothing. One
+    Dijkstra per source over `lanelet_route`'s costs, run to the end, pops what the scalar's
+    search stopped at its target pops, in the same order, and a popped lanelet's predecessor
+    never changes after; a target's sums are its predecessor's plus the last step, the scalar's
+    additions in its order. Town01: 300 lanelets, two 300 x 300 tables (1.4 MB).
+  - *The match* (`nearbyLaneletIds`, then `toLaneletPose`), per point: a 4 m grid's cell gives
+    the lanelets that can be within 0.1 m of it (an exact superset); a polygon's distance uses
+    only the edges near the cell, and its inside test the scalar's ray cast on those edges plus,
+    for the edges wholly to the right of the cell, the parity of their endpoints above the point
+    (an edge straddles a horizontal line iff one endpoint is above it), which is exact
+    comparisons. Town01: at most 9 lanelets a cell, 40 edges and 2 parity breakpoints a
+    lanelet. The spline's s is SSv2's polynomial solver over every curve of up to 5 lanelets
+    (at most 173 a lanelet on Town01), op for op as `catmull.py` writes it, its inf and NaN
+    included: a curve far along the normal can match when the normal is within rounding of an
+    axis, so no curve is left out.
+  - *The distance*: the longitudinal and lateral sums from the tables, less `from.s` plus
+    `to.s` and the offsets, the Euclidean distance (`hypot3`) wherever the scalar port takes it.
+  Python's `math.hypot`, which `LaneletWorld.lanelet_pose`'s offset and the polygon distance
+  call, is ported too (`py_hypot`, CPython 3.10's compensated sum). So is the last step's, for
+  now: SSv2 calls `std::hypot` there (glibc's, which `torch.hypot` is), 1 ulp off
+  `math.hypot` for about 0.2 % of arguments, and which form both forms take is pending the
+  user's decision; the torch form follows the scalar port's, so both engines and the scalar
+  port agree. On the CPU, a torch call matches glibc's only with `ATEN_CPU_CAPABILITY=default`
+  (as in part a), and `torch.pow(x, 3)` is `x * x * x`, so the cube takes a tensor exponent.
+  Not ported, as in the scalar port: the alternative lanelet poses of a pose at a lanelet's end
+  (CanonicalizedLaneletPose's), and the entity's bounding box in the match.
+
+  A step on the CPU, k23_follow_trajectory on Town01 (a default car and a pedestrian, each on
+  a FollowTrajectoryAction along the lanelets), the median of steps 60 to 160 (lazy: 60 to
+  108, at N = 256 60 to 76), measured 2026-12-11 on newslab-server243 (shared, load about 20;
+  N up to 64 with `torch.hypot` as the torch form's last step, N = 256 with `py_hypot`):
+
+  | N | `scalar` | `torch`, the host's distance (`HostDistance`) | `torch` | `torch_sync_free`, lazy |
+  |---|---|---|---|---|
+  | 2 | 10.5 ms | 25.6 ms | 29.7 ms | 1.8 s |
+  | 8 | 38.9 ms | 37.4 ms | 39.9 ms | 2.3 s |
+  | 16 | 65.1 ms | 52.7 ms | 49.9 ms | 2.4 s |
+  | 32 | 130 ms | 93.7 ms | 74.7 ms | 3.4 s |
+  | 64 | 243 ms | 142 ms | 139 ms | 5.2 s |
+  | 256 | 1.17 s | 450 ms | 428 ms | 16.9 s |
+
+  The torch distance overtakes the host's from N = 16; `HostDistance` stays for a test's use.
+  A held pedestrian's lanelet match is taken at its slot's reset, where its pose is set.
 - **The distance.** The scalar port's Euclidean distance and norm are now libstdc++'s
   `std::hypot` of three (`follow_trajectory.hypot3`: the largest magnitude times the root of
   the scaled squares), which SSv2's `math::geometry::hypot` and `norm` call; Python's
@@ -1350,6 +1395,14 @@ it.
   `cpu`, `nonzero`, a mask as an index) during the lazy steps of a `torch_sync_free` run of
   `ft_straight.xosc`. None reads the host but the default car's own planner
   (`npc.running_distance`, the 2.5 syncs a step above), which the guard lets through and
-  counts. The lazy run equals the eager one bit for bit. The two subprocess tests are gate-only
-  (skipped on GitHub's lanes, pr-workflow-and-github-issues.md); the executor's torch cases run
-  in CI too.
+  counts. The lazy run equals the eager one bit for bit. The same guard runs 8 s of
+  k23_follow_trajectory on Town01 (part b): nothing of the trajectories reads the host, the
+  actions start on the device, and the lazy run equals the eager one; it lets through the
+  default car's planner and the truth playback's component, a numpy one (host arrays each
+  step, `core.BatchRun._sensors`). `test_lanelet_distance_torch`: the route tables against the
+  scalar port's sums (Town01, and every pair of a curved three-lane world with lane changes),
+  and, bit for bit on libm in a subprocess, the match and the distance on both worlds (a small
+  draw in CI, 4000 points on Town01 in the gate). The subprocess tests of the guard, the large
+  draw and part a's random polylines are gate-only (skipped on GitHub's lanes,
+  pr-workflow-and-github-issues.md); the executor's torch cases and the small draw run in CI
+  too.
