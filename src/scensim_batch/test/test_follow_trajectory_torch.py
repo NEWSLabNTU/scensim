@@ -35,6 +35,10 @@ except ImportError:     # pragma: no cover - the gate's lanes all have torch
 from test_follow_trajectory import FIXTURE, town01_world  # noqa: E402
 
 DT = 0.05
+# Gate-only (pr-workflow-and-github-issues.md, the lanes): the local gate runs the bit-for-bit
+# subprocess, GitHub's CI lanes (GITHUB_ACTIONS) skip it by this name
+ON_CI = os.environ.get("GITHUB_ACTIONS") == "true"
+GATE_ONLY = "gate-only: the bit-for-bit comparison in a subprocess on libm, over 1 min on CI"
 EXACT = (os.environ.get("SCENSIM_FTT_EXACT") == "1"
          and os.environ.get("ATEN_CPU_CAPABILITY") == "default")
 TOL = 0.0 if EXACT else 1e-9
@@ -167,6 +171,7 @@ class TheTorchFormHoldsTheScalarPort(unittest.TestCase):
         _, scalars = self.compare(cases, int(round(17.3 / DT)))
         self.assertTrue(all(s.f.done for s in scalars))
 
+    @unittest.skipIf(ON_CI, GATE_ONLY)
     def test_bit_for_bit_on_glibcs_math(self):
         """The seeded random polylines, bit for bit, in a subprocess on glibc's math."""
         if EXACT:
