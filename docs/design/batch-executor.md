@@ -1342,7 +1342,7 @@ it.
   same to every digit; the tracker's last pose on Town01 moved by 2.4e-10 m.
 - **Tests.** `test_follow_trajectory_torch`: the rows against the scalar port, bit for bit
   with torch on libm (`ATEN_CPU_CAPABILITY=default`, in a subprocess) over k23's car and
-  walker, 160 seeded random polylines (timed and untimed, relative and absolute, open and
+  walker, 100 seeded random polylines (timed and untimed, relative and absolute, open and
   closed, SSv2's errors with their messages) and Town01's lanelet distance; to 1e-9 on torch's
   own math. `test_follow_trajectory_executor` runs its k23 cases on all three engines.
   `test_no_host_reads` is `test_device.NoHostSync`'s CPU twin: in a subprocess it makes every
