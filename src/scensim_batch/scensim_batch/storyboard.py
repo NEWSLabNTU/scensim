@@ -507,7 +507,7 @@ class Storyboard:
         failed, self._failed = self._failed, []
         for m, why in failed:
             for k in torch.nonzero(m).flatten().tolist():
-                self.errors.setdefault(k, why)
+                self.errors.setdefault(k, why(k) if callable(why) else why)
         if self.overflow is not None and bool(self.overflow):
             raise StoryboardError("an element ran more than its executions in one tick (a "
                                   "lazy tick since the last check; rerun from the same seed "
@@ -542,8 +542,9 @@ class Storyboard:
 
     def fail(self, mask, why):
         """An error SSv2 throws in the slots of `mask` (a SemanticError, getEntity's "does not
-        exist"): each live one ends as an error naming `why`. The outcome is set on the device;
-        the message is written now on an eager tick (the one host read), at the next check on a
+        exist"): each live one ends as an error naming `why`, a text or a function of the slot
+        that writes one (from what it kept of the tick). The outcome is set on the device; the
+        message is written now on an eager tick (the one host read), at the next check on a
         lazy one."""
         mask = mask & (self.outcome == 0)
         self.outcome = torch.where(mask, torch.full_like(self.outcome, OUTCOMES.index("error")),
@@ -552,7 +553,7 @@ class Storyboard:
             self._failed.append((mask, why))
             return
         for k in torch.nonzero(mask).flatten().tolist():
-            self.errors.setdefault(k, why)
+            self.errors.setdefault(k, why(k) if callable(why) else why)
 
     # --- SSv2's StoryboardElement::evaluate, per slot ----------------------------------------
 
@@ -1288,21 +1289,29 @@ class PedestrianSpeed(Instant):
 
 
 class FollowTrajectoryAction(Action):
-    """SSv2's FollowTrajectoryAction on default vehicles and pedestrians: one scalar
-    follow_trajectory.FollowTrajectory per slot and actor, built from the actor's pose and
-    speed at the tick it starts and stepped in each entity update after it (trajectories.py).
+    """SSv2's FollowTrajectoryAction on default vehicles and pedestrians: one row of
+    follow_trajectory_torch.Rows per slot and actor, set from the actor's pose and speed at the
+    tick it starts (on the host) and stepped in each entity update after it (trajectories.py).
     Done in a slot when every actor's is (the port's `done`: SSv2's completeState tick).
-    `vertices`: [(x [N], y [N], time [N] or None)]; `timing`: relative or absolute."""
-    host = True
+    `vertices`: [(x [N], y [N], time [N] or None)]; `timing`: relative or absolute. `host`: the
+    start reads each slot it starts on the host; the run's engine clears it where an action
+    can start on the device, every slot at once (trajectories.TorchTrajectories, sync-free and
+    no lanelets)."""
+    start_on_device = True      # the engine may clear `host`
 
     def __init__(self, n, entities, vertices, timing, closed):
         super().__init__(n)
         self.entities, self.vertices, self.timing, self.closed = \
             entities, vertices, timing, closed
+        self.host = True
 
     def start(self, sb, go):
         super().start(sb, go)
         run = sb.ctx.run
+        if not self.host:
+            run.trajectories.start_masked(go, self.entities, self.vertices, self.timing,
+                                          self.closed, sb.ctx.t, self)
+            return
         for k in torch.nonzero(go).flatten().tolist():
             verts = [[float(x[k]), float(y[k]), 0.0, None if t is None else float(t[k])]
                      for x, y, t in self.vertices]
@@ -1311,16 +1320,10 @@ class FollowTrajectoryAction(Action):
                                        float(sb.ctx.t[k]), self)
 
     def run(self, sb, mask):
-        tr = sb.ctx.run.trajectories
-        for k in torch.nonzero(mask & ~self.done).flatten().tolist():
-            if all(tr.done(k, i, self) for i in self.entities):
-                self.done[k] = True
+        self.done = self.done | (mask & sb.ctx.run.trajectories.done(self.entities, self))
 
     def stop(self, sb, mask):
-        tr = sb.ctx.run.trajectories
-        for k in torch.nonzero(mask).flatten().tolist():
-            for i in self.entities:
-                tr.cancel(k, i, self)
+        sb.ctx.run.trajectories.cancel(mask, self.entities, self)
 
 
 # --- compiling ------------------------------------------------------------------------------
