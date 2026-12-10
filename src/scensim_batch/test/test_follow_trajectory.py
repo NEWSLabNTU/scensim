@@ -356,6 +356,23 @@ def centre_line_route(world, a, b):
     return []
 
 
+class TheDistanceIsSSv2sHypot(unittest.TestCase):
+    """SSv2's math::geometry::hypot and norm call std::hypot of three, which libstdc++ (gcc 11)
+    computes as the largest magnitude times the root of the scaled squares; Python's
+    math.hypot rounds otherwise in the last bit (here by one ulp)."""
+
+    def test_the_euclidean_distance_is_libstdcxxs(self):
+        from scensim_batch import follow_trajectory as fta
+        self.assertEqual(fta.euclidean((0.0, 0.0, 0.0), (-48.683, 33.747, 0.0)),
+                         59.235922361350966)
+        self.assertNotEqual(math.hypot(-48.683, 33.747, 0.0), 59.235922361350966)
+
+    def test_the_norm_is_the_same_hypot(self):
+        from scensim_batch import follow_trajectory as fta
+        self.assertEqual(fta.norm((-48.683, 33.747, 0.0)), 59.235922361350966)
+        self.assertEqual(fta.norm((0.0, 0.0, 0.0)), 0.0)
+
+
 class TheRouteIsLanelet2s(unittest.TestCase):
     """Issue 188: FollowTrajectory's route is lanelet2's (RoutingCostDistance on
     approximatedLength2d, the export's routing_length), the same router as
