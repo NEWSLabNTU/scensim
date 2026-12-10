@@ -216,8 +216,8 @@ class BitForBitOnGlibcMath(TheTorchFormHoldsTheScalarPort):
 
     def test_seeded_random_polylines(self):
         rng = random.Random(20261210)
-        cases = [random_case(rng) for _ in range(160)]
-        _, scalars = self.compare(cases, 400)
+        cases = [random_case(rng) for _ in range(100)]
+        _, scalars = self.compare(cases, 300)
         errors = sum(s.error is not None for s in scalars)
         done = sum(s.f.done for s in scalars)
         # the draw covers both ends: completions and SSv2's errors

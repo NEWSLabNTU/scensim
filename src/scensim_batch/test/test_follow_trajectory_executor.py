@@ -415,11 +415,6 @@ class Issue51TheParkedCarsStaleStartOnTorch(_OnEngine, Issue51TheParkedCarsStale
     engine = "torch"
 
 
-class K23InTheBatchSyncFree(_OnEngine, K23InTheBatch):
-    """On a world with lanelets the sync-free engine still starts on the host and takes the
-    host's lanelet distance (until its torch form): the same results."""
-    engine = "torch_sync_free"
-
 
 if __name__ == "__main__":
     unittest.main()

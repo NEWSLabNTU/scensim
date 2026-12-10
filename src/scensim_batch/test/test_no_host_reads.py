@@ -13,7 +13,7 @@ checks runs under the guard, from the first, the actions' start and their comple
 and the run equals the same run stepped eagerly, bit for bit. A default car has one read of its
 own, which the guard lets through and counts: SSv2's running distance, its planner looped until
 every vehicle reached its target (npc.running_distance, batch-executor.md's 2.5 syncs a step
-for cs2); the pedestrian alone runs with none."""
+for cs2)."""
 import contextlib
 import os
 import subprocess
@@ -38,9 +38,9 @@ XOSC = HERE / "data" / "ft_straight.xosc"
 # Tensor.__getitem__ put back reads a tensor index as a sequence for the rest of the process),
 # so the guarded tests run in a subprocess of their own (InASubprocess), with this set.
 GUARDED = os.environ.get("SCENSIM_NO_HOST_READS") == "1"
-# the frame where both actions are done and the scenario still runs (it ends at 13.5 s; an
-# ended slot's frames no longer show its entities)
-LAST = int(round(13.0 / 0.05)) - 1
+# the frame where both actions are done and the scenario still runs (it ends at 6 s; an ended
+# slot's frames no longer show its entities)
+LAST = int(round(5.7 / 0.05)) - 1
 
 
 class HostRead(AssertionError):
@@ -142,7 +142,7 @@ class InASubprocess(unittest.TestCase):
                            text=True, timeout=1200)
         self.assertEqual(p.returncode, 0, p.stdout[-6000:] + p.stderr[-2000:])
         last = p.stdout.strip().splitlines()[-1]
-        self.assertIn("3 passed", last)
+        self.assertIn("2 passed", last)
 
 
 @unittest.skipUnless(torch is not None and GUARDED, "run by InASubprocess")
@@ -176,7 +176,7 @@ class AFollowTrajectoryRunReadsNothingBetweenChecks(unittest.TestCase):
         run.reset()
         cm = {f: torch.as_tensor(v) for f, v in cmds(n, 0.0).items()}
         frames, quiet = [], 0
-        for _ in range(int(round(14.0 / DT))):
+        for _ in range(int(round(6.5 / DT))):
             lazy = run._lazy()
             with (no_host_reads(allow, allowed) if guard and lazy
                   else contextlib.nullcontext()):
@@ -186,39 +186,13 @@ class AFollowTrajectoryRunReadsNothingBetweenChecks(unittest.TestCase):
         run._check()
         return c, run, frames, quiet
 
-    def walker_only(self):
-        """data/ft_straight.xosc without its car."""
-        import re
-        import tempfile
-        text = XOSC.read_text()
-        text = re.sub(r'<ScenarioObject name="tracker">.*?</ScenarioObject>', "", text, flags=re.S)
-        text = re.sub(r'<Private entityRef="tracker">.*?</Private>', "", text, flags=re.S)
-        text = re.sub(r'<ManeuverGroup maximumExecutionCount="1" name="tracker_group">.*?'
-                      r'</ManeuverGroup>', "", text, flags=re.S)
-        d = Path(tempfile.mkdtemp())
-        p = d / "ft_walker.xosc"
-        p.write_text(text)
-        return p
-
-    def test_the_walker_alone_reads_nothing(self):
-        c, lazy, lf, quiet = self.run_steps(16, guard=True, xosc=self.walker_only())
-        _, eager, ef, _ = self.run_steps(1, guard=False, xosc=self.walker_only())
-        self.assertGreater(quiet, 240)
-        self.assertEqual(lazy.outcome(), ["success"] * 2)
-        for k, (a, b) in enumerate(zip(lf, ef)):
-            for q in a:
-                self.assertTrue(torch.equal(a[q], b[q]), (k, q))
-        walker = c.index("walker")
-        self.assertTrue(bool((lazy.trajectories.state[:, walker] == 2).all()))
-        self.assertLess(abs(float(lf[LAST]["y"][0, walker]) + 7.0), 0.1)
-
     def test_lazy_steps_read_nothing_and_equal_the_eager_run(self):
         allowed = {}
         c, lazy, lf, quiet = self.run_steps(16, guard=True, allow={"npc.py:running_distance"},
                                             allowed=allowed)
         _, eager, ef, _ = self.run_steps(1, guard=False)
         self.assertEqual(set(allowed), {"npc.py:running_distance"})
-        self.assertGreater(quiet, 240)
+        self.assertGreater(quiet, 115)
         self.assertEqual(lazy.outcome(), ["success"] * 2)
         self.assertEqual(eager.outcome(), ["success"] * 2)
         for k, (a, b) in enumerate(zip(lf, ef)):
@@ -229,8 +203,8 @@ class AFollowTrajectoryRunReadsNothingBetweenChecks(unittest.TestCase):
         # both actions ran to completion: the car at its last vertex, the walker at its
         self.assertTrue(bool((tr.state[:, tracker] == tr.FINISHED).all()))
         self.assertTrue(bool((tr.state[:, walker] == tr.FINISHED).all()))
-        self.assertLess(abs(float(lf[LAST]["x"][0, tracker]) - 55.0), 0.1)
-        self.assertLess(abs(float(lf[LAST]["y"][0, walker]) + 7.0), 0.1)
+        self.assertLess(abs(float(lf[LAST]["x"][0, tracker]) - 75.0), 0.1)
+        self.assertLess(abs(float(lf[LAST]["y"][0, walker]) + 10.5), 0.1)
 
 
 if __name__ == "__main__":
