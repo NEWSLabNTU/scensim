@@ -32,9 +32,9 @@ Three engines run them (`Trajectories`, BatchRun's `trajectories`), with the sam
 "torch" (follow_trajectory_torch.Rows, one row per slot and entity, its loops left early,
 each leave a host read; faster from N = 16 on the CPU) and "torch_sync_free" (no host read in
 a step: every loop runs to its bound, an action starts on the device; slower on the CPU, for a
-device run). On a world with lanelets the torch engines still take SSv2's distance along the
-lanelets from the host (follow_trajectory.lanelet_distance) and start an action there, until
-that distance has its torch form. A held pedestrian's lanelet match is taken at its slot's
+device run). On a world with lanelets the torch engines take SSv2's distance along the
+lanelets in torch (lanelet_distance_torch, bit for bit the scalar port's), and the sync-free
+one starts an action on the device there too. A held pedestrian's lanelet match is taken at its slot's
 reset, where its pose is set (it moves only in an action). On the torch engines an error found
 on a lazy step is set on the device then (the slot ends there) and written at the next check,
 naming the step and the time it happened at. A run without an action and without a
@@ -46,6 +46,7 @@ import torch
 
 from . import follow_trajectory as fta
 from . import follow_trajectory_torch as ftt
+from . import lanelet_distance_torch as ldt
 
 ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 drives a vehicle "
                     "on at its target speed once its trajectory ends; not ported)")
@@ -67,8 +68,9 @@ def _clamped_constraints(performance):
 
 class TorchTrajectories:
     """The torch engine: the actions' rows and the pedestrians' holds, per slot (N) and entity
-    (E). `sync_free`: its loops never leave early (an early leave is a host read), and on a
-    world without lanelets an action starts on the device."""
+    (E). `sync_free`: its loops never leave early (an early leave is a host read), and an action
+    starts on the device. On a world with lanelets the distances are along them, in torch
+    (lanelet_distance_torch.LaneletDistance)."""
 
     NONE, ACTIVE, FINISHED = 0, 1, 2
 
@@ -102,13 +104,17 @@ class TorchTrajectories:
         self._cancels = 0
         self._owners = {}
         self._distance = None
-        # an action starts on the device only where nothing of its start is the host's: no
-        # lanelets, and a run that asked for no host read
+        if self._lanelets:
+            self._distance = ldt.LaneletDistance(world, n * e, device=dev)
+            cw = torch.tensor([en.kind in ("pedestrian", "misc_object") for en in c.entities],
+                              device=dev)
+            self._distance.crosswalk = cw.repeat(n)          # row k * e + i: entity i's kind
+        # an action starts on the device in a run that asked for no host read
         sb = run.storyboard
         if sb is not None:
             for x in sb.nodes:
                 if x.action is not None and hasattr(x.action, "start_on_device"):
-                    x.action.host = not (sync_free and not self._lanelets)
+                    x.action.host = not sync_free
             sb.host_nodes = [x for x in sb.nodes if x.action is not None and x.action.host]
         self.default = torch.zeros(e, dtype=torch.bool, device=dev)
         self.default[[i for i, en in enumerate(c.entities) if en.role == "default"]] = True
@@ -248,13 +254,8 @@ class TorchTrajectories:
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
         if self.rows is None:
             self.rows = ftt.Rows(self.n * self.e, step_time=self.dt, device=self.state.device)
-            if self._lanelets:
-                self._distance = ftt.HostDistance([None] * (self.n * self.e))
         r = k * self.e + i
-        leg = None
-        if self._lanelets:
-            leg = fta.lanelet_distance(run.world, kind)
-            self._distance.functions[r] = leg
+        leg = fta.lanelet_distance(run.world, kind) if self._lanelets else None
         self.rows.set(r, kind=kind, pose=[x, y, 0.0, yaw], speed=speed, vertices=vertices,
                       timing=timing, constraints=constraints,
                       target_speed=None if math.isnan(target) else target, start_time=t,
@@ -266,8 +267,8 @@ class TorchTrajectories:
         self.started = True
 
     def start_masked(self, go, entities, vertices, timing, closed, t, owner):
-        """`start` in the slots of `go` [N], on the device (a world without lanelets: every
-        distance is Euclidean, and nothing is read on the host). `vertices`: (x [N], y [N],
+        """`start` in the slots of `go` [N], on the device: nothing is read on the host (the
+        legs along the lanelets in torch on a world with them). `vertices`: (x [N], y [N],
         time [N] or None) each; `t` [N] the scenario time."""
         run = self.run
         if self.rows is None:
@@ -291,7 +292,8 @@ class TorchTrajectories:
                 status = self.ptime[:, j]
             self.rows.set_masked(slots * self.e + i, go, pose, speed, verts, timing, constraints,
                                  target, t, closed, status,
-                                 geometry=getattr(owner, "geometry", None))
+                                 geometry=getattr(owner, "geometry", None),
+                                 distance=self._distance)
             self.state[:, i] = torch.where(go, torch.full_like(self.state[:, i], self.ACTIVE),
                                            self.state[:, i])
             self.owner[:, i] = torch.where(go, torch.full_like(self.owner[:, i],

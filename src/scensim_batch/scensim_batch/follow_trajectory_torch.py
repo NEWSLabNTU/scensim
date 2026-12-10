@@ -35,9 +35,10 @@ How the scalar port's control flow becomes tensor work:
 
 The vertices of a row are a ring ([B, V]) with a head index and a count: the scalar port's
 `std::rotate` and pop are a head move. The distance from the entity to a vertex is the
-`distance` provider's (Euclidean in torch by default; `HostDistance` runs a host function, the
-lanelet distance, until it has a torch form); the distance between two vertices never changes
-and is computed once, on the host, with the scalar port's function (`leg`).
+`distance` provider's (Euclidean in torch by default; lanelet_distance_torch.LaneletDistance the
+lanelet distance; `HostDistance` runs a host function per row); the distance between two
+vertices never changes and is computed once: on the host with the scalar port's function
+(`leg`, `set`), or on the device with the provider's (`set_masked`).
 """
 import math
 import sys
@@ -685,12 +686,13 @@ class Rows:
         self._searches([v[3] for v in verts[1:]], bool(closed))
 
     def set_masked(self, rows, go, pose, speed, vertices, timing, constraints, target_speed,
-                   start_time, closed, status_time, geometry=None):
+                   start_time, closed, status_time, geometry=None, distance=None):
         """`set` on the device, for the rows `rows` [N] (one per slot) where `go` [N]: what
         varies per slot is a tensor (pose: x, y, yaw [N]; speed, target_speed (NaN: the
         current speed), start_time, status_time [N]; vertices: (x [N], y [N], time [N] or
         None) each); constraints a dict (or None), timing and closed one each. The legs are
-        Euclidean (hypot3, bit for bit the scalar port's). Nothing is read on the host: the
+        `distance`'s (its `pairs`, the lanelet distance in torch), else Euclidean (hypot3, bit
+        for bit the scalar port's). Nothing is read on the host: the
         loop bounds come from the constraints, and the vertices a step can pass from
         `geometry` (each slot's [(x, y)] as the host had them at the last reset; None: every
         vertex)."""
@@ -709,8 +711,15 @@ class Rows:
         vt = [nan] + [nan if v[2] is None else f(v[2]) for v in vertices]
         zero = torch.zeros_like(x)
         vz = [zero] * n
-        legs = [hypot3(vx[(j + 1) % n] - vx[j], vy[(j + 1) % n] - vy[j], vz[0])
-                for j in range(n)]
+        if distance is not None:
+            a = torch.stack([torch.stack([vx[j], vy[j], vz[j]], -1) for j in range(n)], 1)
+            b = torch.stack([torch.stack([vx[(j + 1) % n], vy[(j + 1) % n], vz[j]], -1)
+                             for j in range(n)], 1)
+            cw = distance.crosswalk.to(x.device)[rows][:, None].expand(-1, n)
+            legs = list(distance.pairs(a, b, cw).unbind(1))
+        else:
+            legs = [hypot3(vx[(j + 1) % n] - vx[j], vy[(j + 1) % n] - vy[j], vz[0])
+                    for j in range(n)]
         pad = self.V - n
 
         def put(name, value):
