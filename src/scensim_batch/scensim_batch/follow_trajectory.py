@@ -203,7 +203,7 @@ def lanelet_distance(world, kind="vehicle"):
         lateral = wrapper_lateral(f, t)
         if lateral is None:
             return euclidean(a, b)
-        return math.hypot(longitudinal, lateral)
+        return hypot2(longitudinal, lateral)
 
     return distance
 
@@ -250,6 +250,24 @@ def _lane_change_offset(world, cur, nxt):
 def is_definitely_less_than(a, b):
     """math::arithmetic::isDefinitelyLessThan (comparison.hpp 40-44)."""
     return (b - a) > EPSILON * max(abs(a), abs(b))
+
+
+def _glibc_hypot():
+    import ctypes
+    f = ctypes.CDLL("libm.so.6").hypot
+    f.restype = ctypes.c_double
+    f.argtypes = [ctypes.c_double, ctypes.c_double]
+    return f
+
+
+_HYPOT = _glibc_hypot()
+
+
+def hypot2(x, y):
+    """std::hypot(x, y) as SSv2 computes it: libstdc++ calls glibc's hypot, called here
+    through ctypes (distance_along_lanelet's last step, follow_trajectory.cpp 215). Python's
+    math.hypot rounds otherwise in the last bit for about 0.2 % of arguments."""
+    return _HYPOT(x, y)
 
 
 def hypot3(x, y, z):
