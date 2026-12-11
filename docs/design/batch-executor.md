@@ -1354,20 +1354,25 @@ it.
     axis, so no curve is left out.
   - *The distance*: the longitudinal and lateral sums from the tables, less `from.s` plus
     `to.s` and the offsets, the Euclidean distance (`hypot3`) wherever the scalar port takes it.
-  Python's `math.hypot`, which `LaneletWorld.lanelet_pose`'s offset and the polygon distance
-  call, is ported too (`py_hypot`, CPython 3.10's compensated sum). So is the last step's, for
-  now: SSv2 calls `std::hypot` there (glibc's, which `torch.hypot` is), 1 ulp off
-  `math.hypot` for about 0.2 % of arguments, and which form both forms take is pending the
-  user's decision; the torch form follows the scalar port's, so both engines and the scalar
-  port agree. On the CPU, a torch call matches glibc's only with `ATEN_CPU_CAPABILITY=default`
-  (as in part a), and `torch.pow(x, 3)` is `x * x * x`, so the cube takes a tensor exponent.
+  Python's `math.hypot`, which the polygon distance calls, is ported too (`py_hypot`,
+  CPython 3.10's compensated sum). The offset and the last step take SSv2's own math (the
+  user's ruling, 2026-12-11), in the scalar port and both engines alike: the offset is
+  toLaneletPose's `sqrt` of the squared distance (`sqrt(dx * dx + dy * dy)`), the last step
+  `std::hypot` of two, glibc's `hypot` (the scalar port's `follow_trajectory.hypot2` calls it
+  through ctypes, the torch form `torch.hypot`). Python's `math.hypot` differs from either in
+  the last bit for some arguments: 730 of 6677 Town01 lanelet poses changed their offset by at
+  most 1.11e-16 m, and 5 of 20000 lanelet distances on the curved lane test world by at most
+  1.8e-16 relative; k23's poses did not change. On the CPU, a torch call matches glibc's only
+  with `ATEN_CPU_CAPABILITY=default` (as in part a; `torch.hypot` too), and `torch.pow(x, 3)`
+  is `x * x * x`, so the cube takes a tensor exponent.
   Not ported, as in the scalar port: the alternative lanelet poses of a pose at a lanelet's end
   (CanonicalizedLaneletPose's), and the entity's bounding box in the match.
 
   A step on the CPU, k23_follow_trajectory on Town01 (a default car and a pedestrian, each on
   a FollowTrajectoryAction along the lanelets), the median of steps 60 to 160 (lazy: 60 to
   108, at N = 256 60 to 76), measured 2026-12-11 on newslab-server243 (shared, load about 20;
-  N up to 64 with `torch.hypot` as the torch form's last step, N = 256 with `py_hypot`):
+  N up to 64 with `torch.hypot` as the torch form's last step, N = 256 with `py_hypot`, the
+  offset `py_hypot` throughout):
 
   | N | `scalar` | `torch`, the host's distance (`HostDistance`) | `torch` | `torch_sync_free`, lazy |
   |---|---|---|---|---|

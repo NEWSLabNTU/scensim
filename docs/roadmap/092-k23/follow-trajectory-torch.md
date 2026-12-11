@@ -13,10 +13,12 @@ batch-executor.md section 18.
 - Part (b), built 2026-12-11 on 1ebbcce0: the lanelet match and SSv2's distance along the
   lanelets in torch (`lanelet_distance_torch.py`), bit for bit the scalar port's, so a run on a
   lanelet map starts and steps an action without a host read (k23_follow_trajectory on Town01
-  under the guard). The last step's hypot is the scalar port's `math.hypot` on both sides until
-  the user decides between it and SSv2's `std::hypot` (1 ulp, about 0.2 % of arguments); the
-  same question stands for `LaneletWorld.lanelet_pose`'s offset (SSv2: `sqrt` of the squared
-  distance).
+  under the guard). Landed as #285.
+- SSv2's math for the last hypot and the offset (the user's ruling, 2026-12-11): the scalar
+  port and both engines end the lanelet distance in glibc's `hypot` (`std::hypot` of two) and
+  take `LaneletWorld.lanelet_pose`'s offset as `sqrt(dx * dx + dy * dy)`, as toLaneletPose
+  does, where both used Python's `math.hypot`. Replayed, k23's poses, worst errors and
+  completion ticks are the same to every digit.
 - Pending on a GPU (#283, in 241's gpu1 queue): `test_device.NoHostSync` with an action on CUDA, and `torch` against
   `torch_sync_free` from N = 2 to 4096.
 - Follow-up: tighter loop bounds for `torch_sync_free` (the rows' speeds read at each check,
