@@ -1326,6 +1326,40 @@ it.
   by side; SSv2's choice among them is not an order (its comparison is not transitive), so it
   is folded column by column in SSv2's order. Where several candidates would raise, the first
   one SSv2 evaluates names the error.
+- **The loop bounds, and two ways not to shorten them** (measured 2026-12-11 on
+  newslab-server243, k23_follow_trajectory on Town01, the CPU). A lazy step of
+  `torch_sync_free` runs about 5.7 million ATen ops whatever N is (N = 2 and N = 64 alike), so
+  its cost is the ops' own overhead, and on a GPU it would be one launch each. The ops are the
+  bounded loops' passes: the recursion runs R = 5 passes, of which one has a pending row; in
+  each, SSv2's search runs its brake loops (`predicted_stop`, `brake_until_immobility`) for
+  S = 354 passes and its decay of the acceleration to zero for Z = 276, over 32 candidate
+  lanes. At N = 2 the brake loops take about 65 % of the step, the decay 17 % and the lanelet
+  distance 17 %. Of the 354 passes, `predicted_stop` has a row left in at most 28, and
+  `brake_until_immobility` in none (its mask is the data's: skipping it would read the host).
+  - *Bounds from the state at each check are not provably safe.* S comes from the scalar
+    controller's worst brake from the top speed, `max_speed` (50 m/s by default) plus a step
+    of acceleration. A bound from each row's speed at the check must add the window's
+    acceleration and the controller's own look-ahead: the predicted speed keeps rising while
+    its acceleration decays to zero, by up to A^2 / Jd (33 m/s with the default A = 10 and
+    rates of 3). On k23 that top is 44 m/s and S is 330, about 7 % below 354. A tighter
+    bound would need the acceleration to grow at most Jd * dt per step, and
+    `clamp_acceleration`'s first branch (a predicted speed about to go negative) breaks that:
+    it returns the jerk-limited acceleration to zero speed, capped at A, which can reach A in
+    one step. Not built.
+  - *The brake loops have no closed form equal to SSv2's.* Each brake step recomputes the
+    acceleration from the rounded speeds (`(desired - current) / dt`), and 93 % of the steps
+    follow the jerk-to-zero-speed law, which picks its step count by `round(sqrt(...))` from
+    the current speed (of 212656 steps from 3000 sampled states, none was the exact jerk ramp
+    and 7 % sat at -D). The sequence is a feedback of rounded values, not a profile a formula
+    could sum, even in exact arithmetic. A formula would sum the traveled distance and time
+    once where SSv2 rounds them at every step, and it could end a loop a step early or late
+    where the speed or acceleration crosses the immobility tolerance. Since the search
+    compares the candidates' times and distances, that could change the chosen acceleration
+    for some rows, not only the last bit. So it would need a tolerance against SSv2, a
+    decision for the user. It would remove the brake loops' share of the ops, about two
+    thirds (about 3.7 of the 5.7 million per lazy step), and the decay's 17 % with a formula
+    of the same kind. CUDA graphs and `torch.compile` cut the launches without changing the
+    ops; they wait for GPU time to be measured.
 - **Errors on a lazy step.** The row's error code and the numbers its message names are kept
   on the device; the slot ends on that step (`Storyboard.fail`), and the message is written at
   the next check, naming the step and the scenario time it happened at
