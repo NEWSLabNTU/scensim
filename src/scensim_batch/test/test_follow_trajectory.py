@@ -373,6 +373,69 @@ class TheDistanceIsSSv2sHypot(unittest.TestCase):
         self.assertEqual(fta.norm((0.0, 0.0, 0.0)), 0.0)
 
 
+def glibc_hypot():
+    """glibc's hypot(x, y), through ctypes: what libstdc++'s std::hypot of two calls."""
+    import ctypes
+    libm = ctypes.CDLL("libm.so.6")
+    libm.hypot.restype = ctypes.c_double
+    libm.hypot.argtypes = [ctypes.c_double, ctypes.c_double]
+    return libm.hypot
+
+
+def hypot_draw(n, seed):
+    """n (x, y) pairs over the magnitudes a lanelet distance has, and their edge cases."""
+    rng = random.Random(seed)
+    out = [(0.0, 0.0), (-0.0, 3.0), (3.0, 4.0), (1e-300, 1e-300), (1e300, 1e300),
+           (5e-324, 1.0), (math.inf, math.nan), (math.nan, 1.0), (-math.inf, 2.0)]
+    while len(out) < n:
+        out.append((rng.uniform(-300.0, 300.0) * 10.0 ** rng.uniform(-8.0, 0.0),
+                    rng.uniform(-300.0, 300.0) * 10.0 ** rng.uniform(-8.0, 0.0)))
+    return out
+
+
+def same(a, b):
+    return a == b or (math.isnan(a) and math.isnan(b))
+
+
+class TheLaneletDistanceEndsInGlibcsHypot(unittest.TestCase):
+    """SSv2's distance_along_lanelet ends in std::hypot(longitudinal, lateral)
+    (follow_trajectory.cpp 215), which is glibc's hypot of two; Python's math.hypot rounds
+    otherwise in the last bit for about 0.2 % of arguments (the user's ruling, 2026-12-11)."""
+
+    def test_hypot2_is_glibcs_bit_for_bit(self):
+        from scensim_batch import follow_trajectory as fta
+        libm = glibc_hypot()
+        draw = hypot_draw(200000, 21)
+        bad = [(x, y) for x, y in draw if not same(fta.hypot2(x, y), libm(x, y))]
+        self.assertEqual(bad[:5], [])
+        self.assertGreater(sum(math.hypot(x, y) != libm(x, y) for x, y in draw), 100)
+
+    def test_the_lanelet_distance_ends_in_it(self):
+        try:
+            from test_lanelet_distance_torch import _points, lane_world
+            world = lane_world()
+        except ImportError as e:
+            self.skipTest(f"no lanelet world here ({e})")
+        from unittest import mock
+        from scensim_batch import follow_trajectory as fta
+        libm = glibc_hypot()
+        calls = []
+
+        def spy(x, y):
+            calls.append((x, y))
+            return libm(x, y)
+
+        rng = random.Random(23)
+        a, b = _points(world, 6000, rng), _points(world, 6000, rng)
+        with mock.patch.object(fta, "hypot2", spy):
+            f = fta.lanelet_distance(world)
+            got = [f(p, q) for p, q in zip(a, b)]
+        self.assertGreater(len(calls), 500)
+        ends = set(libm(x, y) for x, y in calls)
+        self.assertGreater(sum(g in ends for g in got), 500)
+        self.assertGreater(sum(math.hypot(x, y) != libm(x, y) for x, y in calls), 0)
+
+
 class TheRouteIsLanelet2s(unittest.TestCase):
     """Issue 188: FollowTrajectory's route is lanelet2's (RoutingCostDistance on
     approximatedLength2d, the export's routing_length), the same router as

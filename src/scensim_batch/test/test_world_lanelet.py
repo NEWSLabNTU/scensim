@@ -193,6 +193,40 @@ class WorldTest(unittest.TestCase):
 
 
 @unittest.skipIf(torch is None, "no torch")
+def arc_world():
+    """One lanelet on a 50 m circle's arc, so a pose's offset has both components."""
+    pts = [[50.0 * math.cos(1.2 * i / 23), 50.0 * math.sin(1.2 * i / 23)] for i in range(24)]
+    return W.LaneletWorld.from_polylines({1: pts}, following={1: []}, speed_limit=10.0,
+                                         width=3.5)
+
+
+@unittest.skipIf(torch is None, "no torch")
+class TheOffsetIsToLaneletPosesRoot(unittest.TestCase):
+    """SSv2's toLaneletPose takes the offset as sqrt(getSquaredDistanceIn2D) (pose.cpp 105),
+    the root of dx * dx + dy * dy, signed by the side; Python's math.hypot rounds otherwise in
+    the last bit for many arguments (the user's ruling, 2026-12-11)."""
+
+    def test_the_offset_is_the_root_of_the_squares(self):
+        w = arc_world()
+        sp = w.spline(1)
+        rng = random.Random(29)
+        seen = differ = 0
+        for _ in range(3000):
+            s = rng.uniform(0.0, sp.length)
+            x, y, _ = sp.point(s, rng.uniform(-1.7, 1.7))
+            lp = w.lanelet_pose(x, y, sp.yaw(s) + rng.uniform(-0.3, 0.3))
+            if lp is None:
+                continue
+            seen += 1
+            px, py, _ = sp.point(lp[1])
+            dx, dy = x - px, y - py
+            root = math.sqrt(dx * dx + dy * dy)
+            self.assertEqual(abs(lp[2]), root, (x, y, lp))
+            differ += math.hypot(dx, dy) != root
+        self.assertGreater(seen, 2500)
+        self.assertGreater(differ, 50)
+
+
 class ExportFileTest(unittest.TestCase):
     def test_digest_and_format_are_checked(self):
         with tempfile.TemporaryDirectory() as d:
