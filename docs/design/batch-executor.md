@@ -761,9 +761,31 @@ runs `place` and `update` on every run, a road condition or not; without them it
 with seats holds only below the limit, where the load transfer is small (K2.4's rows).
 `test_road_wheels.py` runs a stub car through it and through a seats layer at the map point:
 the same friction and stiffness at every step, a reset and a wheel in the air included.
-Engine A keeps `applies_road` off until the GPU part: the Isaac wiring (`SlotWheels.place` before
-and `SlotWheels.update` after each substep, on every run, `reset` with the slot's), its smoke, the label raster, and the seats
-agreement on town01_wet (issue 265, GPU1).
+
+*R2's wiring and raster, built 2026-12-10* (issue 265). `core.BatchRun` hands every slot's road
+to a backend that takes it (`use_road`), the default road in a slot with no condition
+(`core.road_for_wheels`). Engine A (`PhysxVehicleBackend`) then runs `SlotWheels` as the Isaac
+world server runs its layer: `place` after every car's actuation, `update` after every car's
+sample (at its forward speed), `reset` with a slot's reset. The bars' forces go through PhysX's
+`apply_force_at_pos`. Engine A declares `applies_road`. `test_engine_a_road.py` checks the order
+over stub cars.
+
+The raster is `scensim_batch.ground_labels`, an npz with a 0.25 m grid over the map export's
+centre points and 5 m of margin, in the map frame. Each cell's ray starts 1 m above the nearest
+centre point's height and runs 3 m down. Its first hit's SimReady Q-code gives the label, and
+no hit or no ground Q-code means unlabelled. This is a wheel's view: its suspension ray starts
+at the wheel and never sees a roof or a tree (the user's ruling, 2026-12-10). The file names the
+world `<map dir>/isaac/world.yaml` gives and that file's sha256, and the env refuses another
+world. The hash covers that file, not the layers it brings in. A project names the raster under
+`ground.<map>.labels` (checked, never linked: the world server does not read it), and the env
+takes it as `ground_labels` with `map_dir`. `SlotWheels(labels=...)` puts each wheel on a
+stand-in collider carrying its cell's label, so the layer reads it as seats' wheel reads its
+collider's. `test_ground_labels.py` checks the file, the grid, the rays and a wheel on Terrain
+against a seats wheel on a Terrain collider.
+
+What runs only on Isaac (issue 265, GPU1): the export on Town01, the town01_wet smoke (each
+wheel's written friction read back) and the seats agreement on town01_wet, with cornering or
+braking so that the bars carry load.
 
 **R3, engine B.** Its tyre is Coulomb (section 5): each wheel's friction the same target
 (`peak_mu`) through its contact material, no stiffness and no past-the-peak fall, a named
