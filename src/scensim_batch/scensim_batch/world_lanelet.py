@@ -356,8 +356,9 @@ class LaneletWorld:
                 continue
             px, py, _ = sp.point(s)
             tx, ty, _ = sp.tangent(s)
-            off = math.hypot(x - px, y - py)
-            if (-ty) * (x - px) + tx * (y - py) < 0:   # the normal's side
+            dx, dy = x - px, y - py
+            off = math.sqrt(dx * dx + dy * dy)   # sqrt(getSquaredDistanceIn2D), pose.cpp 105
+            if (-ty) * dx + tx * dy < 0:   # the normal's side
                 off = -off
             return lane, s, off
         return None
