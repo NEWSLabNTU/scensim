@@ -11,9 +11,9 @@ is NaN.
 The match (nearbyLaneletIds, then toLaneletPose) and the distance: bit for bit the scalar
 port's on glibc's math, so in a subprocess with ATEN_CPU_CAPABILITY=default (torch's own
 vectorised sin, cos, atan2, acos and pow differ from libm in the last bit, as for part a): a
-small draw in CI, a large one in the gate only. The last step's hypot is pending the user's
-decision (SSv2's std::hypot, glibc's, against the scalar port's math.hypot); until then the
-torch form takes the scalar port's (py_hypot, the default), so the two agree bit for bit."""
+small draw in CI, a large one in the gate only. The offset is toLaneletPose's root of the
+squares and the last step SSv2's std::hypot of two (glibc's hypot) on both sides, the user's
+ruling of 2026-12-11."""
 import math
 import os
 import random
@@ -226,9 +226,17 @@ class BitForBit(_Compare, unittest.TestCase):
             self.skipTest(why)
         self.check(world, 4000 if LARGE else 300, 12)
 
-    def test_the_default_last_hypot_is_the_scalar_ports(self):
-        """The default LaneletDistance, bit for bit the scalar port's (its math.hypot, until the
-        user's decision on SSv2's std::hypot)."""
+    def test_torch_hypot_is_glibcs(self):
+        """The last step's torch.hypot is glibc's hypot, as the scalar port's hypot2."""
+        from test_follow_trajectory import glibc_hypot, hypot_draw, same
+        libm = glibc_hypot()
+        xs, ys = zip(*hypot_draw(200000 if LARGE else 20000, 41))
+        got = torch.hypot(torch.tensor(xs, dtype=torch.float64),
+                          torch.tensor(ys, dtype=torch.float64)).tolist()
+        self.assertEqual([(x, y) for x, y, g in zip(xs, ys, got) if not same(g, libm(x, y))], [])
+
+    def test_the_last_hypot_is_the_scalar_ports(self):
+        """LaneletDistance, bit for bit the scalar port's, its last step included."""
         from scensim_batch import follow_trajectory as fta
         from scensim_batch import lanelet_distance_torch as ldt
         w = lane_world()
@@ -243,7 +251,7 @@ class BitForBit(_Compare, unittest.TestCase):
 
 def _expected():
     """The subprocess's tally: test_on_town01 skips where the Town01 map is not fetched (CI)."""
-    return "4 passed" if town01_world()[0] is not None else "3 passed, 1 skipped"
+    return "5 passed" if town01_world()[0] is not None else "4 passed, 1 skipped"
 
 
 def _subprocess(test, size):

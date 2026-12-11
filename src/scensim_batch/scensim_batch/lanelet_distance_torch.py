@@ -136,8 +136,8 @@ def _split(x):
 
 def py_hypot(x, y):
     """Python 3.10's math.hypot(x, y) (mathmodule.c's vector_norm of two, the scaled sum of
-    squares with its compensation and one correction step), which world_lanelet's offset and
-    distances call; finite arguments (a lanelet's geometry)."""
+    squares with its compensation and one correction step), which world_lanelet's polygon
+    distance calls; finite arguments (a lanelet's geometry)."""
     ax, ay = x.abs(), y.abs()
     mx = torch.maximum(ax, ay)
     e = ((mx.view(torch.int64) >> 52) & 0x7ff) - 1022            # frexp's exponent
@@ -534,8 +534,9 @@ def lanelet_pose(g, lanes, x, y, yaw, threshold=MATCHING_DISTANCE):
     rel = _wrap(W - torch.atan2(tgy, tgx)).abs()
     gate = (YAW_THRESHOLD < rel) & (rel < _YAW_HI)
     ok = found & ~gate
-    off = py_hypot(X - px, Y - py)
-    off = torch.where((-tgy) * (X - px) + tgx * (Y - py) < 0, -off, off)
+    dX, dY = X - px, Y - py
+    off = torch.sqrt(dX * dX + dY * dY)     # sqrt(getSquaredDistanceIn2D), pose.cpp 105
+    off = torch.where((-tgy) * dX + tgx * dY < 0, -off, off)
     L = ok.shape[1]
     col = torch.arange(L, device=x.device)
     first = torch.where(ok, col, torch.full_like(col, L)).min(-1).values
@@ -560,17 +561,15 @@ def match(g, x, y, yaw, crosswalk, chunk=1024):
 
 class LaneletDistance:
     """follow_trajectory.lanelet_distance in torch, a Rows `distance`: per row its kind's
-    crosswalk flag (`set(r, kind)`); `hypot` the last step's: the scalar port's math.hypot
-    (py_hypot), so both engines and the scalar port agree bit for bit. SSv2 calls std::hypot
-    (glibc's, torch.hypot), 1 ulp off math.hypot for about 0.2 % of arguments; which form both
-    take is pending the user's decision (133, 2026-12-11)."""
+    crosswalk flag (`set(r, kind)`). The last step is SSv2's std::hypot of two, glibc's
+    hypot: torch.hypot, which calls it on ATEN_CPU_CAPABILITY=default (the scalar port's
+    follow_trajectory.hypot2 calls it through ctypes)."""
 
-    def __init__(self, world, b, device=None, hypot=None):
+    def __init__(self, world, b, device=None):
         self.tables = RouteTables.of(world)
         self.geometry = Geometry.of(world)
         self.device = device
         self.crosswalk = torch.zeros(b, dtype=torch.bool, device=device)
-        self.hypot = hypot or py_hypot
         self._dev = {}
 
     def set(self, r, kind):
@@ -607,6 +606,6 @@ class LaneletDistance:
         good = fh & th & (fok | bok) & ~(lon < 0.0) & ~torch.isnan(lat)
         d = b - a
         euclid = hypot3(d[:, 0], d[:, 1], d[:, 2])
-        out = torch.where(good, self.hypot(torch.where(good, lon, euclid),
-                                           torch.where(good, lat, euclid)), euclid)
+        out = torch.where(good, torch.hypot(torch.where(good, lon, euclid),
+                                            torch.where(good, lat, euclid)), euclid)
         return out.reshape(shape)
