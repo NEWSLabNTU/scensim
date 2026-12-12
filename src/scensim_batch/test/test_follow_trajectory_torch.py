@@ -18,7 +18,6 @@ import math
 import os
 import random
 import re
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -32,6 +31,7 @@ try:
 except ImportError:     # pragma: no cover - the gate's lanes all have torch
     torch = None
 
+import subtest  # noqa: E402
 from test_follow_trajectory import FIXTURE, town01_world  # noqa: E402
 
 DT = 0.05
@@ -176,12 +176,11 @@ class TheTorchFormHoldsTheScalarPort(unittest.TestCase):
         """The seeded random polylines, bit for bit, in a subprocess on glibc's math."""
         if EXACT:
             self.skipTest("this is that subprocess")
-        env = dict(os.environ, SCENSIM_FTT_EXACT="1", ATEN_CPU_CAPABILITY="default")
-        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                            f"{__file__}::BitForBitOnGlibcMath"], env=env, cwd=str(HERE),
-                           capture_output=True, text=True, timeout=1200)
-        self.assertEqual(p.returncode, 0, p.stdout[-6000:] + p.stderr[-2000:])
-        self.assertIn("passed", p.stdout.splitlines()[-1])
+        subtest.skip_unless_glibc_exact(self)
+        r = subtest.run([f"{Path(__file__).stem}.BitForBitOnGlibcMath"], cwd=HERE,
+                        timeout=1200, SCENSIM_FTT_EXACT="1", ATEN_CPU_CAPABILITY="default")
+        self.assertTrue(r.ok, r.output[-8000:])
+        self.assertGreater(r.passed, 0, r.output[-8000:])
 
     def test_vertices_closer_than_a_step_are_passed_in_one(self):
         """Several vertices within one step's travel: makeUpdatedStatus discards each and

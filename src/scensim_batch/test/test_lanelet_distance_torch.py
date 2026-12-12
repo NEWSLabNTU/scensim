@@ -17,7 +17,6 @@ ruling of 2026-12-11."""
 import math
 import os
 import random
-import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -31,6 +30,7 @@ try:
 except ImportError:     # pragma: no cover - the gate's lanes all have torch
     torch = None
 
+import subtest  # noqa: E402
 from test_follow_trajectory import town01_world  # noqa: E402
 
 ON_CI = os.environ.get("GITHUB_ACTIONS") == "true"
@@ -250,17 +250,19 @@ class BitForBit(_Compare, unittest.TestCase):
 
 
 def _expected():
-    """The subprocess's tally: test_on_town01 skips where the Town01 map is not fetched (CI)."""
-    return "5 passed" if town01_world()[0] is not None else "4 passed, 1 skipped"
+    """The subprocess's tally, (ran, skipped): test_on_town01 skips where the Town01 map is not
+    fetched (CI)."""
+    return (5, 0) if town01_world()[0] is not None else (5, 1)
 
 
 def _subprocess(test, size):
-    env = dict(os.environ, SCENSIM_LDT_EXACT=size, ATEN_CPU_CAPABILITY="default")
-    p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-rs",
-                        f"{__file__}::BitForBit"], env=env, cwd=str(HERE),
-                       capture_output=True, text=True, timeout=3600)
-    test.assertEqual(p.returncode, 0, p.stdout[-4000:] + p.stderr[-2000:])
-    return p.stdout
+    """BitForBit under unittest (subtest), with SCENSIM_LDT_EXACT=size; its (ran, skipped).
+    In Isaac's Python, skipped where torch's default-capability math is not glibc's."""
+    subtest.skip_unless_glibc_exact(test)
+    r = subtest.run([f"{Path(__file__).stem}.BitForBit"], cwd=HERE, timeout=3600,
+                    SCENSIM_LDT_EXACT=size, ATEN_CPU_CAPABILITY="default")
+    test.assertTrue(r.ok, r.output[-6000:])
+    return r.ran, r.skipped
 
 
 @unittest.skipIf(torch is None, "torch is not importable here")
@@ -270,13 +272,13 @@ class TheMatchOnGlibcMath(unittest.TestCase):
     def test_a_small_draw(self):
         if EXACT:
             self.skipTest("this is that subprocess")
-        self.assertIn(_expected(), _subprocess(self, "small"))
+        self.assertEqual(_subprocess(self, "small"), _expected())
 
     @unittest.skipIf(ON_CI, GATE_ONLY)
     def test_a_large_draw(self):
         if EXACT:
             self.skipTest("this is that subprocess")
-        self.assertIn(_expected(), _subprocess(self, "large"))
+        self.assertEqual(_subprocess(self, "large"), _expected())
 
 
 if __name__ == "__main__":
