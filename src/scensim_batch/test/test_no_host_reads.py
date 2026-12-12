@@ -16,7 +16,6 @@ every vehicle reached its target (npc.running_distance, batch-executor.md's 2.5 
 for cs2)."""
 import contextlib
 import os
-import subprocess
 import sys
 import traceback
 import unittest
@@ -26,6 +25,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
 sys.path.insert(0, str(HERE))
+
+import subtest  # noqa: E402
 
 try:
     import torch
@@ -147,13 +148,14 @@ class InASubprocess(unittest.TestCase):
     def test_the_guarded_tests_pass(self):
         if GUARDED:
             self.skipTest("this is that subprocess")
-        env = dict(os.environ, SCENSIM_NO_HOST_READS="1")
-        p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                            "-rs", __file__], env=env, cwd=str(HERE), capture_output=True,
-                           text=True, timeout=1200)
-        self.assertEqual(p.returncode, 0, p.stdout[-6000:] + p.stderr[-2000:])
-        last = p.stdout.strip().splitlines()[-1]
-        self.assertIn("3 passed", last)
+        from test_follow_trajectory import town01_world
+        r = subtest.run([Path(__file__).stem], cwd=HERE, timeout=1200,
+                        SCENSIM_NO_HOST_READS="1")
+        self.assertTrue(r.ok, r.output[-8000:])
+        # (ran, skipped): this test skips there; the lanelet one too where Town01's map cannot
+        # be exported (no python3 lanelet2: Isaac's Python, CI)
+        self.assertEqual((r.ran, r.skipped), (4, 1 if town01_world()[0] is not None else 2),
+                         r.output[-8000:])
 
 
 @unittest.skipUnless(torch is not None and GUARDED, "run by InASubprocess")
