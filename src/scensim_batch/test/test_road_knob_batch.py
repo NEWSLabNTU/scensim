@@ -14,8 +14,6 @@ SRC = HERE.parents[1]
 REPO = SRC.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(SRC / "scensim_sampler"))
-sys.path.insert(0, str(SRC / "scensim"))
 sys.path.insert(0, str(SRC / "sim_vehicle_ecu"))
 ISAAC_WORLD = SRC / "scensim_isaac_world"
 for p in (ISAAC_WORLD / "deps" / "scensim_world_protocol" / "scensim_world_server", ISAAC_WORLD):

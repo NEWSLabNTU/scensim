@@ -1,9 +1,6 @@
 """scensim #198 PR 7 (B1): the line of a `scensim.fault` CustomCommandAction, read in one place
 for seats (`scensim.fault`, the command SSv2 runs) and the batch (scensim_batch's storyboard)."""
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import fault_line  # noqa: E402
 

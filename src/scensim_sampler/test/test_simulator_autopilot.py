@@ -9,7 +9,6 @@ scenario's success judge (npc_autopilot_stopped, SpeedCondition < 0.05) would ne
 refused by name: a batch has no simulator traffic. Compile's refusal (A2) is tested with
 scensim_batch (test_compile_simulator_autopilot.py), where torch is importable.
 """
-import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -17,7 +16,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path.insert(0, str(HERE.parent))
 
 from scensim_sampler import subset  # noqa: E402
 

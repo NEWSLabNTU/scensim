@@ -1,12 +1,10 @@
 """Knob profiles in a scenario (092 K9): the binding's grammar, its parameters, and the per-draw
 check that the breakpoints increase."""
 import shutil
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import Sampler, SpecError  # noqa: E402
 from scensim_sampler import profiles as P  # noqa: E402

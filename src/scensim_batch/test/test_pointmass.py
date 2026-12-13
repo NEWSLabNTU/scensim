@@ -11,9 +11,7 @@ HERE = Path(__file__).resolve().parent
 # issue 204: search_run runs aeb_ttc on the walker's true box, a debug run (#225)
 DEBUG = HERE / "data" / "batch_debug"
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
 sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
-sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE.parents[1] / "scensim_launch" / "scripts"))
 sys.path.insert(0, str(HERE))
 

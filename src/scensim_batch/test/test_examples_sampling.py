@@ -16,7 +16,6 @@ DEBUG = HERE / "data" / "batch_debug"
 SRC = HERE.parents[1]
 SAMPLING = SRC / "scensim_examples" / "sampling"
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(SRC / "scensim_sampler"))
 for p in ("sim_vehicle_ecu", "scensim"):
     sys.path.insert(0, str(SRC / p))
 

@@ -20,8 +20,6 @@ HERE = Path(__file__).resolve().parent
 SRC = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(SRC / "scensim_sampler"))
-sys.path.insert(0, str(SRC / "scensim"))
 sys.path.insert(0, str(SRC / "sim_vehicle_ecu"))
 
 try:

@@ -1,12 +1,9 @@
 """The restricted expression, and the distributions: moments, truncation, densities."""
 import math
-import sys
 import unittest
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import dist  # noqa: E402
 from scensim_sampler.dist import SpecError  # noqa: E402

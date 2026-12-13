@@ -1,12 +1,10 @@
 """Issue 131: a scensim FileHeader property names a parameter as param:<name>; a $ there is
 refused by name with the form to write (OpenSCENARIO evaluates a FileHeader property before the
 parameters exist, so SSv2's preprocessor failed on it)."""
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler.bindings import BindingError, internal, written  # noqa: E402
 from scensim_sampler.xosc import Scenario, SpecError  # noqa: E402

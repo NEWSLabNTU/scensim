@@ -10,6 +10,11 @@
 # file's one line, "NOT RUN: ...", which `just test` repeats as its last line; exit 0, so a host
 # without Isaac still gates. When it runs, the status says how many tests ran; a failing suite
 # fails the lane (its exit status), with "FAILED" in the status.
+# PYTHONPATH is isaac_env.sh's (aib, the world server shell, the car's packages) with this
+# repository's own packages the suites import, src/scensim and src/scensim_sampler, put first
+# (issue 295): isaac_env.sh is scensim_isaac_world's and knows no repository around it (roadmap
+# 051), and before this they came only from test modules' sys.path inserts, which leak across
+# one discover process, so the batch suite passed or failed by discovery order.
 set -uo pipefail
 status=${1:?usage: scripts/isaac_lane.sh <status file>}
 LANE="the Isaac-Python lane (scensim_isaac_world, scensim_sampler, scensim_batch in Isaac's own Python)"
@@ -42,9 +47,10 @@ done
 env -i "${pass[@]}" bash -c '
     set -e
     source src/scensim_isaac_world/scripts/isaac_env.sh
+    export PYTHONPATH="$PWD/src/scensim:$PWD/src/scensim_sampler${PYTHONPATH:+:$PYTHONPATH}"
     PYTHONNOUSERSITE=1 python3 -c "import numpy, torch; print(\"numpy (Isaac):\", numpy.__version__, numpy.__file__ + \"; torch threads\", torch.get_num_threads())"
     PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_isaac_world/test
-    PYTHONNOUSERSITE=1 PYTHONPATH=src/scensim_sampler python3 -m unittest discover -s src/scensim_sampler/test
+    PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_sampler/test
     PYTHONNOUSERSITE=1 python3 -m unittest discover -s src/scensim_batch/test
 ' 2>&1 | tee "$log"
 rc=${PIPESTATUS[0]}

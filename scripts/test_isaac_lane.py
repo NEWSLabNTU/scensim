@@ -8,6 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LANE = ROOT / "scripts" / "isaac_lane.sh"
 SUITES = ["src/scensim_isaac_world/test", "src/scensim_sampler/test", "src/scensim_batch/test"]
+# What the lane puts first on isaac_env.sh's PYTHONPATH (issue 295): scensim's own packages the
+# batch and sampler suites import, which isaac_env.sh (scensim_isaac_world's, unaware of this
+# repository; roadmap 051) does not carry
+LANE_PATH = [ROOT / "src" / "scensim", ROOT / "src" / "scensim_sampler"]
 
 
 def run(tmp_path, isaac_root):
@@ -108,7 +112,7 @@ def _test_module_imports(path, test_dirs=None):
             names.update(a.name.split(".")[0] for a in node.names)
         elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
             names.add(node.module.split(".")[0])
-    dirs = _sys_path_dirs(path)
+    dirs = _sys_path_dirs(path) + LANE_PATH
     out = []
     for n in sorted(names):
         for d in dirs:
@@ -150,6 +154,7 @@ def stub_install(root, record):
     py = bin_ / "python3"
     py.write_text("#!/bin/bash\n"
                   f'echo "${{OMP_NUM_THREADS-unset}} ${{MKL_NUM_THREADS-unset}}" >> "{record}"\n'
+                  f'echo "$PYTHONPATH" >> "{record}.pythonpath"\n'
                   'case "$*" in *unittest*) printf "Ran 1 test in 0.001s\\n\\nOK\\n" >&2 ;; esac\n')
     py.chmod(0o755)
     (root / "venv" / "bin").mkdir(parents=True)
@@ -171,3 +176,48 @@ def test_the_lane_passes_the_thread_cap_through_its_clean_environment(tmp_path):
     assert status.read_text().startswith("Isaac-Python lane: ran (3 tests in 3 suites, OK)")
     lines = record.read_text().split("\n")
     assert [x for x in lines if x] == ["3 2"] * 4    # the numpy line and the three suites
+
+
+def test_the_lane_puts_scensims_packages_before_isaac_envs_path_in_every_suite(tmp_path):
+    """Issue 295: src/scensim and src/scensim_sampler came only from test modules' sys.path
+    inserts, which leak across one discover process, so the batch suite passed or failed by
+    discovery order. The lane now prepends them to isaac_env.sh's PYTHONPATH for every suite,
+    and never replaces that path (the sampler suite's PYTHONPATH=src/scensim_sampler did,
+    dropping aib and the world server shell)."""
+    record = tmp_path / "threads"
+    stub_install(tmp_path / "isaac", record)
+    env = {"HOME": os.environ.get("HOME", "/tmp"), "USER": os.environ.get("USER", "u"),
+           "PATH": "/usr/bin:/bin", "ISAAC_ROOT": str(tmp_path / "isaac")}
+    status = tmp_path / "status"
+    p = subprocess.run(["bash", str(LANE), str(status)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert p.returncode == 0, p.stdout + p.stderr
+    paths = [x for x in Path(f"{record}.pythonpath").read_text().split("\n") if x]
+    assert len(paths) == 4, paths        # the numpy line and the three suites
+    head = ":".join(str(d) for d in LANE_PATH) + ":"
+    aib = str(ROOT / "src" / "scensim_isaac_world" / "deps" / "autoware_isaac_bridge" / "src" / "aib")
+    for pp in paths:
+        assert pp.startswith(head), pp
+        assert aib in pp.split(":"), pp
+
+
+def test_no_batch_or_sampler_test_inserts_a_package_the_lane_provides():
+    """Issue 295: with the lane carrying them, a batch or sampler test module that put
+    src/scensim or src/scensim_sampler on sys.path itself would bring the order dependence
+    back. Sibling (HERE) and other packages' inserts stay: single-file runs use them."""
+    bad = []
+    for d in ("src/scensim_sampler/test", "src/scensim_batch/test"):
+        for f in sorted((ROOT / d).glob("*.py")):
+            for x in _sys_path_dirs(f)[1:]:
+                if x in LANE_PATH:
+                    bad.append(f"{f.relative_to(ROOT)}: {x.relative_to(ROOT)}")
+    assert bad == []
+
+
+def test_the_gpu_tests_isaac_suite_carries_the_same_path():
+    """Issue 295: gpu_test.sh's isaac suite (test_device.py, which imports test_core) runs in the
+    same clean Isaac environment, so it prepends the same packages, with the lane's own line."""
+    line = ('export PYTHONPATH="$PWD/src/scensim:$PWD/src/scensim_sampler'
+            '${PYTHONPATH:+:$PYTHONPATH}"')
+    assert line in LANE.read_text()
+    assert line in (ROOT / "scripts" / "gpu_test.sh").read_text()
