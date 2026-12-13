@@ -292,7 +292,8 @@ Inside an implemented row, some attribute forms are refused by name too, as "...
 executor pending)" from `scensim_batch.compile`: a freespace distance other than a
 RelativeDistanceCondition's in entity coordinates, a routing algorithm, a
 lane coordinate system on a world adapter without `lane_st`, a speed, acceleration or relative
-speed condition with a `direction`, a continuous RelativeTargetSpeed, a SpeedAction on the ego
+speed condition with a `direction`, a continuous RelativeTargetSpeed other than a step with a
+delta (batch-executor.md section 20), a SpeedAction on the ego
 or on a prop, a story-time TeleportAction, an event priority `skip` (SSv2 leaves it
 unimplemented), `selectTriggeringEntities`, a StoryboardElementState other than the standby,
 running and complete states and the start, end and stop transitions.
