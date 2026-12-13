@@ -521,11 +521,6 @@ Each plain and delta interval cost 0.01 to 0.03 ms.
 - **An exact P(cell) for more forms** (roadmap 092 K7): mixture groups (a multivariate CDF),
   expressions over several continuous variables, and a declared `bins` form if a scenario needs
   one the interval-chain parser refuses.
-- **A search's fresh stage's estimand.** Its plain mean(w f) with `search.normaliser` estimates
-  the joint P(failure and c) or the conditional P(failure | c), depending on whether that
-  normaliser is the ratio against the full base or against the base conditioned on the cell,
-  which section 10 does not say. Labelling it needs a closed-form case (one categorical cell
-  variable, a known P(c)) whose expected value tells the two apart, worked first (139's review).
 
 ## 10. The search (purpose B)
 
@@ -576,3 +571,16 @@ biased. A searched variable is a normal, log-normal, uniform (searched as a norm
 range) or categorical with constant parameters; a latent, grouped, conditional or other
 variable is refused by name. The parameters are fixed: rho 0.1, alpha 0.7, beta 0.1, at most 20
 generations, a categorical floor of 0.01.
+
+**What the rate estimates** (issue 311, 2026-12-13). `search.normaliser` is Z_q / Z_b, Z_b the
+acceptance of the full base under the spec's knobs and constraints, never conditioned on the cell,
+so the weight times it is the exact ratio base / q. The fresh stage's plain mean(w f) therefore
+estimates the joint, P(failure and cell) under the base, and the fallback's k / n of base draws
+estimates the same. The search report says so (`estimand`, with `estimand_note`), and so does
+coverage's fresh-stage row. The two estimands differ only for a cell of base mass below 1. A cell
+whose attributes are fixed (a value, or a knob on a parameter no variable draws) has mass 1, and
+there the joint is also P(failure | cell). A cell a drawn variable sets is refused as more than
+one cell in a generation (`test_search_estimand.py`: a categorical cell variable with P(wet) =
+0.3, searched or not) unless every draw happens to land in it, and the joint is still what is
+estimated then. The label is for reporting only: search never counts toward a claim
+(testing-framework.md), and the claim path reads no search or coverage output.
