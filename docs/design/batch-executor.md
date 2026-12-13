@@ -713,9 +713,21 @@ callers, as `scensim_batch.follow_trajectory` is SSv2's.
 
 - A `RoadCondition` in the Init or a Story's `EnvironmentAction` compiles per slot (its
   parameters per slot, as any value), checked by `surfaces.road_condition` against the slot's
-  surface map: the map's own (none on Town01: every wheel on the reference class) or the one
-  `scensim.surface_map` names, from the testbench's `ground.<map>.surface_maps` (compile's
-  `surface_maps`). Its problems are a CompileError, as the world server's are a refused run.
+  surface map: the world's own or the one `scensim.surface_map` names. Its problems are a
+  CompileError, as the world server's are a refused run.
+- The maps are the ones a seats run of the same project runs on (issue 300).
+  `compile_scenario(..., project=)` resolves them as `scensim.zones.find_map` does:
+  - The world's own map is `ground.<map>.surfaces`, else the map directory's `surfaces.yaml`.
+    With neither, there is none (every wheel on the reference class), which is Town01's own
+    case.
+  - A named map is `ground.<map>.surface_maps.<name>`, else the map directory's
+    `surfaces/<name>.yaml`.
+  - The world server loads its own map at world start, so the batch's road is on it from
+    step 0, whether or not the scenario sets a RoadCondition. The rules below then hold on it:
+    an engine that does not apply the road refuses the run, and a soil zone in it is batch
+    pending.
+  - Without a project, the named maps are compile's `surface_maps` and there is no map of the
+    world's own. A project and `surface_maps` together are refused as two writers.
 - `BatchRun.road`: per slot the condition in force (`surfaces.RoadCondition`, the map with its
   zone overrides), the Init's before step 0, a Story's from the tick its action starts
   (`RoadConditionAction`, an Instant: it ends as it starts, as in SSv2). A condition is the whole
