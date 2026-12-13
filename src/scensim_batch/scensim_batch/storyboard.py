@@ -1171,6 +1171,38 @@ class SpeedAction(Action):
         self.done = self.done | (mask & self.reached.all(-1))
 
 
+class ContinuousRelativeSpeed(Instant):
+    """A step SpeedAction to a continuous RelativeTargetSpeed with a delta, on default vehicles
+    (`actors`: their columns in BatchRun.vehicles); SSv2 at f8f3a1a43. start: requestSpeedChange
+    (relative, continuous) appends the continuous LINEAR_VELOCITY job, which leaves
+    target_speed_ as it is now (entity_base.cpp 513-553), then setLinearVelocity(the
+    reference's speed + delta) (STEP, 344-397 and 400-447). The job (BatchRun.velocity_job,
+    kind 3) sets target_speed_ each POST_UPDATE from the reference's start-of-frame speed; it
+    ends only when a later SpeedAction's job replaces it (job_list.cpp 22-32), since a
+    reference that may be absent is refused when compiled. The action ends as it starts:
+    endsImmediately is checked before the continuous target's lack of a regular ending
+    (speed_action.cpp 48-109)."""
+
+    def __init__(self, n, actors, entity_cols, ref, delta):
+        super().__init__(n)
+        self.actors, self.cols = actors, entity_cols
+        self.ref, self.delta = ref, delta
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        run = sb.ctx.run
+        veh = run.vehicles
+        n, d = veh.v.shape
+        speed = sb.ctx.col("v", self.ref).to(torch.float64) + self.delta
+        for a in self.actors:
+            m = go[:, None] & (torch.arange(d) == a)[None, :]
+            if not sb._some(m):
+                continue
+            run.velocity_job(m, 3, ref=torch.full((n, d), self.ref, dtype=torch.int64),
+                             delta=self.delta[:, None].expand(n, d).clone())
+            veh.v = torch.where(m, speed[:, None].expand(n, d), veh.v)
+
+
 class SpeedProfileAction(Action):
     """SSv2's SpeedProfileAction on default vehicles (`actors`: their columns in
     BatchRun.vehicles), op for op in float64. start applies the first entry; each tick run
@@ -1834,14 +1866,21 @@ class _Compiler:
             speed = P.floats(ab.get("value"), here + "/.../AbsoluteTargetSpeed@value")
             target = lambda ctx: speed                       # noqa: E731
         elif rel is not None:
-            if str(rel.get("continuous")).lower() == "true":
-                raise _pending(here, "a continuous RelativeTargetSpeed")
             ref = i.index(rel.get("entityRef"), here)
             self._present_ref(ref, here, "a RelativeTargetSpeed")
             val = P.floats(rel.get("value"), here + "/.../RelativeTargetSpeed@value")
             kind = rel.get("speedTargetValueType")
             if kind not in ("delta", "factor"):
                 raise StoryboardError(f"{here}: speedTargetValueType {kind!r}")
+            if str(rel.get("continuous")).lower() == "true":
+                # ported: the step with a delta, every continuous one our scenarios hold
+                if shape != "step":
+                    raise _pending(here, f"a continuous RelativeTargetSpeed with dynamicsShape "
+                                         f"{shape}")
+                if kind != "delta":
+                    raise _pending(here, "a continuous RelativeTargetSpeed with "
+                                         "speedTargetValueType factor")
+                return ContinuousRelativeSpeed(self.n, cols, actors, ref, val)
             target = ((lambda ctx: ctx.col("v", ref) + val) if kind == "delta"
                       else (lambda ctx: ctx.col("v", ref) * val))
         else:
