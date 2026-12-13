@@ -18,8 +18,7 @@ ending only the slot it happens in (outcome "error", Storyboard.errors naming it
   (`stopEntity`), on one it walks the lane (scensim issue 308, `ped_lane`: matched once, then
   moved along its lanelets; its speed, status acceleration and status time carry into a
   trajectory that starts after). On or off is SSv2's lanelet match of its pose, crosswalks
-  included. The scalar engine runs it; the torch engines still end the slot on a pedestrian on
-  a lanelet (PEDESTRIAN_NOT_PORTED) until their rows run it (issue 308's torch half). A
+  included. The scalar engine runs `ped_lane`, the torch engines `ped_lane_torch`. A
   pedestrian not added yet, or deleted, has no behaviour (issue 307);
 - an error SSv2 itself raises in the action (an arrival time it cannot keep, a controller
   error) ends the slot the same way, with SSv2's message: SSv2 ends the scenario with it;
@@ -58,9 +57,6 @@ from . import ped_speed
 
 ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 drives a vehicle "
                     "on at its target speed once its trajectory ends; not ported)")
-PEDESTRIAN_NOT_PORTED = ("a pedestrian's lane following (SSv2 walks a pedestrian on a lanelet "
-                         "along it at its target speed outside a FollowTrajectoryAction; not "
-                         "ported)")
 
 
 def _clamped_constraints(performance):

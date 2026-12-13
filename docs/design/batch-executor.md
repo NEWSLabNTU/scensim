@@ -1519,10 +1519,8 @@ yet added, or deleted, has no behaviour in SSv2, so the batch does not check it:
 the tour's slot ended at step 0 on `p_west_ego`, whose add position is on lanelet 25678, before it
 was added. A pedestrian whose trajectory ended on a lanelet (crosswalks included) ends its slot by
 name, from the update after the evaluation that completes the action, as a vehicle with a target
-speed does (`ROUTE_NOT_PORTED`); before, it held silently. Both are interim, until issue 308 ports
-a pedestrian's lane following (the user's ruling of 2026-12-13): SSv2 walks such a pedestrian on.
-The tour needs it: `p_west_ego` and `p_bottom` are added on a lanelet and start their walk 0.5 s
-later. Tests: `test_pedestrian_presence.py`, on the three engines.
+speed does (`ROUTE_NOT_PORTED`); before, it held silently. Issue 308 (section 21) replaces that
+error with SSv2's lane following. Tests: `test_pedestrian_presence.py`, on the three engines.
 
 ## 20. A continuous RelativeTargetSpeed (092 K2.3; issue #304, #67's port 2; built 2026-12-13)
 
@@ -1548,3 +1546,65 @@ town01_motorbike_body).
   and a factor are refused as "batch executor pending".
 - **Sync.** The kind 3 job's update reads `vjob == 3` on the host each step, as
   SpeedProfileAction's follow mode does, so a run with one is not sync-free.
+
+## 21. A pedestrian's lane following (issue 308; built 2026-12-13)
+
+A default pedestrian outside its FollowTrajectoryAction runs SSv2's FollowLane. Before issue 308
+the batch ended the slot by name when such a pedestrian stood on a lanelet. The user ruled on
+2026-12-13 to port it with SSv2's quirks and to keep town01_tour as written; `p_west_ego` and
+`p_bottom` are added on a lanelet and start their walk 0.5 s later.
+
+What SSv2 does (scenario_simulator_v2 at the fork's pin, f8f3a1a43; the lines are in
+`ped_lane.py`'s docstring):
+- **The route.** PedestrianEntity::onUpdate hands the behaviour the route planner's lanelets
+  before every update. With no waypoints that is followingLanelets(lane, 100) on the
+  vehicle-with-road-shoulder graph. The route requestFollowTrajectory sets is overwritten there,
+  so it never reaches FollowLane.
+- **The target speed.** The SpeedAction's target, else the lowest speed limit of the following
+  lanelets within clamp(5 v, 20, 50) m, taken again every tick. A pedestrian with no target on a
+  road heads for the road's limit (11.17 m/s on lanelet 10281); on a walkway, whose limit in
+  Town01's export is 0, it stands.
+- **The step.** getDynamicStates on the behaviour's constraints: the message's 10 / 3 / 10 / 3
+  until issue 299's jobs reset them. The lanelet pose moves (v1 + v) / 2 dt along the route
+  (alongLaneletPose, else clamped to the end of the road). The map pose is toMapPose: the
+  spline's point at s with the offset, its yaw the tangent's plus the pedestrian's own relative
+  yaw, so one facing against its lane still moves along it. The status time becomes
+  current + dt.
+- **No re-match.** The lanelet pose stays valid, so a lane-following pedestrian is never matched
+  to the map again and never leaves its lanelet.
+- **The end of its lanelets.** With one following lanelet and s at its length, it stops where it
+  is and skips the jobs' POST_UPDATE.
+- **Obstacle detection** is off by default (`pedestrian_ignore_see_around` "blind").
+- **Off every lanelet** it holds (stopEntity), as before.
+
+In the batch:
+- **`ped_lane`** is the scalar step, one pedestrian, on the host. The scalar engine runs it per
+  slot and pedestrian.
+- **`ped_lane_torch`** is the torch engines' form (241), held to it. Its map tables are built
+  once per map: each lanelet's following chain, followers, lengths and speed limits. On the
+  sync-free engine the match runs every update and the walk's loop runs to a bound, past which
+  `check()` raises.
+- **When a pedestrian is matched:** once after a reset or its add, and where its action ended, in
+  the update after the evaluation that completes it.
+- **What carries into a trajectory, and out of one:** its speed, status acceleration and status
+  time. An action's start takes the status acceleration always: a linear SpeedAction's or the
+  lane following's.
+- **What may surprise.** toMapPose puts even a standing pedestrian on its spline's projection
+  (0.5 mm from its spawn on 25678). A walkway pedestrian waiting for its walk starts that walk
+  from the current time, not from the 0.0 a held pedestrian keeps (issue 225).
+- **Unchanged.** A held pedestrian keeps its speed and status acceleration. SSv2's stopEntity
+  zeroes them, which matters only for a SpeedAction on a held pedestrian followed by a
+  trajectory in a later evaluation.
+- **#51, #225 and k23** stay bit for bit the same on the three engines.
+
+**Tests** (`test_pedestrian_lane_following.py`). The reference is transcribed from the lines
+above, on the batch's LaneletWorld and `npc.dynamic_states`. The batch matches it within 1e-9 on
+the three engines:
+- l1: a road with no target;
+- l2: a step target;
+- l3: facing against the lane;
+- l4: a walkway, standing, then a trajectory from the current time;
+- l5: the end of its lanelets;
+- l6: lane following after a trajectory that ends on a lanelet.
+`test_pedestrian_presence.py`'s a1 and b1 expect lane following. The agreement with SSv2 itself
+is a seats run on Town01, its predictions written before the run.

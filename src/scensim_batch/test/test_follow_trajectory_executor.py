@@ -200,15 +200,15 @@ class WhatIsRefusedEndsItsSlot(unittest.TestCase):
                       run.storyboard.errors[1])
         self.assertNotIn(0, run.storyboard.errors)
 
-    def test_a_pedestrian_on_a_lanelet_outside_its_trajectory_is_an_error(self):
-        """A pedestrian on a lanelet follows it (pedestrian follow_lane_action.cpp 186-196): not
-        ported. The walker started in the road at (245, -129.5) instead of on the kerb."""
+    def test_a_pedestrian_on_a_lanelet_outside_its_trajectory_lane_follows(self):
+        """A pedestrian on a lanelet follows it (pedestrian follow_lane_action.cpp 186-196;
+        ported by issue 308, test_pedestrian_lane_following holds the walk): no error. The
+        walker started in the road at (245, -129.5) instead of on the kerb."""
         old = '<WorldPosition x="245.00" y="-134.00" z="0.00" h="1.5708" p="0" r="0" />'
         text = XOSC.read_text().replace(         # the first: its Init teleport, not a vertex
             old, '<WorldPosition x="245.00" y="-129.50" z="0.00" h="3.14115" p="0" r="0" />', 1)
         _, run, _ = run_k23(self.world, self.write(text), steps=10)
-        self.assertEqual(run.outcome(), ["error"])
-        self.assertIn("a pedestrian's lane following", run.storyboard.errors[0])
+        self.assertEqual(run.storyboard.errors, {})
 
 
 
