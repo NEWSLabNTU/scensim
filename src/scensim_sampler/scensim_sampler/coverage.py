@@ -311,7 +311,9 @@ def _rate(rows, failure):
                 "interval_method": e["interval_method"], "weighted": True,
                 "n_eff": e["n_eff"], "n_eff_share": e["n_eff"] / n,
                 "heavy_weights": e["n_eff"] / n < HEAVY,
-                "proposal": next(iter(props))[0], "approximate": True}
+                "proposal": next(iter(props))[0], "approximate": True,
+                # search.normaliser is against the full base: the joint (issue 311)
+                "estimand": JOINT}
     lw = [float(r["log_weight"]) for r, _ in rows]
     top = max(lw)
     w = [math.exp(x - top) for x in lw]   # in log space: a small weight does not underflow
