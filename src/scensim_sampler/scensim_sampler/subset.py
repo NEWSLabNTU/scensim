@@ -175,6 +175,30 @@ LAYOUT_KNOB_POLICY = (SEATS, "a prop layout under a batched policy: its props ar
                              "nothing a sensor sees (issue 245); run it on seats")
 
 
+# issue 301: a knob whose testbench values set zones of the surface map (`{zones: {...}}`, or
+# nothing), carried per slot in its Init road condition as seats writes them (scensim.zones)
+ZONE_KNOB = (BATCH, "zones of the surface map, per slot in the Init road condition (issue 301)")
+
+
+def is_zone_knob(decl) -> bool:
+    """Whether a testbench knob declaration (world.knobs.<knob>) sets zones: not a profile, and
+    every value nothing or exactly `{zones: {...}}`, one at least zones."""
+    if not isinstance(decl, dict) or decl.get("profile") is True:
+        return False
+    values = decl.get("values")
+    if not isinstance(values, dict) or not values:
+        return False
+    named = 0
+    for m in values.values():
+        if m is None:
+            continue
+        if not (isinstance(m, dict) and set(m) == {"zones"} and isinstance(m["zones"], dict)
+                and m["zones"]):
+            return False
+        named += 1
+    return named > 0
+
+
 def is_layout_knob(decl) -> bool:
     """Whether a testbench knob declaration (world.knobs.<knob>) is a prop layout: not a
     profile, and every value nothing or exactly `{layout: <name>}`, one at least a layout."""
@@ -501,10 +525,12 @@ def _knob_input(knob):
 
 
 def _knob_class(knob, world_knobs, ego_truth):
-    """(class, reason) of world knob `knob`: a prop layout by the testbench's declaration
-    (issue 245), else by its name."""
+    """(class, reason) of world knob `knob`: a prop layout (issue 245) or zones (issue 301) by
+    the testbench's declaration, else by its name."""
     if is_layout_knob((world_knobs or {}).get(knob)):
         return LAYOUT_KNOB if ego_truth else LAYOUT_KNOB_POLICY
+    if is_zone_knob((world_knobs or {}).get(knob)):
+        return ZONE_KNOB
     return WORLD_KNOBS.get(knob, UNKNOWN_KNOB)
 
 

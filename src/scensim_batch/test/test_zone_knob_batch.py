@@ -106,10 +106,24 @@ class ZoneKnobPerSlot(unittest.TestCase):
         self.assertEqual([(cond.friction_scale, cond.wetness) for cond, _ in c.road_init],
                          [(1.0, "dry")] * 2)
 
-    def test_a_zone_the_map_lacks_is_refused(self):
-        """No surface map holds ice_at_goal (the world's own is none): refused by name."""
+    def test_no_map_to_hold_the_zones_is_refused(self):
+        """The world has no map of its own and the scenario names none: seats' refusal."""
         from scensim_batch.compile import CompileError
         p = knob_project(self.tmp / "p", None)
+        x = knob_scenario(p / "scenarios" / "s.xosc", no_road=True)
+        with self.assertRaises(CompileError) as e:
+            self.compile_(x, p, [rec("asphalt")])
+        self.assertIn("to hold zones", str(e.exception))
+
+    def test_a_zone_the_map_lacks_is_refused(self):
+        """The world's map has no such zone: refused by name."""
+        import yaml
+        from scensim_batch.compile import CompileError
+        p = knob_project(self.tmp / "p", {"surfaces": ROUTE})
+        f = next((p / "ground").glob("surfaces_*"))
+        doc = yaml.safe_load(f.read_text())
+        doc["zones"] = [z for z in doc["zones"] if z["id"] != "ice_at_goal"]
+        f.write_text(yaml.safe_dump(doc))
         x = knob_scenario(p / "scenarios" / "s.xosc", no_road=True)
         with self.assertRaises(CompileError) as e:
             self.compile_(x, p, [rec("asphalt")])

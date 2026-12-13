@@ -728,6 +728,17 @@ callers, as `scensim_batch.follow_trajectory` is SSv2's.
     pending.
   - Without a project, the named maps are compile's `surface_maps` and there is no map of the
     world's own. A project and `surface_maps` together are refused as two writers.
+- A zone-scoped surface knob (092 K9f-a, `scensim.zones`) runs per slot (issue 301). The
+  checker takes a knob whose every testbench value is `{zones: ...}` or nothing as the batch's
+  (`subset.ZONE_KNOB`).
+  - Per slot, compile calls the seats run's own `zones.for_run` on the slot's knob values. The
+    zone properties it gives go into the slot's Init `RoadCondition`.
+  - When the source has no Init `RoadCondition`, they go into an added one (scale 1, dry), as
+    `zones.write` adds it to a seats copy.
+  - `zones.for_run`'s refusals are a CompileError: a zone the map lacks, no map to hold
+    zones, a class not in the table or on a soil zone, and a field the source sets too.
+  - A seats copy, which already holds the properties, compiled with its project and the knob
+    bound is therefore two writers. Compile the source instead.
 - `BatchRun.road`: per slot the condition in force (`surfaces.RoadCondition`, the map with its
   zone overrides), the Init's before step 0, a Story's from the tick its action starts
   (`RoadConditionAction`, an Instant: it ends as it starts, as in SSv2). A condition is the whole
