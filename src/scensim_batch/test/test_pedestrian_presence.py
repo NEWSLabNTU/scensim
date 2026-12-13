@@ -9,7 +9,8 @@ SSv2 (scenario_simulator_v2 at the fork's pin, f8f3a1a43):
 - a default pedestrian runs FollowLane whenever no other request holds it, after a trajectory
   too (behavior_tree_plugin pedestrian/follow_lane_action.cpp 186-219: request NONE admitted):
   off every lanelet it stops (stopEntity), on one it walks the lane. The batch does not port the
-  walk (trajectories.PEDESTRIAN_NOT_PORTED, issue 308) and ends the slot by name instead.
+  walk yet and ends the slot by name instead (trajectories.PEDESTRIAN_NOT_PORTED). This is
+  interim, until issue 308 ports it: then a1 and b1 assert the walk, not the error.
 
 So in the batch:
 - (a) a pedestrian not yet added is not checked: its compiled pose is its add position, and

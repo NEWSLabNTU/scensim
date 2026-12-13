@@ -1510,8 +1510,16 @@ stepped with SSv2's jobs, as transcribed above. Against it, within 1e-9 m, on bo
 - t3: the action's completion step;
 - t4: an acceleration during the trajectory;
 - t5: the deceleration error.
-A step then a trajectory checks the harness itself. i2_ped_dart compiles. The tour compiles too,
-but in a batch run it ends its slot at step 0 on `p_west_ego`, a pedestrian standing on a lanelet
-outside a trajectory (a pedestrian's lane following, not ported). With that removed (scratch,
-i6 on a time trigger), i6's cyclist completes its ride and is deleted in the same evaluation, so
-it does not reach `ROUTE_NOT_PORTED`.
+A step then a trajectory checks the harness itself. i2_ped_dart compiles. The tour compiles too.
+With i6 alone on a time trigger (scratch), i6's cyclist completes its ride and is deleted in the
+same evaluation, so it does not reach `ROUTE_NOT_PORTED`.
+
+**A pedestrian outside its action, absent or finished (issue 307; 2026-12-13).** A pedestrian not
+yet added, or deleted, has no behaviour in SSv2, so the batch does not check it: before issue 307
+the tour's slot ended at step 0 on `p_west_ego`, whose add position is on lanelet 25678, before it
+was added. A pedestrian whose trajectory ended on a lanelet (crosswalks included) ends its slot by
+name, from the update after the evaluation that completes the action, as a vehicle with a target
+speed does (`ROUTE_NOT_PORTED`); before, it held silently. Both are interim, until issue 308 ports
+a pedestrian's lane following (the user's ruling of 2026-12-13): SSv2 walks such a pedestrian on.
+The tour needs it: `p_west_ego` and `p_bottom` are added on a lanelet and start their walk 0.5 s
+later. Tests: `test_pedestrian_presence.py`, on the three engines.
