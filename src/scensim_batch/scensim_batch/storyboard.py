@@ -1102,11 +1102,12 @@ class LaneChangeAction(Action):
 class SpeedAction(Action):
     """SSv2's SpeedAction on default vehicles (`actors`: their columns in BatchRun.vehicles)."""
 
-    def __init__(self, n, actors, entity_cols, shape, dimension, value, target):
+    def __init__(self, n, actors, entity_cols, shape, dimension, value, target, relative=False):
         super().__init__(n)
         self.actors, self.cols = actors, entity_cols
         self.shape, self.dimension, self.value = shape, dimension, value
         self.target = target                     # fn(ctx) -> [N] absolute target at start
+        self.relative = relative                 # a RelativeTargetSpeed (not continuous)
         self.goal = torch.zeros(n, dtype=torch.float64)
         self.reached = torch.zeros(n, len(actors), dtype=torch.bool)
 
@@ -1132,6 +1133,14 @@ class SpeedAction(Action):
                 continue
             tgt = goal[:, None].expand_as(veh.v)
             v = veh.v
+            if run.vjobs:
+                # its LINEAR_VELOCITY job inactivates a continuous relative one, whose cleanup
+                # does nothing (job_list.cpp 22-32); a relative target already reached appends
+                # none (requestSpeedChange's isTargetSpeedReached && !continuous)
+                ends = m & (run.vjob == 3)
+                if self.relative:
+                    ends = ends & ((v - tgt).abs() > REACHED)
+                run.vjob = torch.where(ends, torch.zeros_like(run.vjob), run.vjob)
             # SSv2 (our fork, issue 219) hands `rate` to the entity as LONGITUDINAL_ACCELERATION
             # and `time` as TIME; a non-step `distance` is refused when compiled, and a step
             # does not read its value. An absolute target is continuous, so a linear change over
@@ -1936,7 +1945,8 @@ class _Compiler:
                       else (lambda ctx: ctx.col("v", ref) * val))
         else:
             raise StoryboardError(f"{here}: no SpeedActionTarget")
-        return SpeedAction(self.n, cols, actors, shape, dim, value, target)
+        return SpeedAction(self.n, cols, actors, shape, dim, value, target,
+                           relative=rel is not None)
 
     def pedestrian_speed(self, el, here, actors):
         """A SpeedAction to an absolute speed on SSv2's default pedestrians. A step sets their
