@@ -808,13 +808,32 @@ def report(out):
                             | {"failures": (g.get("estimate") or {}).get("failures"),
                                "estimate": (g.get("estimate") or {}).get("p")}
                             for g in state["generations"]],
-            **_presented(out, state), "diagnostic": state.get("diagnostic"),
+            **_presented(out, state), **_estimand(out, state),
+            "diagnostic": state.get("diagnostic"),
             "fingerprint": state.get("fingerprint"),
             "fingerprint_differs": _check_fingerprint(state, "the report is made"),
             "failures": fails,
             # issue 234: rows whose pilot read the ground truth: readable, never cited
             **({"debug": True, "debug_options": state["debug_options"]}
                if state.get("debug_options") else {})}
+
+
+ESTIMAND_NOTE = ("search.normaliser is against the full base under the spec's knobs, so the rate "
+                 "is the joint; it is also P(failure | cell) when the cell's attributes are "
+                 "fixed (base mass 1), the only cell a search admits for sure (one set by a "
+                 "drawn variable is refused as more than one cell unless every draw lands in "
+                 "it); a search rate is reported, not claim evidence (issue 311)")
+
+
+def _estimand(out, state):
+    """What the presented rate estimates (issue 311): the fresh stage's plain mean(w normaliser
+    f) and the fallback's k / n are both over the full base under the spec's knobs, so the joint
+    P(failure and cell); the note says why it equals the conditional here, and that it is not
+    claim evidence. None when no rate is presented."""
+    from .coverage import JOINT  # noqa: PLC0415 (coverage imports this module)
+    if _presented(out, state)["estimate"] is None:
+        return {"estimand": None, "estimand_note": None}
+    return {"estimand": JOINT, "estimand_note": ESTIMAND_NOTE}
 
 
 def _presented(out, state):
@@ -851,6 +870,8 @@ def print_report(rep, file):
           + (f", went and avoided {g['went_avoided']} (elite {g['elite_went_avoided']})"
              if g.get("went_avoided") is not None else ""), file=file)
     e = rep["estimate"]
+    if rep.get("estimand"):
+        p(f"  estimand: {rep['estimand']}; {rep['estimand_note']}", file=file)
     if rep.get("converged") is False:
         p(f"  not converged: {rep['not_converged']}; no rate from the search", file=file)
         d = rep["diagnostic_estimate"]
