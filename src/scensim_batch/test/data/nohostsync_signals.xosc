@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<!--
+	test_device.NoHostSync's run with signals (092 K2.3 signals, step 5: sync-free, no host read
+	per step). On test_npc_signals.world()'s polyline map (no lanelet2): lanelets 1, 2, 3 along
+	x, light 10's stop line at x = 50 (element 100, lanelet 2), light 11's at x = 80.
+	A default vehicle drives at 8 m/s from lanelet 1 toward light 10, red from RoadNetwork's
+	controller `main` (stop 4 s, then go); a TrafficSignalControllerAction jumps `main` back to
+	`stop` at t > 5, and a TrafficSignalStateAction sets light 11 red at t > 2. The ego (the
+	point mass) is 10 m to the side, off the lanelets. Success at t > 9.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scensim" date="2026-12-14T00:00:00+00:00" description="NoHostSync with signals" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<RoadNetwork>
+		<LogicFile filepath="polylines" />
+		<TrafficSignals>
+			<TrafficSignalController name="main">
+				<Phase name="stop" duration="4">
+					<TrafficSignalState trafficSignalId="10" state="red" />
+				</Phase>
+				<Phase name="go" duration="3">
+					<TrafficSignalState trafficSignalId="10" state="green" />
+				</Phase>
+			</TrafficSignalController>
+		</TrafficSignals>
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="ego">
+			<Vehicle name="car" vehicleCategory="car"><BoundingBox><Center x="1.4" y="0" z="0.8" /><Dimensions length="4.7" width="1.9" height="1.5" /></BoundingBox><Properties /></Vehicle>
+			<ObjectController><Controller name="ego"><Properties><Property name="isEgo" value="true" /></Properties></Controller></ObjectController>
+		</ScenarioObject>
+		<ScenarioObject name="car">
+			<Vehicle name="car" vehicleCategory="car"><BoundingBox><Center x="1.4" y="0" z="0.8" /><Dimensions length="4.0" width="1.8" height="1.5" /></BoundingBox><Properties /></Vehicle>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init><Actions>
+			<Private entityRef="ego"><PrivateAction><TeleportAction><Position>
+				<WorldPosition x="5.0" y="10.0" z="0.0" h="0.0" p="0" r="0" />
+			</Position></TeleportAction></PrivateAction></Private>
+			<Private entityRef="car">
+				<PrivateAction><TeleportAction><Position>
+					<LanePosition roadId="" laneId="1" s="5" offset="0" />
+				</Position></TeleportAction></PrivateAction>
+				<PrivateAction><LongitudinalAction><SpeedAction>
+					<SpeedActionDynamics dynamicsShape="step" value="0" dynamicsDimension="time" />
+					<SpeedActionTarget><AbsoluteTargetSpeed value="8" /></SpeedActionTarget>
+				</SpeedAction></LongitudinalAction></PrivateAction>
+			</Private>
+		</Actions></Init>
+		<Story name="signals"><Act name="act">
+			<ManeuverGroup maximumExecutionCount="1" name="lights">
+				<Actors selectTriggeringEntities="false" />
+				<Maneuver name="m">
+					<Event name="set" priority="parallel">
+						<Action name="set_11"><GlobalAction><InfrastructureAction><TrafficSignalAction>
+							<TrafficSignalStateAction name="11" state="red" />
+						</TrafficSignalAction></InfrastructureAction></GlobalAction></Action>
+						<StartTrigger><ConditionGroup><Condition name="set_t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="2" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger>
+					</Event>
+					<Event name="jump" priority="parallel">
+						<Action name="jump_main"><GlobalAction><InfrastructureAction><TrafficSignalAction>
+							<TrafficSignalControllerAction trafficSignalControllerRef="main" phase="stop" />
+						</TrafficSignalAction></InfrastructureAction></GlobalAction></Action>
+						<StartTrigger><ConditionGroup><Condition name="jump_t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="5" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger>
+					</Event>
+					<Event name="time_up" priority="parallel">
+						<Action name="done"><UserDefinedAction><CustomCommandAction type="exitSuccess" /></UserDefinedAction></Action>
+						<StartTrigger><ConditionGroup><Condition name="t" delay="0" conditionEdge="none"><ByValueCondition><SimulationTimeCondition value="9" rule="greaterThan" /></ByValueCondition></Condition></ConditionGroup></StartTrigger>
+					</Event>
+				</Maneuver>
+			</ManeuverGroup>
+		</Act></Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>
