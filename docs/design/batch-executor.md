@@ -1445,3 +1445,73 @@ it.
   draw and part a's random polylines are gate-only (skipped on GitHub's lanes,
   pr-workflow-and-github-issues.md); the executor's torch cases and the small draw run in CI
   too.
+
+## 19. A pedestrian's non-step SpeedAction (issue 299; built 2026-12-13)
+
+A SpeedAction on a default pedestrian used to compile only as a step to an absolute speed.
+Since issue 299, a linear change (and cubic or sinusoidal, which SSv2 turns into LINEAR) at a
+rate or over a time compiles too. i2's form, in i2_ped_dart, the tour and k9f's goal_stop, is
+linear at 1.5 m/s^2 to 1.5 m/s, in the same event as the pedestrian's FollowTrajectoryAction
+and before it.
+
+What SSv2 does (scenario_simulator_v2 at the fork's pin, f8f3a1a43):
+- `SpeedAction::start` hands an AbsoluteTargetSpeed to the entity with `continuous = true`
+  (openscenario_interpreter `syntax/speed_action.cpp` 118-148). The action ends when the speed
+  equals the target, to epsilon (48-109).
+- `EntityBase::requestSpeedChangeWithConstantAcceleration` (traffic_simulator
+  `entity/entity_base.cpp` 219-268):
+  - LINEAR sets the status acceleration to the rate (`setLinearAcceleration`), then takes the
+    AUTO path.
+  - AUTO, at a speed at most the target, sets the acceleration limit to the rate; at a speed at
+    least the target, it sets the deceleration limit instead.
+  - It then appends a LINEAR_ACCELERATION job. Appending inactivates the active job of that
+    type, and that job's cleanup resets the constraints right after the set (`job_list.cpp`
+    22-32).
+- After each update the job checks the speed. Once the speed passes the target, it resets
+  every constraint to the pedestrian's defaults: 1.0, 1.0, 1.0 and 1.0, with max_speed 50
+  (`pedestrian_entity.cpp` 114-123). Until then the message's 10/3/10/3/50 hold.
+- `requestSpeedChange(target, continuous)` (473-511) sets the target speed and keeps it. A
+  change over a time of at most epsilon is a step (270-342).
+- The pedestrian's FollowTrajectory reads the target speed and the constraints every tick
+  (`follow_polyline_trajectory_action.cpp` 57-100, `pedestrian_entity.cpp` 296-300).
+
+In the batch:
+- **`ped_speed.PedestrianJobs`** holds, per slot and pedestrian, the constraints, the status
+  acceleration a linear change set, the job and its target, and `read` (a non-step SpeedAction
+  ran on that pedestrian since its reset).
+- **`storyboard.PedestrianSpeedChange`** runs SSv2's start on them and ends on SSv2's rule.
+- **Both trajectory engines:**
+  - A pedestrian's FollowTrajectory starts with that pedestrian's constraints and status
+    acceleration (the acceleration is then consumed).
+  - Where `read`, it takes the constraints and target every tick.
+  - After the update, the jobs reset the constraints once the speed passes the target.
+  - A change during a running trajectory sets its status acceleration at once.
+- **The torch rows' loop bounds.** On the host at the action's start, the action registers the
+  constraint sets the rate can give (`Rows._bounds`), so lower limits after a reset stay inside
+  the bounds.
+- **Pedestrians with no non-step SpeedAction** take the code paths of before, and their runs are
+  bit for bit the same: the full float traces of k23, issue 225's walker and issue 51's parked
+  car, on both engines.
+
+**What SSv2 does that may surprise.** A linear deceleration during a trajectory sets the status
+acceleration to +rate while lowering the deceleration limit to the same rate. SSv2's controller
+then finds its acceleration limits contradictory and throws. The batch ends the slot with the
+same message, in the same update (test t5).
+
+**Not changed.** A step SpeedAction during a running trajectory still leaves the trajectory as
+it was (issue 225's behaviour). SSv2 would set the speed and target the trajectory reads; this
+remains a known gap. Still refused by name: a RelativeTargetSpeed on a pedestrian, and a non-step
+change over a distance (SSv2's own error).
+
+**Tests** (`test_pedestrian_speed_action.py`). The reference is the scalar FollowTrajectory
+stepped with SSv2's jobs, as transcribed above. Against it, within 1e-9 m, on both engines:
+- t1: i2's form, then a timed trajectory;
+- t2: the same, untimed, including the braking on the reset limits;
+- t3: the action's completion step;
+- t4: an acceleration during the trajectory;
+- t5: the deceleration error.
+A step then a trajectory checks the harness itself. i2_ped_dart compiles. The tour compiles too,
+but in a batch run it ends its slot at step 0 on `p_west_ego`, a pedestrian standing on a lanelet
+outside a trajectory (a pedestrian's lane following, not ported). With that removed (scratch,
+i6 on a time trigger), i6's cyclist completes its ride and is deleted in the same evaluation, so
+it does not reach `ROUTE_NOT_PORTED`.

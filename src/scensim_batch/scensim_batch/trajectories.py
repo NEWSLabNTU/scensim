@@ -47,6 +47,7 @@ import torch
 from . import follow_trajectory as fta
 from . import follow_trajectory_torch as ftt
 from . import lanelet_distance_torch as ldt
+from . import ped_speed
 
 ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 drives a vehicle "
                     "on at its target speed once its trajectory ends; not ported)")
@@ -89,6 +90,12 @@ class TorchTrajectories:
         self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
         self.pon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # on a lanelet, at reset
         self.pcols = torch.tensor(self.peds, dtype=torch.int64, device=dev)
+        # a non-step SpeedAction's state per pedestrian (issue 299); `linear`: the pedestrians
+        # one ever ran on (the host knows: the action starts on the host), whose trajectories
+        # take it; `bound_sets`: the constraint sets the rows' loop bounds must cover
+        self.jobs = ped_speed.PedestrianJobs(n, p, dev)
+        self.linear = set()
+        self.bound_sets = []
         self.dt = None        # the step, from the first entity update (an action starts after it)
         world = run.world
         self._lanelets = all(hasattr(world, q) for q in ("nearby", "lanelet_pose", "lanelets",
@@ -129,6 +136,7 @@ class TorchTrajectories:
             self._geometry()
         if not self.peds:
             return
+        self.jobs.reset(mask)
         cols = self.pcols
         m = mask[:, None].expand_as(self.px)
         self.px = torch.where(m, c.x[:, cols], self.px)
@@ -165,6 +173,8 @@ class TorchTrajectories:
         if self.rows is not None:
             rows = self.rows
             act = (self.state == self.ACTIVE) & lv
+            if self.linear:
+                self._refresh(act)
             rows.step(act.reshape(-1), distance=self._distance,
                       eager=not (self.sync_free and run._lazy()))
             bad = act & (rows.error != 0).reshape(n, e)
@@ -198,6 +208,8 @@ class TorchTrajectories:
             for q, src in (("x", self.px), ("y", self.py), ("yaw", self.pyaw)):
                 out[q][:, cols] = torch.where(hold, src, out[q][:, cols])
             out["v"][:, cols] = torch.where(hold, torch.zeros_like(self.px), out["v"][:, cols])
+            if self.linear:     # POST_UPDATE: the LINEAR_ACCELERATION jobs
+                self.jobs.post_update(out["v"][:, cols], live)
 
     def _geometry(self):
         """Each device-started action's vertices as the host has them now (a reset may move a
@@ -232,11 +244,58 @@ class TorchTrajectories:
             self.pv[:, j] = torch.where(go, speed, self.pv[:, j])
             self.ptarget[:, j] = torch.where(go, speed, self.ptarget[:, j])
 
+    def linear_speed(self, go, entities, rate, target, speed):
+        """A linear SpeedAction on pedestrians where `go` [N] (ped_speed): `rate` [N] the
+        signed acceleration, `target` [N], `speed` {entity: [N]} each one's speed now. A
+        running trajectory takes the status acceleration at once, its constraints and target
+        from the next update."""
+        for i in entities:
+            j = self.peds.index(i)
+            self.jobs.linear(go, j, rate, target, speed[i])
+            self.ptarget[:, j] = torch.where(go, target, self.ptarget[:, j])
+            self.linear.add(j)
+            if self.rows is not None:
+                a = self.rows.accel.view(self.n, self.e)
+                a[:, i] = torch.where(go & (self.state[:, i] == self.ACTIVE), rate, a[:, i])
+                self.jobs.accel[:, j] = torch.where(go & (self.state[:, i] == self.ACTIVE),
+                                                    torch.zeros_like(rate),
+                                                    self.jobs.accel[:, j])
+
+    def add_bounds(self, sets):
+        """Constraint sets a pedestrian's row may take (ped_speed.PedestrianJobs.sets): the
+        rows' loop bounds cover each."""
+        new = [d for d in sets if d not in self.bound_sets]
+        self.bound_sets += new
+        if self.rows is not None:
+            for d in new:
+                self.rows._bounds(d, 0.0, None, None, None, False)
+
+    def _rows(self):
+        if self.rows is None:
+            self.rows = ftt.Rows(self.n * self.e, step_time=self.dt, device=self.state.device)
+            for d in self.bound_sets:
+                self.rows._bounds(d, 0.0, None, None, None, False)
+        return self.rows
+
+    def _refresh(self, act):
+        """A trajectory reads its pedestrian's constraints and target every tick (issue 299),
+        where a non-step SpeedAction ran on it."""
+        rows = self.rows
+        n, e = self.n, self.e
+        for j in self.linear:
+            i = self.peds[j]
+            m = act[:, i] & self.jobs.read[:, j]
+            cons = rows.cons.view(5, n, e)
+            cons[:, :, i] = torch.where(m[None], self.jobs.cons[:, :, j], cons[:, :, i])
+            ts = rows.target_speed.view(n, e)
+            ts[:, i] = torch.where(m, self.ptarget[:, j], ts[:, i])
+
     def start(self, k, i, vertices, timing, closed, t, owner):
         run = self.run
         ent = run.c.entities[i]
         obs = run.obs
         x, y, yaw = (float(obs[q][k, i]) for q in ("x", "y", "yaw"))
+        accel = 0.0
         if ent.role == "default":
             d = run.defaults.index(i)
             speed = float(run.vehicles.v[k, d])
@@ -250,16 +309,18 @@ class TorchTrajectories:
             j = self.peds.index(i)
             speed, target = float(self.pv[k, j]), float(self.ptarget[k, j])
             constraints = None          # the controller's defaults, unclamped
+            if j in self.linear:        # a non-step SpeedAction's (issue 299)
+                constraints = self.jobs.constraints(k, j)
+                accel = self.jobs.take_accel(k, j)
             status_time = float(self.ptime[k, j])
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
-        if self.rows is None:
-            self.rows = ftt.Rows(self.n * self.e, step_time=self.dt, device=self.state.device)
+        self._rows()
         r = k * self.e + i
         leg = fta.lanelet_distance(run.world, kind) if self._lanelets else None
         self.rows.set(r, kind=kind, pose=[x, y, 0.0, yaw], speed=speed, vertices=vertices,
                       timing=timing, constraints=constraints,
                       target_speed=None if math.isnan(target) else target, start_time=t,
-                      closed=closed, status_time=status_time, leg=leg)
+                      closed=closed, status_time=status_time, leg=leg, accel=accel)
         self.state[k, i] = self.ACTIVE
         self.owner[k, i] = self._owner_id(owner)
         self.seq[k, i] = self._seq
@@ -271,8 +332,7 @@ class TorchTrajectories:
         legs along the lanelets in torch on a world with them). `vertices`: (x [N], y [N],
         time [N] or None) each; `t` [N] the scenario time."""
         run = self.run
-        if self.rows is None:
-            self.rows = ftt.Rows(self.n * self.e, step_time=self.dt, device=self.state.device)
+        self._rows()
         slots = torch.arange(self.n, device=self.state.device)
         obs = run.obs
         verts = [(x, y, None if tt is None else tt) for x, y, tt in vertices]
@@ -285,15 +345,23 @@ class TorchTrajectories:
                 constraints = _clamped_constraints(ent.performance)
                 held = run.vehicles.held[:, d] & (self.state[:, i] != self.FINISHED)
                 status = torch.where(held, torch.zeros_like(t), torch.full_like(t, math.nan))
-            else:
+            accel = bounds = None
+            if ent.role != "default":
                 j = self.peds.index(i)
                 speed, target = self.pv[:, j], self.ptarget[:, j]
                 constraints = None
                 status = self.ptime[:, j]
+                if j in self.linear:    # a non-step SpeedAction's (issue 299)
+                    constraints = {key: self.jobs.cons[q, :, j]
+                                   for q, key in enumerate(ped_speed.KEYS)}
+                    accel = torch.where(go, self.jobs.accel[:, j], torch.zeros_like(t))
+                    self.jobs.accel[:, j] = torch.where(go, torch.zeros_like(t),
+                                                        self.jobs.accel[:, j])
+                    bounds = [dict(ped_speed.MSG_DEFAULTS)] + self.bound_sets
             self.rows.set_masked(slots * self.e + i, go, pose, speed, verts, timing, constraints,
                                  target, t, closed, status,
                                  geometry=getattr(owner, "geometry", None),
-                                 distance=self._distance)
+                                 distance=self._distance, accel=accel, bounds=bounds)
             self.state[:, i] = torch.where(go, torch.full_like(self.state[:, i], self.ACTIVE),
                                            self.state[:, i])
             self.owner[:, i] = torch.where(go, torch.full_like(self.owner[:, i],
@@ -443,6 +511,8 @@ class ScalarTrajectories:
         self.px, self.py, self.pyaw, self.pv = z.clone(), z.clone(), z.clone(), z.clone()
         self.ptarget = torch.full((n, p), math.nan, dtype=torch.float64)
         self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
+        self.jobs = ped_speed.PedestrianJobs(n, p)      # issue 299, as TorchTrajectories
+        self.linear = set()
         self.dt = None        # the step, from the first entity update (an action starts after it)
         world = run.world
         self._lanelets = all(hasattr(world, q) for q in ("nearby", "lanelet_pose", "lanelets",
@@ -457,6 +527,7 @@ class ScalarTrajectories:
             self.finished.pop(key, None)
         if not self.peds:
             return
+        self.jobs.reset(mask)
         cols = torch.tensor(self.peds, dtype=torch.int64)
         m = mask[:, None].expand_as(self.px)
         self.px = torch.where(m, c.x[:, cols], self.px)
@@ -482,6 +553,12 @@ class ScalarTrajectories:
             k, i = key
             if not live[k]:
                 continue
+            j = self.peds.index(i) if i in self.peds else None
+            if j in self.linear and bool(self.jobs.read[k, j]):
+                # it reads its constraints and target every tick (issue 299)
+                f.constraints = self.jobs.constraints(k, j)
+                tgt = float(self.ptarget[k, j])
+                f.target_speed = None if math.isnan(tgt) else tgt
             try:
                 x, y, _, yaw = f.step()
             except fta.TrajectoryError as e:
@@ -518,6 +595,9 @@ class ScalarTrajectories:
                     self._error(k, f"{run.c.entities[i].name}: {PEDESTRIAN_NOT_PORTED}")
                     continue
                 self._write(out, k, i, x, y, yaw, 0.0)       # stopEntity: it holds
+        if self.linear:         # POST_UPDATE: the LINEAR_ACCELERATION jobs
+            cols = torch.tensor(self.peds, dtype=torch.int64)
+            self.jobs.post_update(out["v"][:, cols], torch.tensor(live, dtype=torch.bool))
 
     # --- the actions' -----------------------------------------------------------------------
 
@@ -527,11 +607,28 @@ class ScalarTrajectories:
             self.pv[:, j] = torch.where(go, speed, self.pv[:, j])
             self.ptarget[:, j] = torch.where(go, speed, self.ptarget[:, j])
 
+    def linear_speed(self, go, entities, rate, target, speed):
+        """TorchTrajectories.linear_speed, on the host."""
+        for i in entities:
+            j = self.peds.index(i)
+            self.jobs.linear(go, j, rate, target, speed[i])
+            self.ptarget[:, j] = torch.where(go, target, self.ptarget[:, j])
+            self.linear.add(j)
+            for k in torch.nonzero(go).flatten().tolist():
+                e = self.active.get((k, i))
+                if e is not None:
+                    e[0].status.accel = float(rate[k])
+                    self.jobs.accel[k, j] = 0.0
+
+    def add_bounds(self, sets):
+        pass            # the scalar port's loops have no bound
+
     def start(self, k, i, vertices, timing, closed, t, owner):
         run = self.run
         ent = run.c.entities[i]
         obs = run.obs
         x, y, yaw = (float(obs[q][k, i]) for q in ("x", "y", "yaw"))
+        accel = 0.0
         if ent.role == "default":
             d = run.defaults.index(i)
             speed = float(run.vehicles.v[k, d])
@@ -545,6 +642,9 @@ class ScalarTrajectories:
             j = self.peds.index(i)
             speed, target = float(self.pv[k, j]), float(self.ptarget[k, j])
             constraints = None          # the controller's defaults, unclamped
+            if j in self.linear:        # a non-step SpeedAction's (issue 299)
+                constraints = self.jobs.constraints(k, j)
+                accel = self.jobs.take_accel(k, j)
             status_time = float(self.ptime[k, j])
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
         distance = fta.lanelet_distance(run.world, kind) if self._lanelets else None
@@ -553,6 +653,8 @@ class ScalarTrajectories:
             constraints=constraints, target_speed=None if math.isnan(target) else target,
             start_time=t, step_time=self.dt, closed=closed, distance=distance,
             status_time=status_time)
+        if accel:
+            f.status.accel = accel
         self.finished.pop((k, i), None)
         self.active[(k, i)] = (f, owner)
 

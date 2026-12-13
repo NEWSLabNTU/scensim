@@ -231,8 +231,11 @@ class PedestrianSpeedAction(unittest.TestCase):
         run.reset()
         i = c.index("walker")
         frames = []
-        for _ in range(steps):
+        self.first_error = None
+        for j in range(steps):
             obs = run.step(cmds(1), DT)
+            if self.first_error is None and run.storyboard.errors:
+                self.first_error = j
             frames.append((float(run.ctx.t[0]),
                            tuple(float(obs[q][0, i]) for q in ("x", "y", "yaw", "v")),
                            {n.name: int(run.storyboard.state[id(n)][0])
@@ -253,7 +256,11 @@ class PedestrianSpeedAction(unittest.TestCase):
         started = set()
         for j, (t, pose, states) in enumerate(frames):
             if ref.f is not None and j > 0:
-                p = ref.update()
+                try:
+                    p = ref.update()
+                except fta.TrajectoryError as e:
+                    e.frame = j             # the update the reference threw in
+                    raise
                 out.append((t, tuple(p[:2]) + (p[3], ref.f.status.speed)))
             else:
                 out.append((t, None))
@@ -325,20 +332,39 @@ class PedestrianSpeedAction(unittest.TestCase):
         got = next((t for t, _, s in frames if s["walk_0"] == COMPLETE), None)
         self.assertEqual(got, want)
 
-    def test_t4_a_deceleration_during_the_trajectory_is_read_the_next_tick(self):
-        """At 1.5 m/s on an untimed trajectory, a linear change at 0.5 m/s^2 to 0.5 m/s: the
-        status acceleration +0.5, the deceleration limit 0.5, the target 0.5, read by the
-        trajectory from the next update on."""
+    def test_t4_a_change_during_the_trajectory_is_read_the_next_tick(self):
+        """At 0.5 m/s on an untimed trajectory, a linear change at 1.0 m/s^2 to 1.5 m/s: the
+        status acceleration 1.0 at once, the acceleration limit 1.0 and the target 1.5 read by
+        the trajectory from the next update on."""
+        long = [(240.0, -126.0, None)]
+        plan = [("walk", [("speed", "step", "time", 0, 0.5), ("follow", long, False)]),
+                ("fast", [("speed", "linear", "rate", 1.0, 1.5)])]
+        x = scenario([event("walk", 1.0, [speed_xml("step", "time", 0, 0.5),
+                                          fta_xml(long, False)]),
+                      event("fast", 3.0, [speed_xml("linear", "rate", 1.0, 1.5)])])
+        run, frames = self.run_batch(x, int(round(16.0 / DT)))
+        self.assertEqual(run.storyboard.errors, {})
+        self.assert_matches(frames, self.reference(run, frames, plan), until=15.0)
+
+    def test_t5_a_deceleration_during_the_trajectory_is_ssv2s_controller_error(self):
+        """At 1.5 m/s, a linear change at 0.5 m/s^2 to 0.5 m/s: SSv2 sets the status
+        acceleration to +0.5 and the deceleration limit to 0.5, and its controller then finds
+        its acceleration limits contradictory. The slot ends with that error, in the update the
+        reference throws it in."""
+        from scensim_batch import follow_trajectory as fta
         long = [(240.0, -126.0, None)]
         plan = [("walk", [("speed", "step", "time", 0, 1.5), ("follow", long, False)]),
                 ("slow", [("speed", "linear", "rate", 0.5, 0.5)])]
         x = scenario([event("walk", 1.0, [speed_xml("step", "time", 0, 1.5),
                                           fta_xml(long, False)]),
                       event("slow", 3.0, [speed_xml("linear", "rate", 0.5, 0.5)])])
-        run, frames = self.run_batch(x, int(round(12.0 / DT)))
-        self.assertEqual(run.storyboard.errors, {})
-        self.assert_matches(frames, self.reference(run, frames, plan), until=11.0)
-
+        steps = int(round(12.0 / DT))
+        run, frames = self.run_batch(x, steps)
+        with self.assertRaises(fta.TrajectoryError) as cm:
+            self.reference(run, frames, plan)
+        self.assertEqual(list(run.storyboard.errors), [0])
+        self.assertIn(str(cm.exception), run.storyboard.errors[0])
+        self.assertEqual(self.first_error, cm.exception.frame)
 
 class PedestrianSpeedActionOnTorch(PedestrianSpeedAction):
     engine = "torch"

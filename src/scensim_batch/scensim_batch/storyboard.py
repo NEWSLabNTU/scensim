@@ -41,6 +41,7 @@ import re
 import torch
 
 from . import npc
+from . import ped_speed
 
 IMPLEMENTED = frozenset("""
 AbsoluteTargetSpeed RelativeTargetSpeed SpeedAction SpeedProfileAction TeleportAction
@@ -1288,6 +1289,56 @@ class PedestrianSpeed(Instant):
         sb.ctx.run.trajectories.set_speed(go, self.entities, self.speed)
 
 
+class PedestrianSpeedChange(Action):
+    """A non-step SpeedAction on default pedestrians to an absolute speed (scensim issue 299;
+    ped_speed holds SSv2's flow): a slot whose change is over a time of at most epsilon steps
+    (PedestrianSpeed's), the others change linearly at the rate, or at (target - speed) / time
+    from the speed at the start (requestSpeedChangeWithTimeConstraint's LINEAR). It ends when
+    each pedestrian's speed equals the target (SpeedAction::accomplished, to epsilon, as
+    SpeedAction's). On the host: the rates name the constraint sets the torch rows' loop bounds
+    must cover."""
+    host = True
+
+    def __init__(self, n, entities, shape, dimension, value, speed):
+        super().__init__(n)
+        self.entities, self.shape, self.dimension = entities, shape, dimension
+        self.value, self.speed = value, speed
+        self.reached = torch.zeros(n, len(entities), dtype=torch.bool)
+
+    def reset(self, mask):
+        super().reset(mask)
+        self.reached = self.reached & ~mask[:, None]
+
+    def start(self, sb, go):
+        super().start(sb, go)
+        tr = sb.ctx.run.trajectories
+        self.reached = self.reached & ~go[:, None]
+        stepping = torch.full_like(go, self.shape == "step")
+        if self.dimension == "time":
+            stepping = stepping | (self.value.abs() <= EPS)
+        step, lin = go & stepping, go & ~stepping
+        if bool(step.any()):
+            tr.set_speed(step, self.entities, self.speed)
+        if bool(lin.any()):
+            speed = {i: sb.ctx.col("v", i).clone() for i in self.entities}
+            rates = []
+            for i in self.entities:
+                if self.dimension == "time":
+                    time = torch.where(stepping, torch.ones_like(self.value), self.value)
+                    rate = (self.speed - speed[i]) / time
+                else:
+                    rate = self.value.expand_as(self.speed)
+                tr.linear_speed(lin, [i], rate, self.speed, speed)
+                rates += rate[lin].tolist()
+            tr.add_bounds(ped_speed.PedestrianJobs.sets(rates))
+
+    def run(self, sb, mask):
+        for a, i in enumerate(self.entities):
+            hit = (self.speed - sb.ctx.col("v", i)).abs() < EPS
+            self.reached[:, a] = self.reached[:, a] | (hit & mask)
+        self.done = self.done | (mask & self.reached.all(-1))
+
+
 class FollowTrajectoryAction(Action):
     """SSv2's FollowTrajectoryAction on default vehicles and pedestrians: one row of
     follow_trajectory_torch.Rows per slot and actor, set from the actor's pose and speed at the
@@ -1849,22 +1900,39 @@ class _Compiler:
         return SpeedAction(self.n, cols, actors, shape, dim, value, target)
 
     def pedestrian_speed(self, el, here, actors):
-        """A step SpeedAction to an absolute speed on SSv2's default pedestrians: it sets their
-        speed and target at once and ends (SpeedAction::endsImmediately). What moves them is a
-        FollowTrajectoryAction; any other SpeedAction is not ported."""
+        """A SpeedAction to an absolute speed on SSv2's default pedestrians. A step sets their
+        speed and target at once and ends (SpeedAction::endsImmediately); a linear change (or
+        cubic or sinusoidal: SSv2's LINEAR) at a rate or over a time runs SSv2's jobs on them
+        (PedestrianSpeedChange, issue 299). What moves them is a FollowTrajectoryAction. A
+        RelativeTargetSpeed is not ported; a non-step change over a distance is SSv2's
+        error."""
         i, P = self.i, self.i.P
         d = el.find("SpeedActionDynamics")
         if d is None:
             raise StoryboardError(f"{here}: no SpeedActionDynamics")
         shape, dim = d.get("dynamicsShape"), d.get("dynamicsDimension")
+        if shape not in ("linear", "cubic", "sinusoidal", "step"):
+            raise StoryboardError(f"{here}: dynamicsShape {shape!r}")
+        if dim not in ("rate", "time", "distance"):
+            raise StoryboardError(f"{here}: dynamicsDimension {dim!r}")
+        if dim == "distance" and shape != "step":
+            # as a default vehicle's (speed_action): SSv2's SyntaxError (our fork, issue 219)
+            raise StoryboardError(
+                f"{here}: SpeedAction with dynamicsShape {shape} and dynamicsDimension distance "
+                "is not supported: traffic_simulator has no speed change over a distance. Use "
+                "dynamicsDimension rate or time.")
         value = P.floats(d.get("value"), here + "/SpeedActionDynamics@value")
         step = shape == "step" or (dim == "time" and bool((value.abs() <= EPS).all()))
+        if el.find("SpeedActionTarget/RelativeTargetSpeed") is not None:
+            raise _pending(here, "a RelativeTargetSpeed on a pedestrian")
         ab = el.find("SpeedActionTarget/AbsoluteTargetSpeed")
-        if not step or ab is None:
-            raise _pending(here, "a pedestrian's SpeedAction other than a step to an absolute "
-                                 "speed")
+        if ab is None:
+            raise StoryboardError(f"{here}: no SpeedActionTarget")
         speed = P.floats(ab.get("value"), here + "/.../AbsoluteTargetSpeed@value")
-        return PedestrianSpeed(self.n, [i.index(a, here) for a in actors], speed)
+        idx = [i.index(a, here) for a in actors]
+        if step:
+            return PedestrianSpeed(self.n, idx, speed)
+        return PedestrianSpeedChange(self.n, idx, shape, dim, value, speed)
 
     def follow_trajectory(self, el, here, actors):
         """SSv2's FollowTrajectoryAction (follow_trajectory.FollowTrajectory per slot and actor):
