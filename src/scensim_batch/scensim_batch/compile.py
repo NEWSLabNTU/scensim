@@ -371,6 +371,7 @@ def _model_spec(obj, name, where, P, records):
             "seeds": seeds}
 
 
+INIT_ROAD = "Storyboard/Init/Actions/GlobalAction/EnvironmentAction/Environment/RoadCondition"
 MAPS_PREFIX = "$(env SCENSIM_MAPS)/"    # scensim.project's: a project map's LogicFile
 
 
@@ -437,6 +438,30 @@ def _ground(root, project, map_name, surface_maps):
         return maps, roadmod.world_map(path, f"ground.{map_name}.surfaces ({path})")
     except roadmod.RoadError as e:
         raise CompileError(f"{project}: {e}") from None
+
+
+def _zone_props(root, spath, records, project, world_knobs, map_name):
+    """Issue 301: per slot the zone properties its knob values set ([(name, value)],
+    scensim.zones.properties of zones.for_run, the seats run's own call, once per distinct
+    record), which seats writes into its copy's Init RoadCondition (zones.write); None when no
+    bound knob sets zones. zones.for_run's refusals (a zone the map lacks, a class not in the
+    table or on a soil zone, a field the source sets too) are a CompileError."""
+    if project is None or not any(subset.is_zone_knob(d) for d in (world_knobs or {}).values()):
+        return None
+    from scensim import zones as Z   # noqa: PLC0415
+    map_name = _map_name(root, map_name)
+    out, by_key = [], {}
+    for k, r in enumerate(records):
+        vals = r.get("values") or {}
+        key = tuple(sorted((str(a), str(b)) for a, b in vals.items()))
+        if key not in by_key:
+            try:
+                by_key[key] = Z.properties(Z.for_run(Path(project), spath, vals, world_knobs,
+                                                     map_name))
+            except Z.ZoneError as e:
+                raise CompileError(f"{spath}: slot {k}: {e}") from None
+        out.append(by_key[key])
+    return out if any(out) else None
 
 
 def _canon(el):
@@ -673,17 +698,26 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     # the road condition (scensim_batch.road, which needs scensim_isaac_world) only when the
     # scenario has one: a scenario without imports nothing of it
     road_init, road_used = None, False
+    zone_props = _zone_props(root, spath, records, project, world_knobs, map_name)
+    init_rc = root.find(INIT_ROAD) if zone_props else None
     for k, ga in enumerate(root.findall("Storyboard/Init/Actions/GlobalAction")):
         env = ga.find("EnvironmentAction")
         if env is None:
             continue
         where = f"Storyboard/Init/Actions/GlobalAction[{k + 1}]/EnvironmentAction"
+        here_rc = env.find("Environment/RoadCondition")
         states = road_condition(env, where, P, surface_maps,
                                 [m for _, m in road_init] if road_init
-                                else [base] * n if base is not None else None)
+                                else [base] * n if base is not None else None,
+                                zone_props if here_rc is not None and here_rc is init_rc
+                                else None)
         if states is not None:
             road_init, road_used = states, True
-    knob_roads = _knob_roads(spath, records, world_knobs, surface_maps, base)
+    if zone_props and init_rc is None:
+        # issue 301: no Init RoadCondition in the source; seats adds one (scale 1, dry) holding
+        # only the zones (zones.write)
+        road_init, road_used = _zone_roads(zone_props, surface_maps, base), True
+    knob_roads = _knob_roads(spath, records, world_knobs, surface_maps, base, zone_props)
     if knob_roads is not None:
         road_init, road_used = knob_roads, True
     if road_init is None and base is not None:
@@ -806,7 +840,22 @@ def traffic_signals(root, P, world, n, device=None):
         raise CompileError(f"RoadNetwork/TrafficSignals: {e}") from None
 
 
-def _knob_roads(spath, records, world_knobs, surface_maps, base=None):
+def _zone_roads(zone_props, surface_maps, base):
+    """Issue 301: per slot the road of an added Init RoadCondition (scale 1, dry) holding only
+    its zone properties (zones.write), the default road where a slot sets none."""
+    from . import road as roadmod
+    out = []
+    for k, zp in enumerate(zone_props):
+        try:
+            out.append(roadmod.check(1.0, "dry", dict(zp), surface_maps, base,
+                                     f"the knobs' zones (slot {k})") if zp
+                       else roadmod.default(base))
+        except roadmod.RoadError as e:
+            raise CompileError(str(e)) from None
+    return out
+
+
+def _knob_roads(spath, records, world_knobs, surface_maps, base=None, zone_props=None):
     """Scensim #53: each slot's Init road condition from its record's road knob value (a knob
     value's `road: {wetness, friction_scale}`), as seats write it into their run's copy
     (scensim.roads): N `(surfaces.RoadCondition, the map)`, or None when no bound knob sets
@@ -828,24 +877,26 @@ def _knob_roads(spath, records, world_knobs, surface_maps, base=None):
     from . import road as roadmod
     out = []
     for k, rr in enumerate(runs):
+        zp = dict(zone_props[k]) if zone_props else {}
         if not rr:
-            out.append(roadmod.default(base))
+            out.extend(_zone_roads([zp], surface_maps, base) if zp else [roadmod.default(base)])
             continue
         road = rr[0]["road"]
         try:
-            out.append(roadmod.check(road["friction_scale"], road["wetness"], {}, surface_maps,
+            out.append(roadmod.check(road["friction_scale"], road["wetness"], zp, surface_maps,
                                      base, where=f"slot {k}: knob {rr[0]['knob']}"))
         except roadmod.RoadError as e:
             raise CompileError(f"{spath}: {e}") from None
     return out
 
 
-def road_condition(env, where, P, surface_maps, bases):
+def road_condition(env, where, P, surface_maps, bases, extra=None):
     """An EnvironmentAction's RoadCondition per slot: N `(surfaces.RoadCondition, the map)`
     checked as the Isaac world server checks it (`road.check`) against each slot's map in force
     `bases` (None: the world's own), or None when its Environment has none (time of day and
     weather alone: the subset check's business). An Environment from a catalog is refused by
-    name; a RoadCondition without scensim_isaac_world importable is refused naming it."""
+    name; a RoadCondition without scensim_isaac_world importable is refused naming it.
+    `extra`: N lists of (name, value), the properties a slot's knobs add to it (issue 301)."""
     if env.find("Environment") is None:
         raise CompileError(f"{where}: an Environment from a CatalogReference (not compiled yet)")
     rc = env.find("Environment/RoadCondition")
@@ -866,6 +917,8 @@ def road_condition(env, where, P, surface_maps, bases):
         vals = P.value(p.get("value"), f"{here}/Properties/Property[@name='{p.get('name')}']")
         for k in range(P.n):
             props[k][p.get("name")] = vals[k]
+    for k, more in enumerate(extra or ()):
+        props[k].update(more)
     out = []
     for k in range(P.n):
         try:
