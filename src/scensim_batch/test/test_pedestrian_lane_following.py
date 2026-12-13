@@ -302,9 +302,9 @@ class PedestrianLaneFollowing(unittest.TestCase):
         status time each update: a trajectory started then starts from the current time, not
         from the 0.0 a held pedestrian keeps (issue 225). The trajectory's first leg is timed,
         so the start time shows in where it is."""
-        far = [(WALKWAY[0] - 4.0, WALKWAY[1], 3.0)]
+        far = [(WALKWAY[0] - 2.0, WALKWAY[1], 4.0), (WALKWAY[0] - 4.0, WALKWAY[1], 8.0)]
         run, frames = self.run_batch(scenario(WALKWAY, events=[event("walk", 1.0, fta(far))]),
-                                     5.0)
+                                     6.0)
         ref = LaneFollowing(self.world, WALKWAY)
         j = self.started["walk"]
         for t, pose in frames[:j + 1]:
@@ -313,7 +313,9 @@ class PedestrianLaneFollowing(unittest.TestCase):
             self.assertEqual(pose[3], 0.0)
         t0 = frames[j][0]
         self.assertAlmostEqual(ref.time, t0, delta=1e-9)
-        f = self.trajectory(WALKWAY, 0.0, ref.a, far, t0, ref.time)
+        # from where lane following put it: toMapPose of its lanelet pose, the spline's
+        # projection (0.5 mm from the spawn here), even standing
+        f = self.trajectory((ref.x, ref.y, ref.yaw), 0.0, ref.a, far, t0, ref.time)
         for t, pose in frames[j + 1:j + 31]:
             want = f.step()
             self.assertLessEqual(math.hypot(pose[0] - want[0], pose[1] - want[1]), TOL,
@@ -340,7 +342,7 @@ class PedestrianLaneFollowing(unittest.TestCase):
         off = (-9.5, -150.0, 1.5708)
         verts = [(-7.33, -147.0, 2.0), (WALKWAY[0], WALKWAY[1], 4.0)]
         run, frames = self.run_batch(scenario(off, events=[event("walk", 0.5, fta(verts))]),
-                                     8.0)
+                                     12.0)
         j = self.started["walk"]
         f = self.trajectory(off, 0.0, 0.0, verts, frames[j][0], 0.0)    # held: 0.0 (225)
         k = j + 1

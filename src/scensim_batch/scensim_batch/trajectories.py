@@ -12,13 +12,15 @@ ending only the slot it happens in (outcome "error", Storyboard.errors naming it
   vehicle_entity.cpp 241-254) at the entity's target speed: not ported, so the vehicle holds
   its last pose at speed 0 while its target speed is 0 (as k23's tracker), and its slot ends in
   an error as soon as its target speed is anything else;
-- a default pedestrian, outside its action (before one, and after one ended), runs SSv2's
-  FollowLane (pedestrian follow_lane_action.cpp 170-196: it admits request NONE): off every
-  lanelet it stops and holds (`stopEntity`), on one it walks the lane at its target speed: not
-  ported until scensim issue 308, so its slot ends in an error (after an action, from the update
-  after the evaluation that completes it; issue 307). On or off is SSv2's lanelet match of its
-  pose, crosswalks included. A pedestrian not added yet, or deleted, has no behaviour (issue
-  307);
+- a default pedestrian, outside its action (before one, and after one ended, from the update
+  after the evaluation that completes it), runs SSv2's FollowLane (pedestrian
+  follow_lane_action.cpp 170-196: it admits request NONE): off every lanelet it stops and holds
+  (`stopEntity`), on one it walks the lane (scensim issue 308, `ped_lane`: matched once, then
+  moved along its lanelets; its speed, status acceleration and status time carry into a
+  trajectory that starts after). On or off is SSv2's lanelet match of its pose, crosswalks
+  included. The scalar engine runs it; the torch engines still end the slot on a pedestrian on
+  a lanelet (PEDESTRIAN_NOT_PORTED) until their rows run it (issue 308's torch half). A
+  pedestrian not added yet, or deleted, has no behaviour (issue 307);
 - an error SSv2 itself raises in the action (an arrival time it cannot keep, a controller
   error) ends the slot the same way, with SSv2's message: SSv2 ends the scenario with it;
 - an action starts from the entity's SSv2 status time (scensim issue 225), which is not always
@@ -50,6 +52,7 @@ import torch
 from . import follow_trajectory as fta
 from . import follow_trajectory_torch as ftt
 from . import lanelet_distance_torch as ldt
+from . import ped_lane
 from . import ped_speed
 
 ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 drives a vehicle "
@@ -536,6 +539,10 @@ class ScalarTrajectories:
         self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
         self.jobs = ped_speed.PedestrianJobs(n, p)      # issue 299, as TorchTrajectories
         self.linear = set()
+        # (slot, entity) -> ped_lane.LanePose, or None off every lanelet: a pedestrian outside
+        # its action, matched once (after a reset or its add, and where its action ended) and
+        # then moved along its lanelets (issue 308); absent: not matched yet
+        self.lanes = {}
         self.dt = None        # the step, from the first entity update (an action starts after it)
         world = run.world
         self._lanelets = all(hasattr(world, q) for q in ("nearby", "lanelet_pose", "lanelets",
@@ -545,9 +552,11 @@ class ScalarTrajectories:
 
     def reset(self, mask):
         c = self.run.c
-        for key in [key for key in list(self.active) + list(self.finished) if bool(mask[key[0]])]:
+        for key in [key for key in list(self.active) + list(self.finished) + list(self.lanes)
+                    if bool(mask[key[0]])]:
             self.active.pop(key, None)
             self.finished.pop(key, None)
+            self.lanes.pop(key, None)
         if not self.peds:
             return
         self.jobs.reset(mask)
@@ -609,25 +618,47 @@ class ScalarTrajectories:
                 d = run.defaults.index(i)
                 if float(run.vehicles.target[k, d]) != 0.0:     # NaN (no target) too
                     self._error(k, f"{run.c.entities[i].name}: {ROUTE_NOT_PORTED}")
-            elif i in self.peds and self._on_lanelet(x, y, yaw):
-                # SSv2's FollowLane walks it on: not ported, until issue 308 (issue 307)
-                self._error(k, f"{run.c.entities[i].name}: {PEDESTRIAN_NOT_PORTED}")
+        now = ((run.clock + dt) - run.clock0) if self.peds else None
+        stopped = torch.zeros(run.c.n, len(self.peds), dtype=torch.bool)
         for j, i in enumerate(self.peds):
             for k in range(run.c.n):
-                if not live[k] or (k, i) in self.active or (k, i) in self.finished:
+                key = (k, i)
+                if not live[k] or key in self.active or key in fresh:
                     continue
-                x, y, yaw = float(self.px[k, j]), float(self.py[k, j]), float(self.pyaw[k, j])
                 if not bool(run.present[k, i]):
                     # not added yet, or deleted: SSv2 runs no behaviour for it (issue 307)
+                    self.lanes.pop(key, None)
+                    x, y, yaw = (float(q[k, j]) for q in (self.px, self.py, self.pyaw))
                     self._write(out, k, i, x, y, yaw, 0.0)
                     continue
-                if self._on_lanelet(x, y, yaw):
-                    self._error(k, f"{run.c.entities[i].name}: {PEDESTRIAN_NOT_PORTED}")
+                if key in self.finished and key not in self.lanes:
+                    # its action ended: the trajectory's state is the entity's (issue 308)
+                    f = self.finished[key][0]
+                    self.pv[k, j] = f.status.speed
+                    self.jobs.accel[k, j] = f.status.accel
+                    self.ptime[k, j] = f.status.time
+                x, y, yaw = (float(q[k, j]) for q in (self.px, self.py, self.pyaw))
+                if key not in self.lanes:
+                    self.lanes[key] = (ped_lane.match(run.world, x, y, yaw) if self._lanelets
+                                       else None)
+                lp = self.lanes[key]
+                if lp is None:
+                    self._write(out, k, i, x, y, yaw, 0.0)       # stopEntity: it holds
                     continue
-                self._write(out, k, i, x, y, yaw, 0.0)       # stopEntity: it holds
-        if self.linear:         # POST_UPDATE: the LINEAR_ACCELERATION jobs
+                tgt = float(self.ptarget[k, j])
+                r = ped_lane.step(run.world, lp, float(self.pv[k, j]), float(self.jobs.accel[k, j]),
+                                  None if math.isnan(tgt) else tgt, self.jobs.constraints(k, j), dt)
+                self.lanes[key] = r.pose
+                self._write(out, k, i, r.x, r.y, r.yaw, r.v)
+                self.pv[k, j] = r.v
+                self.jobs.accel[k, j] = r.a
+                self.ptime[k, j] = float(now[k])        # current + dt (action_node.cpp 432)
+                stopped[k, j] = r.stopped
+        if self.linear:         # POST_UPDATE: the LINEAR_ACCELERATION jobs (skipped where
+            # isAtEndOfLanelets stopped it, pedestrian_entity.cpp 304-308)
             cols = torch.tensor(self.peds, dtype=torch.int64)
-            self.jobs.post_update(out["v"][:, cols], torch.tensor(live, dtype=torch.bool))
+            lv = torch.tensor(live, dtype=torch.bool)[:, None] & ~stopped
+            self.jobs.post_update(out["v"][:, cols], lv)
 
     # --- the actions' -----------------------------------------------------------------------
 
@@ -674,8 +705,11 @@ class ScalarTrajectories:
             constraints = None          # the controller's defaults, unclamped
             if j in self.linear:        # a non-step SpeedAction's (issue 299)
                 constraints = self.jobs.constraints(k, j)
-                accel = self.jobs.take_accel(k, j)
+            # the status acceleration: a linear change's (issue 299) or its lane following's
+            # (issue 308)
+            accel = self.jobs.take_accel(k, j)
             status_time = float(self.ptime[k, j])
+            self.lanes.pop((k, i), None)
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
         distance = fta.lanelet_distance(run.world, kind) if self._lanelets else None
         f = fta.FollowTrajectory(
