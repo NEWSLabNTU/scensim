@@ -384,6 +384,61 @@ def _world_knobs(project):
     return (world.get("knobs") or {}) if isinstance(world, dict) else {}
 
 
+def _map_name(root, map_name):
+    """The project map a scenario runs on: `map_name`, else its LogicFile's (a project map's
+    `$(env SCENSIM_MAPS)/<map>`), else None."""
+    if map_name is not None:
+        return map_name
+    lf = root.find("RoadNetwork/LogicFile")
+    f = (lf.get("filepath") or "") if lf is not None else ""
+    return f[len(MAPS_PREFIX):].strip("/") if f.startswith(MAPS_PREFIX) else None
+
+
+def _ground(root, project, map_name, surface_maps):
+    """Issue 300: the surface maps a slot runs on, as a seats run of `project` takes them
+    (scensim.ground links them where the Isaac world server reads them; scensim.zones.find_map
+    resolves them the same way). Returns `(surface_maps, base)`: {name: file}, the maps a
+    `scensim.surface_map` can name (ground.<map>.surface_maps, then the map directory's
+    surfaces/, as surfaces.named_maps), and the world's own map in force from world start
+    (ground.<map>.surfaces, else the map directory's surfaces.yaml; None: none). Without a
+    project, `surface_maps` as given and no base. A project and `surface_maps` are two writers."""
+    if project is None:
+        return surface_maps, None
+    if surface_maps is not None:
+        raise CompileError(f"{project}: surface_maps and a project: two writers of the surface "
+                           f"maps (a project's are its ground, as a seats run takes them)")
+    map_name = _map_name(root, map_name)
+    if map_name is None:
+        return {}, None
+    from scensim import config, ground, zones   # noqa: PLC0415
+    try:
+        settings = config.project_settings(Path(project))
+    except config.ConfigError as e:
+        raise CompileError(f"{project}: {e}") from None
+    g = ((settings.get("ground") or {}).get(map_name) or {})
+    mdir = Path(project) / "assets" / "maps" / str(map_name) / ground.NAMED_DIR
+    names = set(g.get(ground.NAMED) or {})
+    names |= {p.stem for p in sorted(mdir.glob("*.yaml"))
+              if ground.NAME.match(p.stem)} if mdir.is_dir() else set()
+    try:
+        maps = {n: str(zones.find_map(project, map_name, n, settings)) for n in sorted(names)}
+        if not g.get("surfaces") and not (mdir.parent / ground.KINDS["surfaces"]).is_file():
+            return maps, None           # no map of its own: every wheel on the reference class
+        path = zones.find_map(project, map_name, settings=settings)
+    except (zones.ZoneError, ground.GroundError) as e:
+        raise CompileError(f"{project}: {e}") from None
+    try:
+        from . import road as roadmod
+    except ImportError as e:
+        raise CompileError(f"{project}: ground.{map_name}: its surface map needs "
+                           f"scensim_isaac_world (scensim_batch.road), which does not import "
+                           f"here: {e}") from None
+    try:
+        return maps, roadmod.world_map(path, f"ground.{map_name}.surfaces ({path})")
+    except roadmod.RoadError as e:
+        raise CompileError(f"{project}: {e}") from None
+
+
 def _canon(el):
     """An element as (tag, attributes, children), whitespace ignored: a prop in a seats copy
     against the same prop added here."""
@@ -407,10 +462,7 @@ def _layouts(root, spath, records, project, world_knobs, map_name):
     bound = {k: p for k, p in sc.knobs.items() if k in knobs}
     if not bound:
         return [[] for _ in range(n)], {}
-    if map_name is None:
-        lf = root.find("RoadNetwork/LogicFile")
-        f = (lf.get("filepath") or "") if lf is not None else ""
-        map_name = f[len(MAPS_PREFIX):].strip("/") if f.startswith(MAPS_PREFIX) else None
+    map_name = _map_name(root, map_name)
     wk = {k: world_knobs[k] for k in bound}
     by_key, slot_layouts, placed, present = {}, [], {}, {}
     for k, r in enumerate(records):
@@ -494,6 +546,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
         raise CompileError(f"{path}: compiles only if: {'; '.join(unmet)}; this environment "
                            f"provides {', '.join(sorted(met))}")
     root, spath = subset.read(path)
+    surface_maps, base = _ground(root, project, map_name, surface_maps)
     from scensim_sampler.xosc import Scenario
     declared = Scenario(spath).parameters
     P = _Params(declared, records)
@@ -626,12 +679,17 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
             continue
         where = f"Storyboard/Init/Actions/GlobalAction[{k + 1}]/EnvironmentAction"
         states = road_condition(env, where, P, surface_maps,
-                                [m for _, m in road_init] if road_init else None)
+                                [m for _, m in road_init] if road_init
+                                else [base] * n if base is not None else None)
         if states is not None:
             road_init, road_used = states, True
-    knob_roads = _knob_roads(spath, records, world_knobs, surface_maps)
+    knob_roads = _knob_roads(spath, records, world_knobs, surface_maps, base)
     if knob_roads is not None:
         road_init, road_used = knob_roads, True
+    if road_init is None and base is not None:
+        # issue 300: the project's map is in force from world start, no condition or not
+        from . import road as roadmod
+        road_init, road_used = [roadmod.default(base) for _ in range(n)], True
     from . import storyboard as sbmod
     info = _StoryInfo(n, P, entities, world, names, x, y, yaw, placed)
     # 092 K8 gap 3: an optional entity (scensim.present = $<boolean>), absent where its
@@ -748,7 +806,7 @@ def traffic_signals(root, P, world, n, device=None):
         raise CompileError(f"RoadNetwork/TrafficSignals: {e}") from None
 
 
-def _knob_roads(spath, records, world_knobs, surface_maps):
+def _knob_roads(spath, records, world_knobs, surface_maps, base=None):
     """Scensim #53: each slot's Init road condition from its record's road knob value (a knob
     value's `road: {wetness, friction_scale}`), as seats write it into their run's copy
     (scensim.roads): N `(surfaces.RoadCondition, the map)`, or None when no bound knob sets
@@ -771,12 +829,12 @@ def _knob_roads(spath, records, world_knobs, surface_maps):
     out = []
     for k, rr in enumerate(runs):
         if not rr:
-            out.append(roadmod.default())
+            out.append(roadmod.default(base))
             continue
         road = rr[0]["road"]
         try:
             out.append(roadmod.check(road["friction_scale"], road["wetness"], {}, surface_maps,
-                                     where=f"slot {k}: knob {rr[0]['knob']}"))
+                                     base, where=f"slot {k}: knob {rr[0]['knob']}"))
         except roadmod.RoadError as e:
             raise CompileError(f"{spath}: {e}") from None
     return out

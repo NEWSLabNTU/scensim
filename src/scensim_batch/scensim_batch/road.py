@@ -59,9 +59,23 @@ def check(friction_scale, wetness, properties, surface_maps, base=None, where="R
     return condition, smap
 
 
-def default():
-    """The road state before any condition: scale 1, dry, the world's own map (none)."""
-    return surfaces.RoadCondition(), surfaces.parse({}, surfaces.NO_MAP)
+def default(base=None):
+    """The road state before any condition: scale 1, dry, on the world's own map: `base` (a
+    project's, issue 300), else none."""
+    return (surfaces.RoadCondition(),
+            base if base is not None else surfaces.parse({}, surfaces.NO_MAP))
+
+
+def world_map(path, where):
+    """The world's own surface map, the file `path` (a project's base map, which the Isaac world
+    server loads at world start: issue 300), checked as a map in force: a soil zone is batch
+    pending (R4) even with no RoadCondition. RoadError names it."""
+    try:
+        smap = surfaces.load(path)
+    except (OSError, surfaces.SurfaceError) as e:
+        raise RoadError(f"{where}: {e}") from None
+    _refuse_soil(smap, None, where)
+    return smap
 
 
 class SlotRoad:
