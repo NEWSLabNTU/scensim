@@ -640,9 +640,11 @@ class Rows:
 
     def set(self, r, kind, pose, speed, vertices, timing, constraints, target_speed, start_time,
             step_time=None, closed=False, distance=None, on_lanelet=None, pitch=0.0,
-            status_time=None, leg=None):
+            status_time=None, leg=None, accel=0.0):
         """Row r becomes FollowTrajectory(...)'s state (its arguments; `leg` the distance
-        between two vertices, the scalar port's `distance`, Euclidean by default). A scalar
+        between two vertices, the scalar port's `distance`, Euclidean by default; `accel` the
+        status acceleration it starts with, a pedestrian's after a linear SpeedAction, issue
+        299). A scalar
         port's `distance` and `on_lanelet` are not taken: the distance to a vertex is `step`'s
         provider, and a row is off every lanelet (as Trajectories builds its actions)."""
         if step_time is not None and abs(float(step_time) - self.dt) > 1e-12:
@@ -663,7 +665,7 @@ class Rows:
         leg = leg or fta.euclidean
         legs = [leg(verts[j][:3], verts[(j + 1) % n][:3]) for j in range(n)]
         self.x[r], self.y[r], self.z[r], self.yaw[r], self.pitch[r] = x, y, z, yaw, float(pitch)
-        self.speed[r], self.accel[r] = float(speed), 0.0
+        self.speed[r], self.accel[r] = float(speed), float(accel)
         self.time[r] = float(start_time if status_time is None else status_time)
         self.base_time[r] = float(start_time) if timing == "relative" else nan
         keys = ("max_acceleration", "max_acceleration_rate", "max_deceleration",
@@ -686,7 +688,8 @@ class Rows:
         self._searches([v[3] for v in verts[1:]], bool(closed))
 
     def set_masked(self, rows, go, pose, speed, vertices, timing, constraints, target_speed,
-                   start_time, closed, status_time, geometry=None, distance=None):
+                   start_time, closed, status_time, geometry=None, distance=None, accel=None,
+                   bounds=None):
         """`set` on the device, for the rows `rows` [N] (one per slot) where `go` [N]: what
         varies per slot is a tensor (pose: x, y, yaw [N]; speed, target_speed (NaN: the
         current speed), start_time, status_time [N]; vertices: (x [N], y [N], time [N] or
@@ -695,7 +698,9 @@ class Rows:
         for bit the scalar port's). Nothing is read on the host: the
         loop bounds come from the constraints, and the vertices a step can pass from
         `geometry` (each slot's [(x, y)] as the host had them at the last reset; None: every
-        vertex)."""
+        vertex). A constraint may be a tensor [N] (a pedestrian's, issue 299); `bounds` then
+        lists the constraint sets (floats) the loop bounds cover, by default the constraints.
+        `accel` [N]: the status acceleration each row starts with (None: 0)."""
         if timing not in ("relative", "absolute"):
             raise ValueError(f"timing {timing!r}")
         cons = dict(constraints) if constraints else dict(fta.DEFAULT_CONSTRAINTS)
@@ -732,7 +737,7 @@ class Rows:
             t[rows] = torch.where(go[:, None], new, t[rows])
 
         put("x", x), put("y", y), put("z", zero), put("yaw", yaw), put("pitch", zero)
-        put("speed", f(speed)), put("accel", zero)
+        put("speed", f(speed)), put("accel", zero if accel is None else f(accel))
         st = f(start_time)
         put("time", torch.where(torch.isnan(f(status_time)), st, f(status_time)))
         put("base_time", st if timing == "relative" else nan)
@@ -740,7 +745,9 @@ class Rows:
                 "max_deceleration_rate", "max_speed")
         c = self.cons[:, rows]
         for q, key in enumerate(keys):
-            c[q] = torch.where(go, torch.full_like(x, float(cons[key])), c[q])
+            v = cons[key]
+            c[q] = torch.where(go, f(v) if torch.is_tensor(v) else torch.full_like(x, float(v)),
+                               c[q])
         self.cons[:, rows] = c
         put("target_speed", f(target_speed))
         put("closed", torch.full_like(go, bool(closed)))
@@ -752,15 +759,16 @@ class Rows:
         put("done", torch.zeros_like(go)), put("error", torch.zeros_like(lengths))
         self.error_values[rows] = torch.where(go[:, None], torch.zeros_like(
             self.error_values[rows]), self.error_values[rows])
-        self._bounds(cons, 0.0, None, None, None, bool(closed),
-                     count=None if geometry else n)
-        for g in geometry or ():
-            # the start vertex is where the entity is: its leg may be anything, so it counts
-            # as one more vertex passed
-            pts = [(q[0], q[1], 0.0) for q in g]
-            m = len(pts)
-            gl = [fta.euclidean(pts[j], pts[(j + 1) % m]) for j in range(m)]
-            self._bounds_r(self._top(cons, 0.0, None), pts, gl, bool(closed), None, extra=1)
+        for bc in bounds or (cons,):
+            self._bounds(bc, 0.0, None, None, None, bool(closed),
+                         count=None if geometry else n)
+            for g in geometry or ():
+                # the start vertex is where the entity is: its leg may be anything, so it
+                # counts as one more vertex passed
+                pts = [(q[0], q[1], 0.0) for q in g]
+                m = len(pts)
+                gl = [fta.euclidean(pts[j], pts[(j + 1) % m]) for j in range(m)]
+                self._bounds_r(self._top(bc, 0.0, None), pts, gl, bool(closed), None, extra=1)
         self._searches([None if v[2] is None else 0.0 for v in vertices], bool(closed))
 
     def _searches(self, times, closed):
