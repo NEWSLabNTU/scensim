@@ -120,6 +120,29 @@ GNSS_ARGS = {"gnss_noise_enabled": "enabled",
              "gnss_noise_attitude_stddev_deg": "attitude_stddev_deg",
              "gnss_noise_seed": "seed"}
 GNSS_SEED = 0
+# scensim #292: acb_bridge's parameters of type double that a pilot's launch arguments reach
+# (vehicle_side_carla.launch.xml, then acb_bridge.launch.xml). A launch argument is text, and
+# ROS reads "600" as an integer: rclrs then refuses the override (OverrideValueTypeMismatch)
+# and acb exits at start. The stack writes each of these with a decimal point
+# (test_stack's test_acb_double_args_are_acbs checks the list against acb's declarations).
+ACB_DOUBLE_ARGS = ("steering_multiplier", "steer_rate_limit_deg_s", "steer_time_constant_s",
+                   "gnss_noise_horizontal_stddev_m", "gnss_noise_vertical_stddev_m",
+                   "gnss_noise_bias_stddev_m", "gnss_noise_heading_stddev_deg",
+                   "gnss_noise_attitude_stddev_deg", "lockstep_control_wait_ms",
+                   "control_cmd_timeout_s", "ground_truth_range_m")
+
+
+def ros_double(v) -> str:
+    """``v`` as a launch argument ROS reads as a double: always with a decimal point (YAML
+    1.1, which ROS's parameter parser follows, reads ``600`` as an int and ``1e-05`` as a
+    string; ``600.0`` and ``1.0e-05`` are floats)."""
+    s = repr(float(v))
+    if s in ("inf", "-inf", "nan"):
+        raise ValueError(f"{v!r} is not a finite number")
+    mantissa, e, exp = s.partition("e")
+    if "." not in mantissa:
+        mantissa += ".0"
+    return mantissa + e + exp
 # Issue 195 L1b: where Autoware's GNSS pose takes its yaw, in every stack's record: the
 # receiver's heading on /autoware_orientation (gnss_poser's use_gnss_ins_orientation). Before
 # L1b it was the bearing between two fixes, random while the car stood still.
@@ -520,6 +543,12 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
         raise StackRefused(f"{where}: args.truth_domain is scensim's to give, to a simple pilot "
                            f"whose aeb_ttc reads truth_debug only (a debug pilot); remove it")
     args = dict(args)
+    for k in ACB_DOUBLE_ARGS:
+        if k in args:
+            try:
+                args[k] = ros_double(args[k])
+            except (TypeError, ValueError):
+                raise StackRefused(f"{where}: args.{k}: {args[k]!r} is not a number") from None
     if aeb_truth_debug(spec, project) and ctx.get("scenario_domain") is not None:
         # 092 E1b row 2: the truth stream's domain, to the debug pilot and no other
         args["truth_domain"] = str(ctx["scenario_domain"])
@@ -536,7 +565,7 @@ def pilot_entry(b: Bound, project: Path, ctx: dict) -> dict:
             "lockstep": "true",
             "lockstep_input_wait_ms": f"{lockstepmod.PILOT_INPUT_WAIT_MS:g}",
             "lockstep_log": str(run_dir / lockstepmod.PILOT_LOG.format(entity=b.entity)),
-            "lockstep_control_wait_ms": f"{lockstepmod.ACB_CONTROL_WAIT_MS:g}",
+            "lockstep_control_wait_ms": ros_double(lockstepmod.ACB_CONTROL_WAIT_MS),
             "lockstep_log_path": str(run_dir / lockstepmod.ACB_LOG.format(entity=b.entity)),
         })
     if args:

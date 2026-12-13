@@ -85,7 +85,7 @@ EXTRA = {
     "lockstep_input_wait_ms": ("300", "in lockstep, how long a frame waits for its inputs"),
     "lockstep_log": ("", "in lockstep, the pilot's per-command log (JSON lines)"),
     "tick_gate": ("", "in lockstep, the world server's tick gate, for acb (vehicle side)"),
-    "lockstep_control_wait_ms": ("600", "in lockstep, acb's wait for a frame's control"),
+    "lockstep_control_wait_ms": ("600.0", "in lockstep, acb's wait for a frame's control"),
     "lockstep_log_path": ("", "in lockstep, acb's per-frame log (JSON lines)"),
 }
 

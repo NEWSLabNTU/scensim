@@ -1734,3 +1734,103 @@ def test_a_lockstep_pilot_without_a_gate_is_refused(tmp_path):
     b = stack.Bound("ego", "ego", {"kind": "simple", "lifetime": "run", "lockstep": True})
     with pytest.raises(stack.StackRefused, match="lockstep needs the world server's tick gate"):
         stack.pilot_entry(b, tmp_path, {"seed": 0, "run_dir": str(tmp_path)})
+
+
+# scensim #292: acb_bridge's double parameters, as the pilots' launches and the stack pass them
+REPO = Path(__file__).resolve().parents[3]
+ACB_MAIN = REPO / "src" / "autoware_carla_bridge" / "src" / "acb_bridge" / "src" / "main.rs"
+LAUNCH_DIR = REPO / "src" / "scensim_launch" / "launch"
+
+
+def _acb_doubles(text: str) -> set:
+    """The parameters acb_bridge's main.rs declares as doubles: a float literal default, an
+    explicit f64, or one of the GNSS receiver's stddev defaults (f64 fields)."""
+    import re
+    out = set()
+    for m in re.finditer(r'declare_parameter(?:::<(\w+)>)?\("(\w+)"\)\s*\.(?:default|optional|'
+                         r'mandatory)\(([^\n]*)', text):
+        ty, name, default = m.groups()
+        if ty == "f64" or re.match(r"-?\d+\.\d*\)", default) or \
+                re.match(r"defaults\.\w*stddev\w*\)", default):
+            out.add(name)
+    return out
+
+
+def _launch_defaults():
+    """(file, argument, default) for every launch argument declared under scensim_launch: the
+    XML files' <arg default=...> and the Python pilots' ARGS tables ("name": ("default", ...))."""
+    import re
+    import xml.etree.ElementTree as ET
+    for f in sorted(LAUNCH_DIR.rglob("*.xml")):
+        for a in ET.parse(f).getroot().iter("arg"):
+            if a.get("default") is not None:
+                yield f.name, a.get("name"), a.get("default")
+    for f in sorted(LAUNCH_DIR.rglob("*.launch.py")):
+        for m in re.finditer(r'^\s*"(\w+)":\s*\("([^"]*)"', f.read_text(), re.M):
+            yield f.name, m.group(1), m.group(2)
+
+
+ACB_LAUNCH = ACB_MAIN.parents[1] / "launch" / "acb_bridge.launch.xml"
+
+
+def _acb_launch_params() -> set:
+    """acb_bridge.launch.xml's parameters set from a launch argument (a literal one, such as
+    base_link_offset_x, no pilot reaches)."""
+    import xml.etree.ElementTree as ET
+    return {p.get("name") for p in ET.parse(ACB_LAUNCH).getroot().iter("param")
+            if "$(" in (p.get("value") or "")}
+
+
+@pytest.mark.skipif(not ACB_MAIN.is_file(), reason="acb's source (submodule) is not checked out")
+def test_acb_double_args_are_acbs():
+    """The stack's list is acb's: a double acb declares, and its launch sets from an argument,
+    that the list lacks would reach acb as the project wrote it, an integer when written
+    without a decimal point."""
+    assert set(stack.ACB_DOUBLE_ARGS) == _acb_doubles(ACB_MAIN.read_text()) & _acb_launch_params()
+
+
+def test_launch_defaults_of_acbs_doubles_parse_as_doubles():
+    """Every scensim_launch default of an argument that reaches an acb double reads as a float
+    (ROS's YAML reading of the text): "600" is an int, and acb exits at start (#292)."""
+    seen, bad = 0, []
+    for f, name, default in _launch_defaults():
+        if name in stack.ACB_DOUBLE_ARGS and "$(" not in default:
+            seen += 1
+            if not isinstance(yaml.safe_load(default), float):
+                bad.append(f"{f}: {name} default {default!r}")
+    assert seen, "no launch default of an acb double found: the scan is broken"
+    assert not bad
+
+
+@pytest.mark.parametrize("given, text", [
+    (600, "600.0"), ("600", "600.0"), (0, "0.0"), ("0.02", "0.02"), (1e-05, "1.0e-05"),
+    (2.5e20, "2.5e+20"), (True, "1.0")])
+def test_ros_double_is_a_yaml_float(given, text):
+    assert stack.ros_double(given) == text
+    assert isinstance(yaml.safe_load(text), float)
+
+
+def test_a_pilot_entry_writes_acbs_doubles_with_a_point(tmp_path):
+    b = stack.Bound("ego", "ego", {"kind": "simple", "vehicle": "tesla_model3",
+                                   "args": {"gnss_noise_bias_stddev_m": 0,
+                                            "control_cmd_timeout_s": "2",
+                                            "gnss_noise_seed": 3}})
+    a = stack.pilot_entry(b, tmp_path, {"seed": 0})["args"]
+    assert a["gnss_noise_bias_stddev_m"] == "0.0"
+    assert a["control_cmd_timeout_s"] == "2.0"
+    assert a["gnss_noise_seed"] == 3                 # an integer parameter, left alone
+
+
+def test_a_pilot_entry_refuses_a_double_that_is_not_a_number(tmp_path):
+    b = stack.Bound("ego", "ego", {"kind": "simple", "args": {"ground_truth_range_m": "far"}})
+    with pytest.raises(stack.StackRefused, match="args.ground_truth_range_m: 'far' is not a "
+                                                  "number"):
+        stack.pilot_entry(b, tmp_path, {"seed": 0})
+
+
+def test_a_lockstep_pilot_entry_gives_acb_a_double(tmp_path):
+    b = stack.Bound("ego", "ego", {"kind": "simple", "vehicle": "tesla_model3",
+                                   "lifetime": "run", "lockstep": True})
+    a = stack.pilot_entry(b, tmp_path, {"seed": 0, "run_dir": str(tmp_path),
+                                        "tick_gate": "127.0.0.1:5561"})["args"]
+    assert isinstance(yaml.safe_load(a["lockstep_control_wait_ms"]), float)
