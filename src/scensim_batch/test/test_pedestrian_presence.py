@@ -8,16 +8,14 @@ SSv2 (scenario_simulator_v2 at the fork's pin, f8f3a1a43):
   entity_manager.cpp). Before that it has no behaviour at all;
 - a default pedestrian runs FollowLane whenever no other request holds it, after a trajectory
   too (behavior_tree_plugin pedestrian/follow_lane_action.cpp 186-219: request NONE admitted):
-  off every lanelet it stops (stopEntity), on one it walks the lane. The batch does not port the
-  walk yet and ends the slot by name instead (trajectories.PEDESTRIAN_NOT_PORTED). This is
-  interim, until issue 308 ports it: then a1 and b1 assert the walk, not the error.
+  off every lanelet it stops (stopEntity), on one it walks the lane: ported by issue 308
+  (test_pedestrian_lane_following.py holds the walk to SSv2's lines).
 
 So in the batch:
-- (a) a pedestrian not yet added is not checked: its compiled pose is its add position, and
-  that position on a lanelet must not end the slot before the add;
-- (b) a pedestrian whose trajectory is done and that stands on a lanelet ends its slot by name,
-  from the update after the evaluation that completes the action (issue 234's order), as a
-  vehicle with a target speed does (ROUTE_NOT_PORTED); off every lanelet it holds.
+- (a) a pedestrian not yet added has no behaviour: its compiled pose is its add position, on a
+  lanelet here, and nothing runs there before the add; once added it lane-follows;
+- (b) a pedestrian whose trajectory is done and that stands on a lanelet lane-follows (issue
+  307 ended its slot by name until issue 308); off every lanelet it holds.
 Both engines.
 """
 import sys
@@ -164,33 +162,25 @@ class PedestrianOutsideItsAction(unittest.TestCase):
         self.assertFalse(self.on_lanelet(*BEFORE_ON, 1.5708))
         self.assertFalse(self.on_lanelet(*FAR_OFF, 1.5708))
 
-    def test_a1_not_checked_before_its_add(self):
-        """Added on a lanelet at ADD_AT: no error before the add; the first update after it
-        finds it on a lanelet (lane following, not ported)."""
-        from scensim_batch.trajectories import PEDESTRIAN_NOT_PORTED
+    def test_a1_no_behaviour_before_its_add(self):
+        """Added on a lanelet (the walkway, speed limit 0) at ADD_AT: nothing ends the slot,
+        before the add or after it (it lane-follows, standing)."""
         t, why, seen = self.run_until(scenario(None, [event("add", ADD_AT, add(ON))]), 3.0,
                                       watch=("add",))
         self.assertIn("add", seen)
-        self.assertIsNotNone(t, "the walker, once added on a lanelet, is lane following")
-        self.assertIn(PEDESTRIAN_NOT_PORTED, why)
-        self.assertGreaterEqual(t, seen["add"])
+        self.assertIsNone(t, why)
 
     def test_a2_added_off_every_lanelet_holds(self):
         """Added off every lanelet: it holds, no error."""
         t, why, _ = self.run_until(scenario(None, [event("add", ADD_AT, add(OFF))]), 3.0)
         self.assertIsNone(t, why)
 
-    def test_b1_finished_on_a_lanelet_ends_the_slot(self):
-        """A trajectory that ends on a lanelet: the slot ends by name after the action's
-        completion, not before."""
-        from scensim_batch.trajectories import PEDESTRIAN_NOT_PORTED
+    def test_b1_finished_on_a_lanelet_lane_follows(self):
+        """A trajectory that ends on a lanelet: it lane-follows on, no error
+        (test_pedestrian_lane_following's l6 holds the walk itself)."""
         walk = fta([(*BEFORE_ON, 2.0), (ON[0], ON[1], 4.0)])
-        t, why, seen = self.run_until(scenario(OFF, [event("walk", WALK_AT, walk)]), 8.0,
-                                      watch=("walk",))
-        self.assertIsNotNone(t, "a finished walker on a lanelet is lane following")
-        self.assertIn("walker", why)
-        self.assertIn(PEDESTRIAN_NOT_PORTED, why)
-        self.assertGreater(t, WALK_AT + 4.0 - DT)
+        t, why, _ = self.run_until(scenario(OFF, [event("walk", WALK_AT, walk)]), 8.0)
+        self.assertIsNone(t, why)
 
     def test_b2_finished_off_every_lanelet_holds(self):
         """A trajectory that ends off every lanelet: it holds, no error."""
