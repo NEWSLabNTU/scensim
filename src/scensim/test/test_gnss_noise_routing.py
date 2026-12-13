@@ -102,7 +102,7 @@ def test_a_carla_ego_keeps_its_heading_error_for_acb(where, maps_hub):
     _with_args(d, "gnss_noise_heading_stddev_deg: 0.5")
     p = stack.plan(project_arg=str(d))
     [e] = [e for e in p.record["pilot_entries"] if e["kind"] == "autoware"][:1]
-    assert e["args"]["gnss_noise_heading_stddev_deg"] == 0.5
+    assert e["args"]["gnss_noise_heading_stddev_deg"] == "0.5"   # a double for acb (#292)
 
 
 def test_an_isaac_stack_records_the_gnss_yaw_source(where, maps_hub, aib_ego):
