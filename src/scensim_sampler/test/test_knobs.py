@@ -2,13 +2,11 @@
 sections 3 and 7): the binding's parse and refusals, a cell from the record's values through
 the bindings, a labelled-only attribute refused when drawing and when checking, and derived
 cell attributes allowed only when they read parameters, transitively."""
-import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import Sampler  # noqa: E402
 from scensim_sampler.dist import SpecError  # noqa: E402

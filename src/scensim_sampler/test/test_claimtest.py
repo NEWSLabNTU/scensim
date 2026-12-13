@@ -11,13 +11,10 @@ the claim's zero-failure test and mixture e-process, with the Bonferroni family.
 The counts (299, 368, 408, 459; 59, 72, 80, 90; the mixture's 449, 683, 882 and 535) are the
 spec's section 2.4 and 11."""
 import math
-import sys
 import unittest
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler.claimtest import (  # noqa: E402
     Test, family_alpha, log_mixture_e, log_refute_e, zero_failure_n)

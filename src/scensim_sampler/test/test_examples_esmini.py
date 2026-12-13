@@ -18,7 +18,6 @@ closest approach). With ESMINI_BIN set, the whole loop runs."""
 import importlib.util
 import json
 import os
-import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -27,7 +26,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SRC = HERE.parents[1]
 ESMINI_DIR = SRC / "scensim_examples" / "sampling" / "esmini"
-sys.path.insert(0, str(HERE.parent))
 
 from scensim_sampler import Sampler, check  # noqa: E402
 

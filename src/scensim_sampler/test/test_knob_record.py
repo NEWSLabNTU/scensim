@@ -2,13 +2,11 @@
 in the record (scensim #156): the draws, the record's cell and the world agree. A knob given for
 a parameter the model draws is refused, and so is a model's own knob default that differs from
 the parameter's declared default when nothing else sets it."""
-import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import Sampler  # noqa: E402
 from scensim_sampler.dist import SpecError  # noqa: E402

@@ -9,13 +9,10 @@
   each stack (the late half takes the middle run on odd n) and one k-sample test across stacks,
   sharing level 0.01 by Bonferroni; ties (every scalar clipped at one cap) give p = 1."""
 import math
-import sys
 import unittest
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler.gates import (  # noqa: E402
     GATE_CLIP, cp_lower, exchangeability_gate, gate_scalar, halves, harness_gate)

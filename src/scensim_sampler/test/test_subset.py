@@ -5,13 +5,11 @@ measured (skipped without the submodule)."""
 import io
 import json
 import shutil
-import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import subset  # noqa: E402
 from scensim_sampler.cli import main  # noqa: E402

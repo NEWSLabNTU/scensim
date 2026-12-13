@@ -10,7 +10,6 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _files import EXAMPLES  # noqa: E402
 from scensim_sampler import record as R  # noqa: E402
 from scensim_sampler.cli import main  # noqa: E402

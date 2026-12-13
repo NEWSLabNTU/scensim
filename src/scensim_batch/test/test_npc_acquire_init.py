@@ -16,7 +16,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
 sys.path.insert(0, str(HERE))
 
 import test_npc_acquire_position as story_form  # noqa: E402

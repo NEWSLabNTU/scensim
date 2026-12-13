@@ -42,6 +42,8 @@ suite() {
                 CUDA_VISIBLE_DEVICES="$gpu" bash -c '
                 set -e
                 source src/scensim_isaac_world/scripts/isaac_env.sh
+                # the packages of this repository first, as scripts/isaac_lane.sh does (issue 295)
+                export PYTHONPATH="$PWD/src/scensim:$PWD/src/scensim_sampler${PYTHONPATH:+:$PYTHONPATH}"
                 PYTHONNOUSERSITE=1 python3 -m unittest -v discover -s src/scensim_batch/test \
                     -p test_device.py' 2>&1 | tee "$out" ;;
         follower)

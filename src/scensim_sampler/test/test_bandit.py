@@ -5,10 +5,7 @@ the Bernoulli trick; choose is seeded by (seed, step), update by (seed, n).
 The reward levels are the user's rule (plan, task 2, 2026-12-02): 1 for a failure in a new
 archive bin, 0.5 for a failure in a bin already holding one, 0 for a pass."""
 import math
-import sys
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import bandit  # noqa: E402
 

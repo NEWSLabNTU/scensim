@@ -8,9 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parents[1] / "scensim_sampler"))
 sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
-sys.path.insert(0, str(HERE.parents[1] / "scensim"))
 sys.path.insert(0, str(HERE))
 
 try:

@@ -3,14 +3,12 @@ whose spec gives a knob the scenario binds to a parameter, but whose values say 
 before #156, they were run at the parameter's default, not at the cell's knob."""
 import io
 import json
-import sys
 import tempfile
 import textwrap
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import knobcheck  # noqa: E402
 from scensim_sampler.cli import main  # noqa: E402

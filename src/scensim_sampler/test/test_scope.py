@@ -2,12 +2,10 @@
 it (openscenario_interpreter scope.cpp / scope.hpp at the pinned fork): in the frame of the element
 whose trigger holds it, then outward, never into a sibling's named frame. pytest-free: the Isaac
 lane runs this suite without pytest (scripts/test_isaac_lane.py)."""
-import sys
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scensim_sampler import scope  # noqa: E402
 

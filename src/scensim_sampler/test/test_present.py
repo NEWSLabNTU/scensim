@@ -5,14 +5,12 @@ The property is the entity's own (Vehicle, Pedestrian or MiscObject Properties),
 ego, on an entity no Init TeleportAction places, an AddEntityAction or DeleteEntityAction on it,
 and an Init position relative to it (roadmap 092, "K8 gap 3").
 """
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
-sys.path.insert(0, str(HERE.parent))
 
 from scensim_sampler import subset  # noqa: E402
 
