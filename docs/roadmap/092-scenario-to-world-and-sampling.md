@@ -3279,13 +3279,15 @@ Passed by the checker, stopped at compile, 27 scenarios:
 
 | blocker | scenarios |
 |---|---|
-| RoadCondition: executor pending (per-slot friction, engine B) | 10 |
+| RoadCondition: executor pending (per-slot friction, engine B); compiles per slot since 2026-12-01 (R1, 27e90d0e; batch-executor.md section 11), and engine A's wheels run the seats surface layer per slot since 2026-12-09 (R2, 91736637). A run on an engine with physics stays refused until engine A applies the road (#268, 241), and the soil layer is batch pending (R4). The isaac_soil and isaac_verge projects left scensim for 2026-scensim-offroad on 2026-12-04 (#131) | 10 |
 | no seed given (K10, K12, K13: they compile with seeds, their agreement done; under the row verdict of #74 (2026-12-05) K13's decel 6 row agrees, its stop one step apart within the speed tolerance, and K12's cs1_town01 rows read agree=False, from stale seats evidence, #159) | 7 |
 | isBlind: executor pending (SSv2's lane following without perception) | 4; built 2026-12-01 (batch-executor.md section 12): 2 compile (`town01_rear_contact`, basic and isaac); `town01_truck_pass` stays blocked by a continuous RelativeTargetSpeed, `town01_motorbike_body` by its per-sample model3d (per-slot assets); none waits on issue 220 (their minJerk and maxJerk are the egos') |
 | RelativeDistanceCondition `freespace="true"`: executor pending (built 2026-12-01 in entity coordinates, SSv2's closest points between the boxes, batch-executor.md section 6; both compile; seats (town01_pedestrian, 2026-12-01): within 1e-3 m at SSv2's documented pairing (issue 224); in the batch's replay four of five truth-value flips on SSv2's since issue 225's fix, the walker's at 78.50 a step late on 225's leg residual, 2.7 mm from the threshold) | 2 |
-| TrafficSignalStateAction: executor pending (nominal: both rows, town01_traffic_light and first_drive red_light, are ego-only, so under `--ego-from-truth` the state reaches nothing; its consumers are the ego and SSv2's NPC stop-at-red, `stop_at_traffic_light_action.cpp`, a separate, bigger port; 133, 2026-12-01) | 2 |
+| TrafficSignalStateAction: executor pending (nominal: both rows, town01_traffic_light and first_drive red_light, are ego-only, so under `--ego-from-truth` the state reaches nothing; its consumers are the ego and SSv2's NPC stop-at-red, `stop_at_traffic_light_action.cpp`, a separate, bigger port; 133, 2026-12-01); built 2026-12-06 (139, 87e4c7fe to 01437265, [092-k23/traffic-signals.md](092-k23/traffic-signals.md)): both rows compile at main 8cc7db74 | 2 |
 | the environment per slot (TimeOfDay, Fog, Precipitation: a slot camera) | 1 |
-| AcquirePositionAction: executor pending | 1 |
+| AcquirePositionAction: executor pending; built 2026-12-01 to 2026-12-10 (the section "K2.3's remainder: AcquirePositionAction on a default vehicle" below): its one scenario, isaac_t2's `drive_to_goal_ssv2`, compiles at main 8cc7db74 | 1 |
+
+Re-checked 2026-12-13 (243) at main 8cc7db74 with 139's `list_rows.py` (NAS `092-k24-rows/243`): 68 Town01 scenarios, 48 compile. That compile is given no surface map, so a RoadCondition that names one (road_physics' `after_rain`, the isaac_soil test copies) stops there for that reason alone.
 
 **The porting order** (133, 2026-11-30), after K2.4's rows: RoadCondition (10 scenarios on its
 own), then isBlind (4 listed; it unblocks 2, the table's row says why). The pilot's map
@@ -3327,7 +3329,15 @@ step 8's v3 row): the lead 3.957 -> 3.932 cm max, 0.991 -> 0.886 cm RMS (its joi
 unchanged); the follower 2.460 -> 1.049 cm max, 2.275 -> 0.479 cm RMS, steps over 2 cm 600 -> 0;
 outcomes and element offsets unchanged (batch-executor.md section 8; NAS `092-k24-spawn/139`).
 
-## K2.3's remainder: AcquirePositionAction on a default vehicle (design, 2026-12-01, 243; no code yet)
+## K2.3's remainder: AcquirePositionAction on a default vehicle (design 2026-12-01, 243; built 2026-12-01 to 2026-12-10)
+
+Status: built, as designed below.
+- The action and its Init form: 2e683a4b and 9eecf3a1 (2026-12-01).
+- map_export v4's `routing_length`, lanelet2's routing cost per lanelet: 5f416821 (2026-12-01).
+- The turn through a junction, on SSv2's RoutePlanner (`scensim_batch.route_planner`), with the planned route kept through re-plans: 101fe69d, 40a503d1 and b0482f0b (2026-12-06).
+- `route_through` matches the stops jointly, the shortest whole route: b01f7a22 (2026-12-10).
+
+Tests: `test_npc_acquire_position.py` has T1 to T9 as below, plus T10 (the demo's uses turn where lanelet2 turns) and T11 (the route ahead is the planned route from the vehicle's lanelet). `test_npc_acquire_init.py`, `test_route_planner.py`, `test_npc_assign_route.py` and `test_present.py` (p6) cover it too. Still not ported, as item 4 below says: the post-FTA lane following (`trajectories.ROUTE_NOT_PORTED`) and a pedestrian's AcquirePosition. The seats runs come next, predictions first.
 
 The demo's incidents i1, i4, i5, i7 and i8 and the tour give AcquirePositionAction to NPCs; the
 batch refuses it on any entity but the ego (`storyboard.py` 1019-1029, executor pending). This
