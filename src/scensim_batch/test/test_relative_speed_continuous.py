@@ -134,6 +134,23 @@ class ContinuousRelativeTargetSpeed(unittest.TestCase):
         self.assertFalse(bool(follows.any()), tg[late:, 0])
         self.assertLess(float(lv[-1].max()), float(ev[-1].min()) - 5.0)
 
+    def test_a_non_continuous_relative_already_reached_leaves_it_running(self):
+        """requestSpeedChange(relative, non-continuous) returns before appending a job when
+        the target is reached: with the ego cruising, the lead holds exactly the ego's speed
+        + delta, so a non-continuous delta of the same value appends nothing, and the
+        continuous job still follows the ego once it speeds up."""
+        p = case(story(event("rel", relative(), time_trigger(1.0)),
+                       event("same", relative(continuous="false"), time_trigger(3.0))))
+        c, run = self.build(p)
+        ego = c.index("ego")
+        run.reset()
+        for k in range(int(8.0 / DT)):
+            obs = run.step(cmds(c.n, 0.0 if k < int(4.0 / DT) else EGO_ACCEL), DT)
+        prev = obs["v"][:, ego].clone()
+        run.step(cmds(c.n, EGO_ACCEL), DT)
+        self.assertTrue(bool((run.vehicles.target[:, 0] == prev + DELTA).all()),
+                        (run.vehicles.target[:, 0], prev))
+
     def test_what_is_not_ported_is_refused_by_name(self):
         from scensim_batch import compile as C
         for action, what in (
