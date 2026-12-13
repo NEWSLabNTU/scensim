@@ -1515,3 +1515,28 @@ but in a batch run it ends its slot at step 0 on `p_west_ego`, a pedestrian stan
 outside a trajectory (a pedestrian's lane following, not ported). With that removed (scratch,
 i6 on a time trigger), i6's cyclist completes its ride and is deleted in the same evaluation, so
 it does not reach `ROUTE_NOT_PORTED`.
+
+## 20. A continuous RelativeTargetSpeed (092 K2.3; issue #304, #67's port 2; built 2026-12-13)
+
+A step SpeedAction to a continuous RelativeTargetSpeed with a delta runs on default vehicles
+as SSv2 at f8f3a1a43 runs it (`storyboard.ContinuousRelativeSpeed`). It is the form of every
+continuous RelativeTargetSpeed in this repository's scenarios (town01_truck_pass,
+town01_motorbike_body).
+
+- **Start.** `requestSpeedChange(relative, continuous)` appends the continuous relative
+  LINEAR_VELOCITY job and leaves `target_speed_` as it is (entity_base.cpp 513-553). Then
+  `setLinearVelocity` sets the speed to the reference's speed plus delta, the speed the
+  storyboard reads on that tick (STEP, entity_base.cpp 344-447).
+- **The job.** It is `BatchRun.velocity_job`'s kind 3, the one SpeedProfileAction's follow mode
+  uses. Each POST_UPDATE it sets `target_speed_` from the reference's start-of-frame speed plus
+  delta. So the target set in frame k is driven in frame k + 1.
+- **The end.** The action completes on its start tick: `endsImmediately` is checked before the
+  continuous target's lack of a regular ending (speed_action.cpp 48-109). The job runs on until
+  a later SpeedAction on the vehicle appends its own LINEAR_VELOCITY job (job_list.cpp 22-32).
+  A non-continuous relative target that is already reached appends none, and leaves the job
+  running. SSv2 also ends the job when the reference is gone; a reference that may be absent
+  is refused when the scenario compiles, as for every RelativeTargetSpeed.
+- **Refused by name.** A linear shape (SSv2's AUTO acceleration job against a moving target)
+  and a factor are refused as "batch executor pending".
+- **Sync.** The kind 3 job's update reads `vjob == 3` on the host each step, as
+  SpeedProfileAction's follow mode does, so a run with one is not sync-free.
