@@ -12,10 +12,13 @@ ending only the slot it happens in (outcome "error", Storyboard.errors naming it
   vehicle_entity.cpp 241-254) at the entity's target speed: not ported, so the vehicle holds
   its last pose at speed 0 while its target speed is 0 (as k23's tracker), and its slot ends in
   an error as soon as its target speed is anything else;
-- a default pedestrian, outside its action, runs SSv2's FollowLane (pedestrian
-  follow_lane_action.cpp 170-196: it admits request NONE): off every lanelet it stops and holds
-  (`stopEntity`), on one it walks the lane at its target speed: not ported, so its slot ends in
-  an error. On or off is SSv2's lanelet match of its pose, crosswalks included;
+- a default pedestrian, outside its action (before one, and after one ended), runs SSv2's
+  FollowLane (pedestrian follow_lane_action.cpp 170-196: it admits request NONE): off every
+  lanelet it stops and holds (`stopEntity`), on one it walks the lane at its target speed: not
+  ported until scensim issue 308, so its slot ends in an error (after an action, from the update
+  after the evaluation that completes it; issue 307). On or off is SSv2's lanelet match of its
+  pose, crosswalks included. A pedestrian not added yet, or deleted, has no behaviour (issue
+  307);
 - an error SSv2 itself raises in the action (an arrival time it cannot keep, a controller
   error) ends the slot the same way, with SSv2's message: SSv2 ends the scenario with it;
 - an action starts from the entity's SSv2 status time (scensim issue 225), which is not always
@@ -89,6 +92,7 @@ class TorchTrajectories:
         self.ptarget = torch.full((n, p), math.nan, dtype=torch.float64, device=dev)
         self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
         self.pon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # on a lanelet, at reset
+        self.fon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # and where its action ended
         self.pcols = torch.tensor(self.peds, dtype=torch.int64, device=dev)
         # a non-step SpeedAction's state per pedestrian (issue 299); `linear`: the pedestrians
         # one ever ran on (the host knows: the action starts on the host), whose trajectories
@@ -194,6 +198,10 @@ class TorchTrajectories:
             # SSv2 evaluates, then updates (issue 234): the trajectory done in this update is
             # completed by the evaluation after it, which may delete the entity; lane following
             # is refused only in an update after that evaluation, on an entity still present
+            if self.peds and self._lanelets:
+                self._finished_on_lanelet(fresh, x, y, yaw, run._lazy())
+                cols = self.pcols
+                self._fail_first_ped(fin[:, cols] & ~fresh[:, cols] & self.fon, when)
             if run.defaults:
                 target = torch.full((n, e), math.nan, dtype=torch.float64, device=x.device)
                 target[:, run.defaults] = run.vehicles.target
@@ -203,13 +211,28 @@ class TorchTrajectories:
         if self.peds:
             cols = self.pcols
             idle = (self.state[:, cols] == self.NONE) & live[:, None]
-            self._fail_first_ped(idle & self.pon, when)
+            # not added yet, or deleted: SSv2 runs no behaviour for it (issue 307)
+            self._fail_first_ped(idle & self.pon & run.present[:, cols], when)
             hold = idle & ~self.pon                        # stopEntity: it holds
             for q, src in (("x", self.px), ("y", self.py), ("yaw", self.pyaw)):
                 out[q][:, cols] = torch.where(hold, src, out[q][:, cols])
             out["v"][:, cols] = torch.where(hold, torch.zeros_like(self.px), out["v"][:, cols])
             if self.linear:     # POST_UPDATE: the LINEAR_ACCELERATION jobs
                 self.jobs.post_update(out["v"][:, cols], live)
+
+    def _finished_on_lanelet(self, fresh, x, y, yaw, lazy):
+        """`fon` for the pedestrians whose action finished in this update: on a lanelet where it
+        ended (crosswalks included, as `_on_lanelet`), in torch (lanelet_distance_torch.match).
+        Eager, only when one finished (a host read the eager engine makes anyway); sync-free
+        and lazy, every update (no host read)."""
+        cols = self.pcols
+        new = fresh[:, cols]
+        if not (self.sync_free and lazy) and not bool(new.any()):
+            return
+        px, py, pyaw = x[:, cols].reshape(-1), y[:, cols].reshape(-1), yaw[:, cols].reshape(-1)
+        cw = torch.ones_like(px, dtype=torch.bool)
+        hit = ldt.match(self._distance.geometry, px, py, pyaw, cw)[0].reshape(new.shape)
+        self.fon = torch.where(new, hit, self.fon)
 
     def _geometry(self):
         """Each device-started action's vertices as the host has them now (a reset may move a
@@ -586,11 +609,18 @@ class ScalarTrajectories:
                 d = run.defaults.index(i)
                 if float(run.vehicles.target[k, d]) != 0.0:     # NaN (no target) too
                     self._error(k, f"{run.c.entities[i].name}: {ROUTE_NOT_PORTED}")
+            elif i in self.peds and self._on_lanelet(x, y, yaw):
+                # SSv2's FollowLane walks it on: not ported, until issue 308 (issue 307)
+                self._error(k, f"{run.c.entities[i].name}: {PEDESTRIAN_NOT_PORTED}")
         for j, i in enumerate(self.peds):
             for k in range(run.c.n):
                 if not live[k] or (k, i) in self.active or (k, i) in self.finished:
                     continue
                 x, y, yaw = float(self.px[k, j]), float(self.py[k, j]), float(self.pyaw[k, j])
+                if not bool(run.present[k, i]):
+                    # not added yet, or deleted: SSv2 runs no behaviour for it (issue 307)
+                    self._write(out, k, i, x, y, yaw, 0.0)
+                    continue
                 if self._on_lanelet(x, y, yaw):
                     self._error(k, f"{run.c.entities[i].name}: {PEDESTRIAN_NOT_PORTED}")
                     continue
