@@ -216,6 +216,40 @@ class NoHostSync(unittest.TestCase):
         self.assertGreater(quiet, 120)
         self.assertEqual(run.outcome(), ["success"] * run.c.n)
 
+    def test_no_sync_between_checks_with_signals(self):
+        """092 K2.3 signals, step 5 (batch-executor.md section 16, "Sync-free steps"): a run
+        with RoadNetwork's controllers, a TrafficSignalStateAction, a TrafficSignalController-
+        Action and a default vehicle that stops for its lights (data/nohostsync_signals.xosc, on
+        test_npc_signals' polyline map) steps with no host read between checks; the vehicle's
+        stop lines are found on the host only when its route is built. The vehicle brakes for a
+        light (the stop-line path ran) and every slot ends in success at t > 9."""
+        from scensim_batch import compile as C, core
+        from test_npc_signals import world
+        n = 4
+        w = world()
+        with torch.device("cuda"):
+            c = C.compile_scenario(HERE / "data" / "nohostsync_signals.xosc", [{}] * n, w,
+                                   device="cuda")
+            backend = PointMass(n)
+        comp = ecu_batch.load_batch(AccelX, {}, {}, list(range(n)), array_api="torch",
+                                    device="cuda")
+        run = core.BatchRun(c, w, backend, comp, route_length=200.0, device="cuda")
+        run.reset()
+        self.assertIsNotNone(run.signals)
+        cm = {f: torch.as_tensor(v, device="cuda") for f, v in cmds(n, 0.0).items()}
+        car = c.index("car")
+        for _ in range(2):          # the first steps build what later ones reuse
+            run.step(cm, DT)
+        slowest, checks, quiet = float("inf"), 0, 0
+        for _ in range(int(9.5 / DT)):
+            c_, q_ = self.steps_without_sync(run, cm, 1)
+            checks, quiet = checks + c_, quiet + q_
+            if c_:                  # read on a check's step only: a read is a sync
+                slowest = min(slowest, float(run.obs["v"][:, car].min()))
+        self.assertGreater(quiet, 150)
+        self.assertLess(slowest, 7.5)       # it braked for a light
+        self.assertEqual(run.outcome(), ["success"] * n)
+
     def test_a_story_lane_change_syncs_only_until_it_settles(self):
         """A LaneChangeAction starts on the host: a lazy tick asks whether a slot starts it (one
         sync) until a check finds it settled (its event complete in every slot); then none."""
