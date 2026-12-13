@@ -53,6 +53,7 @@ from . import follow_trajectory as fta
 from . import follow_trajectory_torch as ftt
 from . import lanelet_distance_torch as ldt
 from . import ped_lane
+from . import ped_lane_torch as plt
 from . import ped_speed
 
 ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 drives a vehicle "
@@ -94,8 +95,12 @@ class TorchTrajectories:
         self.px, self.py, self.pyaw, self.pv = z.clone(), z.clone(), z.clone(), z.clone()
         self.ptarget = torch.full((n, p), math.nan, dtype=torch.float64, device=dev)
         self.ptime = z.clone()    # each pedestrian's SSv2 status time (issue 225)
-        self.pon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # on a lanelet, at reset
-        self.fon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # and where its action ended
+        # lane following outside an action (issue 308, ped_lane_torch): matched once (after a
+        # reset or its add, and where its action ended), then moved along its lanelets
+        self.pmatched = torch.zeros(n, p, dtype=torch.bool, device=dev)
+        self.pon = torch.zeros(n, p, dtype=torch.bool, device=dev)   # matched on a lanelet
+        self.plane = torch.zeros(n, p, dtype=torch.int64, device=dev)   # Geometry's index
+        self.ps, self.poff, self.prel = z.clone(), z.clone(), z.clone()
         self.pcols = torch.tensor(self.peds, dtype=torch.int64, device=dev)
         # a non-step SpeedAction's state per pedestrian (issue 299); `linear`: the pedestrians
         # one ever ran on (the host knows: the action starts on the host), whose trajectories
@@ -118,8 +123,12 @@ class TorchTrajectories:
         self._cancels = 0
         self._owners = {}
         self._distance = None
+        self._walk = None
         if self._lanelets:
             self._distance = ldt.LaneletDistance(world, n * e, device=dev)
+            if self.peds:
+                self._walk = plt.Step(plt.LaneTables.of(world).on(dev),
+                                      self._distance._on(dev)[0], dev)
             cw = torch.tensor([en.kind in ("pedestrian", "misc_object") for en in c.entities],
                               device=dev)
             self._distance.crosswalk = cw.repeat(n)          # row k * e + i: entity i's kind
@@ -155,13 +164,7 @@ class TorchTrajectories:
         self.ptarget = torch.where(m, torch.where(set_, c.speed[:, cols],
                                                   torch.full_like(self.pv, math.nan)),
                                    self.ptarget)
-        if self._lanelets:      # a held pedestrian stays where its reset put it
-            on = self.pon.clone()
-            for k in torch.nonzero(mask).flatten().tolist():
-                for j in range(len(self.peds)):
-                    on[k, j] = self._on_lanelet(float(self.px[k, j]), float(self.py[k, j]),
-                                                float(self.pyaw[k, j]))
-            self.pon = on
+        self.pmatched = self.pmatched & ~m
 
     def update(self, out, dt):
         """The entity update's part for the actions and the pedestrians, on `out` (x, y, yaw,
@@ -201,10 +204,6 @@ class TorchTrajectories:
             # SSv2 evaluates, then updates (issue 234): the trajectory done in this update is
             # completed by the evaluation after it, which may delete the entity; lane following
             # is refused only in an update after that evaluation, on an entity still present
-            if self.peds and self._lanelets:
-                self._finished_on_lanelet(fresh, x, y, yaw, run._lazy())
-                cols = self.pcols
-                self._fail_first_ped(fin[:, cols] & ~fresh[:, cols] & self.fon, when)
             if run.defaults:
                 target = torch.full((n, e), math.nan, dtype=torch.float64, device=x.device)
                 target[:, run.defaults] = run.vehicles.target
@@ -212,30 +211,69 @@ class TorchTrajectories:
                 self._fail_first(fin & ~fresh & self.default & moving, self.fkey,
                                  lambda i: ROUTE_NOT_PORTED, when)
         if self.peds:
-            cols = self.pcols
-            idle = (self.state[:, cols] == self.NONE) & live[:, None]
-            # not added yet, or deleted: SSv2 runs no behaviour for it (issue 307)
-            self._fail_first_ped(idle & self.pon & run.present[:, cols], when)
-            hold = idle & ~self.pon                        # stopEntity: it holds
-            for q, src in (("x", self.px), ("y", self.py), ("yaw", self.pyaw)):
-                out[q][:, cols] = torch.where(hold, src, out[q][:, cols])
-            out["v"][:, cols] = torch.where(hold, torch.zeros_like(self.px), out["v"][:, cols])
-            if self.linear:     # POST_UPDATE: the LINEAR_ACCELERATION jobs
-                self.jobs.post_update(out["v"][:, cols], live)
+            self._pedestrians(out, dt, live, fresh, run._lazy())
 
-    def _finished_on_lanelet(self, fresh, x, y, yaw, lazy):
-        """`fon` for the pedestrians whose action finished in this update: on a lanelet where it
-        ended (crosswalks included, as `_on_lanelet`), in torch (lanelet_distance_torch.match).
-        Eager, only when one finished (a host read the eager engine makes anyway); sync-free
-        and lazy, every update (no host read)."""
-        cols = self.pcols
-        new = fresh[:, cols]
-        if not (self.sync_free and lazy) and not bool(new.any()):
-            return
-        px, py, pyaw = x[:, cols].reshape(-1), y[:, cols].reshape(-1), yaw[:, cols].reshape(-1)
-        cw = torch.ones_like(px, dtype=torch.bool)
-        hit = ldt.match(self._distance.geometry, px, py, pyaw, cw)[0].reshape(new.shape)
-        self.fon = torch.where(new, hit, self.fon)
+    def _pedestrians(self, out, dt, live, fresh, lazy):
+        """SSv2's FollowLane for each pedestrian outside its action (ScalarTrajectories.update's
+        loop, ped_lane), in torch: [N, P] masks, no host read on a sync-free lazy step."""
+        run, cols = self.run, self.pcols
+        eager = not (self.sync_free and lazy)
+        st = self.state[:, cols]
+        fin = (st == self.FINISHED) & ~fresh[:, cols]
+        cand = live[:, None] & ((st == self.NONE) | fin)
+        present = run.present[:, cols]
+        # not added yet, or deleted: SSv2 runs no behaviour for it (issue 307)
+        self.pmatched = self.pmatched & ~(cand & ~present)
+        proc = cand & present
+        # its action ended: the trajectory's state is the entity's
+        take = proc & fin & ~self.pmatched
+        if self.rows is not None:
+            n, e = self.n, self.e
+            self.pv = torch.where(take, self.rows.speed.reshape(n, e)[:, cols], self.pv)
+            self.ptime = torch.where(take, self.rows.time.reshape(n, e)[:, cols], self.ptime)
+            self.jobs.accel = torch.where(take, self.rows.accel.reshape(n, e)[:, cols],
+                                          self.jobs.accel)
+        need = proc & ~self.pmatched
+        if self._walk is not None and (not eager or bool(need.any())):
+            hit, lane, s, off, rel = plt.match(self._walk.g, self.px.reshape(-1),
+                                               self.py.reshape(-1), self.pyaw.reshape(-1))
+            sh = need.shape
+            self.pon = torch.where(need, hit.reshape(sh), self.pon)
+            self.plane = torch.where(need, lane.reshape(sh), self.plane)
+            self.ps = torch.where(need, s.reshape(sh), self.ps)
+            self.poff = torch.where(need, off.reshape(sh), self.poff)
+            self.prel = torch.where(need, rel.reshape(sh), self.prel)
+        elif self._walk is None:
+            self.pon = self.pon & ~need                    # no lanelets: off every one
+        self.pmatched = self.pmatched | need
+        hold = cand & ~(present & self.pon)                # stopEntity (or absent): it holds
+        walk = proc & self.pon
+        for q, src in (("x", self.px), ("y", self.py), ("yaw", self.pyaw)):
+            out[q][:, cols] = torch.where(hold, src, out[q][:, cols])
+        out["v"][:, cols] = torch.where(hold, torch.zeros_like(self.px), out["v"][:, cols])
+        stopped = torch.zeros_like(walk)
+        if self._walk is not None and (not eager or bool(walk.any())):
+            sh = walk.shape
+            lane, s, x, y, yaw, v, a, stp = self._walk(
+                self.plane.reshape(-1), self.ps.reshape(-1), self.poff.reshape(-1),
+                self.prel.reshape(-1), self.pv.reshape(-1), self.jobs.accel.reshape(-1),
+                self.ptarget.reshape(-1), self.jobs.cons.reshape(5, -1), dt, eager=eager)
+            x, y, yaw, v, a = (q.reshape(sh) for q in (x, y, yaw, v, a))
+            self.plane = torch.where(walk, lane.reshape(sh), self.plane)
+            self.ps = torch.where(walk, s.reshape(sh), self.ps)
+            for q, src in (("x", x), ("y", y), ("yaw", yaw), ("v", v)):
+                out[q][:, cols] = torch.where(walk, src, out[q][:, cols])
+            self.px = torch.where(walk, x, self.px)
+            self.py = torch.where(walk, y, self.py)
+            self.pyaw = torch.where(walk, yaw, self.pyaw)
+            self.pv = torch.where(walk, v, self.pv)
+            self.jobs.accel = torch.where(walk, a, self.jobs.accel)
+            now = (run.clock + dt) - run.clock0         # current + dt (action_node.cpp 432)
+            self.ptime = torch.where(walk, now[:, None].expand(sh), self.ptime)
+            stopped = walk & stp.reshape(sh)
+        if self.linear:     # POST_UPDATE: the LINEAR_ACCELERATION jobs (skipped where
+            # isAtEndOfLanelets stopped it, pedestrian_entity.cpp 304-308)
+            self.jobs.post_update(out["v"][:, cols], live[:, None] & ~stopped)
 
     def _geometry(self):
         """Each device-started action's vertices as the host has them now (a reset may move a
@@ -260,6 +298,11 @@ class TorchTrajectories:
             raise RuntimeError(
                 "FollowTrajectoryAction: a loop of SSv2's controller ran past the bound the batch "
                 "set for it (follow_trajectory_torch.Rows); rerun from the same seed with "
+                "sync_every=1 to name the slot")
+        if self._walk is not None and bool(self._walk.overflow):
+            raise RuntimeError(
+                "a pedestrian's lane following: its walk along the route ran past the bound the "
+                "batch set for it (ped_lane_torch.Step); rerun from the same seed with "
                 "sync_every=1 to name the slot")
 
     # --- the actions' -----------------------------------------------------------------------
@@ -337,8 +380,11 @@ class TorchTrajectories:
             constraints = None          # the controller's defaults, unclamped
             if j in self.linear:        # a non-step SpeedAction's (issue 299)
                 constraints = self.jobs.constraints(k, j)
-                accel = self.jobs.take_accel(k, j)
+            # the status acceleration: a linear change's (issue 299) or its lane following's
+            # (issue 308)
+            accel = self.jobs.take_accel(k, j)
             status_time = float(self.ptime[k, j])
+            self.pmatched[k, j] = False
         kind = "vehicle" if ent.kind == "vehicle" else ent.kind
         self._rows()
         r = k * self.e + i
@@ -380,10 +426,13 @@ class TorchTrajectories:
                 if j in self.linear:    # a non-step SpeedAction's (issue 299)
                     constraints = {key: self.jobs.cons[q, :, j]
                                    for q, key in enumerate(ped_speed.KEYS)}
-                    accel = torch.where(go, self.jobs.accel[:, j], torch.zeros_like(t))
-                    self.jobs.accel[:, j] = torch.where(go, torch.zeros_like(t),
-                                                        self.jobs.accel[:, j])
                     bounds = [dict(ped_speed.MSG_DEFAULTS)] + self.bound_sets
+                # the status acceleration: a linear change's (issue 299) or its lane
+                # following's (issue 308)
+                accel = torch.where(go, self.jobs.accel[:, j], torch.zeros_like(t))
+                self.jobs.accel[:, j] = torch.where(go, torch.zeros_like(t),
+                                                    self.jobs.accel[:, j])
+                self.pmatched[:, j] = self.pmatched[:, j] & ~go
             self.rows.set_masked(slots * self.e + i, go, pose, speed, verts, timing, constraints,
                                  target, t, closed, status,
                                  geometry=getattr(owner, "geometry", None),
@@ -477,17 +526,6 @@ class TorchTrajectories:
         def why(k):
             i = int(first[k])
             return f"{names[i]}: {text(i)}" + _at(float(t[k]), tick)
-        self._fail(slots, why)
-
-    def _fail_first_ped(self, mask, when):
-        j = torch.arange(len(self.peds), device=mask.device).expand_as(mask)
-        slots, first = self._first(mask, j)
-        t, tick, names, peds, first = when[0].clone(), when[1], self.names, self.peds, \
-            first.clone()
-
-        def why(k):
-            name = names[peds[int(first[k])]]
-            return f"{name}: {PEDESTRIAN_NOT_PORTED}" + _at(float(t[k]), tick)
         self._fail(slots, why)
 
 
