@@ -75,7 +75,7 @@ echo "/dev/stub 9999999999 1 $kb 1% /"
 
 
 def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, script=GATE,
-         **stub_env):
+         cwd=None, **stub_env):
     # the stub's own settings reach it through the clean environment's only door: a wrapper
     wrapper = tmp_path / f"just-{dirname}"
     exports = "".join(f"export {k}={v}\n" for k, v in stub_env.items())
@@ -99,7 +99,7 @@ def gate(r, stub, tmp_path, dirname="g", isaac=None, host=None, blas=BLAS_OK, sc
     if isaac:
         env["ISAAC_ROOT"] = isaac
     d = tmp_path / "gates" / dirname
-    p = subprocess.run(["bash", str(script), "HEAD", str(d)], cwd=r, env=env,
+    p = subprocess.run(["bash", str(script), "HEAD", str(d)], cwd=cwd or r, env=env,
                        capture_output=True, text=True)
     return p, d
 
@@ -189,6 +189,59 @@ def test_the_gate_carries_the_hosts_settings_and_names_them(tmp_path):
     line = p.stdout.strip().splitlines()[-1]
     assert line.endswith("; carried .env MAKEFLAGS CARGO_BUILD_JOBS COLCON_DEFAULTS_FILE "
                          "SCENSIM_TEST_PYDEPS"), line
+
+
+def driver_worktree(r, tmp_path):
+    """#289: a gate driven from a fresh worktree of the primary checkout, which has no .env."""
+    w = tmp_path / "driver"
+    subprocess.run(["git", "-C", str(r), "worktree", "add", "-q", "--detach", str(w), "HEAD"],
+                   check=True)
+    return w
+
+
+def test_a_driver_worktree_without_env_carries_the_primary_checkouts(tmp_path):
+    """#289: the driver worktree has no .env, so ISAAC_ROOT never reached the steps."""
+    r, stub = repo(tmp_path)
+    (r / ".env").write_text("ISAAC_ROOT=/somewhere\nSCENSIM_GATE_TEST=1\n")
+    w = driver_worktree(r, tmp_path)
+    p, d = gate(r, stub, tmp_path, cwd=w)
+    assert p.returncode == 0, p.stderr
+    assert (d / ".env").read_text() == "ISAAC_ROOT=/somewhere\nSCENSIM_GATE_TEST=1\n"
+    line = p.stdout.strip().splitlines()[-1]
+    assert "carried .env(primary checkout) SCENSIM_TEST_PYDEPS" in line, line
+    assert str(r.resolve()) not in line and str(tmp_path) not in line, line
+    assert "Isaac lane ran (937 tests)" in line, line
+
+
+def test_the_driver_worktrees_own_env_wins(tmp_path):
+    r, stub = repo(tmp_path)
+    (r / ".env").write_text("SCENSIM_GATE_TEST=primary\n")
+    w = driver_worktree(r, tmp_path)
+    (w / ".env").write_text("SCENSIM_GATE_TEST=own\n")
+    p, d = gate(r, stub, tmp_path, cwd=w)
+    assert p.returncode == 0, p.stderr
+    assert (d / ".env").read_text() == "SCENSIM_GATE_TEST=own\n"
+    assert p.stdout.strip().splitlines()[-1].endswith("; carried .env SCENSIM_TEST_PYDEPS")
+
+
+def test_isaac_root_in_the_carried_env_requires_the_lane(tmp_path):
+    """#289: an ISAAC_ROOT the steps get from .env (just's dotenv-load) counts as set."""
+    r, stub = repo(tmp_path)
+    (r / ".env").write_text("ISAAC_ROOT='/somewhere'\n")
+    w = driver_worktree(r, tmp_path)
+    p, d = gate(r, stub, tmp_path, cwd=w, STUB_LANE="skipped")
+    assert p.returncode == 1
+    assert ("at test: ISAAC_ROOT is set (in .env) but the Isaac-Python lane did not run"
+            in p.stderr), p.stderr
+
+
+def test_a_lane_that_ran_is_never_reported_as_not_run(tmp_path):
+    """#289: the NOT RUN wording only where ISAAC_ROOT is really unset."""
+    r, stub = repo(tmp_path)
+    p, _ = gate(r, stub, tmp_path)
+    assert p.returncode == 0, p.stderr
+    line = p.stdout.strip().splitlines()[-1]
+    assert "Isaac lane ran (937 tests)" in line and "not on this host" not in line, line
 
 
 def test_gate_wrap_runs_every_step_under_it(tmp_path):

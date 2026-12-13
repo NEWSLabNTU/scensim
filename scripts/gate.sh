@@ -8,7 +8,10 @@
 # a host whose BLAS multiplies wrong fails "at blas"), then `just lint` (CI's checks lint,
 # #144), `just build`, `just test`, `just check`, each under `env -i` (HOME, USER, TERM, a
 # fixed PATH) plus the host's settings: the calling checkout's `.env` copied into the worktree
-# (just's dotenv-load reads it), and those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
+# (just's dotenv-load reads it; #289: a calling worktree without one, such as a fresh driver
+# worktree, carries its primary checkout's, and the line names it as `.env(primary checkout)`,
+# no host path: the line goes into public PR bodies), and
+# those of ISAAC_ROOT, SCENSIM_BUILD_JOBS, MAKEFLAGS,
 # CARGO_BUILD_JOBS, COLCON_DEFAULTS_FILE, OPENBLAS_CORETYPE and SCENSIM_TEST_PYDEPS the caller
 # sets; the line names what it carried. SCENSIM_TEST_PYDEPS (#154) is required: a directory
 # holding pyzmq for the live own-world tests, which every step runs with
@@ -17,8 +20,9 @@
 # caller's, and the line says "cpu-only". GATE_GPU=<ordinal>[,<ordinal>...] is the only way
 # to a GPU (the line then says "GPU <n>"); one that names no GPU is refused.
 # GATE_WRAP=<command> runs every step under that command (a memory guard, say). After each, `git status --porcelain
-# --untracked-files=no` (no --ignore-submodules) must be empty. With ISAAC_ROOT set, `just
-# test` must end saying the Isaac-Python lane ran (issue 186). The worktree is
+# --untracked-files=no` (no --ignore-submodules) must be empty. With ISAAC_ROOT set, in the
+# caller's environment or in the carried .env (#289), `just test` must end saying the
+# Isaac-Python lane ran (issue 186); a lane that ran is reported as run either way. The worktree is
 # `$SCENSIM_GATE_ROOT/gate-<sha8>` unless <dir> names one; an existing path is refused. The
 # output goes to <dir>/gate.log (#205: gate.txt's second line is the tree's size, `size <GB> GB`,
 # and a preflight refuses a disk without room before anything is made, GATE_MIN_FREE_GB and
@@ -163,9 +167,29 @@ clean=(env -i "HOME=$HOME" "USER=${USER:-$(id -un)}" TERM=dumb
 # the host's settings (CLAUDE.md: host settings are environment): the calling checkout's .env,
 # which just's dotenv-load reads in the worktree, and an allow-list from the caller's own
 carried=()
+# #289: a worktree (a fresh driver at the gated commit) has no .env of its own: its primary
+# checkout's is the host's, and the line says which one came
+envfile=
 if [ -f "$top/.env" ]; then
-    cp "$top/.env" "$dir/.env"
+    envfile=$top/.env
     carried+=(.env)
+else
+    common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir)
+    primary=$(dirname "$common")
+    if [ "$(basename "$common")" = .git ] && [ "$primary" != "$top" ] && [ -f "$primary/.env" ]
+    then
+        envfile=$primary/.env
+        carried+=(".env(primary checkout)")
+    fi
+fi
+[ -z "$envfile" ] || cp "$envfile" "$dir/.env"
+# ISAAC_ROOT as the steps see it: the caller's, else the carried .env's (just's dotenv-load)
+isaac=${ISAAC_ROOT:-}
+isaac_from=
+if [ -z "$isaac" ] && [ -n "$envfile" ]; then
+    isaac=$(sed -nE "s/^[[:space:]]*(export[[:space:]]+)?ISAAC_ROOT[[:space:]]*=[[:space:]]*//p" \
+                "$envfile" | tail -1 | sed -E "s/^['\"]//; s/['\"][[:space:]]*$//")
+    [ -z "$isaac" ] || isaac_from=" (in .env)"
 fi
 for k in $CARRY; do
     if [ -n "${!k:-}" ]; then
@@ -217,10 +241,11 @@ for step in $STEPS; do
     status_clean "$step"
     if [ "$step" = test ]; then
         last=$(grep -E '^just test: done;' "$out" | tail -1 || true)
-        if [ -n "${ISAAC_ROOT:-}" ]; then
-            ran=$(echo "$last" | grep -oE 'Isaac-Python lane: ran \([0-9]+ tests' || true)
-            [ -n "$ran" ] || fail test "ISAAC_ROOT is set but the Isaac-Python lane did not run (${last:-no summary line})"
+        ran=$(echo "$last" | grep -oE 'Isaac-Python lane: ran \([0-9]+ tests' || true)
+        if [ -n "$ran" ]; then
             lane="Isaac lane ran (${ran##*(})"
+        elif [ -n "$isaac" ]; then
+            fail test "ISAAC_ROOT is set$isaac_from but the Isaac-Python lane did not run (${last:-no summary line})"
         fi
     fi
     rm -f "$out"
