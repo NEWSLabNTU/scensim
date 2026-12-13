@@ -796,11 +796,13 @@ class Labels(unittest.TestCase):
         self.assertEqual(r["e"]["n"], 0)
         self.assertNotIn("estimand", r["e"])
 
-    def test_a_search_stages_row_is_not_labelled_yet(self):
+    def test_a_search_stages_row_is_labelled_the_joint(self):
+        """Issue 311: search.normaliser is against the full base, so the fresh stage's plain
+        estimate is P(failure and cell)."""
         items = [(dict(rec(log_weight=-1.0, normaliser=None),
                        search={"id": "s", "generation": 2, "stage": "fresh", "normaliser": 0.5}),
                   out(failed=bool(i % 2), run=str(i))) for i in range(10)]
-        self.assertNotIn("estimand", self.rows(items)["dry"])
+        self.assertEqual(self.rows(items)["dry"]["estimand"], cov.JOINT)
 
 
 class Rows(unittest.TestCase):
