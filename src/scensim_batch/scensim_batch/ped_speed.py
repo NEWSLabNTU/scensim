@@ -77,8 +77,10 @@ class PedestrianJobs:
         self.read[:, j] = self.read[:, j] | go
 
     def post_update(self, v, live):
-        """POST_UPDATE: `v` [N, P] each pedestrian's speed after the update; `live` [N]."""
-        done = live[:, None] & (((self.job == UP) & (v >= self.job_target)) |
+        """POST_UPDATE: `v` [N, P] each pedestrian's speed after the update; `live` [N], or
+        [N, P] where some pedestrians skip it (issue 308: stopped at the end of its lanelets)."""
+        lv = live[:, None] if live.dim() == 1 else live
+        done = lv & (((self.job == UP) & (v >= self.job_target)) |
                                 ((self.job == DOWN) & (v <= self.job_target)))
         self.cons = torch.where(done[None], self.ped[:, None, None], self.cons)
         self.job = torch.where(done, torch.zeros_like(self.job), self.job)
