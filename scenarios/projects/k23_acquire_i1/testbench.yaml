@@ -1,0 +1,16 @@
+# k23_acquire_i1 (roadmap 092 K2.3, AcquirePositionAction on a default vehicle): demo incident
+# i1's lead in isolation, the reference the batch's NpcRouteAction is tested against through a
+# junction turn (lanelet2's route 33476, 37233, 9379, where the straight-first followers would
+# miss the goal). The ego is CARLA's BasicAgent, away from the lead's path.
+# purpose: debug: the ego is CARLA's BasicAgent (carla_basic), which drives on CARLA's true
+# state, so every run here is a debug run, marked and never an evaluation (issue 229).
+purpose: debug
+simulator: carla
+assets:
+  - dataset: carla-town-autoware-maps
+    take: [Town01]
+pilots:
+  ego: {kind: carla_basic, vehicle: tesla_model3}
+judges:
+  - {name: context_log, run: ["true"], needs: [context]}
+logging: {capture: standard, gap_trace: true, keep: {passed: full, failed: full, error: full}}
