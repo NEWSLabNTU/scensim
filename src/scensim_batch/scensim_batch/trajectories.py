@@ -299,10 +299,19 @@ class TorchTrajectories:
     # --- the actions' -----------------------------------------------------------------------
 
     def set_speed(self, go, entities, speed):
+        """A step SpeedAction on pedestrians where `go` [N]: the speed (setLinearVelocity) and
+        the target (requestSpeedChange, continuous) at once. A running trajectory reads both
+        from the next update (issue 315)."""
         for i in entities:
             j = self.peds.index(i)
             self.pv[:, j] = torch.where(go, speed, self.pv[:, j])
             self.ptarget[:, j] = torch.where(go, speed, self.ptarget[:, j])
+            if self.rows is not None:
+                act = go & (self.state[:, i] == self.ACTIVE)
+                v = self.rows.speed.view(self.n, self.e)
+                v[:, i] = torch.where(act, speed, v[:, i])
+                ts = self.rows.target_speed.view(self.n, self.e)
+                ts[:, i] = torch.where(act, speed, ts[:, i])
 
     def linear_speed(self, go, entities, rate, target, speed):
         """A linear SpeedAction on pedestrians where `go` [N] (ped_speed): `rate` [N] the
@@ -742,10 +751,16 @@ class ScalarTrajectories:
     # --- the actions' -----------------------------------------------------------------------
 
     def set_speed(self, go, entities, speed):
+        """TorchTrajectories.set_speed, on the host."""
         for i in entities:
             j = self.peds.index(i)
             self.pv[:, j] = torch.where(go, speed, self.pv[:, j])
             self.ptarget[:, j] = torch.where(go, speed, self.ptarget[:, j])
+            for k in torch.nonzero(go).flatten().tolist():
+                e = self.active.get((k, i))
+                if e is not None:
+                    e[0].status.speed = float(speed[k])
+                    e[0].target_speed = float(speed[k])
 
     def linear_speed(self, go, entities, rate, target, speed):
         """TorchTrajectories.linear_speed, on the host."""

@@ -1498,18 +1498,25 @@ acceleration to +rate while lowering the deceleration limit to the same rate. SS
 then finds its acceleration limits contradictory and throws. The batch ends the slot with the
 same message, in the same update (test t5).
 
-**Not changed.** A step SpeedAction during a running trajectory still leaves the trajectory as
-it was (issue 225's behaviour). SSv2 would set the speed and target the trajectory reads; this
-remains a known gap. Still refused by name: a RelativeTargetSpeed on a pedestrian, and a non-step
-change over a distance (SSv2's own error).
+**A step during a running trajectory** (issue 315, built 2026-12-14). A step SpeedAction sets
+the pedestrian's speed (setLinearVelocity) and its target speed (requestSpeedChange, continuous)
+at once, as it does outside a trajectory, and the running trajectory reads both from the next
+update. On an untimed trajectory the pedestrian walks on from the new speed toward the new
+target. On a timed one SSv2's controller may then find the next vertex's time out of reach and
+throw; the batch ends the slot with the same message, in the same update (tests t6 and t7, on
+the three engines). Still refused by name: a RelativeTargetSpeed on a pedestrian, and a
+non-step change over a distance (SSv2's own error).
 
 **Tests** (`test_pedestrian_speed_action.py`). The reference is the scalar FollowTrajectory
-stepped with SSv2's jobs, as transcribed above. Against it, within 1e-9 m, on both engines:
+stepped with SSv2's jobs, as transcribed above. Against it, within 1e-9 m, on the scalar,
+torch and torch_sync_free engines:
 - t1: i2's form, then a timed trajectory;
 - t2: the same, untimed, including the braking on the reset limits;
 - t3: the action's completion step;
 - t4: an acceleration during the trajectory;
-- t5: the deceleration error.
+- t5: the deceleration error;
+- t6: a step during an untimed trajectory (issue 315);
+- t7: a step during a timed trajectory, SSv2's controller error (issue 315).
 A step then a trajectory checks the harness itself. i2_ped_dart compiles. The tour compiles too.
 With i6 alone on a time trigger (scratch), i6's cyclist completes its ride and is deleted in the
 same evaluation, so it does not reach `ROUTE_NOT_PORTED`.

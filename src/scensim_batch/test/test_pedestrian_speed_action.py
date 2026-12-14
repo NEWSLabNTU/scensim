@@ -402,6 +402,10 @@ class PedestrianSpeedActionOnTorch(PedestrianSpeedAction):
     engine = "torch"
 
 
+class PedestrianSpeedActionOnTorchSyncFree(PedestrianSpeedAction):
+    engine = "torch_sync_free"
+
+
 @unittest.skipIf(torch is None, "torch or sim_vehicle_ecu is not importable here")
 class WhatCompilesAndWhatIsRefused(unittest.TestCase):
     @classmethod
