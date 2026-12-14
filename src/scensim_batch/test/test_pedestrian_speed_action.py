@@ -366,6 +366,38 @@ class PedestrianSpeedAction(unittest.TestCase):
         self.assertIn(str(cm.exception), run.storyboard.errors[0])
         self.assertEqual(self.first_error, cm.exception.frame)
 
+    def test_t6_a_step_during_an_untimed_trajectory_sets_speed_and_target(self):
+        """Issue 315 (section 19's gap): at 0.5 m/s on an untimed trajectory, a step to 1.5 m/s.
+        SSv2 sets the speed (setLinearVelocity) and the target (requestSpeedChange, continuous)
+        at once; the trajectory walks on from 1.5 m/s with target 1.5 from the next update."""
+        long = [(240.0, -126.0, None)]
+        plan = [("walk", [("speed", "step", "time", 0, 0.5), ("follow", long, False)]),
+                ("fast", [("speed", "step", "time", 0, 1.5)])]
+        x = scenario([event("walk", 1.0, [speed_xml("step", "time", 0, 0.5),
+                                          fta_xml(long, False)]),
+                      event("fast", 3.0, [speed_xml("step", "time", 0, 1.5)])])
+        run, frames = self.run_batch(x, int(round(10.0 / DT)))
+        self.assertEqual(run.storyboard.errors, {})
+        self.assert_matches(frames, self.reference(run, frames, plan), until=9.0)
+
+    def test_t7_a_step_during_a_timed_trajectory_is_ssv2s_controller_error(self):
+        """Issue 315: on the timed trajectory at 1.5 m/s, a step to 0.2 m/s at 4 s. SSv2 sets
+        the speed at once; from the next update its controller cannot meet the next vertex's
+        time with zero acceleration on arrival and throws. The slot ends with that error, in the
+        update the reference throws it in."""
+        from scensim_batch import follow_trajectory as fta
+        plan = [("walk", [("speed", "step", "time", 0, 1.5), ("follow", ACROSS, True)]),
+                ("slow", [("speed", "step", "time", 0, 0.2)])]
+        x = scenario([event("walk", 1.0, [speed_xml("step", "time", 0, 1.5),
+                                          fta_xml(ACROSS, True)]),
+                      event("slow", 4.0, [speed_xml("step", "time", 0, 0.2)])])
+        run, frames = self.run_batch(x, int(round(12.0 / DT)))
+        with self.assertRaises(fta.TrajectoryError) as cm:
+            self.reference(run, frames, plan)
+        self.assertEqual(list(run.storyboard.errors), [0])
+        self.assertIn(str(cm.exception), run.storyboard.errors[0])
+        self.assertEqual(self.first_error, cm.exception.frame)
+
 class PedestrianSpeedActionOnTorch(PedestrianSpeedAction):
     engine = "torch"
 
