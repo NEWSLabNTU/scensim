@@ -42,7 +42,7 @@ jobs:
     steps:
       - name: Automerge is disabled
         run: |
-          msg="automerge: disabled until the GitHub App exists (the org variable SCENSIM_APP_ID is empty); mark a green PR ready and enqueue it with gh pr merge --rebase"
+          msg="automerge: disabled until the GitHub App exists (the org variable SCENSIM_APP_ID is empty); mark a green PR ready and enqueue it with the GraphQL mutation enqueuePullRequest (gh api graphql)"
           echo "::notice::$msg"
           echo "$msg" >> "$GITHUB_STEP_SUMMARY"
   automerge:
