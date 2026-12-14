@@ -26,8 +26,8 @@ workflows measured.
    lanes included; CPU-only, the CUDA tests run with `just gpu-test`, issue 269) and pastes
    the `gate ok <sha> tree <tree8> ...` line into the PR body.
 3. **Marking ready is the trust signal.** A workflow (`automerge.yml`) then puts the PR in the
-   **merge queue** once its `CI` has passed: when CI completes on the PR's current head, or at
-   once when it is already green. It acts with a GitHub App token: actions taken with the
+   **merge queue** once its `CI` has passed: when CI completes on the PR's current head (CI runs
+   again when a PR is marked ready or reopened). It acts with a GitHub App token: actions taken with the
    default token start no workflows. Not an auto-merge arm: under a required queue an armed,
    green PR stayed out of it, and the queue refuses a PR whose `CI` has not passed (#72).
    By hand: `gh pr merge <n> --rebase` on a green PR enqueues it; never `--auto`.
@@ -43,7 +43,9 @@ workflows measured.
    newer one replaces leaves no check.
 
 No slot, no central re-gate. Drafts never enter the queue, so a change waiting for a decision
-stays a draft (label `S-needs-ruling`; put on a queued PR, it takes it out).
+stays a draft (label `S-needs-ruling`). The label does not take a queued PR out: dequeue it by
+hand. Taken off a green PR, it queues the PR at its next CI run. The workflow has no
+`pull_request_target` trigger, which GitHub's policy for this public repository refuses (#153).
 
 ## One required check, `CI`
 

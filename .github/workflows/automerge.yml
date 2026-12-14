@@ -3,24 +3,26 @@
 # it under a required merge queue (issue 273: #16, armed and green, stayed out), and the queue
 # refuses a PR whose `CI` has not passed ("Required status check "CI" is expected"), so this
 # enqueues when CI completes on the PR's current head (workflow_run; a run of a head the PR has
-# moved on from is not its), or when a PR already green is marked ready, reopened or let go of its
-# hold. Drafts never; nor a PR labelled S-needs-ruling (it waits for the user), and labelling a
-# queued PR so takes it out. Only a branch of this repository, opened by its owner, a member or a
-# collaborator: a fork's PR never, an outside contributor's or a member's own fork's (this run
-# holds the App's token, and a fork's branch is outside this repository's rules), so outside code
-# cannot merge by passing CI.
+# moved on from is not its). CI runs when a PR is marked ready or reopened, so those end here too.
+# Drafts never; nor a PR labelled S-needs-ruling (it waits for the user). Only a branch of this
+# repository, opened by its owner, a member or a collaborator: a fork's PR never, an outside
+# contributor's or a member's own fork's (this run holds the App's token, and a fork's branch is
+# outside this repository's rules), so outside code cannot merge by passing CI.
+#
+# No pull_request_target trigger (#153): GitHub's policy for this public repository refuses it,
+# and it left a red startup_failure on every PR. So labelling a queued PR S-needs-ruling does not
+# take it out (dequeue it by hand), and taking the label off a green PR queues it at its next CI
+# run, not at once.
 #
 # It acts with the GitHub App's token (the org variable SCENSIM_APP_ID, the secret
 # SCENSIM_APP_PRIVATE_KEY): what the default token does starts no workflows, so a queue entry it
-# made would never run CI. Both triggers run this repository's default-branch workflow with its
+# made would never run CI. workflow_run runs this repository's default-branch workflow with its
 # secrets: it checks out nothing, runs none of the PR's code and reads the PR from the API.
 # Until the App exists (SCENSIM_APP_ID empty), the automerge job is skipped and the job
 # `disabled` says so instead, so a run passes rather than failing at the token (#126).
 name: automerge
 
 on:
-  pull_request_target:
-    types: [ready_for_review, reopened, labeled, unlabeled]
   workflow_run:
     workflows: [CI]
     types: [completed]
@@ -28,7 +30,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: automerge-${{ github.event.pull_request.number || github.event.workflow_run.head_branch }}
+  group: automerge-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 jobs:
@@ -47,21 +49,19 @@ jobs:
     # the App exists (#126), and a CI run counts only when it was a pull request's and it passed
     if: >-
       vars.SCENSIM_APP_ID != '' && (
-      github.event_name == 'pull_request_target' ||
-      (github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success'))
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
       - name: Which PR
         id: which
         env:
-          NUMBER: ${{ github.event.pull_request.number }}
           # a run's PRs: only those whose branch is in this repository (a fork's run lists none)
           RUN_PRS: ${{ toJSON(github.event.workflow_run.pull_requests.*.number) }}
         run: |
           set -eu
-          prs=$(python3 -c 'import json, os; print(" ".join(map(str, [os.environ["NUMBER"]] if os.environ["NUMBER"] else json.loads(os.environ["RUN_PRS"] or "[]") or [])))')
+          prs=$(python3 -c 'import json, os; print(" ".join(map(str, json.loads(os.environ["RUN_PRS"] or "[]") or [])))')
           echo "prs=$prs" >> "$GITHUB_OUTPUT"
           [ -n "$prs" ] || echo "automerge: no pull request of this repository" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: App token
@@ -71,14 +71,11 @@ jobs:
         with:
           app-id: ${{ vars.SCENSIM_APP_ID }}
           private-key: ${{ secrets.SCENSIM_APP_PRIVATE_KEY }}
-      - name: Enqueue or dequeue
+      - name: Enqueue
         if: steps.which.outputs.prs != ''
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
           REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          LABEL: ${{ github.event.label.name }}
           PRS: ${{ steps.which.outputs.prs }}
           RUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
@@ -88,13 +85,11 @@ jobs:
             [ "$(gh api graphql -f query='query($id: ID!) { node(id: $id) { ... on PullRequest { isInMergeQueue } } }' \
                  -f id="$1" --jq '.data.node.isInMergeQueue')" = true ]
           }
-          # the decision, from the PR as it is now (/tmp/pr.json) and CI's check runs on its head
-          # (/tmp/checks.json): "<enqueue|dequeue|skip> <why>"
+          # the decision, from the PR as it is now (/tmp/pr.json): "<enqueue|skip> <why>"
           decide=$(cat <<'PY'
           import json, os
           p = json.load(open("/tmp/pr.json"))
-          runs = json.load(open("/tmp/checks.json"))["check_runs"]
-          ev, act, lab, run = (os.environ[k] for k in ("EVENT", "ACTION", "LABEL", "RUN_SHA"))
+          run = os.environ["RUN_SHA"]
           labels = [x["name"] for x in p.get("labels") or []]
           repo = ((p.get("head") or {}).get("repo") or {}).get("full_name") or ""
           sha = p["head"]["sha"]
@@ -109,35 +104,16 @@ jobs:
               out("skip", f"author is {p.get('author_association')}, not OWNER, MEMBER or COLLABORATOR")
           if p["state"] != "open" or p.get("draft"):
               out("skip", "draft or not open")
-          held = "S-needs-ruling" in labels
-          if ev == "pull_request_target" and act == "labeled":
-              out("dequeue", "labelled S-needs-ruling") if lab == "S-needs-ruling" and held else \
-                  out("skip", "another label")
-          if held:
+          if "S-needs-ruling" in labels:
               out("skip", "labelled S-needs-ruling: it waits for the user")
-          if ev == "workflow_run":
-              if run != sha:
-                  out("skip", f"head moved: CI ran on {run[:8]}, the PR is at {sha[:8]}; its own run will come")
-              out("enqueue", f"CI passed on its head {sha[:8]}")
-          runs.sort(key=lambda r: r.get("started_at") or "", reverse=True)
-          if not runs:
-              out("skip", "CI has not run on its head yet; queued when it passes")
-          if runs[0]["status"] != "completed":
-              out("skip", "CI is running on its head; queued when it passes")
-          if runs[0]["conclusion"] != "success":
-              out("skip", f"CI {runs[0]['conclusion']} on its head")
-          out("enqueue", f"{act}, CI green on its head {sha[:8]}")
+          if run != sha:
+              out("skip", f"head moved: CI ran on {run[:8]}, the PR is at {sha[:8]}; its own run will come")
+          out("enqueue", f"CI passed on its head {sha[:8]}")
           PY
           )
           for n in $PRS; do
             gh api "repos/$REPO/pulls/$n" > /tmp/pr.json
-            sha=$(python3 -c 'import json; print(json.load(open("/tmp/pr.json"))["head"]["sha"])')
             node=$(python3 -c 'import json; print(json.load(open("/tmp/pr.json"))["node_id"])')
-            if [ "$EVENT" = pull_request_target ] && [ "$ACTION" != labeled ]; then
-              gh api "repos/$REPO/commits/$sha/check-runs?check_name=CI&per_page=100" > /tmp/checks.json
-            else
-              echo '{"check_runs": []}' > /tmp/checks.json
-            fi
             d=$(python3 -c "$decide")
             do=${d%% *}
             say "#$n: $do (${d#* })"
@@ -146,11 +122,6 @@ jobs:
               if ! gh api graphql -f query='mutation($id: ID!) { enqueuePullRequest(input: {pullRequestId: $id}) { mergeQueueEntry { position } } }' \
                    -f id="$node" > /dev/null; then
                 queued "$node" || { say "#$n: the queue refused it"; exit 1; }
-              fi
-            elif [ "$do" = dequeue ]; then
-              if ! gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { mergeQueueEntry { position } } }' \
-                   -f id="$node" > /dev/null; then
-                ! queued "$node" || { say "#$n: still in the queue"; exit 1; }
               fi
             fi
           done
