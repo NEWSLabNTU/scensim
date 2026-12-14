@@ -1608,3 +1608,53 @@ the three engines:
 - l6: lane following after a trajectory that ends on a lanelet.
 `test_pedestrian_presence.py`'s a1 and b1 expect lane following. The agreement with SSv2 itself
 is a seats run on Town01, its predictions written before the run.
+
+## 22. A default vehicle's SpeedAction before its trajectory (issue 309; built 2026-12-14)
+
+town01_i7_cut_in's `i7_pull_out` runs a linear SpeedAction (3 m/s^2 to 6 m/s) and then a
+FollowTrajectoryAction, in one event, on a default vehicle. Before issue 309 the vehicle's
+trajectory started at status acceleration 0, under its controller's limits. So the action's
+acceleration and its acceleration limit were lost: 3.6 mm off SSv2 one step in
+(½ · 3 · dt²), and more after that.
+
+SSv2 (the fork's pin, f8f3a1a43):
+- `requestSpeedChangeWithConstantAcceleration` sets the status acceleration to the rate. It
+  then sets the acceleration limit (or the deceleration limit) to the rate and appends a
+  LINEAR_ACCELERATION job. A vehicle's job resets every constraint to the message's defaults
+  once the speed passes the target (`vehicle_entity.cpp` 64-69).
+- Every set goes through `VehicleBehaviorTree::setBehaviorParameter`, which clamps it to
+  [0, Performance] (`behavior_tree.cpp` 107-138).
+- The vehicle's FollowPolylineTrajectoryAction reads the behaviour parameter and the entity's
+  status, its acceleration included, every tick (`vehicle_entity.cpp` 143-149).
+
+In the batch:
+- **A default vehicle's trajectory starts** with its status acceleration (`vehicles.a`) and its
+  current constraints clamped to its Performance (`DefaultVehicles.limits`). Before, it took
+  the controller's defaults clamped to its Performance, which ignored a controller's maxSpeed.
+- **The constraints are read every tick** (`BatchRun.limits_set`, from the first action that
+  sets one), on the three engines. So a job's reset reaches a running trajectory.
+- **The job reads the status speed.** That is the speed a running trajectory writes, not the
+  planner's (which a held vehicle keeps at rest).
+- **Loop bounds.** The torch rows bound their loops for each vehicle's controller set and for
+  each rate a linear SpeedAction with a rate may set, registered at a reset. A change over a
+  time sets its own limit, added when its trajectory starts on the host. On the sync-free
+  engine an unregistered set can overflow, which `check()` raises.
+- **The pedestrian branch is unchanged.**
+
+**Rows.** Grepped on 2026-12-14: among the repository's xosc, only `i7_pull_out` (in
+`town01_i7_cut_in.xosc`, and in the demo project's `cut_in_rear` suite, which runs it) has a
+non-step SpeedAction and a FollowTrajectoryAction in one event on a vehicle. The tour has no i7
+event. The tour's other vehicle trajectory, `i6_ride`, follows a step SpeedAction. On i6 alone
+(the ego held at its trigger) its traces are bit for bit the same on the three engines.
+**#51, #225 and k23** stay bit for bit the same on the three engines too.
+
+**Not changed.** A step SpeedAction during a running trajectory still leaves the trajectory as
+it was (section 19's gap, ported next on its own issue). Once its trajectory ends, a vehicle
+with a target speed still ends its slot with `ROUTE_NOT_PORTED`.
+
+**Tests** (`test_vehicle_speed_action_trajectory.py`). The reference is the scalar
+FollowTrajectory stepped with SSv2's vehicle jobs. Against it, within 1e-9 m and m/s, on the three
+engines:
+- v0: a step to 6 m/s, then an untimed trajectory (the harness);
+- v1: i7's linear change, then an untimed trajectory;
+- v2: the same, then a timed trajectory.

@@ -59,17 +59,6 @@ ROUTE_NOT_PORTED = ("lane following on the FollowTrajectoryAction's route (SSv2 
                     "on at its target speed once its trajectory ends; not ported)")
 
 
-def _clamped_constraints(performance):
-    """A vehicle's dynamic constraints: its controller's (the defaults, for SSv2's default
-    vehicle) clamped to its Performance (behavior_tree_plugin vehicle/behavior_tree.cpp
-    107-138)."""
-    out = dict(fta.DEFAULT_CONSTRAINTS)
-    if performance:
-        for k, v in out.items():
-            out[k] = min(max(v, 0.0), performance.get(k, math.inf))
-    return out
-
-
 class TorchTrajectories:
     """The torch engine: the actions' rows and the pedestrians' holds, per slot (N) and entity
     (E). `sync_free`: its loops never leave early (an early leave is a host read), and an action
@@ -138,6 +127,9 @@ class TorchTrajectories:
         self.default = torch.zeros(e, dtype=torch.bool, device=dev)
         self.default[[i for i, en in enumerate(c.entities) if en.role == "default"]] = True
         self.names = [en.name for en in c.entities]
+        self.dcols = torch.tensor([i for i, en in enumerate(c.entities) if en.role == "default"],
+                                  dtype=torch.int64, device=dev)
+        self.vrows = False      # a default vehicle's trajectory ever started (the host knows)
 
     # --- the run's hooks ------------------------------------------------------------------
 
@@ -146,6 +138,7 @@ class TorchTrajectories:
         self.state = torch.where(mask[:, None], torch.zeros_like(self.state), self.state)
         if self.sync_free:
             self._geometry()
+        self._vehicle_bounds()
         if not self.peds:
             return
         self.jobs.reset(mask)
@@ -181,6 +174,8 @@ class TorchTrajectories:
             act = (self.state == self.ACTIVE) & lv
             if self.linear:
                 self._refresh(act)
+            if self.vrows and run.limits_set:
+                self._refresh_vehicles(act)
             rows.step(act.reshape(-1), distance=self._distance,
                       eager=not (self.sync_free and run._lazy()))
             bad = act & (rows.error != 0).reshape(n, e)
@@ -355,6 +350,47 @@ class TorchTrajectories:
             ts = rows.target_speed.view(n, e)
             ts[:, i] = torch.where(m, self.ptarget[:, j], ts[:, i])
 
+    def _refresh_vehicles(self, act):
+        """A default vehicle's trajectory reads its behaviour parameter every tick
+        (VehicleEntity::onUpdate, vehicle_entity.cpp 143-149; issue 309): the constraints an
+        action or a job's reset set, clamped to its Performance."""
+        n, e = self.n, self.e
+        lim = self.run.vehicles.limits()
+        cons = self.rows.cons.view(5, n, e)
+        d = self.dcols
+        m = act[:, d]
+        for q, key in enumerate(ped_speed.KEYS):
+            cons[q][:, d] = torch.where(m, getattr(lim, key), cons[q][:, d])
+
+    def _vehicle_bounds(self):
+        """The constraint sets a default vehicle's trajectory may read, for the rows' loop
+        bounds (at a reset, which reads the host anyway): its controller's, and each rate a
+        linear SpeedAction on it may set as a limit (a change over a time sets its own, added
+        when its trajectory starts on the host)."""
+        run, sb = self.run, self.run.storyboard
+        if not run.defaults:
+            return
+        rates = {d: [] for d in range(len(run.defaults))}
+        for x in (sb.nodes if sb is not None else []):
+            a = x.action
+            if (a is not None and hasattr(a, "actors") and getattr(a, "shape", "step") != "step"
+                    and getattr(a, "dimension", None) == "rate"):
+                for d in a.actors:
+                    rates[d] += torch.as_tensor(a.value).reshape(-1).tolist()
+        sets = []
+        for d, r in rates.items():
+            sets += run.vehicle_limit_sets(d, r)
+        self.add_bounds(sets)
+
+    def _vehicle_start(self, k, d):
+        """A default vehicle's trajectory starts from its status: the acceleration, and the
+        constraints in its behaviour parameter (issue 309)."""
+        veh = self.run.vehicles
+        lim = veh.limits()
+        constraints = {key: float(getattr(lim, key)[k, d]) for key in ped_speed.KEYS}
+        self.add_bounds(self.run.vehicle_limit_sets(d) + [constraints])
+        return constraints, float(veh.a[k, d])
+
     def start(self, k, i, vertices, timing, closed, t, owner):
         run = self.run
         ent = run.c.entities[i]
@@ -365,7 +401,8 @@ class TorchTrajectories:
             d = run.defaults.index(i)
             speed = float(run.vehicles.v[k, d])
             target = float(run.vehicles.target[k, d])
-            constraints = _clamped_constraints(ent.performance)
+            constraints, accel = self._vehicle_start(k, d)
+            self.vrows = True
             # its lane following wrote the current time; held off every lanelet, nothing
             # wrote it since startNpcLogic (issue 51)
             held = bool(run.vehicles.held[k, d]) and int(self.state[k, i]) != self.FINISHED
@@ -407,13 +444,18 @@ class TorchTrajectories:
         for i in entities:
             ent = run.c.entities[i]
             pose = (obs["x"][:, i], obs["y"][:, i], obs["yaw"][:, i])
+            accel = bounds = None
             if ent.role == "default":
                 d = run.defaults.index(i)
                 speed, target = run.vehicles.v[:, d], run.vehicles.target[:, d]
-                constraints = _clamped_constraints(ent.performance)
+                # its status acceleration and behaviour parameter (issue 309)
+                lim = run.vehicles.limits()
+                constraints = {key: getattr(lim, key)[:, d] for key in ped_speed.KEYS}
+                bounds = run.vehicle_limit_sets(d) + self.bound_sets
+                accel = torch.where(go, run.vehicles.a[:, d], torch.zeros_like(t))
+                self.vrows = True
                 held = run.vehicles.held[:, d] & (self.state[:, i] != self.FINISHED)
                 status = torch.where(held, torch.zeros_like(t), torch.full_like(t, math.nan))
-            accel = bounds = None
             if ent.role != "default":
                 j = self.peds.index(i)
                 speed, target = self.pv[:, j], self.ptarget[:, j]
@@ -625,6 +667,9 @@ class ScalarTrajectories:
                 f.constraints = self.jobs.constraints(k, j)
                 tgt = float(self.ptarget[k, j])
                 f.target_speed = None if math.isnan(tgt) else tgt
+            elif j is None and run.limits_set and i in run.defaults:
+                # a default vehicle's reads its behaviour parameter every tick (issue 309)
+                f.constraints = self._vehicle_limits(k, run.defaults.index(i))
             try:
                 x, y, _, yaw = f.step()
             except fta.TrajectoryError as e:
@@ -718,6 +763,10 @@ class ScalarTrajectories:
     def add_bounds(self, sets):
         pass            # the scalar port's loops have no bound
 
+    def _vehicle_limits(self, k, d):
+        lim = self.run.vehicles.limits()
+        return {key: float(getattr(lim, key)[k, d]) for key in ped_speed.KEYS}
+
     def start(self, k, i, vertices, timing, closed, t, owner):
         run = self.run
         ent = run.c.entities[i]
@@ -728,7 +777,9 @@ class ScalarTrajectories:
             d = run.defaults.index(i)
             speed = float(run.vehicles.v[k, d])
             target = float(run.vehicles.target[k, d])
-            constraints = _clamped_constraints(ent.performance)
+            # its status acceleration and behaviour parameter (issue 309)
+            constraints = self._vehicle_limits(k, d)
+            accel = float(run.vehicles.a[k, d])
             # its lane following wrote the current time; held off every lanelet, nothing
             # wrote it since startNpcLogic (issue 51)
             held = bool(run.vehicles.held[k, d]) and (k, i) not in self.finished
