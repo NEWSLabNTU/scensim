@@ -113,9 +113,10 @@ class TheSubprocessRunsUnderUnittest(unittest.TestCase):
 
 
 class TheGlibcProbe(unittest.TestCase):
-    """The bit-for-bit runs need torch's default-capability math to be glibc's: in Isaac's
-    Python a measured mismatch skips them with the numbers; anywhere else it does not, so the
-    run fails there (issue 288)."""
+    """The bit-for-bit runs need torch's default-capability math to be glibc's. In Isaac's
+    Python a measured mismatch within 1 ulp runs them under the tolerance of the user's ruling
+    of 2026-12-14 (issue 290, CPU only; CUDA's is set when someone measures it on a GPU);
+    anywhere else nothing changes, so a mismatch fails the run there (issue 288)."""
 
     def test_it_measures_this_torch(self):
         try:
@@ -124,23 +125,61 @@ class TheGlibcProbe(unittest.TestCase):
             self.skipTest("torch is not importable here")
         m = subtest.glibc_mismatch(n=2000)
         self.assertEqual(set(m["differ"]), {"cos", "sin", "atan2", "hypot"})
+        self.assertEqual(set(m["max_ulp"]), {"cos", "sin", "atan2", "hypot"})
         self.assertEqual(m["n"], 2000)
         self.assertTrue(m["torch"])
 
-    def test_a_mismatch_skips_only_in_isaacs_python(self):
-        bad = {"torch": "9.9", "n": 100, "differ": {"cos": 3, "sin": 0, "atan2": 0, "hypot": 0}}
-        good = dict(bad, differ={"cos": 0, "sin": 0, "atan2": 0, "hypot": 0})
-        with self.assertRaises(unittest.SkipTest) as cm:
-            subtest.skip_unless_glibc_exact(self, probe=lambda: bad, isaac=True)
+    def test_a_mismatch_within_an_ulp_is_tolerated_only_in_isaacs_python(self):
+        ops = ("cos", "sin", "atan2", "hypot")
+        bad = {"torch": "9.9", "n": 100, "differ": dict.fromkeys(ops, 0),
+               "max_ulp": dict.fromkeys(ops, 0)}
+        bad["differ"]["cos"], bad["max_ulp"]["cos"] = 3, 1
+        good = dict(bad, differ=dict.fromkeys(ops, 0), max_ulp=dict.fromkeys(ops, 0))
+        self.assertEqual(subtest.glibc_lane(self, probe=lambda: bad, isaac=True),
+                         {subtest.TOLERANCE_ENV: "isaac"})
+        # the system lane: strict, the bit-for-bit run goes ahead and fails on its own
+        self.assertEqual(subtest.glibc_lane(self, probe=lambda: bad, isaac=False), {})
+        self.assertEqual(subtest.glibc_lane(self, probe=lambda: good, isaac=True), {})
+
+    def test_more_than_an_ulp_fails_in_isaacs_python(self):
+        ops = ("cos", "sin", "atan2", "hypot")
+        worse = {"torch": "9.9", "n": 100, "differ": dict.fromkeys(ops, 0),
+                 "max_ulp": dict.fromkeys(ops, 0)}
+        worse["differ"]["sin"], worse["max_ulp"]["sin"] = 2, 2
+        with self.assertRaises(AssertionError) as cm:
+            subtest.glibc_lane(self, probe=lambda: worse, isaac=True)
         self.assertIn("torch 9.9", str(cm.exception))
-        self.assertIn("cos differs from glibc's in 3 of 100", str(cm.exception))
-        # the system lane: no skip, the bit-for-bit run goes ahead and fails on its own
-        subtest.skip_unless_glibc_exact(self, probe=lambda: bad, isaac=False)
-        subtest.skip_unless_glibc_exact(self, probe=lambda: good, isaac=True)
+        self.assertIn("sin differs from glibc's by up to 2 ulp", str(cm.exception))
+
+    def test_the_tolerance_is_the_rulings(self):
+        self.assertEqual(subtest.ISAAC, {"ulp": 1, "lanelet": 1e-12, "trajectory": 1e-8})
+        self.assertFalse(subtest.tolerant({}))
+        self.assertTrue(subtest.tolerant({subtest.TOLERANCE_ENV: "isaac"}))
+
+    def test_ulps_close_and_messages(self):
+        self.assertEqual(subtest.ulps(1.0, 1.0), 0)
+        self.assertEqual(subtest.ulps(1.0, 1.0 + 2.0 ** -52), 1)
+        self.assertEqual(subtest.ulps(0.0, -0.0), 0)
+        self.assertEqual(subtest.ulps(float("nan"), float("nan")), 0)
+        # relative with a floor at 1: near zero the difference is absolute
+        self.assertTrue(subtest.close(2.9e-14, 0.0, 1e-12))
+        self.assertFalse(subtest.close(2e-12, 0.0, 1e-12))
+        self.assertTrue(subtest.close(1000.0, 1000.0 + 9e-10, 1e-12))
+        self.assertFalse(subtest.close(1000.0, 1000.0 + 2e-9, 1e-12))
+        self.assertTrue(subtest.close(float("nan"), float("nan"), 0.0))
+        self.assertFalse(subtest.close(float("nan"), 1.0, 1.0))
+        self.assertTrue(subtest.same_message("speed: 0.3958944308376427, a: 1.1e-15",
+                                             "speed: 0.3958944309709579, a: 0.0", 1e-8))
+        self.assertFalse(subtest.same_message("speed: 0.0171, a: 1", "speed: 0.0172, a: 1",
+                                              1e-8))
+        self.assertFalse(subtest.same_message("speed: 1.0", "accel: 1.0", 1e-8))
+        self.assertFalse(subtest.same_message("speed: 1.0", "speed: 1.0, 2.0", 1e-8))
 
     def test_the_bit_for_bit_spawners_ask_it(self):
         for name in ("test_follow_trajectory_torch.py", "test_lanelet_distance_torch.py"):
-            self.assertTrue("subtest.skip_unless_glibc_exact(" in (HERE / name).read_text(), name)
+            text = (HERE / name).read_text()
+            self.assertTrue("subtest.glibc_lane(" in text, name)
+            self.assertTrue("CUDA" in text, name)
 
 
 class AFailureAndTheSpawners(unittest.TestCase):
