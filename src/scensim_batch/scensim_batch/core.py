@@ -206,6 +206,8 @@ class BatchRun:
         self.vjob_ref = torch.zeros(compiled.n, nd, dtype=torch.int64)    # an entity column
         self.vjobs = False          # a velocity job was ever appended (the host knows it): a
                                     # run without one makes no host check for them
+        self.limits_set = False     # a vehicle's constraints were ever set by an action (the
+                                    # host knows it): its trajectory reads them every tick then
         self.obs = None
         # the ego as SSv2's storyboard sees it (092 K2.4, API::updateFrame's order). Seats
         # tick k evaluates the storyboard at k * dt before anything else, on the ego the
@@ -351,6 +353,7 @@ class BatchRun:
     def limit_jobs(self, up, down, target):
         """A linear SpeedAction's acceleration (up) or deceleration (down) limit, held until
         the speed passes the target (SSv2's job, POST_UPDATE), then reset."""
+        self.limits_set = True
         self.job = torch.where(up, torch.ones_like(self.job), torch.where(
             down, torch.full_like(self.job, 2), self.job))
         self.job_target = torch.where(up | down, target, self.job_target)
@@ -395,8 +398,14 @@ class BatchRun:
             self._out_of_range(lazy)
         if veh is None or (not lazy and not bool((self.job != 0).any())):
             return
-        done = (((self.job == 1) & (veh.v >= self.job_target))
-                | ((self.job == 2) & (veh.v <= self.job_target)))
+        # the job reads the status speed, which a running trajectory writes (issue 309): the
+        # observation's, the planner's where it has none
+        v = veh.v
+        if self.obs is not None and getattr(self, "_others", None) is not None:
+            o = self.obs["v"][:, self._others[4]]
+            v = torch.where(torch.isnan(o), veh.v, o)
+        done = (((self.job == 1) & (v >= self.job_target))
+                | ((self.job == 2) & (v <= self.job_target)))
         if lazy or bool(done.any()):
             self._reset_constraints(done)
             self.job = torch.where(done, torch.zeros_like(self.job), self.job)
@@ -487,6 +496,23 @@ class BatchRun:
         ms = [self.c.entities[i].max_speed for i in self.defaults]
         return torch.tensor([val if s is None else s for s in ms], dtype=like.dtype,
                             device=like.device).expand_as(like).clone()
+
+    def vehicle_limit_sets(self, d, rates=()):
+        """Every constraint set default vehicle column `d`'s trajectory may read (for the torch
+        rows' loop bounds): its controller's, and each of `rates` as either limit on them,
+        clamped to its Performance as setBehaviorParameter clamps them."""
+        ent = self.c.entities[self.defaults[d]]
+        perf = ent.performance or {}
+        base = {k: float(v) for k, v in npc.DEFAULT_CONSTRAINTS.items()}
+        if ent.max_speed is not None:
+            base["max_speed"] = float(ent.max_speed)
+        out = [base]
+        for r in {abs(float(x)) for x in rates if math.isfinite(float(x))}:
+            for key in ("max_acceleration", "max_deceleration"):
+                c = dict(base)
+                c[key] = r
+                out.append(c)
+        return [{k: min(max(v, 0.0), perf.get(k, math.inf)) for k, v in c.items()} for c in out]
 
     def _reset_constraints(self, m):
         veh = self.vehicles
