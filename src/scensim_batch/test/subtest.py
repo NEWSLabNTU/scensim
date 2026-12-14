@@ -80,7 +80,7 @@ def in_isaacs_python(environ=None):
 
 
 _PROBE = r"""
-import ctypes, json, math, random, sys, torch
+import ctypes, json, math, random, struct, sys, torch
 n = int(sys.argv[1])
 lm = ctypes.CDLL("libm.so.6")
 lm.hypot.restype = ctypes.c_double
@@ -93,9 +93,15 @@ pairs = {"cos": (torch.cos(t), [math.cos(x) for x in xs]),
          "sin": (torch.sin(t), [math.sin(x) for x in xs]),
          "atan2": (torch.atan2(t, u), [math.atan2(a, b) for a, b in zip(xs, ys)]),
          "hypot": (torch.hypot(t, u), [lm.hypot(a, b) for a, b in zip(xs, ys)])}
+def ordered(x):
+    i = struct.unpack("<q", struct.pack("<d", x))[0]
+    return i if i >= 0 else -(i & 0x7FFFFFFFFFFFFFFF)
 print(json.dumps({"torch": torch.__version__, "n": n,
                   "differ": {k: sum(a != b for a, b in zip(v.tolist(), ref))
-                             for k, (v, ref) in pairs.items()}}))
+                             for k, (v, ref) in pairs.items()},
+                  "max_ulp": {k: max(abs(ordered(a) - ordered(b))
+                                     for a, b in zip(v.tolist(), ref))
+                              for k, (v, ref) in pairs.items()}}))
 """
 _measured = {}
 
@@ -103,7 +109,8 @@ _measured = {}
 def glibc_mismatch(n=200000):
     """torch's default-capability cos, sin, atan2 and hypot against glibc's (math's, and
     hypot through ctypes, as the scalar port calls them) over a seeded draw of n, in a child
-    with ATEN_CPU_CAPABILITY=default: {"torch": version, "n": n, "differ": {op: count}}."""
+    with ATEN_CPU_CAPABILITY=default: {"torch": version, "n": n, "differ": {op: count},
+    "max_ulp": {op: ulp}}."""
     if n not in _measured:
         import json
         p = subprocess.run([sys.executable, "-c", _PROBE, str(n)], capture_output=True,
@@ -114,15 +121,67 @@ def glibc_mismatch(n=200000):
     return _measured[n]
 
 
-def skip_unless_glibc_exact(test, probe=glibc_mismatch, isaac=None):
-    """In Isaac's Python, skip `test` with the measured reason when torch's default-capability
-    math is not glibc's (torch 2.11.0+cu128's cos and sin differ in about 0.15 %, issue 290): the
-    bit-for-bit runs cannot hold there. Anywhere else nothing is skipped, so a mismatch fails
-    the run: the system lane keeps proving exactness."""
+# The tolerance of the user's ruling of 2026-12-14 (issue 290) for Isaac's torch on the CPU,
+# measured that day (torch 2.11.0+cu128, ATEN_CPU_CAPABILITY=default): the ops within 1 ulp of
+# glibc's (measured 1), the lanelet distance 1e-12 (measured 2.5e-14), the trajectories 1e-8
+# (measured 2.7e-9), relative with a floor at 1; their outcomes, steps and NaN patterns exact.
+# CUDA is not covered: its tolerance is set when someone measures it on a GPU.
+ISAAC = {"ulp": 1, "lanelet": 1e-12, "trajectory": 1e-8}
+TOLERANCE_ENV = "SCENSIM_GLIBC_TOLERANCE"
+
+
+def glibc_lane(test, probe=glibc_mismatch, isaac=None):
+    """The bit-for-bit subprocess's extra environment. Anywhere but Isaac's Python, or where
+    torch's default-capability math is glibc's, none: the run is strict, so a mismatch fails it
+    (the system lane keeps proving exactness). In Isaac's Python with a measured mismatch
+    within ISAAC["ulp"], TOLERANCE_ENV, under which the run compares by ISAAC (issue 290); a
+    larger one fails `test` with the numbers."""
     if not (in_isaacs_python() if isaac is None else isaac):
-        return
+        return {}
     m = probe()
-    bad = [f"{k} differs from glibc's in {c} of {m['n']}" for k, c in m["differ"].items() if c]
-    if bad:
-        test.skipTest(f"Isaac's Python: torch {m['torch']}'s default-capability "
-                      + ", ".join(bad) + " (issue 290)")
+    if not any(m["differ"].values()):
+        return {}
+    worse = [f"{k} differs from glibc's by up to {u} ulp" for k, u in m["max_ulp"].items()
+             if u > ISAAC["ulp"]]
+    if worse:
+        test.fail(f"Isaac's Python: torch {m['torch']}'s default-capability "
+                  + ", ".join(worse) + f" (issue 290 tolerates {ISAAC['ulp']})")
+    return {TOLERANCE_ENV: "isaac"}
+
+
+def tolerant(environ=None):
+    """Whether this process compares by ISAAC: a subprocess glibc_lane asked for."""
+    return (os.environ if environ is None else environ).get(TOLERANCE_ENV) == "isaac"
+
+
+def _ordered(x):
+    import struct
+    i = struct.unpack("<q", struct.pack("<d", x))[0]
+    return i if i >= 0 else -(i & 0x7FFFFFFFFFFFFFFF)
+
+
+def ulps(a, b):
+    """The doubles between a and b (0 for equal values, both zeros, both NaN)."""
+    import math
+    if a == b or (math.isnan(a) and math.isnan(b)):
+        return 0
+    return abs(_ordered(a) - _ordered(b))
+
+
+def close(a, b, rel):
+    """|a - b| <= rel * max(1, |a|, |b|), NaN only with NaN."""
+    import math
+    if math.isnan(a) or math.isnan(b):
+        return math.isnan(a) and math.isnan(b)
+    return abs(a - b) <= rel * max(1.0, abs(a), abs(b))
+
+
+_NUMBER = re.compile(r"-?\d+\.\d+(?:e[-+]?\d+)?|-?\d+e[-+]?\d+")
+
+
+def same_message(a, b, rel):
+    """Two messages with the same text around their numbers and each pair of numbers close."""
+    if _NUMBER.sub("#", a) != _NUMBER.sub("#", b):
+        return False
+    return all(close(float(x), float(y), rel)
+               for x, y in zip(_NUMBER.findall(a), _NUMBER.findall(b)))

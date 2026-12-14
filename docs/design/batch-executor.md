@@ -1399,6 +1399,14 @@ it.
   1.8e-16 relative; k23's poses did not change. On the CPU, a torch call matches glibc's only
   with `ATEN_CPU_CAPABILITY=default` (as in part a; `torch.hypot` too), and `torch.pow(x, 3)`
   is `x * x * x`, so the cube takes a tensor exponent.
+  In Isaac's Python (torch 2.11.0+cu128) the default-capability `cos`, `sin` and `acos` are
+  1 ulp off glibc's for some arguments, so the Isaac lane runs these comparisons, and part a's,
+  under the user's ruling of 2026-12-14 (issue 290, `subtest.ISAAC`): the ops within 1 ulp,
+  the lanelet distance within 1e-12 and the trajectories within 1e-8, relative with a floor
+  at 1; the outcomes, their steps and the NaN patterns exact. A seeded trajectory whose
+  controller search flips to a neighbouring acceleration (case 30) is skipped by name until
+  the user rules on the closed-form loops. The system lane stays bit for bit. CUDA is not
+  covered: its tolerance is set when someone measures it on a GPU.
   Not ported, as in the scalar port: the alternative lanelet poses of a pose at a lanelet's end
   (CanonicalizedLaneletPose's), and the entity's bounding box in the match.
 
