@@ -13,7 +13,14 @@ port's on glibc's math, so in a subprocess with ATEN_CPU_CAPABILITY=default (tor
 vectorised sin, cos, atan2, acos and pow differ from libm in the last bit, as for part a): a
 small draw in CI, a large one in the gate only. The offset is toLaneletPose's root of the
 squares and the last step SSv2's std::hypot of two (glibc's hypot) on both sides, the user's
-ruling of 2026-12-11."""
+ruling of 2026-12-11.
+
+In Isaac's Python torch 2.11.0+cu128's default-capability cos, sin and acos are not glibc's
+(1 ulp off, issue 290), so there the subprocess compares under the user's ruling of 2026-12-14
+(subtest.ISAAC): the nearby lanelets, the matched lanelet and the NaN pattern exact, every s,
+offset and distance within 1e-12, relative with a floor at 1 (an offset of -2.9e-14 against 0
+is measured). The system lane stays bit for bit. CUDA is not covered: its tolerance is set when
+someone measures it on a GPU."""
 import math
 import os
 import random
@@ -38,6 +45,19 @@ GATE_ONLY = "gate-only: the large bit-for-bit draw of the lanelet match, minutes
 EXACT = (os.environ.get("SCENSIM_LDT_EXACT") in ("small", "large")
          and os.environ.get("ATEN_CPU_CAPABILITY") == "default")
 LARGE = os.environ.get("SCENSIM_LDT_EXACT") == "large"
+TOLERANT = EXACT and subtest.tolerant()
+
+
+def _agree(a, b):
+    """Bit for bit, or in Isaac's tolerant subprocess within subtest.ISAAC's lanelet bound."""
+    return subtest.close(a, b, subtest.ISAAC["lanelet"]) if TOLERANT else a == b
+
+
+def _same_pose(want, got):
+    """lanelet_pose's (id, s, offset) or None: the id exact, s and the offset by _agree."""
+    if want is None or got is None:
+        return want is got
+    return want[0] == got[0] and _agree(want[1], got[1]) and _agree(want[2], got[2])
 
 
 def _scalar_sums(world, a, b):
@@ -185,7 +205,7 @@ class _Compare:
                 bad_near.append((p, cw))
             want = world.lanelet_pose(p[0], p[1], yaws[q], lanes=near)
             found += want is not None
-            if want != ((g.ids[ln[q]], s[q], off[q]) if hit[q] else None):
+            if not _same_pose(want, (g.ids[ln[q]], s[q], off[q]) if hit[q] else None):
                 bad_pose.append((p, yaws[q], want))
         self.assertEqual(bad_near[:3], [], f"nearby: {len(bad_near)} of {n} differ")
         self.assertEqual(bad_pose[:3], [], f"lanelet_pose: {len(bad_pose)} of {n} differ")
@@ -199,7 +219,7 @@ class _Compare:
             got = d.pairs(A, B, torch.full((n,), kind == "pedestrian")).tolist()
             f = fta.lanelet_distance(world, kind)
             want = [f(p, q) for p, q in zip(pts, b)]
-            bad = [(q, want[q], got[q]) for q in range(n) if want[q] != got[q]]
+            bad = [(q, want[q], got[q]) for q in range(n) if not _agree(want[q], got[q])]
             self.assertEqual(bad[:3], [], f"{kind}: {len(bad)} of {n} distances differ")
             along = sum(1 for q in range(n) if want[q] != fta.euclidean(pts[q], b[q]))
             self.assertGreater(along, n // 100)      # the lanelet arithmetic, not the fallback
@@ -233,6 +253,10 @@ class BitForBit(_Compare, unittest.TestCase):
         xs, ys = zip(*hypot_draw(200000 if LARGE else 20000, 41))
         got = torch.hypot(torch.tensor(xs, dtype=torch.float64),
                           torch.tensor(ys, dtype=torch.float64)).tolist()
+        if TOLERANT:
+            self.assertLessEqual(max(subtest.ulps(g, libm(x, y)) for x, y, g in zip(xs, ys, got)),
+                                 subtest.ISAAC["ulp"])
+            return
         self.assertEqual([(x, y) for x, y, g in zip(xs, ys, got) if not same(g, libm(x, y))], [])
 
     def test_the_last_hypot_is_the_scalar_ports(self):
@@ -246,7 +270,9 @@ class BitForBit(_Compare, unittest.TestCase):
         got = d.pairs(torch.tensor(a, dtype=torch.float64), torch.tensor(b, dtype=torch.float64),
                       torch.zeros(3000, dtype=torch.bool)).tolist()
         f = fta.lanelet_distance(w)
-        self.assertEqual(got, [f(p, q) for p, q in zip(a, b)])
+        want = [f(p, q) for p, q in zip(a, b)]
+        self.assertEqual([(q, want[q], got[q]) for q in range(3000) if not _agree(want[q], got[q])],
+                         [])
 
 
 def _expected():
@@ -257,10 +283,11 @@ def _expected():
 
 def _subprocess(test, size):
     """BitForBit under unittest (subtest), with SCENSIM_LDT_EXACT=size; its (ran, skipped).
-    In Isaac's Python, skipped where torch's default-capability math is not glibc's."""
-    subtest.skip_unless_glibc_exact(test)
+    In Isaac's Python, under issue 290's tolerance where torch's default-capability math is not
+    glibc's (subtest.glibc_lane)."""
+    lane = subtest.glibc_lane(test)
     r = subtest.run([f"{Path(__file__).stem}.BitForBit"], cwd=HERE, timeout=3600,
-                    SCENSIM_LDT_EXACT=size, ATEN_CPU_CAPABILITY="default")
+                    SCENSIM_LDT_EXACT=size, ATEN_CPU_CAPABILITY="default", **lane)
     test.assertTrue(r.ok, r.output[-6000:])
     return r.ran, r.skipped
 
