@@ -179,3 +179,10 @@ def test_without_the_app_one_job_says_automerge_is_disabled_and_passes():
     run = step["run"]
     assert "GITHUB_STEP_SUMMARY" in run and "::notice" in run
     assert "SCENSIM_APP_ID" in run and "disabled" in run
+
+
+def test_the_disabled_message_names_the_enqueue_that_works_here():
+    # `gh pr merge --rebase` does not enqueue under this repository's merge queue (#153)
+    run = WF["jobs"]["disabled"]["steps"][0]["run"]
+    assert "enqueuePullRequest" in run
+    assert "gh pr merge" not in run
