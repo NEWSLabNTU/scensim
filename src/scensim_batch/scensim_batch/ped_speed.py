@@ -21,7 +21,8 @@ Before any reset a pedestrian's constraints are the message's (follow_trajectory
 DEFAULT_CONSTRAINTS). Its FollowTrajectory reads the target speed and the constraints every tick
 (follow_polyline_trajectory_action.cpp 57-100, pedestrian_entity.cpp 296-300): the engines
 refresh a row from here where `read` (a non-step SpeedAction ran on that pedestrian since its
-reset). A step SpeedAction's effect on a running trajectory is not changed here.
+reset). A step SpeedAction sets a running trajectory's speed and target directly (issue 315,
+trajectories.py's set_speed).
 """
 import math
 
