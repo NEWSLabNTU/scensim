@@ -19,7 +19,8 @@ batch-executor.md section 18.
   take `LaneletWorld.lanelet_pose`'s offset as `sqrt(dx * dx + dy * dy)`, as toLaneletPose
   does, where both used Python's `math.hypot`. Replayed, k23's poses, worst errors and
   completion ticks are the same to every digit.
-- Pending on a GPU (#283, in 241's gpu1 queue): `test_device.NoHostSync` with an action on CUDA, and `torch` against
-  `torch_sync_free` from N = 2 to 4096.
+- Run on a GPU 2026-12-15 (#283): no sync on a lazy step with the actions on CUDA but
+  `npc.running_distance`'s, after the tensors made from host values went; `torch_sync_free` is
+  46 to 69 times slower than `torch` from N = 2 to 4096 (batch-executor.md section 18).
 - Follow-up: tighter loop bounds for `torch_sync_free` (the rows' speeds read at each check,
   bounded by the acceleration limits until the next); its CPU cost is the bounds'.
