@@ -221,3 +221,24 @@ def test_the_gpu_tests_isaac_suite_carries_the_same_path():
             '${PYTHONPATH:+:$PYTHONPATH}"')
     assert line in LANE.read_text()
     assert line in (ROOT / "scripts" / "gpu_test.sh").read_text()
+
+
+def test_test_device_finds_sim_vehicle_ecu_on_its_own():
+    """Issue 283: gpu_test.sh's isaac suite discovers test_device.py alone (-p test_device.py),
+    so no other module has put src/sim_vehicle_ecu on sys.path; test_device imported it before
+    its own test_core import did, and every test skipped (ModuleNotFoundError), which
+    gpu_test.sh then failed. Imported alone, in an isolated interpreter (-I: no PYTHONPATH, no
+    user site), test_device's imports of sim_vehicle_ecu must succeed: its skip reason never
+    names the module, and with torch importable its CPU tests run (HAVE_ECU)."""
+    code = ("import sys, importlib.util\n"
+            f"sys.path.insert(0, {str(ROOT / 'src' / 'scensim_batch' / 'test')!r})\n"
+            "import test_device\n"
+            "print(repr(test_device.WHY))\n"
+            "print(test_device.HAVE_ECU, importlib.util.find_spec('torch') is not None)\n")
+    p = subprocess.run(["python3", "-I", "-c", code], cwd="/", capture_output=True, text=True,
+                       timeout=300)
+    assert p.returncode == 0, p.stdout + p.stderr
+    why, have = p.stdout.strip().splitlines()[-2:]
+    assert "sim_vehicle_ecu" not in why, why
+    have_ecu, have_torch = have.split()
+    assert have_ecu == have_torch, p.stdout
