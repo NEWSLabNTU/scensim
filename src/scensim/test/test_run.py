@@ -1455,6 +1455,25 @@ def test_managed_ego_false_hands_the_ego_to_no_pilot(live, where):
     assert all("composables" in p for p in results.RunResult.read(run_dir / "result.json").pilots.values())
 
 
+def test_managed_ego_false_still_records_the_egos_pilot(live, where, monkeypatch):
+    """issue 326: a parked ego whose stack pilot only carries its sensors: no pilot of the run,
+    but its domain is recorded as any pilot's, or a sensor's bag would be missing."""
+    d, _ = live
+    planned = []
+    real = run.recordmod.plan
+
+    def plan(run_dir, level, pilots, *a, **k):
+        planned.append([p["entity"] for p in pilots])
+        return real(run_dir, "result", pilots, *a, **k)   # starts no recorder
+    monkeypatch.setattr(run.recordmod, "plan", plan)
+    for managed in (False, True):
+        r = api.run_one(d, "scenarios/three_pilots.xosc",
+                        {"scenario_command": fake(where), "ready_timeout": 5,
+                         "logging": {"keep": {}}, "ssv2": {"managed_ego": managed}})
+        assert r.verdict == "passed", r.reason
+    assert [sorted(p) for p in planned] == [["ego", "follower", "lead"]] * 2
+
+
 def test_the_stacks_play_launch_runs_on_the_seats_dds():
     """roadmap 077, G28: play_launch itself on the scenario domain and the stack's Cyclone
     profile, not the terminal's (Autoware's profile, domain 0)."""
