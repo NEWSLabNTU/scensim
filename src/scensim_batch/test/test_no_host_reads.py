@@ -3,8 +3,11 @@ for hosts without a GPU (the gate's lanes). There torch's sync debug mode raises
 `no_host_reads` makes every way a tensor reaches the host raise for the duration of a lazy step:
 a tensor in an `if` (Tensor.__bool__), float(), int(), item(), tolist(), numpy(), cpu(),
 nonzero() and a mask used as an index (both syncs on CUDA). Not a tensor used as a Python
-sequence's index (`__index__`): replacing that changes how torch indexes with a tensor. On the
-CPU none of them is a sync, so a read the CUDA run would pay is found here all the same.
+sequence's index (`__index__`): replacing that changes how torch indexes with a tensor. A tensor
+made from a host value (torch.tensor, torch.as_tensor and torch.asarray of anything but a
+tensor, Tensor.new_tensor, a Python list as an index) raises too: on CUDA it is a copy to the
+device, a sync as a read is (issue 283). On the CPU none of them is a sync, so one the CUDA run would pay is found here all
+the same.
 
 The run, on the sync-free engine (BatchRun(trajectories="torch_sync_free")): a
 FollowTrajectoryAction on a default car (timed) and on a pedestrian (untimed) on a world
@@ -55,12 +58,18 @@ K23_SPAN = 8.0
 
 
 class HostRead(AssertionError):
-    """A tensor's value read on the host inside `no_host_reads`."""
+    """A tensor's value read on the host, or a tensor made from a host value, inside
+    `no_host_reads`."""
 
 
 def _bool_index(idx):
     items = idx if isinstance(idx, tuple) else (idx,)
     return any(torch.is_tensor(i) and i.dtype == torch.bool for i in items)
+
+
+def _list_index(idx):
+    items = idx if isinstance(idx, tuple) else (idx,)
+    return any(isinstance(i, list) for i in items)
 
 
 def _allowed(allow):
@@ -77,13 +86,16 @@ def _allowed(allow):
 _GUARD = {"on": False, "allow": (), "allowed": None, "installed": False}
 
 
-def _read(name):
-    """A host read of `name` under the guard: refused, or let through and counted."""
+MADE = "a tensor made from a host value"
+
+
+def _read(name, what="a host read"):
+    """A host read (or `what`) of `name` under the guard: refused, or let through and counted."""
     if not _GUARD["on"]:
         return
     where = _allowed(_GUARD["allow"])
     if where is None:
-        raise HostRead(f"a host read: {name}")
+        raise HostRead(f"{what}: {name}")
     allowed = _GUARD["allowed"]
     if allowed is not None:
         allowed[where] = allowed.get(where, 0) + 1
@@ -110,17 +122,36 @@ def _install():
     for f in ("nonzero", "masked_select", "unique", "argwhere"):
         if hasattr(torch, f):
             wrap(torch, f, f"torch.{f}")
+
+    def wrap_made(owner, name, label):
+        orig = getattr(owner, name)
+
+        def f(*a, **k):
+            # a tensor given to as_tensor or asarray is on the device already
+            if name in ("tensor", "new_tensor") or not (a and torch.is_tensor(a[0])):
+                _read(label, MADE)
+            return orig(*a, **k)
+        setattr(owner, name, f)
+
+    for f in ("tensor", "as_tensor", "asarray"):
+        if hasattr(torch, f):               # torch 1.8 has no asarray
+            wrap_made(torch, f, f"torch.{f}")
+    wrap_made(T, "new_tensor", "Tensor.new_tensor")
     get, put = T.__getitem__, T.__setitem__
 
     # the slot wrapper called from Python reads a lone tensor index as a sequence: a tuple
     def getitem(self, idx):
         if _bool_index(idx):
             _read("a mask as an index")
+        if _list_index(idx):
+            _read("a list as an index", MADE)
         return get(self, idx if isinstance(idx, tuple) else (idx,))
 
     def setitem(self, idx, value):
         if _bool_index(idx):
             _read("a mask as an index")
+        if _list_index(idx):
+            _read("a list as an index", MADE)
         return put(self, idx if isinstance(idx, tuple) else (idx,), value)
     T.__getitem__, T.__setitem__ = getitem, setitem
     _GUARD["installed"] = True
@@ -154,7 +185,7 @@ class InASubprocess(unittest.TestCase):
         self.assertTrue(r.ok, r.output[-8000:])
         # (ran, skipped): this test skips there; the lanelet one too where Town01's map cannot
         # be exported (no python3 lanelet2: Isaac's Python, CI)
-        self.assertEqual((r.ran, r.skipped), (4, 1 if town01_world()[0] is not None else 2),
+        self.assertEqual((r.ran, r.skipped), (5, 1 if town01_world()[0] is not None else 2),
                          r.output[-8000:])
 
 
@@ -172,6 +203,18 @@ class TheGuard(unittest.TestCase):
                     read()
             torch.where(t > 1.0, t, -t)        # tensor work is not a read
         self.assertTrue(bool((t > 1.0).any()))   # and the guard is gone after
+
+    def test_a_tensor_made_from_a_host_value_raises(self):
+        t = torch.tensor([1.0, 2.0])
+        with no_host_reads():
+            for make in (lambda: torch.tensor([1.0]), lambda: torch.as_tensor(0),
+                         lambda: t.new_tensor([1.0]),
+                         lambda: t[[0]], lambda: t.__setitem__([0], 0.0)):
+                with self.assertRaises(HostRead):
+                    make()
+            torch.as_tensor(t, dtype=torch.float64)       # a tensor already: no copy from the host
+            torch.full_like(t, 0.5), torch.zeros(2)       # a fill on the device
+        torch.tensor([1.0])                               # and the guard is gone after
 
 
 @unittest.skipUnless(torch is not None and GUARDED, "run by InASubprocess")
