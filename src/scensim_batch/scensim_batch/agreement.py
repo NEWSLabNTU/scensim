@@ -448,6 +448,118 @@ class BatchRecorder:
         self.k += 1
 
 
+# --- the wheels (issue 265 part 4) -------------------------------------------------------------
+
+WHEEL_KEYS = ("friction_applied", "friction_layer", "load_scale", "load_n")
+
+
+def batch_wheels(backend, slot=0):
+    """Slot `slot`'s car's wheels now, engine A's (one car a slot): per wheel the friction it
+    was given (`friction_applied`, aib's WheelFriction), the friction its slot's surface layer
+    decided (`friction_layer`), the load share that was scaled by (`load_scale`, the bars' or
+    the road detail's) and the suspension's load (`load_n`), the keys the Isaac world server's
+    recorder writes (scensim_isaac_world #28). A key the backend cannot give is left out."""
+    car = backend.cars[slot]
+    wheels = getattr(backend, "wheels", None)
+    layer = wheels.layers[slot] if wheels is not None else None
+    out = []
+    for i in range(len(car.wheel_paths)):
+        w = {"friction_applied": float(car.wheel_friction.values[i])}
+        if layer is not None:
+            mu = layer.mu.get((car.path, i))
+            if mu is not None:
+                w["friction_layer"] = float(mu)
+            share = layer.road if layer.road is not None else layer.bars
+            w["load_scale"] = float(share.scale(car.path, i))
+        if getattr(car, "contacts", None) is not None:
+            w["load_n"] = float(car.contacts[i].load)
+        out.append(w)
+    return out
+
+
+def read_record(path):
+    """The rows of a seats `--record` run's state.jsonl (`path` the file or its directory)."""
+    p = Path(path)
+    if p.is_dir():
+        p = p / "state.jsonl"
+    return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
+
+
+def seats_wheels(rows, trace, start_frames, steps, ego, shifts=(-2, -1, 0, 1, 2)):
+    """The seats ego's wheels at frames S + k, k in 0..steps-1, from the recorder's `rows`.
+    A row's `t` is its frame's end; which truth frame that is depends on where the world server
+    stamps each (its capture after a rendered frame), so the pairing is decided by the ego: the
+    row offset in `shifts` (frames) whose rows' body position best matches the truth's
+    `sim_pose`. {wheels: [[wheel row] | None], shift, pose_residual_m}."""
+    frames = sorted(trace.frames, key=lambda f: f.frame)
+    first = frames[0].frame
+    by = {f.frame: f for f in frames}
+    step = (frames[-1].sim_time - frames[0].sim_time) / max(1, len(frames) - 1)
+    by_t = {round(r["t"] / step): r for r in rows}
+
+    def row_for(f, d):
+        return by_t.get(round(f.sim_time / step) + d)
+
+    best = None
+    for d in shifts:
+        err = []
+        for k in range(steps):
+            f = by.get(first + start_frames + k)
+            r = None if f is None else row_for(f, d)
+            st = None if f is None else f.entities.get(ego)
+            if r is None or st is None:
+                continue
+            err.append(math.hypot(r["x"] - st.sim_pose.x, r["y"] - st.sim_pose.y))
+        if err and (best is None or max(err) < best[1]):
+            best = (d, max(err))
+    if best is None:
+        raise ValueError("no recorder row pairs with a truth frame of the ego")
+    d = best[0]
+    out = []
+    for k in range(steps):
+        f = by.get(first + start_frames + k)
+        r = None if f is None else row_for(f, d)
+        out.append(None if r is None else r["wheels"])
+    return {"wheels": out, "shift": d, "pose_residual_m": best[1]}
+
+
+def wheel_error(seats, batch, friction_tol, load_rms_frac, static_load=None):
+    """Every wheel's agreement over the steps both sides have: per wheel and key (WHEEL_KEYS)
+    max and RMS of |batch - seats|, the load's RMS also as a fraction of the wheel's static
+    load (`static_load`, N per wheel; default seats' load at its first frame). `agree`: every
+    wheel's `friction_applied` within `friction_tol` at every step and its load's RMS within
+    `load_rms_frac` of its static load; `failed` names each that is not. The tolerances are the
+    caller's: there is no default."""
+    pairs = [(s, b) for s, b in zip(seats, batch) if s is not None and b is not None]
+    missing = sum(1 for s, b in zip(seats, batch) if s is None or b is None)
+    if static_load is None and pairs:
+        static_load = [w.get("load_n") for w in pairs[0][0]]
+    n = len(pairs[0][0]) if pairs else 0
+    rows, failed = [], []
+    for i in range(n):
+        row = {}
+        for key in WHEEL_KEYS:
+            d = [abs(b[i][key] - s[i][key]) for s, b in pairs
+                 if s[i].get(key) is not None and b[i].get(key) is not None]
+            if not d:
+                continue
+            rms = math.sqrt(sum(x * x for x in d) / len(d))
+            row[key] = {"max": max(d), "rms": rms, "frames": len(d)}
+            if key == "load_n" and static_load and static_load[i]:
+                row[key]["rms_frac"] = rms / static_load[i]
+        f = row.get("friction_applied")
+        if f is not None and f["max"] > friction_tol:
+            failed.append(f"wheel {i} friction_applied max {f['max']:.4f} > {friction_tol:g}")
+        ld = row.get("load_n")
+        if ld is not None and ld.get("rms_frac") is not None and ld["rms_frac"] > load_rms_frac:
+            failed.append(f"wheel {i} load_n rms {ld['rms_frac']:.3f} of static "
+                          f"> {load_rms_frac:g}")
+        rows.append(row)
+    return {"agree": not failed, "failed": failed, "frames": len(pairs), "missing": missing,
+            "friction_tol": friction_tol, "load_rms_frac": load_rms_frac,
+            "static_load_n": static_load, "wheels": rows}
+
+
 # --- the comparison ----------------------------------------------------------------------------
 
 def _gap_geometry():

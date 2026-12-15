@@ -195,7 +195,26 @@ def main(argv=None):
                          "(slot_0_ep0/), for `python3 -m scensim.truth outcomes` (092 K11b)")
     ap.add_argument("--route-points", type=int, default=121,
                     help="samples per default vehicle's 300 m route (ScensimEnvCfg.route_points)")
+    ap.add_argument("--seats-record", default=None,
+                    help="engine runs: the seats run's --record directory (the Isaac world "
+                         "server's state.jsonl): every wheel's friction and load compared too "
+                         "(issue 265 part 4); needs --friction-tol and --load-rms-frac")
+    ap.add_argument("--friction-tol", type=float, default=None,
+                    help="with --seats-record: each wheel's applied friction, max |batch - "
+                         "seats|; no default (the run's predictions name it)")
+    ap.add_argument("--load-rms-frac", type=float, default=None,
+                    help="with --seats-record: each wheel's load, RMS |batch - seats| as a "
+                         "fraction of its static load; no default")
     a = ap.parse_args(argv)
+    tols = (a.friction_tol, a.load_rms_frac)
+    if a.seats_record and None in tols:
+        raise SystemExit("--seats-record needs --friction-tol and --load-rms-frac (no default: "
+                         "the run's predictions name them)")
+    if not a.seats_record and tols != (None, None):
+        raise SystemExit("--friction-tol and --load-rms-frac compare wheels: give the seats "
+                         "run's --seats-record")
+    if a.seats_record and a.ego_from_truth:
+        raise SystemExit("--seats-record compares engine A's wheels: not with --ego-from-truth")
     if a.truth_out and not a.ego_from_truth:
         # the batch's truth export is the played-back ego's (092 K11b); an engine run has none
         # (issue 241: its end once wrote a `truth` only --ego-from-truth defines)
@@ -293,9 +312,13 @@ def main(argv=None):
     end = {}
     dones = env.dones
 
+    wheels_batch = [A.batch_wheels(env.backend, 0)] if a.seats_record else None
+
     def recording_dones():
         term, trunc = dones()
         rec.record(env.obs)
+        if wheels_batch is not None:
+            wheels_batch.append(A.batch_wheels(env.backend, 0))
         if bool(term[0]) and "outcome" not in end:
             end["outcome"], end["step"] = env.run.outcome()[0], rec.k - 1
         return term, trunc
@@ -347,6 +370,17 @@ def main(argv=None):
            "replay": replay, "preroll_steps": len(preroll), "route_points": a.route_points,
            "delivery": A.delivery(trace, ego_name, step_time) if replay == "taken" else None,
            **A.compare(seats, batch)}
+    if wheels_batch is not None:
+        # every wheel, seats frame S + k against batch step k (issue 265 part 4)
+        sw = A.seats_wheels(A.read_record(a.seats_record), trace, S, steps, ego_name)
+        we = A.wheel_error(sw["wheels"], wheels_batch[:steps], a.friction_tol, a.load_rms_frac)
+        row["wheels"] = {"record_shift": sw["shift"], "pose_residual_m": sw["pose_residual_m"],
+                         **we}
+        row["agree"] = None if row["agree"] is None else bool(row["agree"] and we["agree"])
+        if a.dump:
+            d = json.loads(Path(a.dump).read_text())
+            d["wheels"] = {"seats": sw["wheels"], "batch": wheels_batch[:steps]}
+            Path(a.dump).write_text(json.dumps(d))
     text = json.dumps(row, indent=1)
     if a.out:
         Path(a.out).write_text(text + "\n")
