@@ -159,6 +159,40 @@ class Core(unittest.TestCase):
             obs = run.step(cmds(2, 0.0), DT)
         self.assertAlmostEqual(obs["v"][0, lead].item(), 30.0, delta=0.02)
 
+    def test_the_controller_max_speed_is_not_made_on_the_host_each_lazy_step(self):
+        """#283: a lazy step resets a finished speed job's constraints to the controller's
+        (_post_update -> _reset_constraints), and _controller_constraint built max_speed with
+        torch.tensor from a Python list each time: on a device a host-to-device copy, a sync
+        between checks (seen on GPU 0 in test_device's signals run). The column is made once;
+        no lazy step calls torch.tensor from there, and the run's values are unchanged."""
+        from unittest import mock
+
+        from scensim_batch import core
+        recs = [{"values": {"ego_speed": 10.0, "onset_s": 5000.0}}] * 2
+        c, _ = self.run_of(recs)
+        run = core.BatchRun(c, StraightWorld(), PointMass(c.n),
+                            ecu_batch.load_batch(Accel, {}, {}, [7] * c.n), sync_every=16)
+        run.route_length = 1000.0
+        run.reset()
+        real, made, called = torch.tensor, [], []
+        inner = run._controller_constraint
+
+        def tensor(*a, **k):
+            if sys._getframe(1).f_code.co_name == "_controller_constraint":
+                made.append(run._ticks)
+            return real(*a, **k)
+
+        def constraint(k, like):
+            called.append((run._ticks, k))
+            return inner(k, like)
+        run._controller_constraint = constraint
+        with mock.patch.object(core.torch, "tensor", tensor):
+            for _ in range(40):
+                run.step(cmds(2, 0.0), DT)
+        lazy = [t for t, k in called if k == "max_speed" and t % run.sync_every != 0]
+        self.assertGreater(len(lazy), 20)
+        self.assertEqual(made, [])
+
     def test_a_lead_reacts_to_an_ego_stopped_ahead_of_it(self):
         recs = [{"values": {"ego_speed": 0.0}}]
         from scensim_batch import compile as C, core
