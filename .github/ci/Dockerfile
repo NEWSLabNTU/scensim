@@ -23,11 +23,13 @@ ARG RUFF=0.16.10
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
 
+# radar_msgs: autoware_carla_bridge's radar (issue 326) names it, and its own CI runs in this
+# image before the pin that would bring the key here moves
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
         build-essential clang libclang-dev cmake git curl wget ca-certificates zstd xz-utils \
         python3-pip python3-venv python3-colcon-common-extensions python3-vcstool \
         python3-pytest python3-yaml python3-numpy python3-scipy python3-torch \
-        python3-jsonschema \
+        python3-jsonschema ros-humble-radar-msgs \
     && rm -rf /var/lib/apt/lists/*
 
 # Autoware 1.5.0: the localrepo, then only the packages the workspace depends on (the
