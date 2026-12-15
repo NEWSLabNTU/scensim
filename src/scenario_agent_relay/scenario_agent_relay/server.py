@@ -303,11 +303,33 @@ class AgentServer:
                 self._note(entity, name, args, P.OK, seq)
                 return P.OK, f"no agent registered for entity {entity!r}; its standing commands are dropped"
             return None, f"no agent registered for entity {entity!r}"
+        # #323: SSv2's concealer sets the ego's speed limit before its initialize, so the
+        # limit standing when a RESET goes out is the episode's; the reset clears it in the
+        # agent (and here), so it is sent again once the reset is done
+        carried = self._standing_speed(entity) if name == P.RESET else None
         status, message = session.command(seq, name, args, timeout)
         if self._before_note is not None:
             self._before_note(entity, name, seq)
         self._note(entity, name, args, status, seq)
+        if carried is not None and status == P.OK:
+            self._carry_speed(entity, carried, seq, timeout)
         return status, message
+
+    def _standing_speed(self, entity):
+        with self._lock:
+            return (self._standing.get(entity) or {}).get("speed")
+
+    def _carry_speed(self, entity, speed, reset_seq, timeout):
+        """The episode's speed limit, sent again after its RESET, unless a newer one (or a
+        boundary) came since the reset went out."""
+        with self._lock:
+            if (self._standing.get(entity) or {}).get("speed_seq", 0) > reset_seq:
+                return
+        status, message = self.command(entity, P.SET_SPEED_LIMIT, timeout, **speed)
+        if status != P.OK:
+            self.log.warning(f"entity {entity!r}: its speed limit was not handed back after "
+                             f"its reset: {status or 'no reply'}"
+                             + (f" {message}" if message else ""))
 
     # -- standing commands (G32) ----------------------------------------------------------
     def _note(self, entity, name, args, status, seq):

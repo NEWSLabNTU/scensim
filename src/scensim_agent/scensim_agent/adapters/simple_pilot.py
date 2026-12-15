@@ -146,6 +146,12 @@ POSE_STALE = 0.5  # s of sim time: an older pose is not driven on
 FEEDFORWARD_TIME = 1.0  # s: how far ahead along the speed profile the feedforward looks
 POSE_PERIOD = 0.2  # s between pose reports
 SETTLE_DISTANCE = 3.0  # m: at a reset, the pose counts as the scenario's within this
+# #323: the scenario's speed limit is a bound, never a target: SSv2's out-of-range job allows
+# the ego 0.01 m/s over its maxSpeed. The pilot drives at the limit less SPEED_MARGIN and, near
+# it, asks for no more than closes the gap in LIMIT_LAND_TIME, longer than the acceleration's
+# lag, so the speed lands on the cap without overshooting it.
+SPEED_MARGIN = 0.1  # m/s below the scenario's limit
+LIMIT_LAND_TIME = 1.0  # s
 
 
 # --- the car -------------------------------------------------------------------------------
@@ -244,13 +250,17 @@ class Controller:
             return Command(self.last_steer, -float(self.cfg["decel"]) * 1.5, 0.0)
         return Command(self.last_steer, -HOLD_DECEL, 0.0)
 
+    def limit_cap(self):
+        """The speed the scenario's limit lets the pilot drive at: the limit less the margin."""
+        return max(self.limit - SPEED_MARGIN, 0.0)
+
     def target_speed(self, s, v):
         """The speed to drive at s: the map's limit, the scenario's, the config's maximum, each
         curve ahead and the goal, each reachable at `decel`."""
         c, path = self.cfg, self.path
         cap = float(c["max_speed_kmh"]) / 3.6
         if self.limit is not None:
-            cap = min(cap, self.limit)
+            cap = min(cap, self.limit_cap())
         decel, lat = float(c["decel"]), float(c["lateral_accel"])
         ref = min(cap, path.limit[path.index(s)])
         horizon = s + cap * cap / (2.0 * decel) + 5.0
@@ -293,8 +303,13 @@ class Controller:
         decel = float(c["decel"])
         if remaining <= v * v / (2.0 * decel) + 1.0:  # the stop: brake for it, never pass it
             accel = min(accel, -v * v / (2.0 * max(remaining, 0.2)))
+        landing = False
+        if self.limit is not None:  # land on the limit's cap, never past it (#323)
+            land = (self.limit_cap() - v) / LIMIT_LAND_TIME
+            if accel > land:
+                accel, landing = land, True
         accel = max(-float(c["brake_max"]), min(float(c["accel_max"]), accel))
-        if accel >= float(c["accel_max"]) or accel <= -float(c["brake_max"]):
+        if landing or accel >= float(c["accel_max"]) or accel <= -float(c["brake_max"]):
             self.integral -= err * dt  # anti-windup: no integration at the limits
         self.last_steer = self.steer(x, y, yaw, v)
         return Command(self.last_steer, accel, ref)

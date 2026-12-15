@@ -4,6 +4,8 @@ exercised live (roadmap 030 step 5); nothing here imports `carla`."""
 
 import time
 
+import pytest
+
 from scensim_agent import Episode
 from scensim_agent import protocol as P
 from scensim_agent.adapters.carla_basic import CarlaBasicAgent, map_pose, yaw_of
@@ -58,6 +60,19 @@ def test_speed_limit_and_stop():
         assert agent.world.vehicle_pose()[0] == x0  # held
         agent.on_speed_limit(None)
         assert agent._speed_kmh() == 30.0
+    finally:
+        agent.close()
+
+
+def test_a_speed_limit_bounds_the_target_speed_and_never_raises_it():
+    """#323: a scenario's ego maxSpeed (50 m/s in k12's cs1_town01) is a bound, not a target."""
+    agent = CarlaBasicAgent({"world": "fake"})
+    try:
+        agent.on_reset(Episode(pose=pose(0.0, 0.0)))
+        agent.on_speed_limit(50.0)
+        assert agent._speed_kmh() == 30.0
+        agent.on_speed_limit(5.0)
+        assert agent._speed_kmh() == pytest.approx(18.0)
     finally:
         agent.close()
 

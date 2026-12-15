@@ -278,7 +278,7 @@ By hand, as entity `ego` (any host that reaches CARLA and the relay), with a
 ```yaml
 # where `agents/` is
 carla_pythonapi: /path/to/CARLA_0.9.16/PythonAPI/carla
-# when the scenario sets no limit
+# the speed it drives at; a lower scenario limit wins
 target_speed_kmh: 30
 ```
 
@@ -305,7 +305,8 @@ How it behaves, so you can write your own the same way (the module
   CARLA client left connected to a dead server can hang the next one on the same port. Run
   it under `ros2 run scensim_agent scensim-agent supervise` or anything that starts it again.
 - **Reset** finds the vehicle again (a new actor every scenario), drops the route and
-  brakes; **goal** plans and drives; **speed limit** sets BasicAgent's target speed;
+  brakes; **goal** plans and drives; **speed limit** bounds BasicAgent's target speed (`target_speed_kmh`, or the limit where
+  that is lower);
   **stop** brakes and holds; `ARRIVED` when BasicAgent's route is done.
 - **Checked without CARLA**: with a `fake.yaml` that holds `world: fake`,
 
@@ -335,8 +336,10 @@ It is what the `simple` pilot runs (the `simple_drive` example testbench).
   waypoints, along the lanes (lanelet2's routing, lane changes only where no route keeps
   the lane). A goal on no lane, or against its direction, fails `set_goal` with the reason.
 - **Drive.** Pure pursuit steers the road wheels toward a point ahead on the lanes' centre
-  line; a speed PID holds the lowest of the lane's speed limit, the scenario's limit,
-  `max_speed_kmh` and what each curve ahead allows, and brakes to stop at the goal.
+  line; a speed PID holds the lowest of the lane's speed limit, the scenario's limit less
+  0.1 m/s, `max_speed_kmh` and what each curve ahead allows, and brakes to stop at the goal.
+  Near the scenario's limit it asks for no more acceleration than closes the gap in 1 s, so it
+  never goes over it (SSv2 allows the ego 0.01 m/s over its `maxSpeed`; #323).
 - **Publish.** `/control/command/control_cmd` (steering, acceleration, target speed), gear
   `DRIVE`, indicators and hazards `NO_COMMAND`, at `rate_hz` (30) of simulation time.
 - **Pose.** From the car's own sensors, as a car with an RTK receiver localizes: the GNSS fix

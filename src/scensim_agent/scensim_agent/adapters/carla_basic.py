@@ -4,8 +4,9 @@ The SDK's reference adapter and the agent of a run with no autopilot at all: no 
 Autoware. It finds the vehicle scensim spawned for the entity (by CARLA
 `role_name`, the bridge's `ego.role_name`, default `hero`), and drives it with
 `agents.navigation.basic_agent.BasicAgent` from CARLA's PythonAPI: the route is planned
-through the scenario's waypoints with BasicAgent's global planner, the target speed is the
-scenario's speed limit (else `target_speed_kmh`), a stop brakes and holds.
+through the scenario's waypoints with BasicAgent's global planner, the target speed is
+`target_speed_kmh`, or the scenario's speed limit where that is lower (a bound, never a
+target: #323), a stop brakes and holds.
 
     python3 -m scensim_agent.adapters.carla_basic --relay tcp://localhost:5560 --entity ego \\
         [--config carla_basic.yaml]
@@ -17,7 +18,7 @@ Config (JSON or YAML, all optional):
     role_name: hero                # the vehicle's CARLA role_name
     carla_pythonapi: <dir>         # CARLA's PythonAPI/carla (holds `agents`); default
                                    # $CARLA_DIR/PythonAPI/carla
-    target_speed_kmh: 30           # with no speed limit from the scenario
+    target_speed_kmh: 30           # the speed it drives at; a lower scenario limit wins
     ignore_traffic_lights: false   # BasicAgent's own hazard checks
     ignore_vehicles: false
     find_timeout: 30               # s to wait at a reset for the vehicle to exist
@@ -335,8 +336,10 @@ class CarlaBasicAgent(scensim_agent.Agent):
                         z, yaw)
 
     def _speed_kmh(self):
-        return self.limit_kmh if self.limit_kmh is not None else \
-            float(self.cfg["target_speed_kmh"])
+        """`target_speed_kmh`, or the scenario's limit where that is lower: a limit bounds the
+        speed and never raises it (#323; a scenario's ego maxSpeed is often far above it)."""
+        target = float(self.cfg["target_speed_kmh"])
+        return target if self.limit_kmh is None else min(self.limit_kmh, target)
 
     # -- hooks -----------------------------------------------------------------------------
     def on_reset(self, ep):

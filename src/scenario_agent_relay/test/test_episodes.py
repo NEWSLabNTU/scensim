@@ -126,6 +126,91 @@ def test_an_agent_without_reset_gets_teleported(relay):
     client.stop()
 
 
+class Recorder(scensim_agent.Agent):
+    """What reaches the agent, in order: its resets and speed limits."""
+
+    def __init__(self):
+        super().__init__({"entity": "ego"})
+        self.events = []
+
+    def on_reset(self, ep):
+        self.events.append(("reset",))
+
+    def on_speed_limit(self, mps):
+        self.events.append(("speed_limit", mps))
+
+    def on_stop(self):
+        pass
+
+
+def test_a_speed_limit_sent_before_the_reset_reaches_the_agent_after_it(relay):
+    """#323: SSv2's concealer sets the ego's limit before its initialize; the reset clears it,
+    so the relay sends it again once the reset returns OK."""
+    agent = Recorder()
+    client = run(relay, agent)
+    assert relay.command("ego", P.SET_SPEED_LIMIT, 2.0, mps=7.0)[0] == P.OK
+    status, _ = Episodes(relay).initialize("ego", POSE, reply_window=2.0)
+    assert status == P.OK
+    assert wait_until(lambda: len(agent.events) == 3)
+    assert agent.events == [("speed_limit", 7.0), ("reset",), ("speed_limit", 7.0)]
+    client.stop()
+
+
+def test_a_reset_without_a_speed_limit_sends_none(relay):
+    agent = Recorder()
+    client = run(relay, agent)
+    status, _ = Episodes(relay).initialize("ego", POSE, reply_window=2.0)
+    assert status == P.OK
+    time.sleep(0.2)
+    assert agent.events == [("reset",)]
+    client.stop()
+
+
+def test_the_last_episodes_speed_limit_is_not_carried_into_the_next(relay):
+    """An episode's end forgets its limit: the next reset sends none."""
+    agent = Recorder()
+    client = run(relay, agent)
+    assert relay.command("ego", P.SET_SPEED_LIMIT, 2.0, mps=7.0)[0] == P.OK
+    assert relay.command("ego", P.EPISODE_END, 2.0, episode="e1",
+                         result={"passed": True})[0] == P.OK
+    status, _ = Episodes(relay).initialize("ego", POSE, reply_window=2.0)
+    assert status == P.OK
+    time.sleep(0.2)
+    assert agent.events == [("speed_limit", 7.0), ("reset",)]
+    client.stop()
+
+
+def test_a_failed_reset_sends_no_speed_limit(relay):
+    agent = Recorder()
+    agent.on_reset = lambda ep: (_ for _ in ()).throw(scensim_agent.Failed("no pose"))
+    client = run(relay, agent)
+    assert relay.command("ego", P.SET_SPEED_LIMIT, 2.0, mps=7.0)[0] == P.OK
+    status, _ = Episodes(relay).initialize("ego", POSE, reply_window=2.0)
+    assert status == P.FAILED
+    time.sleep(0.2)
+    assert agent.events == [("speed_limit", 7.0)]
+    client.stop()
+
+
+def test_the_simple_pilot_keeps_a_limit_set_before_its_reset(relay):
+    """#323, the agent side of the same order: the simple pilot behind the relay drives the
+    episode under the limit SSv2 set before its initialize."""
+    from scensim_agent.adapters.simple_pilot import SimplePilotAgent
+    agent = SimplePilotAgent({"entity": "ego", "world": "fake", "fake_realtime": False})
+    agent.world.advance(0.05)
+    client = run(relay, agent)
+    try:
+        assert relay.command("ego", P.SET_SPEED_LIMIT, 2.0, mps=7.0)[0] == P.OK
+        assert agent.ctl.limit == 7.0
+        pose = dict(POSE, x=5.0, y=0.0)
+        status, _ = Episodes(relay).initialize("ego", pose, reply_window=5.0)
+        assert status == P.OK
+        assert wait_until(lambda: agent.ctl.limit == 7.0)
+    finally:
+        client.stop()
+        agent.close()
+
+
 def test_no_agent(relay):
     status, message = Episodes(relay).initialize("ego", POSE, reply_window=0.1)
     assert status is None and "no agent" in message
