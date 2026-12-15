@@ -273,13 +273,34 @@ def test_straight_drive_stops_at_the_goal():
     assert all(c.accel >= -DEFAULTS["brake_max"] - 1e-9 for *_, c in trace)
 
 
-def test_speed_limit_is_obeyed():
-    path = R.Path.from_points([(0.0, 0.0), (200.0, 0.0)], 15.0)
+# SSv2's out-of-range job allows the ego 0.01 m/s over its maxSpeed (entity_base.cpp)
+SSV2_SPEED_TOLERANCE = 0.01
+
+
+@pytest.mark.parametrize("limit, map_limit", [(5.0, 15.0), (7.0, 30.0 / 3.6)])
+def test_speed_limit_is_obeyed(limit, map_limit):
+    """Never over the scenario's limit, by more than SSv2 allows (#323): the pilot drives at
+    the limit less SPEED_MARGIN and lands on it without overshoot."""
+    path = R.Path.from_points([(0.0, 0.0), (200.0, 0.0)], map_limit)
     ctl, world = controller_and_car(path)
-    ctl.limit = 5.0
+    ctl.limit = limit
     trace = drive(ctl, world, 25.0)
-    assert max(v for _, _, v, _ in trace) < 5.5
-    assert trace[-1][2] > 4.0  # it does drive
+    assert max(v for _, _, v, _ in trace) <= limit + SSV2_SPEED_TOLERANCE
+    assert trace[-1][2] > limit - 0.3  # it does drive, close to the limit
+
+
+def test_a_reset_forgets_the_speed_limit():
+    """The agent's reset clears the limit; the relay sends the episode's limit again once its
+    reset is done (#323; scenario_agent_relay's test_episodes)."""
+    agent = SimplePilotAgent({"world": "fake", "fake_realtime": False})
+    try:
+        agent.world.advance(0.05)
+        agent.on_speed_limit(7.0)
+        assert agent.ctl.limit == 7.0
+        agent.on_reset(Episode(pose=pose_dict(5.0, 0.0, 0.0, 0.0)))
+        assert agent.ctl.limit is None
+    finally:
+        agent.close()
 
 
 @needs_lanelet2
