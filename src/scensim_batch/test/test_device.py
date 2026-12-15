@@ -281,6 +281,36 @@ class NoHostSync(unittest.TestCase):
         self.assertLess(slowest, 7.5)       # it braked for a light
         self.assertEqual(run.outcome(), ["success"] * n)
 
+    def test_no_sync_between_checks_with_trajectories(self):
+        """FollowTrajectoryActions on a default car and a pedestrian (data/ft_straight.xosc) on
+        the engine that claims no sync, torch_sync_free (batch-executor.md section 18; #283):
+        none but the car's running distance in the step the actions start in (t = 0.5) and two
+        with both running. Few steps: a lazy one takes about 7 s on a GPU."""
+        from scensim_batch import compile as C, core
+        n = 2
+        with torch.device("cuda"):
+            c = C.compile_scenario(HERE / "data" / "ft_straight.xosc", [{}] * n, StraightWorld(),
+                                   device="cuda")
+            backend = PointMass(n)
+        comp = ecu_batch.load_batch(AccelX, {}, {}, list(range(n)), array_api="torch",
+                                    device="cuda")
+        run = core.BatchRun(c, StraightWorld(), backend, comp, route_length=1000.0,
+                            device="cuda", trajectories="torch_sync_free")
+        run.reset()
+        cm = {f: torch.as_tensor(v, device="cuda") for f, v in cmds(n, 0.0).items()}
+        tr, actors = run.trajectories, [c.index("tracker"), c.index("walker")]
+        lazy_every, run.sync_every = run.sync_every, 1
+        for _ in range(10):         # checked steps, quick: to the one before the actions start
+            run.step(cm, DT)
+        self.assertEqual(tr.state[:, actors].tolist(), [[tr.NONE] * 2] * n)
+        run.sync_every, calls = lazy_every, []
+        with self.allow_running_distance(calls):
+            checks, quiet = self.steps_without_sync(run, cm, 3)
+        run._check()
+        self.assertEqual((checks, quiet), (0, 3))
+        self.assertEqual(calls.count(2), 3)         # the one allowed sync, once a lazy step
+        self.assertEqual(tr.state[:, actors].tolist(), [[tr.ACTIVE] * 2] * n)
+
     def test_a_story_lane_change_syncs_only_until_it_settles(self):
         """A LaneChangeAction starts on the host: a lazy tick asks whether a slot starts it (one
         sync) until a check finds it settled (its event complete in every slot); then none."""
