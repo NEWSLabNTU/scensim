@@ -5,6 +5,7 @@ observed on cuda with the component on torch there (array_api "torch"): every en
 and speed agree to 1e-9 (bit for bit where no transcendental is computed; CUDA's sin, cos and
 atan2 may differ from the CPU's in the last bit), the storyboard's states and the outcomes
 exactly. Skipped without torch 2 and a GPU it has kernels for (the Isaac Lab venv's)."""
+import contextlib
 import sys
 import unittest
 from pathlib import Path
@@ -185,6 +186,29 @@ class NoHostSync(unittest.TestCase):
                 "age": torch.zeros(n, dtype=torch.float64, device=d),
                 "valid": torch.ones(n, dtype=torch.bool, device=d)}
 
+    @contextlib.contextmanager
+    def allow_running_distance(self, calls):
+        """Let SSv2's running distance sync (npc.running_distance: its planner looped until every
+        vehicle reached its target, asked every 8th iteration; batch-executor.md's 2.5 syncs a
+        step for cs2), as test_no_host_reads' CPU twin does, counting its calls: any other sync
+        still raises. #283's ruling (B): only that read is allowed."""
+        from scensim_batch import npc
+        inner = npc.running_distance
+
+        def counted(*a, **k):
+            mode = torch.cuda.get_sync_debug_mode()
+            torch.cuda.set_sync_debug_mode(0)
+            try:
+                return inner(*a, **k)
+            finally:
+                torch.cuda.set_sync_debug_mode(mode)
+                calls.append(mode)
+        npc.running_distance = counted
+        try:
+            yield
+        finally:
+            npc.running_distance = inner
+
     def steps_without_sync(self, run, commands, steps):
         checks, quiet = 0, 0
         for _ in range(steps):
@@ -223,8 +247,9 @@ class NoHostSync(unittest.TestCase):
         """092 K2.3 signals, step 5 (batch-executor.md section 16, "Sync-free steps"): a run
         with RoadNetwork's controllers, a TrafficSignalStateAction, a TrafficSignalController-
         Action and a default vehicle that stops for its lights (data/nohostsync_signals.xosc, on
-        test_npc_signals' polyline map) steps with no host read between checks; the vehicle's
-        stop lines are found on the host only when its route is built. The vehicle brakes for a
+        test_npc_signals' polyline map) steps with no host read between checks but the default
+        vehicle's own running distance (allowed and counted, as in test_no_host_reads; #283);
+        the vehicle's stop lines are found on the host only when its route is built. The vehicle brakes for a
         light (the stop-line path ran) and every slot ends in success at t > 9."""
         from scensim_batch import compile as C, core
         from test_npc_signals import world
@@ -243,13 +268,16 @@ class NoHostSync(unittest.TestCase):
         car = c.index("car")
         for _ in range(2):          # the first steps build what later ones reuse
             run.step(cm, DT)
-        slowest, checks, quiet = float("inf"), 0, 0
+        slowest, checks, quiet, calls = float("inf"), 0, 0, []
         for _ in range(int(9.5 / DT)):
-            c_, q_ = self.steps_without_sync(run, cm, 1)
+            with self.allow_running_distance(calls):
+                c_, q_ = self.steps_without_sync(run, cm, 1)
             checks, quiet = checks + c_, quiet + q_
             if c_:                  # read on a check's step only: a read is a sync
                 slowest = min(slowest, float(run.obs["v"][:, car].min()))
         self.assertGreater(quiet, 150)
+        # the allowed read ran between checks (mode 2, "error"): it is the one sync there
+        self.assertGreater(calls.count(2), 150)
         self.assertLess(slowest, 7.5)       # it braked for a light
         self.assertEqual(run.outcome(), ["success"] * n)
 
