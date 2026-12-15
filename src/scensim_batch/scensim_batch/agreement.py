@@ -485,42 +485,39 @@ def read_record(path):
     return [json.loads(line) for line in p.read_text().splitlines() if line.strip()]
 
 
-def seats_wheels(rows, trace, start_frames, steps, ego, shifts=(-2, -1, 0, 1, 2)):
-    """The seats ego's wheels at frames S + k, k in 0..steps-1, from the recorder's `rows`.
-    A row's `t` is its frame's end; which truth frame that is depends on where the world server
-    stamps each (its capture after a rendered frame), so the pairing is decided by the ego: the
-    row offset in `shifts` (frames) whose rows' body position best matches the truth's
-    `sim_pose`. {wheels: [[wheel row] | None], shift, pose_residual_m}."""
+BASE_NS = 1_000_000_000_000   # every clock's origin, 1000 s (time-and-ticking.md)
+
+
+def seats_wheels(rows, trace, start_frames, steps, ego):
+    """The seats ego's wheels at frames S + k, k in 0..steps-1, from the recorder's `rows`,
+    paired on time: a row's `t` is the world server's clock at the end of the step it was
+    captured after (World.step: `sim_time + substeps * dt`), and a truth frame's
+    `sim_time_ns` is that same clock's StepReply (its nanos plus BASE_NS), so a row pairs with
+    the frame whose time is its own, to the millisecond the row keeps. Never by position: that
+    would hide a timing drift. A frame with no row (the recorder captures only rendered
+    frames, and drops what its queue cannot take) is None. `pose_residual_m`, the largest
+    distance between a paired row's body position and the truth's `sim_pose`, is a check on
+    the pairing, not a part of it: over a centimetre, the two do not describe one instant.
+    {wheels: [[wheel row] | None], paired, pose_residual_m}."""
     frames = sorted(trace.frames, key=lambda f: f.frame)
     first = frames[0].frame
     by = {f.frame: f for f in frames}
-    step = (frames[-1].sim_time - frames[0].sim_time) / max(1, len(frames) - 1)
-    by_t = {round(r["t"] / step): r for r in rows}
-
-    def row_for(f, d):
-        return by_t.get(round(f.sim_time / step) + d)
-
-    best = None
-    for d in shifts:
-        err = []
-        for k in range(steps):
-            f = by.get(first + start_frames + k)
-            r = None if f is None else row_for(f, d)
-            st = None if f is None else f.entities.get(ego)
-            if r is None or st is None:
-                continue
-            err.append(math.hypot(r["x"] - st.sim_pose.x, r["y"] - st.sim_pose.y))
-        if err and (best is None or max(err) < best[1]):
-            best = (d, max(err))
-    if best is None:
-        raise ValueError("no recorder row pairs with a truth frame of the ego")
-    d = best[0]
-    out = []
+    by_ms = {round(r["t"] * 1000): r for r in rows}
+    out, residual, paired = [], 0.0, 0
     for k in range(steps):
         f = by.get(first + start_frames + k)
-        r = None if f is None else row_for(f, d)
+        if f is not None and getattr(f, "sim_time_ns", None) is None:
+            raise ValueError(f"truth frame {f.frame} has no sim_time_ns (schema 2): the "
+                             "record's rows cannot be paired on time")
+        r = None if f is None else by_ms.get(round((f.sim_time_ns - BASE_NS) / 1e6))
         out.append(None if r is None else r["wheels"])
-    return {"wheels": out, "shift": d, "pose_residual_m": best[1]}
+        st = None if f is None else f.entities.get(ego)
+        if r is not None and st is not None:
+            paired += 1
+            residual = max(residual, math.hypot(r["x"] - st.sim_pose.x, r["y"] - st.sim_pose.y))
+    if not paired:
+        raise ValueError("no recorder row has the time of a truth frame of the ego")
+    return {"wheels": out, "paired": paired, "pose_residual_m": residual}
 
 
 def wheel_error(seats, batch, friction_tol, load_rms_frac, static_load=None):
