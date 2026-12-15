@@ -493,9 +493,17 @@ class BatchRun:
         val = npc.DEFAULT_CONSTRAINTS[k]
         if k != "max_speed":
             return torch.full_like(like, val)
-        ms = [self.c.entities[i].max_speed for i in self.defaults]
-        return torch.tensor([val if s is None else s for s in ms], dtype=like.dtype,
-                            device=like.device).expand_as(like).clone()
+        ms = tuple(val if s is None else s
+                   for s in (self.c.entities[i].max_speed for i in self.defaults))
+        # made on the device once, not each call: a lazy step resets a finished speed job's
+        # constraints, and a tensor from a Python list there is a host-to-device copy, a sync
+        # between checks (#283). Keyed by the host values, so a changed entry makes it anew
+        key = (ms, like.dtype, like.device)
+        cached = getattr(self, "_controller_max_speed", None)
+        if cached is None or cached[0] != key:
+            cached = (key, torch.tensor(ms, dtype=like.dtype, device=like.device))
+            self._controller_max_speed = cached
+        return cached[1].expand_as(like).clone()
 
     def vehicle_limit_sets(self, d, rates=()):
         """Every constraint set default vehicle column `d`'s trajectory may read (for the torch
