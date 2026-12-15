@@ -570,9 +570,11 @@ The follower's error was mostly its start; the lead's maximum is the lanelet joi
 **Wheels** (issue 265 part 4). With the seats run's `--record` directory (`--seats-record`;
 the Isaac world server's state.jsonl, whose wheel rows carry `friction_layer`, `load_scale`,
 `friction_applied` and `load_n` since scensim_isaac_world #28), an engine run compares every
-wheel too: the record's rows pair with the truth's frames S + k by the ego's body position
-(`seats_wheels`: the row offset whose positions match), the batch's are engine A's car and
-its slot's surface layer after each step (`batch_wheels`). Per wheel and quantity, max and
+wheel too: the record's rows pair with the truth's frames S + k on time (`seats_wheels`: a
+row's `t` and a frame's `sim_time_ns` are the world server's clock after the same step, never
+matched by position, which would hide a timing drift; the ego's position residual is reported
+as a check), the batch's are engine A's car and its slot's surface layer after each step
+(`batch_wheels`). Per wheel and quantity, max and
 RMS of the difference (`wheel_error`); the row agrees when, besides the rest, every wheel's
 applied friction is within `--friction-tol` at every step and its load's RMS within
 `--load-rms-frac` of its static load (seats' first frame). Neither tolerance has a default:

@@ -374,7 +374,7 @@ def main(argv=None):
         # every wheel, seats frame S + k against batch step k (issue 265 part 4)
         sw = A.seats_wheels(A.read_record(a.seats_record), trace, S, steps, ego_name)
         we = A.wheel_error(sw["wheels"], wheels_batch[:steps], a.friction_tol, a.load_rms_frac)
-        row["wheels"] = {"record_shift": sw["shift"], "pose_residual_m": sw["pose_residual_m"],
+        row["wheels"] = {"record_paired": sw["paired"], "pose_residual_m": sw["pose_residual_m"],
                          **we}
         row["agree"] = None if row["agree"] is None else bool(row["agree"] and we["agree"])
         if a.dump:
