@@ -1356,9 +1356,30 @@ on a timed polyline and a pedestrian on an untimed one). `torch` is faster than 
 N = 16. The default is `scalar` at every N anyway: torch's vectorised atan2, sin and cos
 differ from libm's in the last bit for about 2 % of arguments, so a default chosen by N would
 make a slot's result depend on the batch it runs in. A run that wants `torch` asks for it.
-`torch_sync_free` is for a device run, where a host read is a sync; its GPU timing against
-`torch` (N = 2 to 4096) is pending on a GPU (#283), and the CPU numbers above say nothing about
-it.
+`torch_sync_free` is for a device run, where a host read is a sync; the CPU numbers above say
+nothing about it. On a GPU it does not pay either, at any N up to 4096:
+
+| N | `torch`, lazy | `torch_sync_free`, lazy | ratio |
+|---|---|---|---|
+| 2 | 109 ms | 6.56 s | 60 |
+| 16 | 106 ms | 6.63 s | 62 |
+| 64 | 106 ms | 7.33 s | 69 |
+| 256 | 140 ms | 6.50 s | 46 |
+| 1024 | 111 ms | 6.46 s | 58 |
+| 4096 | 109 ms | 6.56 s | 60 |
+
+Measured 2026-12-15 on newslab-server139 (an RTX 5090 with no other user; the host shared, load
+about 6), torch 2.11.0+cu128, `ft_straight.xosc`, the mean step of steps 17 to 32 (one window of
+`sync_every` 16, its check included; the actions start in the steps before), one run each. `torch`
+at N = 256 took 113 ms in a run before the change below, so its 140 ms is likely the shared host. Every
+slot is alike, which favours `torch`: its loops end for all rows at once. Neither engine's step
+grows with N: the cost is the launches, 1 603 661 ops a lazy step on `torch_sync_free` and 19 640
+on `torch` here, whatever N is.
+
+The first GPU run found `torch_sync_free` not free of syncs: 45 189 a lazy step, each a tensor
+made on the device from a Python number or list (issue 283). They are gone, but for
+`npc.running_distance`'s one, and its step is no faster than the launches allow (6.82 s before,
+at N = 2).
 
 - **How the scalar port's control flow becomes tensor work.** Every branch is computed for
   every row and selected with a mask. Each loop whose length depends on the data (SSv2's brake
@@ -1484,7 +1505,8 @@ it.
   own math. `test_follow_trajectory_executor` runs its k23 cases on all three engines.
   `test_no_host_reads` is `test_device.NoHostSync`'s CPU twin: in a subprocess it makes every
   host read of a tensor raise (an `if` on a tensor, `float`, `int`, `item`, `tolist`, `numpy`,
-  `cpu`, `nonzero`, a mask as an index) during the lazy steps of a `torch_sync_free` run of
+  `cpu`, `nonzero`, a mask as an index), and every tensor made from a host value (`torch.tensor`,
+  `as_tensor`, a list as an index; issue 283), during the lazy steps of a `torch_sync_free` run of
   `ft_straight.xosc`. None reads the host but the default car's own planner
   (`npc.running_distance`, the 2.5 syncs a step above), which the guard lets through and
   counts. The lazy run equals the eager one bit for bit. The same guard runs 8 s of
