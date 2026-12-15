@@ -567,6 +567,17 @@ change (main reproduces step 8's v3 row to the digit; NAS `092-k24-spawn/139`):
 The follower's error was mostly its start; the lead's maximum is the lanelet joint's transient
 (092's K2.4 follow-up), unchanged.
 
+**Wheels** (issue 265 part 4). With the seats run's `--record` directory (`--seats-record`;
+the Isaac world server's state.jsonl, whose wheel rows carry `friction_layer`, `load_scale`,
+`friction_applied` and `load_n` since scensim_isaac_world #28), an engine run compares every
+wheel too: the record's rows pair with the truth's frames S + k by the ego's body position
+(`seats_wheels`: the row offset whose positions match), the batch's are engine A's car and
+its slot's surface layer after each step (`batch_wheels`). Per wheel and quantity, max and
+RMS of the difference (`wheel_error`); the row agrees when, besides the rest, every wheel's
+applied friction is within `--friction-tol` at every step and its load's RMS within
+`--load-rms-frac` of its static load (seats' first frame). Neither tolerance has a default:
+a run's predictions name them.
+
 Open: k24_distance, whose 8 m never fired on seats (the follower stops 11.55 m off: its
 threshold moves to 12 m); engine B's column; the Hermite case on Town10HD (CARLA).
 
