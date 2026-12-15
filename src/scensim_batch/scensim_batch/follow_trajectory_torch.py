@@ -40,6 +40,7 @@ lanelet distance; `HostDistance` runs a host function per row); the distance bet
 vertices never changes and is computed once: on the host with the scalar port's function
 (`leg`, `set`), or on the device with the provider's (`set_masked`).
 """
+import functools
 import math
 import sys
 
@@ -62,6 +63,19 @@ CONTROLLER = {C_PENULTIMATE, C_ROUND_NAN, C_SIZE_T, C_CONTRADICTORY, C_INCORRECT
               C_DOUBLE, C_UNTIMED_NONE, C_TIMED_NONE, C_ACCURACY}
 NV = 8      # numbers an error keeps
 CTRL = 8    # and the controller's description: with_braking, target speed (the rest is the row's)
+
+
+@functools.lru_cache(maxsize=4096)
+def _constant(bits, device):
+    """The F64 scalar of a float's hex form (so -0.0 is not 0.0, and nan is one key), filled on
+    the device once: torch.as_tensor of a Python number copies it there at each call, a sync on
+    CUDA (issue 283). Shared: never written in place."""
+    return torch.full((), float.fromhex(bits), dtype=F64, device=device)
+
+
+def _on_device(v, device):
+    """`v` (a tensor or a Python number) as an F64 tensor on `device`, without a sync."""
+    return v.to(F64) if torch.is_tensor(v) else _constant(float(v).hex(), device)
 
 
 def _ctrl_str(dt, wb, cons, target):
@@ -150,8 +164,7 @@ class _Err:
         cols.append(wb.to(F64) if wb is not None else 0.0)
         cols.append(target if target is not None else 0.0)
         shape = self.code.shape
-        v = torch.stack([torch.as_tensor(c, dtype=F64, device=self.code.device).expand(shape)
-                         for c in cols], -1)
+        v = torch.stack([_on_device(c, self.code.device).expand(shape) for c in cols], -1)
         self.vals = torch.where(take[..., None], v, self.vals)
         return take
 
@@ -866,7 +879,8 @@ class Rows:
 
     def _vertex(self, j):
         """Vertex j of each row's ring (j an int or a [B] tensor): x, y, z, time, leg to j+1."""
-        j = torch.as_tensor(j, device=self.head.device).expand(self.b)
+        if torch.is_tensor(j):
+            j = j.expand(self.b)
         idx = ((self.head + j) % self.length)[:, None]
         cols = (self.vx, self.vy, self.vz, self.vt, self.leg)
         return tuple(t.gather(1, idx)[:, 0] for t in cols)
@@ -1065,5 +1079,4 @@ class Rows:
 
 def _definitely_less(a, b):
     """is_definitely_less_than."""
-    return (b - a) > EPS * torch.maximum(a.abs(), torch.as_tensor(abs(b), dtype=F64,
-                                                                  device=a.device))
+    return (b - a) > EPS * torch.maximum(a.abs(), _on_device(abs(b), a.device))

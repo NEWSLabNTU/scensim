@@ -107,6 +107,7 @@ class TorchTrajectories:
         self._seq = 0
         self._cancels = 0
         self._owners = {}
+        self._cols = {}             # _columns
         self._distance = None
         self._walk = None
         if self._lanelets:
@@ -123,6 +124,7 @@ class TorchTrajectories:
             for x in sb.nodes:
                 if x.action is not None and hasattr(x.action, "start_on_device"):
                     x.action.host = not sync_free
+                    self._columns(x.action.entities)     # here, not on a lazy step (a sync)
             sb.host_nodes = [x for x in sb.nodes if x.action is not None and x.action.host]
         self.default = torch.zeros(e, dtype=torch.bool, device=dev)
         self.default[[i for i, en in enumerate(c.entities) if en.role == "default"]] = True
@@ -197,7 +199,7 @@ class TorchTrajectories:
             # is refused only in an update after that evaluation, on an entity still present
             if run.defaults:
                 target = torch.full((n, e), math.nan, dtype=torch.float64, device=x.device)
-                target[:, run.defaults] = run.vehicles.target
+                target[:, self.dcols] = run.vehicles.target
                 moving = ~(target == 0.0)                  # NaN (no target) too
                 self._fail_first(fin & ~fresh & self.default & moving, self.fkey,
                                  lambda i: ROUTE_NOT_PORTED, when)
@@ -494,11 +496,18 @@ class TorchTrajectories:
             self._seq += 1
         self.started = True
 
+    def _columns(self, entities):
+        """The entities' columns as an index on the device, made once per list (issue 283)."""
+        key = tuple(entities)
+        if key not in self._cols:
+            self._cols[key] = torch.tensor(key, dtype=torch.int64, device=self.state.device)
+        return self._cols[key]
+
     def done(self, entities, owner):
         """[N]: the slots where every entity's action of `owner` is done (SSv2's completeState
         tick)."""
         oid = self._owner_id(owner)
-        cols = torch.tensor(entities, dtype=torch.int64, device=self.state.device)
+        cols = self._columns(entities)
         return ((self.state[:, cols] == self.FINISHED) & (self.owner[:, cols] == oid)).all(1)
 
     def cancel(self, mask, entities, owner):
