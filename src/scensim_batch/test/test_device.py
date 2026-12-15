@@ -11,6 +11,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
+# before its own sim_vehicle_ecu imports, not through test_core's: gpu_test.sh discovers this
+# file alone (issue 283)
+sys.path.insert(0, str(HERE.parents[1] / "sim_vehicle_ecu"))
 sys.path.insert(0, str(HERE))
 
 def cuda_unusable(torch):
