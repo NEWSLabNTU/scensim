@@ -21,26 +21,33 @@ STEP = 1 / 30
 PATH = "/World/envs/env_0/ego"
 
 
+BASE_NS = 1_000_000_000_000
+
+
 def trace(n, first=100, start=5, t0=10.0, speed=3.0):
-    """Frames first..first+n-1, the ego's body moving along x at `speed`."""
+    """Frames first..first+n-1, the ego's body moving along x at `speed`; each frame's
+    `sim_time_ns` the world server's clock (its nanos plus 1000 s)."""
     frames = []
     for j in range(n):
         x = speed * j * STEP
         ego = SimpleNamespace(sim_pose=SimpleNamespace(x=x, y=-130.0, yaw=3.14))
-        frames.append(SimpleNamespace(frame=first + j, sim_time=t0 + j * STEP,
+        t = t0 + j * STEP
+        frames.append(SimpleNamespace(frame=first + j, sim_time=t,
+                                      sim_time_ns=round(t * 1e9) + BASE_NS,
                                       entities={"ego": ego}))
     return SimpleNamespace(frames=frames), start
 
 
-def record_rows(tr, shift=0, applied=0.9, loads=(4000, 4000, 3500, 3500)):
-    """The recorder's rows for the trace's frames, its `t` and pose `shift` frames later."""
+def record_rows(tr, lag=0, applied=0.9, loads=(4000, 4000, 3500, 3500)):
+    """The recorder's rows for the trace's frames: each row stamped with its frame's world
+    time (`t`, s, no base), its pose `lag` frames later (0: the same instant)."""
     rows = []
     fr = tr.frames
     for n, f in enumerate(fr):
-        g = fr[min(len(fr) - 1, max(0, n + shift))]
+        g = fr[min(len(fr) - 1, max(0, n + lag))]
         p = g.entities["ego"].sim_pose
-        rows.append({"frame": n, "t": round(f.sim_time, 3), "x": round(p.x, 3),
-                     "y": round(p.y, 3),
+        rows.append({"frame": n, "t": round((f.sim_time_ns - BASE_NS) / 1e9, 3),
+                     "x": round(p.x, 3), "y": round(p.y, 3),
                      "wheels": [{"friction_layer": 0.9, "load_scale": 1.0,
                                  "friction_applied": applied, "load_n": loads[i]}
                                 for i in range(4)]})
@@ -48,21 +55,41 @@ def record_rows(tr, shift=0, applied=0.9, loads=(4000, 4000, 3500, 3500)):
 
 
 class SeatsWheelsTest(unittest.TestCase):
-    def test_rows_pair_with_frames_s_plus_k_by_the_ego_pose(self):
+    def test_rows_pair_with_frames_s_plus_k_on_time(self):
         tr, S = trace(40)
-        for shift in (-1, 0, 1):
-            rows = record_rows(tr, shift=shift)
-            out = A.seats_wheels(rows, tr, S, 20, "ego")
-            self.assertEqual(out["shift"], -shift)
-            self.assertLess(out["pose_residual_m"], 1e-3)
-            self.assertEqual(len(out["wheels"]), 20)
-            self.assertEqual(len(out["wheels"][0]), 4)
+        out = A.seats_wheels(record_rows(tr), tr, S, 20, "ego")
+        self.assertEqual(out["paired"], 20)
+        self.assertLess(out["pose_residual_m"], 1e-3)
+        self.assertEqual(len(out["wheels"]), 20)
+        self.assertEqual(len(out["wheels"][0]), 4)
+
+    def test_the_same_path_at_another_time_is_not_matched(self):
+        """133's review: a record whose rows follow the truth's path two frames late pairs
+        with the frames of its own time, and the residual shows the drift; pairing by
+        position would have matched the path and hidden it."""
+        tr, S = trace(40)
+        rows = record_rows(tr, lag=2)
+        for r, f in zip(rows, tr.frames):   # each row's wheels name its own time
+            r["wheels"][0]["friction_applied"] = f.frame
+        out = A.seats_wheels(rows, tr, S, 20, "ego")
+        self.assertEqual([w[0]["friction_applied"] for w in out["wheels"]],
+                         [tr.frames[S + k].frame for k in range(20)])
+        self.assertAlmostEqual(out["pose_residual_m"], 2 * 3.0 * STEP, places=3)
 
     def test_a_frame_without_a_row_is_none(self):
         tr, S = trace(40)
         rows = [r for r in record_rows(tr) if r["frame"] != S + 3]
         out = A.seats_wheels(rows, tr, S, 20, "ego")
         self.assertIsNone(out["wheels"][3])
+        self.assertEqual(out["paired"], 19)
+
+    def test_a_truth_without_its_clock_is_refused(self):
+        tr, S = trace(30)
+        rows = record_rows(tr)
+        for f in tr.frames:
+            f.sim_time_ns = None
+        with self.assertRaises(ValueError):
+            A.seats_wheels(rows, tr, S, 10, "ego")
 
     def test_reads_a_state_jsonl(self):
         tr, S = trace(30)
