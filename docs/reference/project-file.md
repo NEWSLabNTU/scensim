@@ -553,7 +553,9 @@ for its runs, a suite item's (`scenarios: [{path: ..., ssv2: {...}}]`) for that 
 `scensim run --timeout` replaces `global_timeout` for one command. With
 `managed_ego: false` SSv2 does not hand its ego to a pilot: the ego needs no pilot, the run
 waits for none, and the scenario must not use autonomy actions (`RoutingAction` and the
-like). A standing ego on Isaac is the usual case.
+like). A pilot it has all the same, as a parked car's that only brings its sensors, starts with
+the stack, and `logging` records its domain as any pilot's. A standing ego on Isaac is the usual
+case.
 
 ### The clock
 

@@ -2263,7 +2263,12 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                 infra.append(results.Infra("stack", why_seed))
         if not infra:
             wants = judgesmod.needed(config.project_settings(project).get("judges"))
-            for name, domain, rargv in recordmod.plan(run_dir, capture, pilots,
+            # issue 326: an unmanaged ego's stack pilot is none of the run's, but its vehicle
+            # side may publish the car's sensors: recorded as any pilot's
+            egos = {e.name for e in sc.entities if e.ego} if sc is not None else {"ego"}
+            recorded = pilots if managed else [
+                *(p for p in rec.get("pilots", []) if p["entity"] in egos), *pilots]
+            for name, domain, rargv in recordmod.plan(run_dir, capture, recorded,
                                                       rec["domains"]["scenario"],
                                                       lg.get("topics"),
                                                       context="context" in wants):
