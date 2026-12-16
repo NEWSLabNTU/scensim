@@ -177,6 +177,19 @@ def test_apply_keep_levels(tmp_path):
         runs.apply_keep(d, "passed", {"passed": "everything"})
 
 
+def test_full_keeps_the_lockstep_logs(tmp_path):
+    """#333: a pilot in lockstep and its acb log each frame into the run's directory
+    (scensim.lockstep's PILOT_LOG and ACB_LOG); keep `full` keeps both, `result` and `standard`
+    drop them as before."""
+    files = ("lockstep-pilot-ego.jsonl", "lockstep-acb-ego.jsonl")
+    for level, kept in (("result", False), ("standard", False), ("full", True)):
+        d = make_run(tmp_path, f"ls_{level}", "passed")
+        for f in files:
+            (d / f).write_text("{}\n")
+        runs.apply_keep(d, "passed", {"passed": level})
+        assert [(d / f).is_file() for f in files] == [kept, kept], level
+
+
 def test_a_judges_failure_keeps_everything(tmp_path):
     """G52: SSv2 passed, the incident judge failed; the run kept no logs to look into. Since issue
     080 a judge's failed or error keeps everything, as a failed run does."""
