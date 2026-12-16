@@ -2133,3 +2133,27 @@ fn no_seed_unless_set_and_reading_it_back_changes_nothing() {
     assert_eq!(*loads.lock().unwrap(), vec![(false, 0), (true, 9)]);
     assert_eq!(b.run_seed().sent, Some(9));
 }
+
+/// scensim #201 item 3: the storyboard's start is announced once per episode, on the frame
+/// SSv2 first staged with npc_logic_started, and again in the next episode.
+#[test]
+fn the_story_start_is_announced_once_per_episode_on_its_first_frame() {
+    let mut announced = false;
+    let mut out = Vec::new();
+    // (frame just ticked, what SSv2 staged for which frame)
+    for (frame, staged) in [
+        (10, Some((10, false))),
+        (11, Some((11, false))),
+        (12, Some((12, true))), // the story's first frame
+        (13, Some((13, true))),
+        (14, Some((15, true))),  // staged for a later frame: not this one's
+        (20, Some((20, false))), // the next episode
+        (21, Some((21, true))),
+        (22, None),
+    ] {
+        if story_starts_now(staged, frame, &mut announced) {
+            out.push(frame);
+        }
+    }
+    assert_eq!(out, vec![12, 21]);
+}

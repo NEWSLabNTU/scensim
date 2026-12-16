@@ -43,7 +43,9 @@ MESSAGES = [
     P.command(11, P.EPISODE_END, episode="e1",
               result={"passed": False, "failures": ["contact"], "contacts": 1}),
     P.command(12, P.RESTART),
+    P.command(13, P.STORY_START, at_ns=1_029_332_934_389, period_ns=50_000_000, frames=4),
     P.command_for(5, "ego", P.EPISODE_END, episode="e1", result={"passed": True}),
+    P.command_for(6, "ego", P.STORY_START, at_ns=1_029_332_934_389, period_ns=50_000_000),
 ]
 
 
@@ -80,7 +82,8 @@ def test_v1_round_trip(message):
 @pytest.mark.parametrize("name", P.V2_COMMANDS)
 def test_v2_commands_need_v2(name):
     args = {"pose": POSE} if name == P.RESET else (
-        {"result": {"passed": True}} if name == P.EPISODE_END else {})
+        {"result": {"passed": True}} if name == P.EPISODE_END else (
+            {"at_ns": 1, "period_ns": 50_000_000} if name == P.STORY_START else {}))
     with pytest.raises(P.ProtocolError, match="version 2"):
         P.encode(P.command(1, name, **args), version=1)
     line = P.encode(P.command(1, name, **args)).replace(b'"v":2', b'"v":1')
@@ -111,6 +114,10 @@ def test_v2_commands_need_v2(name):
     b'{"v": 2, "type": "command", "id": 1, "command": "reset", "args": {"pose": {"x": 0, "y": 0, "z": 0, "qx": 0, "qy": 0, "qz": 0, "qw": 1}, "parameters": []}}',
     b'{"v": 2, "type": "command", "id": 1, "command": "episode_end", "args": {"result": {}}}',
     b'{"v": 2, "type": "command", "id": 1, "command": "episode_end", "args": {"result": {"passed": true, "failures": [1]}}}',
+    b'{"v": 2, "type": "command", "id": 1, "command": "story_start", "args": {"period_ns": 50000000}}',
+    b'{"v": 2, "type": "command", "id": 1, "command": "story_start", "args": {"at_ns": 1, "period_ns": 0}}',
+    b'{"v": 2, "type": "command", "id": 1, "command": "story_start", "args": {"at_ns": 1, "period_ns": 5, "frames": -1}}',
+    b'{"v": 2, "type": "register", "entity": "ego", "lockstep": "yes"}',
 ])
 def test_invalid_messages_are_rejected(line):
     with pytest.raises(P.ProtocolError):

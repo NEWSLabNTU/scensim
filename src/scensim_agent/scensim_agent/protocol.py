@@ -5,8 +5,8 @@ module is the executable form of those sections and depends on nothing but the s
 library. The relay and every scensim_agent agent import it from here.
 
 Every message is one JSON object on one line, UTF-8, terminated by "\\n", and carries
-"v" and "type". Versions 1 and 2 are understood; v2 is v1 plus the `reset`, `episode_end`
-and `restart` commands. A connection speaks the version of its `register` message, and a
+"v" and "type". Versions 1 and 2 are understood; v2 is v1 plus the `reset`, `episode_end`,
+`restart` and `story_start` commands. A connection speaks the version of its `register` message, and a
 receiver answers a version it does not know, or a v2 message on a v1 connection, with an
 "error" naming the reason and closes.
 """
@@ -64,10 +64,18 @@ RESTART = "restart"  # capability: restart the autopilot in place, then re-regis
 # finite number, or null or absent for none); its done record may add `value` and
 # `approximation`
 SENSOR_FAULT = "sensor_fault"
+# scensim #201 item 3: the frame on which SSv2 started its storyboard, from the bridge (an
+# event, like episode_end). A lockstep pilot holds a goal it took before it until that frame
+# plus `frames`, so the goal takes effect on a frame named from the story's start, not on
+# whichever frame its message reached. Sent only to an agent that offers it.
+STORY_START = "story_start"
+# A capability, not a command: the agent applies relay commands on named frames (lockstep).
+# A lockstep agent (register's `lockstep`) must offer it and story_start, or is refused.
+AT_FRAME = "at_frame"
 
 REQUIRED_COMMANDS = (SET_GOAL, CLEAR_GOAL, SET_SPEED_LIMIT, STOP, TELEPORTED)
 OPTIONAL_COMMANDS = (COOPERATE, COOPERATE_AUTO, SENSOR_FAULT)
-V2_COMMANDS = (RESET, EPISODE_END, RESTART)
+V2_COMMANDS = (RESET, EPISODE_END, RESTART, STORY_START)
 COMMANDS = REQUIRED_COMMANDS + OPTIONAL_COMMANDS + V2_COMMANDS
 
 # -- reply status ---------------------------------------------------------------------
@@ -198,6 +206,8 @@ def validate(message: dict) -> None:
             raise ProtocolError("register: capabilities is a list of command names")
         if not isinstance(message.get("spec_hash", ""), str):
             raise ProtocolError("register: spec_hash is a string")
+        if not isinstance(message.get("lockstep", False), bool):
+            raise ProtocolError("register: lockstep is a boolean")
     elif kind == REGISTERED:
         _require(message, "entity", str)
     elif kind == ERROR:
@@ -328,6 +338,16 @@ def _validate_args(command, args):
         failures = result.get("failures", [])
         if not isinstance(failures, list) or not all(isinstance(f, str) for f in failures):
             raise ProtocolError("episode_end: result.failures is a list of strings")
+    elif command == STORY_START:
+        for key in ("at_ns", "period_ns"):
+            value = args.get(key)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ProtocolError(f"story_start: {key} is an integer of nanoseconds")
+        if args["period_ns"] <= 0:
+            raise ProtocolError("story_start: period_ns is positive")
+        frames = args.get("frames", 0)
+        if not isinstance(frames, int) or isinstance(frames, bool) or frames < 0:
+            raise ProtocolError("story_start: frames is a count of frames, 0 or more")
     elif command == COOPERATE:
         _require(args, "module", str)
         _one_of(args, "command", ("ACTIVATE", "DEACTIVATE"))
@@ -338,14 +358,17 @@ def _validate_args(command, args):
 
 # -- constructors -----------------------------------------------------------------------
 
-def register(entity, capabilities=(), agent="", spec_hash=""):
+def register(entity, capabilities=(), agent="", spec_hash="", lockstep=False):
     """An agent's registration. `spec_hash`: the vehicle spec its autopilot's vehicle files
     were generated from (sim_vehicle_spec, roadmap 051); sent only when known, and read by
-    the scenario bridge, which refuses an ego whose parts disagree."""
+    the scenario bridge, which refuses an ego whose parts disagree. `lockstep`: the agent
+    answers the world's frames one by one (scensim #201); sent only when true."""
     message = {"type": REGISTER, "entity": entity, "agent": agent,
                "capabilities": list(capabilities)}
     if spec_hash:
         message["spec_hash"] = spec_hash
+    if lockstep:
+        message["lockstep"] = True
     return message
 
 

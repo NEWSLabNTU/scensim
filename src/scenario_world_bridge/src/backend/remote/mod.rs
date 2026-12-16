@@ -642,6 +642,8 @@ pub struct RemoteBackend {
     /// SSv2's `npc_logic_started` for the frame it staged: (frame, started), for the truth
     /// stream (scensim issue 163), as the gap trace records it.
     npc_logic_staged: Option<(u64, bool)>,
+    /// This episode's storyboard start has gone to the ego's agent (scensim #201 item 3).
+    story_announced: bool,
     contact_dir: Option<PathBuf>,
     ego_run: Option<EgoRun>,
     /// The agent relay connection for `agent` entities, started at the first such spawn.
@@ -676,6 +678,7 @@ impl RemoteBackend {
             gap_trace: GapTrace::new(config.gap_trace_dir()),
             truth: None,
             npc_logic_staged: None,
+            story_announced: false,
             contact_dir: config.contact_report_dir(),
             config,
             server,
@@ -928,6 +931,31 @@ impl RemoteBackend {
     fn set_step_time(&mut self, step_time: f64) {
         self.step_time = step_time;
         (self.substeps, self.dt) = physics_steps(step_time, self.server.max_physics_dt);
+    }
+
+    /// On the frame SSv2 started its storyboard (the first it staged with
+    /// npc_logic_started), tell each ego's agent that frame's stamp and the frame period, once
+    /// per episode: a lockstep pilot holds a goal it took before until a frame named from it,
+    /// so the ego departs on the same frame of the story in every repeat (scensim #201 item
+    /// 3). The relay answers for an agent that does not take it.
+    fn announce_story(&mut self, sim_time_ns: i64) {
+        if !story_starts_now(self.npc_logic_staged, self.frame, &mut self.story_announced) {
+            return;
+        }
+        let egos: Vec<String> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| e.entity_type == EntityType::Ego)
+            .map(|(name, _)| name.clone())
+            .collect();
+        if egos.is_empty() {
+            return;
+        }
+        let period_ns = (self.step_time * 1e9).round() as i64;
+        let link = self.agent_link();
+        for ego in egos {
+            link.story_start(&ego, sim_time_ns, period_ns);
+        }
     }
 
     /// The agent link, started on first use.
@@ -2007,6 +2035,7 @@ impl SimBackend for RemoteBackend {
         } else {
             (self.sim_time * 1e9).round() as i64
         };
+        self.announce_story(sim_time_ns);
         self.apply_profiles(sim_time_ns, current_simulation_time)?;
         Ok(sim_time_ns)
     }
@@ -3080,6 +3109,22 @@ impl SimBackend for RemoteBackend {
             Ok(_) => tracing::info!("Released the {} world server", self.sim()),
             Err(e) => tracing::warn!("Could not release the {} world server: {e}", self.sim()),
         }
+    }
+}
+
+/// Whether the frame just ticked (`frame`) is the storyboard's first: the first SSv2 staged
+/// for it with npc_logic_started since a frame it staged without (scensim #201 item 3).
+fn story_starts_now(staged: Option<(u64, bool)>, frame: u64, announced: &mut bool) -> bool {
+    match staged {
+        Some((f, false)) if f == frame => {
+            *announced = false;
+            false
+        }
+        Some((f, true)) if f == frame && !*announced => {
+            *announced = true;
+            true
+        }
+        _ => false,
     }
 }
 

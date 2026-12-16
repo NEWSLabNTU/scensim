@@ -32,8 +32,17 @@ def test_the_summary_counts_misses_and_late_inputs(tmp_path):
     write(tmp_path / "lockstep-pilot-ego.jsonl",
           [{"frame_ns": 1, "late": []}, {"frame_ns": 2, "late": ["lidar"]}])
     assert lockstep.summary(tmp_path, "ego") == {
-        "frames": 3, "misses": 1, "not_started": 0, "input_misses": 1,
+        "frames": 3, "misses": 1, "not_started": 0, "input_misses": 1, "command_late": 0,
         "wait_ms": {"p50": 4.0, "p95": 600.0, "max": 600.0}}
+
+
+def test_the_summary_counts_late_held_goals(tmp_path):
+    # scensim #201 item 3: a goal held for the storyboard's start that took effect after its
+    # frame; counted, so the run is not taken for a repeatability run
+    write(tmp_path / "lockstep-acb-ego.jsonl", [{"frame": 1, "wait_ms": 2.0, "miss": False}])
+    write(tmp_path / "lockstep-pilot-ego.jsonl",
+          [{"frame_ns": 1, "late": []}, {"frame_ns": 2, "late": [], "command_late": True}])
+    assert lockstep.summary(tmp_path, "ego")["command_late"] == 1
 
 
 def test_no_acb_log_is_no_summary(tmp_path):

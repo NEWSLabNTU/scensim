@@ -168,7 +168,18 @@ With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: ru
   computed on late inputs. A run that ends before SSv2 initialized keeps its own error kind.
   The pilot logs each relay command (set_goal, stop, clear_goal, speed_limit) on the frame it
   took effect from; a frame whose computation raises is logged at ERROR and the next frame is
-  computed. Both sides log every frame into the run's directory
+  computed.
+- **The goal takes effect on a frame named from the storyboard's start** (scensim #201 item 3).
+  SSv2's concealer sends the goal after polling Autoware's state on wall time, and SSv2 starts
+  its storyboard on the first step on which the ego is engaged, also on wall time, so neither
+  the goal's arrival nor NPC start is a fixed frame. The bridge sees `npc_logic_started` in
+  step and sends `story_start` (that frame's stamp and the period) through the relay; the pilot
+  reports DRIVING when it takes the goal, so SSv2 can start, but holds the car until
+  `start + story_start_frames` frames (4) and plans on that frame's pose. Commands that come
+  behind a held goal follow it on that frame, in order. A goal whose frame had gone by when
+  the story's start arrived takes effect on the next frame and is counted (`command_late` in
+  `pilots.<entity>.lockstep`, `held_goal` and `command_late` on its frame's log line). A stop,
+  clear or speed limit during the story still takes effect on arrival. Both sides log every frame into the run's directory
   (`lockstep-acb-<entity>.jsonl`, `lockstep-pilot-<entity>.jsonl`), and the result has
   `pilots.<entity>.lockstep`.
 

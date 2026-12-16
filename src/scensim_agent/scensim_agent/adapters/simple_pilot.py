@@ -941,6 +941,15 @@ class SimplePilotAgent(scensim_agent.Agent):
                              "answers each frame once, so its rate is the frame rate; drop "
                              "rate_hz (scensim #201)")
         self._relay = []   # lockstep: relay commands taken since the last frame (logged)
+        # scensim #201 item 3: in lockstep a goal taken before SSv2 started its storyboard is
+        # held until the frame story_start names (its stamp + frames * period), so the ego
+        # departs on the same frame of the story in every repeat; commands taken behind it
+        # follow it on that frame, in order
+        self.lockstep = self.at_frame = bool(self.cfg["lockstep"])
+        self._story = None        # (at_ns, period_ns, frames) of this episode's story_start
+        self._held_goal = None    # (goal, waypoints, stamp of the frame it arrived after)
+        self._held = []           # [(hook, args)] behind the held goal
+        self.command_late = 0     # held goals applied after their frame had gone by
         self.wheel_base, self.max_steer, self.spec_hash = vehicle_geometry(self.cfg, self.log)
         if source == "truth_debug":
             self.name = "simple_pilot (truth_debug)"
@@ -976,10 +985,15 @@ class SimplePilotAgent(scensim_agent.Agent):
                       f"{math.degrees(self.max_steer):.0f} deg")
 
     # -- the control loop (the world's ticks) ----------------------------------------------
+    def capabilities(self):
+        caps = super().capabilities()
+        return caps if self.lockstep else [c for c in caps if c != P.STORY_START]
+
     def _tick(self, now):
         with self._ctl:
             dt = 0.0 if self._last is None else max(now - self._last, 0.0)
             self._last = now
+            released = self._release_held(now)
             st = self.world.state()
             if self._pose_log is not None and st is not None:
                 self._pose_log.write(json.dumps({"t": round(now, 4), "x": round(st.x, 4),
@@ -1010,6 +1024,8 @@ class SimplePilotAgent(scensim_agent.Agent):
                 self.world.log_fields = {
                     "mode": self.mode, "integral": self.ctl.integral,
                     "limit": self.ctl.limit, "relay": self._relay}
+                if released is not None:
+                    self.world.log_fields.update(released)
                 self._relay = []
             self.world.publish(cmd)
             if self.mode == "drive" and cmd.arrived:
@@ -1027,6 +1043,8 @@ class SimplePilotAgent(scensim_agent.Agent):
             self.mode = "hold"
             self.ctl.clear()
             self.ctl.limit = None
+            self._story = self._held_goal = None   # a new episode: a new story start
+            self._held = []
             if ep.pose is not None:
                 self.world.place(ep.pose)
             elif hasattr(self.world, "forget_pose"):
@@ -1079,14 +1097,73 @@ class SimplePilotAgent(scensim_agent.Agent):
             raise scensim_agent.Failed(f"no route: {e}") from None
 
     def on_goal(self, goal, waypoints):
-        path = self.plan(goal, waypoints)
+        path = self.plan(goal, waypoints)   # a goal with no route is refused now, held or not
         with self._ctl:
-            self.ctl.set_path(path)
-            self.mode = "drive"
-            self._relayed("set_goal")   # lockstep: takes effect from the next frame
+            hold = self.lockstep and self._story is None
+            if hold:
+                self._held_goal = (goal, list(waypoints),
+                                   None if self._last is None else round(self._last * 1e9))
+                self._held = []
+            else:
+                self._take_goal(path)
+        # DRIVING either way: SSv2 starts its storyboard once the ego is engaged
         self.report(P.DRIVING, detail="")
-        self.log.info(f"driving {path.end:.0f} m to ({goal['x']:.1f}, {goal['y']:.1f}) through "
-                      f"{len(waypoints)} waypoint(s)")
+        if hold:
+            self.log.info(f"goal ({goal['x']:.1f}, {goal['y']:.1f}) held until the storyboard's "
+                          "start names its frame (story_start)")
+        else:
+            self.log.info(f"driving {path.end:.0f} m to ({goal['x']:.1f}, {goal['y']:.1f}) "
+                          f"through {len(waypoints)} waypoint(s)")
+
+    def _take_goal(self, path):
+        """The caller holds _ctl."""
+        self.ctl.set_path(path)
+        self.mode = "drive"
+        self._relayed("set_goal")   # lockstep: takes effect from the next frame
+
+    def on_story_start(self, at_ns, period_ns, frames):
+        with self._ctl:
+            self._story = (int(at_ns), int(period_ns), int(frames))
+        if self.lockstep:
+            self.log.info(f"storyboard started on the frame stamped {int(at_ns)} ns; a held goal "
+                          f"takes effect {int(frames)} frame(s) later")
+
+    def _release_held(self, now):
+        """Lockstep: the held goal, and what came behind it, on the frame story_start named;
+        the log fields to add for that frame, else None. The caller holds _ctl."""
+        if self._held_goal is None or self._story is None:
+            return None
+        at_ns, period_ns, frames = self._story
+        target = at_ns + frames * period_ns
+        k = round(now * 1e9)
+        if k < target - period_ns // 2:
+            return None
+        goal, waypoints, arrived = self._held_goal
+        held, self._held_goal, self._held = self._held, None, []
+        late = k > target + period_ns // 2
+        if late:
+            self.command_late += 1
+            self.log.warning(f"the held goal's frame ({target} ns) had gone by when its "
+                             f"storyboard start arrived: it takes effect at {k} ns, "
+                             f"{round((k - target) / period_ns)} frame(s) late")
+        try:
+            self._take_goal(self.plan(goal, waypoints))   # on this frame's pose
+        except scensim_agent.Failed as e:
+            self.log.error(f"the held goal: {e}; holding")
+        for hook, args in held:
+            hook(*args)
+        fields = {"held_goal": {"target_ns": target, "arrived_after_ns": arrived}}
+        if late:
+            fields["command_late"] = True
+        return fields
+
+    def _behind_held(self, hook, *args):
+        """Lockstep: queue a command behind a held goal (the caller holds _ctl); True when
+        queued, so it does not overtake the goal."""
+        if self._held_goal is None:
+            return False
+        self._held.append((hook, args))
+        return True
 
     def _relayed(self, what):
         """Lockstep: a relay command for the next frame's log line (the caller holds _ctl)."""
@@ -1095,23 +1172,27 @@ class SimplePilotAgent(scensim_agent.Agent):
 
     def on_speed_limit(self, mps):
         with self._ctl:
-            self.ctl.limit = None if mps is None else max(float(mps), 0.0)
-            self._relayed(f"speed_limit {'none' if mps is None else f'{float(mps):g}'}")
+            if not self._behind_held(self._apply_speed_limit, mps):
+                self._apply_speed_limit(mps)
 
-    def _hold(self):
-        with self._ctl:
-            self.mode = "hold"
-            self.ctl.clear()
+    def _apply_speed_limit(self, mps):
+        self.ctl.limit = None if mps is None else max(float(mps), 0.0)
+        self._relayed(f"speed_limit {'none' if mps is None else f'{float(mps):g}'}")
 
     def on_stop(self):
-        self._hold()
         with self._ctl:
-            self._relayed("stop")
+            if not self._behind_held(self._apply_stop, "stop"):
+                self._apply_stop("stop")
+
+    def _apply_stop(self, what):
+        self.mode = "hold"
+        self.ctl.clear()
+        self._relayed(what)
 
     def on_clear_goal(self):
-        self._hold()
         with self._ctl:
-            self._relayed("clear_goal")
+            if not self._behind_held(self._apply_stop, "clear_goal"):
+                self._apply_stop("clear_goal")
         self.report(P.IDLE)
 
     def close(self):

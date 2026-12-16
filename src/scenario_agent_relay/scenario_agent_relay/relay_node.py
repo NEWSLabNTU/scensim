@@ -80,6 +80,9 @@ class RelayNode(Node):
             description="s an agent's reset may take (default 120, SSv2's initialize_duration): "
                         "an Autoware ego's NDT align is CPU-bound and took 76.5 s at load 56; "
                         "raise it with the agent's initialize_timeout (issue 046)"))
+        self.declare_parameter("story_start_frames", 4, ParameterDescriptor(
+            description="frames after SSv2's storyboard start on which a lockstep pilot's goal "
+                        "takes effect (story_start's frames; scensim #201)"))
         self.entity = self.get_parameter("entity").value
         host = self.get_parameter("agent_host").value
         port = int(self.get_parameter("agent_port").value)
@@ -137,7 +140,9 @@ class RelayNode(Node):
 
         self.server = AgentServer(host, port, on_state=self._on_agent_state,
                                   on_presence=self._on_presence, peer_timeout=timeout,
-                                  logger=_RosLogger(self.get_logger()))
+                                  logger=_RosLogger(self.get_logger()),
+                                  story_start_frames=int(
+                                      self.get_parameter("story_start_frames").value))
         self.server.start()
         self.episodes = Episodes(
             self.server, float(self.get_parameter("reset_timeout").value),

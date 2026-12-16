@@ -134,7 +134,8 @@ class Client:
         self._sock = sock
         name = self.agent.name or type(self.agent).__name__
         self._send(P.register(self.entity, self.agent.capabilities(), name,
-                              getattr(self.agent, "spec_hash", "")))
+                              getattr(self.agent, "spec_hash", ""),
+                              lockstep=bool(getattr(self.agent, "lockstep", False))))
         reader = P.LineReader()
         last_received = time.monotonic()
         while not self._stop.is_set():
@@ -252,6 +253,9 @@ class Client:
                              args["result"])
         elif name == P.RESTART:
             a.on_restart()
+        elif name == P.STORY_START:
+            a.on_story_start(int(args["at_ns"]), int(args["period_ns"]),
+                             int(args.get("frames", 0)))
         elif name == P.COOPERATE:
             a.on_cooperate(args["module"], args["command"], args.get("uuid"))
         elif name == P.COOPERATE_AUTO:
