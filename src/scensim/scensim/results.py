@@ -337,9 +337,10 @@ def problems(d) -> list:
                 for k in ("frames", "misses", "input_misses"):
                     if not isinstance(ls.get(k), int) or isinstance(ls.get(k), bool):
                         out.append(f"pilots.{name}.lockstep.{k}: expected an integer")
-                ns = ls.get("not_started", 0)
-                if not isinstance(ns, int) or isinstance(ns, bool):
-                    out.append(f"pilots.{name}.lockstep.not_started: expected an integer")
+                for k in ("not_started", "command_late"):   # optional: older results lack them
+                    v = ls.get(k, 0)
+                    if not isinstance(v, int) or isinstance(v, bool):
+                        out.append(f"pilots.{name}.lockstep.{k}: expected an integer")
                 if not isinstance(ls.get("wait_ms"), dict):
                     out.append(f"pilots.{name}.lockstep.wait_ms: expected an object")
 

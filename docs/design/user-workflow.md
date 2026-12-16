@@ -253,6 +253,14 @@ for the same pose joins the running reset. A v2 commander's `query` reply carrie
 | `reset` | relay → agent (command, capability `reset`) | `episode`, `scenario`, `map`, `pose`, `parameters` | a scenario boundary, sent on the entity's `initialize`: drop goal, plan and controller state, re-localize at `pose`, reply `OK` only when ready for a goal (phase `IDLE`). Bounded by `reset_timeout`. An agent with the capability gets `reset` instead of `stop` + `clear_goal` + `teleported`; one without gets those three as in v1. |
 | `episode_end` | relay → agent (event) | `episode`, `result` (`passed`, `failures[]`, `contacts`) | the scenario's verdict; `run_suite` sends it through the commander role (`command_for`), since only it knows the verdict |
 | `restart` | relay → agent (command, capability `restart`) | -- | restart the autopilot in place; the agent closes and re-registers when ready |
+| `story_start` | relay → agent (event, capability `story_start`) | `at_ns`, `period_ns`, `frames` | SSv2 started its storyboard on the frame stamped `at_ns` (one frame every `period_ns`). The bridge sends it through the commander role, once per episode, on the first frame SSv2 staged with `npc_logic_started`; the relay adds `frames` (its parameter `story_start_frames`, 4). A lockstep agent holds a goal it took before it until the frame `at_ns + frames * period_ns`, then plans on that frame's pose; a goal taken after it takes effect on arrival. The relay hands it back before a standing goal to an agent that registers again. |
+
+A **lockstep** agent (`"lockstep": true` in its `register`, v2; scensim #201) must offer the
+capability `at_frame` (it applies commands on named frames) and `story_start`, or the relay
+refuses its registration with an `error` naming what is missing. Without them its goal would
+take effect on whichever frame its message reached, and since both the goal's delivery and
+SSv2's storyboard start run on wall time, the ego would depart a varying number of frames
+into the story.
 
 A **supervisor** (`scensim-agent supervise`) registers in a third role, `supervisor` (v2 only:
 `{"type": "register", "role": "supervisor", "entity": E, "capabilities": ["restart"]}`),

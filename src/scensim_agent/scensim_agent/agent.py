@@ -50,6 +50,7 @@ _OPTIONAL_HOOKS = {
     "on_cooperate": (P.COOPERATE,),
     "on_cooperate_auto": (P.COOPERATE_AUTO,),
     "on_sensor_fault": (P.SENSOR_FAULT,),
+    "on_story_start": (P.STORY_START,),
 }
 
 
@@ -63,6 +64,11 @@ class Agent:
     #: The vehicle spec the autopilot's vehicle files were generated from (sim_vehicle_spec's
     #: spec_hash), sent at registration when set (roadmap 051); empty: unknown.
     spec_hash = ""
+    #: The agent answers the world's frames one by one (scensim #201), sent at registration.
+    #: A lockstep agent must offer `at_frame` and `story_start`, or the relay refuses it.
+    lockstep = False
+    #: The agent applies relay commands on named frames (capability `at_frame`, #201 item 3).
+    at_frame = False
 
     def __init__(self, config=None):
         self.config = dict(config or {})
@@ -106,6 +112,12 @@ class Agent:
 
     def on_restart(self):
         """Restart the autopilot in place (capability `restart`)."""
+        raise NotImplementedError
+
+    def on_story_start(self, at_ns, period_ns, frames):
+        """SSv2 started its storyboard on the frame stamped `at_ns` (capability `story_start`,
+        scensim #201 item 3): a goal taken before it takes effect on the frame `at_ns +
+        frames * period_ns`."""
         raise NotImplementedError
 
     def on_cooperate(self, module, command, uuid=None):
@@ -188,4 +200,6 @@ class Agent:
         for hook, commands in _OPTIONAL_HOOKS.items():
             if self.overrides(hook):
                 caps.extend(commands)
+        if self.at_frame:
+            caps.append(P.AT_FRAME)
         return caps

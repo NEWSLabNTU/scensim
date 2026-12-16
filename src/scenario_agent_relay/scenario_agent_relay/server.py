@@ -86,7 +86,8 @@ class AgentSession:
             return False, f"the agent speaks protocol v{self.version}; {name} needs v2"
         # sensor_fault too (scensim #198): an agent that predates it would take it for a
         # protocol error and close its connection
-        if name in (P.RESET, P.RESTART, P.SENSOR_FAULT) and name not in self.capabilities:
+        if name in (P.RESET, P.RESTART, P.SENSOR_FAULT, P.STORY_START) \
+                and name not in self.capabilities:
             return False, f"the agent does not offer {name}"
         return True, ""
 
@@ -184,7 +185,7 @@ class AgentServer:
 
     def __init__(self, host="127.0.0.1", port=5560, on_state=None, on_presence=None,
                  peer_timeout=P.PEER_TIMEOUT, heartbeat_period=P.HEARTBEAT_PERIOD,
-                 logger=None, versions=P.VERSIONS):
+                 logger=None, versions=P.VERSIONS, story_start_frames=4):
         # empty (a launch argument passed through unset) is loopback: bind("") is every interface
         self.host = (host or "").strip() or "127.0.0.1"
         self.port = port
@@ -194,6 +195,9 @@ class AgentServer:
         self.heartbeat_period = heartbeat_period
         self.log = logger or logging.getLogger("scenario_agent_relay")
         self.versions = tuple(versions)  # accepted; (1,) behaves as a v1-only relay
+        # scensim #201 item 3: a lockstep pilot's goal takes effect this many frames after the
+        # frame on which SSv2 started its storyboard (story_start's `frames`)
+        self.story_start_frames = int(story_start_frames)
         self._sessions = {}
         self._supervisors = {}  # entity -> AgentSession of its supervisor (v2)
         self._resets = {}  # entity -> how its last reset went (episodes.py)
@@ -294,6 +298,8 @@ class AgentServer:
                 return None, f"no agent or supervisor registered for entity {entity!r}"
             return P.UNSUPPORTED, (f"the agent of {entity!r} does not offer restart and "
                                    "no supervisor is registered for it")
+        if name == P.STORY_START:
+            args = {**args, "frames": args.get("frames", self.story_start_frames)}
         seq = next(self._ids)
         if session is None:
             if name == P.EPISODE_END:
@@ -314,6 +320,10 @@ class AgentServer:
         if carried is not None and status == P.OK:
             self._carry_speed(entity, carried, seq, timeout)
         return status, message
+
+    def _standing_story(self, entity):
+        with self._lock:
+            return (self._standing.get(entity) or {}).get("story")
 
     def _standing_speed(self, entity):
         with self._lock:
@@ -353,7 +363,12 @@ class AgentServer:
             elif name in (P.CLEAR_GOAL, P.STOP):
                 if goal_newer:
                     st["goal"], st["goal_seq"] = None, seq
+            elif name == P.STORY_START and status == P.OK:
+                # scensim #201 item 3: handed back before a goal, so a restarted lockstep pilot
+                # does not hold that goal for a story start it will never see again
+                st["story"] = dict(args)
             elif name in (P.RESET, P.TELEPORTED, P.EPISODE_END):
+                st["story"] = None
                 if goal_newer:
                     st["goal"], st["goal_seq"] = None, seq
                 if speed_newer:
@@ -404,6 +419,9 @@ class AgentServer:
                 self.log.info(f"entity {entity!r}: its goal was cleared before it could be "
                               "handed back")
                 return
+            story = self._standing_story(entity)
+            if story is not None and session.supports(P.STORY_START)[0]:
+                self.command(entity, P.STORY_START, REPLAY_TIMEOUT, **story)
             status, message = self.command(entity, P.SET_GOAL, REPLAY_TIMEOUT,
                                            **standing["goal"])
             if status == P.OK:
@@ -644,6 +662,17 @@ class AgentServer:
 
     def _register(self, sock, address, message):
         entity = message["entity"]
+        if message.get("lockstep"):
+            # scensim #201 item 3: in lockstep the goal must take effect on a frame named from
+            # the storyboard's start; an agent that cannot would take it on whichever frame
+            # its message reached, and the run would not repeat
+            caps = given(message, "capabilities", [])
+            missing = [c for c in (P.AT_FRAME, P.STORY_START) if c not in caps]
+            if missing:
+                raise P.ProtocolError(
+                    f"entity {entity!r}: a lockstep agent must offer {' and '.join(missing)} "
+                    "(scensim #201: the goal on a frame named from the storyboard's start); "
+                    "update the agent, or run it with lockstep: false")
         session = AgentSession(self, sock, address, entity, given(message, "agent", ""),
                                given(message, "capabilities", []), message["v"],
                                given(message, "spec_hash", ""))

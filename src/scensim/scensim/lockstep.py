@@ -117,9 +117,11 @@ def _pct(values, q):
 
 
 def summary(run_dir: Path, entity: str):
-    """``{frames, misses, not_started, input_misses, wait_ms: {p50, p95, max}}`` from the two
-    logs, or None when acb wrote none. ``not_started``: frames acb answered before the pilot's
-    first control (it joins the gate when its vehicle session starts), not misses."""
+    """``{frames, misses, not_started, input_misses, command_late, wait_ms: {p50, p95, max}}``
+    from the two logs, or None when acb wrote none. ``not_started``: frames acb answered before
+    the pilot's first control (it joins the gate when its vehicle session starts), not misses.
+    ``command_late``: held goals that took effect after the frame the storyboard's start named
+    (scensim #201 item 3)."""
     acb = _lines(Path(run_dir) / ACB_LOG.format(entity=entity))
     pilot = _lines(Path(run_dir) / PILOT_LOG.format(entity=entity))
     if not acb:
@@ -129,6 +131,7 @@ def summary(run_dir: Path, entity: str):
             "misses": sum(1 for r in acb if r.get("miss")),
             "not_started": sum(1 for r in acb if r.get("not_started")),
             "input_misses": sum(1 for r in pilot if r.get("late")),
+            "command_late": sum(1 for r in pilot if r.get("command_late")),
             "wait_ms": {"p50": _pct(waits, 0.5), "p95": _pct(waits, 0.95),
                         "max": round(max(waits), 3)}}
 
