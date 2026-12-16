@@ -19,14 +19,17 @@ from scensim import config, judges, results, timeline
 
 EXIT_OK, EXIT_FAILED, EXIT_INFRA, EXIT_REFUSED = 0, 1, 2, 3
 
-# What each level keeps in a run directory; each level keeps the one below it too.
+# What each level keeps in a run directory; each level keeps the one below it too. An entry
+# is a top-level name or an fnmatch pattern of one.
 LEVELS = ("result", "standard", "full", "debug")
 LEVEL_KEEPS = {
     "result": {"result.json", "resolved.yaml", "junit.xml", "timeline.jsonl", "judges",
                "contacts", "sample.json",    # sample.json: what --replay runs (092 K3)
                "scenario.xosc"},   # what SSv2 ran: the source, or with props and zones (K9f-b, 189)
     "standard": {"logs", "gap_trace", "context.jsonl", "attachments"},   # attachments: 092 K4
-    "full": {"record", "host.json"},
+    # lockstep-*.jsonl: a lockstep pilot's and its acb's per-frame logs (scensim.lockstep's
+    # PILOT_LOG and ACB_LOG, #333); whether `standard` keeps them too is the user's call
+    "full": {"record", "host.json", "lockstep-*.jsonl"},
     "debug": None,  # everything
 }
 
@@ -38,7 +41,7 @@ class Refused(Exception):
 # --- keep -----------------------------------------------------------------------------------
 
 def kept_names(level: str):
-    """The top-level names a level keeps; None for everything."""
+    """The top-level names (or fnmatch patterns of them) a level keeps; None for everything."""
     if level not in LEVELS:
         raise ValueError(f"level {level!r} is not one of {', '.join(LEVELS)}")
     names = set()
@@ -64,7 +67,8 @@ def downgrade(run_dir, level: str, dry_run=False, reads=()) -> list:
         reads = ()
     removed = []
     for p in sorted(Path(run_dir).iterdir()):
-        if p.name in keep or _read_by_judge(p.name, reads):
+        if (any(fnmatch.fnmatchcase(p.name, k) for k in keep)
+                or _read_by_judge(p.name, reads)):
             continue
         removed.append(p)
         if not dry_run:
