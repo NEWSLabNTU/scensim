@@ -29,9 +29,10 @@ What the bridge does with a scenario file, on either simulator unless named:
 
 - **Sensors are the simulator's.** SSv2's sensor requests are declined; the pilot's vehicle side publishes the simulator's
   cameras and lidar instead.
-- **A radar is CARLA's only, and no shipped car has one.** Give the pilot's vehicle side a
-  `vehicle_config` with a `sensor.other.radar` and a description with its mount; it is
-  published as `radar_msgs/RadarScan` on `/sensing/radar/<name>/scan`, with no signal
+- **A radar is CARLA's only, and no shipped car has one.** Add a `type: radar` sensor (range,
+  horizontal and vertical field of view, rate) to the car's spec in sim_vehicle_spec, or give
+  the pilot's vehicle side a `vehicle_config` with a `sensor.other.radar` and a description
+  with its mount; it is published as `radar_msgs/RadarScan` on `/sensing/radar/<name>/scan`, with no signal
   strength. Its Doppler needs `npc_motion: tracked` (the default): a road user moved
   `kinematic` always reads 0. Isaac's rig has no radar.
 - **The ego takes goals and speed limits.** SSv2 refuses lane-change and relative-speed
