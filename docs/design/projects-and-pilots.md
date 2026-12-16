@@ -880,7 +880,8 @@ wall time: run start/end, pilot ready, SSv2 milestones, judge events, and every 
 WARN or above in any slice.
 
 Levels: `result` (result, resolved, JUnit, timeline), `standard` (+ slices, SSv2's logs),
-`full` (+ a rosbag of the key topics, `host.json` samples), `debug` (+ every topic).
+`full` (+ a rosbag of the key topics, `host.json` samples, a lockstep pilot's per-frame logs
+`lockstep-*.jsonl`), `debug` (+ every topic).
 Per-process ROS log levels (`logging.levels`, DEBUG on named groups as `logging.debug`) are
 designed but not built; `project check` refuses both keys by name, so none is silently
 ignored. `capture` records; `keep` prunes per verdict after it is known;
