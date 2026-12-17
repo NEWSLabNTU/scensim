@@ -345,9 +345,11 @@ class RelayNode(Node):
         return self._tier4(response, *self._command(P.STOP, QUICK_REPLY))
 
     def _on_velocity_limit(self, request, response):
-        mps = float(request.velocity)
-        return self._tier4(response, *self._command(
-            P.SET_SPEED_LIMIT, QUICK_REPLY, mps=mps if math.isfinite(mps) else None))
+        received = float(request.velocity)
+        mps = P.speed_limit(received)  # DBL_MAX, inf, NaN: no limit (scensim #323)
+        self.get_logger().info(f"velocity_limit {received!r} received: set_speed_limit "
+                               + ("none" if mps is None else f"{mps!r}"))
+        return self._tier4(response, *self._command(P.SET_SPEED_LIMIT, QUICK_REPLY, mps=mps))
 
     def _on_rtc_commands(self, request, response):
         for item in request.commands:
