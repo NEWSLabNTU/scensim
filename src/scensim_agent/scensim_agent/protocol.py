@@ -13,6 +13,7 @@ receiver answers a version it does not know, or a v2 message on a v1 connection,
 
 import json
 import math
+import sys
 
 VERSION = 2
 VERSIONS = (1, 2)  # understood; a connection speaks the version its register carried
@@ -45,6 +46,18 @@ ROLES = (ROLE_AGENT, ROLE_COMMANDER, ROLE_SUPERVISOR)
 # PEER_TIMEOUT as gone.
 HEARTBEAT_PERIOD = 1.0
 PEER_TIMEOUT = 3.0
+
+def speed_limit(mps):
+    """A speed limit as an agent takes it: m/s, or None for no limit.
+
+    SSv2 sends DBL_MAX for "no limit" (a controller without maxSpeed, scensim #323), and
+    passing that on as a number made it a limit nothing ever reaches. DBL_MAX and a
+    non-finite value are no limit."""
+    if mps is None:
+        return None
+    mps = float(mps)
+    return mps if math.isfinite(mps) and mps < sys.float_info.max else None
+
 
 # -- commands (relay -> agent) -------------------------------------------------------
 SET_GOAL = "set_goal"

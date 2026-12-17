@@ -134,7 +134,7 @@ Implemented in `scensim_agent/protocol.py` (roadmap 030), which the relay and ev
 |---|---|---|
 | `set_goal` | `goal`, `waypoints[]`, `allow_goal_modification`, optional `segments[]` (`{id, type, alternatives[]}`: lanelet ids, when the scenario routes by lane) | drive there: route, enable control, engage on its own once ready |
 | `clear_goal` | -- | drop the goal (idempotent) |
-| `set_speed_limit` | `mps` (`null` = no limit) | |
+| `set_speed_limit` | `mps` (`null` = no limit; an agent takes DBL_MAX and a value that is not finite as no limit too, scensim #323) | |
 | `stop` | -- | stop autonomous driving; hold until the next `set_goal` |
 | `teleported` | `pose` | an event, not an instruction: the vehicle was placed at `pose`; an agent whose autopilot localizes uses it to re-initialize |
 | `cooperate` (optional) | `module` (name, e.g. `INTERSECTION`), `command` ∈ {`ACTIVATE`, `DEACTIVATE`}, `uuid` (hex, from `rtc_status`) | RTC |
@@ -207,7 +207,9 @@ through commanders.
 Services: `initialize` → `teleported(pose)`; `set_route_points` / `set_route` → `set_goal`;
 `enable_autoware_control` and `engage(true)` → answered by the relay (the agent engages on
 its own); `engage(false)` and `change_to_stop` → `stop`; `clear_route` → `clear_goal`;
-`velocity_limit` → `set_speed_limit`; `rtc_commands` / `rtc_auto_mode` → `cooperate` /
+`velocity_limit` → `set_speed_limit` (inf, NaN or DBL_MAX: `null`; SSv2 sends the lower of the
+controller's `maxSpeed` and the ego's `Performance.maxSpeed`, scensim #323; the relay and the
+agent each log the value they received); `rtc_commands` / `rtc_auto_mode` → `cooperate` /
 `cooperate_auto`. `fault` → `/api/fail_safe/mrm_state` (NONE → NORMAL; MRM → OPERATING /
 SUCCEEDED / FAILED with the behavior) and `EMERGENCY` → `/api/external/get/emergency`
 true; `turn_indicators` → `/control/command/turn_indicators_cmd` (absent → NO_COMMAND);

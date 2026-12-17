@@ -247,7 +247,10 @@ class Client:
         elif name == P.STOP:
             a.on_stop()
         elif name == P.SET_SPEED_LIMIT:
-            a.on_speed_limit(args.get("mps"))
+            mps = P.speed_limit(args.get("mps"))  # DBL_MAX, inf, NaN: no limit (scensim #323)
+            self.log.info(f"set_speed_limit {args.get('mps')!r} received: limit "
+                          + ("none" if mps is None else f"{mps!r}"))
+            a.on_speed_limit(mps)
         elif name == P.EPISODE_END:
             a.on_episode_end(a.episode or Episode(episode=args.get("episode", "")),
                              args["result"])

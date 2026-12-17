@@ -1,5 +1,7 @@
 """scensim_agent.Agent and the client's command dispatch, without sockets."""
 
+import logging
+
 import pytest
 
 import scensim_agent
@@ -174,3 +176,33 @@ def test_seed_and_run_dir_are_optional():
 def test_a_bad_seed_is_a_usage_error():
     with pytest.raises(SystemExit):
         scensim_agent.parse_args(Minimal, ["--seed", "soon"])
+
+
+
+DBL_MAX = 1.7976931348623157e308  # what SSv2 sends for a controller without maxSpeed
+
+
+class _Lines(logging.Handler):
+    def __init__(self):
+        super().__init__()
+        self.lines = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+@pytest.mark.parametrize("sent, limit", [
+    (7.0, 7.0), (0.0, 0.0), (None, None),
+    # scensim #323: SSv2 sends DBL_MAX for a controller without maxSpeed; as a number it is a
+    # limit nothing reaches, so it, and anything not finite, is no limit
+    (DBL_MAX, None), (float("inf"), None), (float("nan"), None)])
+def test_a_speed_limit_of_dbl_max_or_not_finite_is_no_limit(sent, limit):
+    a, lines = Minimal(), _Lines()
+    log = logging.Logger("test_agent")  # its own: launch_testing's logger class does not propagate
+    log.addHandler(lines)
+    assert Client(a, "127.0.0.1", 1, logger=log).execute(
+        P.SET_SPEED_LIMIT, {"mps": sent})[0] == P.OK
+    assert a.limit == limit
+    # the value received is logged as it came, beside the limit the agent took
+    assert (f"set_speed_limit {sent!r} received: limit "
+            + ("none" if limit is None else repr(limit))) in lines.lines
