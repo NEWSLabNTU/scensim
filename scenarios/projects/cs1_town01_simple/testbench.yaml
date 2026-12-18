@@ -1,0 +1,37 @@
+# cs1_town01_simple (testing framework T9, claim C; 139's predictions-c-v2, the user's ruling of
+# 2026-12-18): k12_commanded's CS1 gap-acceptance walker on Town01, moved by the CARLA world
+# server on its behaviour model's commands, which the seats runner sends on the tick gate
+# (roadmap 092 K12). The scenario and everything else are k12_commanded's; only the ego differs.
+# There the ego is CARLA's BasicAgent (carla_basic), which drives on CARLA's true state, so
+# k12_commanded is debug only (issue 229). Here it is scensim_agent's simple pilot on its own
+# localisation (pose_source sensors, the default), so nothing drives on the true state and the
+# testbench is an evaluation one. Its runs are replayed with agreement_run --ego-from-truth
+# (issue 240).
+purpose: evaluation
+simulator: carla
+assets:
+  - dataset: carla-town-autoware-maps
+    take: [Town01]
+pilots:
+  ego: {kind: simple, vehicle: tesla_model3, inputs: [map, sensors]}
+world:
+  knobs:
+    # as k12_commanded (scensim #53; the user's ruling, 2026-12-04): look only, physics none
+    surface:
+      values:
+        dry: {road: {wetness: dry}, physics: none}
+        wet: {road: {wetness: moist}, physics: none}
+      default: dry
+attachments:
+  - name: walker
+    # the runner builds its model with scensim_batch (torch): this host's numpy 2 in ~/.local
+    # breaks the system torch, as in `just test`'s batch lane
+    run: [env, PYTHONNOUSERSITE=1, python3, -m, scensim.behaviour.seats]
+    lockstep: true
+    commands: [walker]
+    required: true
+judges:
+  # the storyboard log (context.jsonl), for the far-kerb event's frame
+  - {name: context_log, run: ["true"], needs: [context]}
+logging: {capture: standard, gap_trace: true, keep: {passed: full, failed: full, error: full}}
+default: lockstep
