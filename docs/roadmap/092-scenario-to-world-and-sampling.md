@@ -3658,3 +3658,69 @@ context.jsonl of town01_motorbike_body and town01_truck_pass (gap/), town01_npc_
 town01_traffic_light, town01_two_av, town01_simulator_autopilot, goal_stop, tsukuba_lap, the
 s5_v10 set and the c170/c6b fixtures; the batch's truth outcomes (`--truth-out`, K11b) for O1;
 a cs1_town01 seats run at current main (planned with T9's acceptance runs, issue 240).
+
+### The survey re-run at main 5d83269b (2026-12-18, 241)
+
+The same survey, re-run for 133 after the fixes for its blockers O1 (#239), R1 (#244) and R2
+(#175, #204). The method is unchanged:
+- the same 77 jobs;
+- the same per-run harness and aggregation;
+- the same criteria: a run agrees when nothing refuses, the outcome agrees, every entity stays
+  within 0.5 m of its seats pose, every trigger offset is 0, and the decisions agree.
+
+What changed:
+- **Code:** a fresh tree at 5d83269b, built under `env -i`.
+- **Map export:** Town01 (dataset df499322) was re-exported at that commit, in format 5.
+- **Inputs:** each scenario the baseline resolved at main was taken from git at 03bb1266, with
+  its sha256 checked against the run's own record. Every one matched. The cs3 runs that had
+  lived on one host's disk were read from copies with checked sums.
+
+The run was CPU only and niced.
+
+The expectation was written and hashed before the run (sha256
+`c7eb98d29ce529904c4c52cf48fc251bcf4676a421ed3c8a65ae2e0f5e67d888`). **Every row hit it except
+cs3_layout, which missed.** Its expectation was 16 of 16 usable; it got 0 of 18.
+
+| scenario | 2026-12-02 | 2026-12-18 | expected |
+|---|---|---|---|
+| cs1_town01_k11c | 3 of 29, O1 | 29 of 29 | hit |
+| cs3_stale_map | 0 of 10, R1 | 8 of 8 usable; the 2 jobs whose seats run errored are not usable | hit |
+| cs3_layout | 0 of 18, R1 | 0 of 18, R4 (below) | **missed** |
+| platoon_town01 | 0 of 2, R2 | 2 of 2 | hit |
+| cs1_town01 | 0 of 2, D2 | 0 of 2, D2: stale seats evidence (#159) | hit |
+| town01_npc_10, _20, _50, town01_npc_shoulder | R3 | R3, now refused by name (issue 238) | hit |
+| k23_follow_trajectory | 2 of 2 | 1 of 2; m2-distance-debug's outcome is unknown | hit |
+| k23_speed_profile | 2 of 2 | 0 of 2; both outcomes unknown | hit |
+| town01_i6_cyclist_inside, town01_ego_drive, town01_entity_bodies, town01_follow_to_goal, town01_pedestrian | agree | agree | hit |
+
+Notes on the table:
+- **cs3_stale_map's 10 jobs are 8 runs.** The 20-46-15 and 20-51-54 runs each appear twice,
+  once from their original directory and once from a staged copy of the same run. So the 8
+  usable jobs are 6 distinct runs, not 8 independent samples.
+- **The k23 "unknown" rows are not disagreements.** Their stored copies keep result.json but
+  not junit.xml. Since #239 an unreadable seats storyboard is unknown (980ae77e), and the
+  survey's aggregation, which is unchanged, files that under O1.
+- **platoon_town01 agrees on the survey's criteria, not on #74's.** The row's own `agree`,
+  added by #74, is false on both runs. That check holds a model entity's pose to 0.05 m, and
+  the follower departs by 0.4 m.
+
+**R4, the new blocker on cs3_layout: the harness passes neither the project nor the world's
+anchors.**
+- The pilot-map refusal is gone (#244).
+- Compile now refuses the `works` knob ("the world supports this knob per slot"). Since issue
+  245, `agreement_run.py` places a knob's prop layout only when it is given `--project <the
+  run's testbench>`.
+- The survey's harness, kept as it was, does not pass that flag.
+- This is a gap in the harness's inputs, not a disagreement between the batch and seats.
+
+#### A probe outside the survey's method
+
+The same 18 jobs were run with `--project`, using the run's testbench from git at 03bb1266.
+The cs3 projects moved to the studies repository in 75855811.
+- **The 6 closure-none jobs agree** (3 runs, each listed twice; all 6 seats runs passed).
+- **The 12 closure-closed jobs are still refused.** The refusal is "layout west_street_closed:
+  barrier_a: at.lane west_street: the world has no resolved lane west_street". The layout
+  places its barriers by the world's named lane anchor, and the map export alone does not
+  carry the world's anchors.
+
+These results are not part of the survey's table.
