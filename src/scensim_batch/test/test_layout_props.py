@@ -213,5 +213,96 @@ class LayoutProps(unittest.TestCase):
         self.assertEqual(sb.overlap(run.ctx, c.index("ego"), b).tolist(), [False, True])
 
 
+@unittest.skipIf(torch is None, "torch is not importable here")
+class LayoutAnchorSources(unittest.TestCase):
+    """Issue 353: a layout's lanes come from the project's fetched map. A project whose map is
+    not fetched is refused by name (as the seats runner refuses it, issue 159), not as a lane
+    the world lacks; and a replay given the map's anchors twice (agreement_run's --map and the
+    project's map) is refused when the two files differ."""
+
+    def setUp(self):
+        from scensim_batch import compile as C
+        from scensim_sampler import anchors as A
+        self.C, self.A = C, A
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d, self.p = project(Path(self.tmp.name) / "p")
+        self.mine = self.d / "assets" / "maps" / "Town01" / A.RESOLVED
+
+    def compile(self, closures=("closed",), **kw):
+        return self.C.compile_scenario(self.p, [rec(c) for c in closures], WestStreet(),
+                                       ego="truth", project=self.d, **kw)
+
+    def other(self, data):
+        f = Path(self.tmp.name) / "map" / self.A.RESOLVED
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(data)
+        return f
+
+    def test_a_map_not_fetched_is_refused_by_name(self):
+        import shutil
+        shutil.rmtree(self.d / "assets")
+        with self.assertRaisesRegex(self.C.CompileError,
+                                    r"map Town01 is not fetched \(assets/maps/Town01\)"):
+            self.compile()
+
+    def test_the_same_anchors_twice_compile(self):
+        c = self.compile(anchors_file=self.other(self.mine.read_bytes()))
+        self.assertIn("barrier_a", [e.name for e in c.entities])
+
+    def test_two_different_anchor_files_are_refused_naming_both(self):
+        f = self.other(self.mine.read_bytes() + b"\n")
+        with self.assertRaisesRegex(self.C.CompileError, "two sources") as cm:
+            self.compile(anchors_file=f)
+        for path in (f, self.mine):
+            self.assertIn(str(path), str(cm.exception))
+
+    def test_a_missing_project_file_against_a_given_one_is_two_sources(self):
+        f = self.other(self.mine.read_bytes())
+        self.mine.unlink()
+        with self.assertRaisesRegex(self.C.CompileError, "two sources"):
+            self.compile(anchors_file=f)
+
+    def test_no_layout_bound_checks_neither(self):
+        import shutil
+        shutil.rmtree(self.d / "assets")
+        f = self.other(b"{}")
+        c = self.compile(closures=("none",), anchors_file=f)
+        self.assertNotIn("barrier_a", [e.name for e in c.entities])
+
+    def test_agreement_run_hands_its_map_anchors_to_the_compile(self):
+        import importlib.util
+        import types
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location(
+            "agreement_run", SRC / "scensim_batch" / "scripts" / "agreement_run.py")
+        ar = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(ar)
+            from scensim_batch import world_lanelet
+        except ImportError as e:   # aib or lanelet2 absent: the compile tests above stand
+            self.skipTest(f"agreement_run does not import here: {e}")
+        self.assertIsNone(ar.anchors_file(types.SimpleNamespace(map="")))
+        md = Path(self.tmp.name) / "map"
+        self.assertEqual(ar.anchors_file(types.SimpleNamespace(map=str(md))),
+                         md / self.A.RESOLVED)
+        trace = types.SimpleNamespace(episode=types.SimpleNamespace(step_time=0.05),
+                                      frames=[types.SimpleNamespace(frame=f) for f in range(5)])
+        a = types.SimpleNamespace(world="w.json", map=str(md), record=None, scenario=str(self.p),
+                                  route_points=121, project=str(self.d))
+        seen = {}
+
+        def compile_scenario(*args, **kw):
+            seen.update(kw)
+            raise self.C.CompileError("stop here")
+        with mock.patch.object(world_lanelet.LaneletWorld, "load", return_value=object()), \
+                mock.patch.object(self.C, "compile_scenario", compile_scenario), \
+                mock.patch.object(ar, "resolved_anchors", return_value={}):
+            with self.assertRaisesRegex(self.C.CompileError, "stop here"):
+                ar.from_truth(a, Path(self.tmp.name), trace, 0,
+                              types.SimpleNamespace(run_record=lambda d: {}))
+        self.assertEqual(seen.get("anchors_file"), md / self.A.RESOLVED)
+
+
 if __name__ == "__main__":
     unittest.main()

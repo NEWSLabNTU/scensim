@@ -470,7 +470,31 @@ def _canon(el):
     return (el.tag, sorted(el.attrib.items()), [_canon(c) for c in el])
 
 
-def _layouts(root, spath, records, project, world_knobs, map_name):
+def _anchor_sources(spath, project, map_name, anchors_file):
+    """Issue 353: the project's map, where a layout's lanes come from, refused by name when it
+    is not fetched (as the seats runner refuses it, issue 159); and with `anchors_file` (a
+    replay's other copy of the map's anchors, agreement_run's --map) refused when that file
+    and the project's are not the same bytes: two sources."""
+    import hashlib   # noqa: PLC0415
+    from scensim_sampler import anchors as A   # noqa: PLC0415
+    md = Path(project) / "assets" / "maps" / map_name
+    if not md.is_dir():
+        raise CompileError(f"{spath}: map {map_name} is not fetched (assets/maps/{map_name}), "
+                           "so the layout's lanes are unknown: run `scensim assets fetch` in "
+                           f"the project {project}")
+    if anchors_file is None:
+        return
+
+    def digest(f):
+        return hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() else "absent"
+    mine, given = md / A.RESOLVED, Path(anchors_file)
+    if digest(mine) != digest(given):
+        raise CompileError(f"{spath}: the map's anchors from two sources: {given} "
+                           f"({digest(given)[:12]}) and the project's {mine} "
+                           f"({digest(mine)[:12]}); a replay reads one")
+
+
+def _layouts(root, spath, records, project, world_knobs, map_name, anchors_file=None):
     """Issue 245: the prop layouts each slot's knob values bind, placed by seats' own code
     (scensim.layouts.for_run, per distinct value) and added to `root` (layouts.add) once each.
     Returns (N lists of {knob, layout, sha256}, {prop: [N bool] present} for the props not in
@@ -490,11 +514,15 @@ def _layouts(root, spath, records, project, world_knobs, map_name):
     map_name = _map_name(root, map_name)
     wk = {k: world_knobs[k] for k in bound}
     by_key, slot_layouts, placed, present = {}, [], {}, {}
+    checked = False
     for k, r in enumerate(records):
         vals = r.get("values") or {}
         key = tuple(str(vals.get(p, sc.parameters[p][1])) for p in bound.values())
         if key not in by_key:
             params = {p: v for p, v in zip(bound.values(), key)}
+            if not checked and map_name and L.bound(spath, params, wk):
+                _anchor_sources(spath, project, map_name, anchors_file)
+                checked = True
             try:
                 by_key[key] = L.for_run(Path(project), spath, params, wk, map_name)
             except L.LayoutError as e:
@@ -543,7 +571,8 @@ def _layouts(root, spath, records, project, world_knobs, map_name):
 
 
 def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=None,
-                     surface_maps=None, ego="policy", project=None, map_name=None, camera=True):
+                     surface_maps=None, ego="policy", project=None, map_name=None, camera=True,
+                     anchors_file=None):
     """The batch for `records` (N sample records, slot i = records[i]) of scenario `path`.
     `catalogs`: {catalog name: file or directory}, searched before the scenario's
     CatalogLocations. `surface_maps`: {name: file}, the surface maps a RoadCondition's
@@ -553,7 +582,9 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     played back, in the result's verdict.played_back. `project`: the testbench, whose
     world.knobs say which knobs are prop layouts and whose layouts and anchors place them
     (issue 245; `map_name`: the map, else the scenario's LogicFile's); without it such a knob is
-    refused as any other world knob. `camera`: False for an ego with no camera (the batch
+    refused as any other world knob. A bound layout needs the project's map fetched, and with
+    `anchors_file` (the replay's --map copy of the map's anchors) the two files the same bytes
+    (issue 353). `camera`: False for an ego with no camera (the batch
     search's point mass, scensim #53): the bindings only a camera reads (subset.CAMERA_INPUTS) are
     played back, in verdict.played_back, instead of needing a slot camera."""
     if not records:
@@ -577,7 +608,7 @@ def compile_scenario(path, records, world, provides=(), device="cpu", catalogs=N
     P = _Params(declared, records)
     n = len(records)
     slot_layouts, prop_present = _layouts(root, spath, records, project, world_knobs,
-                                          map_name)
+                                          map_name, anchors_file)
 
     entities = []
     dirs, cache = _catalog_dirs(root, spath, catalogs), {}
