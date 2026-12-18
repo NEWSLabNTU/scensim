@@ -78,6 +78,15 @@ def resolved_anchors(map_dir):
     return SA.load_resolved(f, map_dir=map_dir) if f.is_file() else {}
 
 
+def anchors_file(a):
+    """The map's anchors.resolved.json this replay was given (--map), or None: with --project,
+    the compile refuses it when the project's map holds another (issue 353, two sources)."""
+    if not a.map:
+        return None
+    from scensim_sampler import anchors as SA
+    return Path(a.map) / SA.RESOLVED
+
+
 def from_truth(a, run_dir, trace, S, A):
     """092 K10's agreement: BatchRun on the seats ego's truth (no engine), the models' poses
     and decisions, the storyboard and the outcome against the seats run."""
@@ -93,7 +102,8 @@ def from_truth(a, run_dir, trace, S, A):
     record = json.loads(Path(a.record).read_text()) if a.record else A.run_record(run_dir)
     # the ego is played back: the bindings that reach only its inputs are played back too,
     # listed in the row (issue 244)
-    c = compile_scenario(a.scenario, [record], world, ego="truth", project=a.project)
+    c = compile_scenario(a.scenario, [record], world, ego="truth", project=a.project,
+                         anchors_file=anchors_file(a))
     # a model entity's Init speed (issue 175): taken where the seats truth shows that start
     try:
         init_speed = A.init_speed_check(c, trace, S)
@@ -292,7 +302,8 @@ def main(argv=None):
     from scensim_batch.compile import compile_scenario
     try:
         ego_entity = A.the_ego(compile_scenario(a.scenario, cfg.records, world,
-                                                project=a.project))
+                                                project=a.project,
+                                                anchors_file=anchors_file(a)))
     except A.NoAgreement as e:
         raise SystemExit(str(e)) from None
     before = A.taken_before(trace, S, ego_entity)
