@@ -744,6 +744,16 @@ pilot carries over from the run before: its car may still be rolling when the ne
 recording starts, until SSv2 places it, so a judge should anchor on the scenario's own events
 (`context.jsonl`) rather than on the car's first motion.
 
+`lockstep: true` (the `simple` kind on CARLA with `lifetime: run` only; refused by name
+elsewhere) runs the pilot frame by frame with the world's ticks ([Time and
+ticking](time-and-ticking.md), "Pilots in lockstep"). Only such a pilot takes the
+storyboard's start (`story_start`): it holds a goal taken before the story starts and departs
+on a frame named from that start, the same frame of the story in every repeat. Any other
+pilot, the `simple` kind without `lockstep` included, takes its goal on arrival; the relay
+answers the bridge's `story_start` for it with `UNSUPPORTED`, which is intended, and the
+bridge logs `story_start not used, as intended` (issue 344). An attachment's `lockstep` and a
+suite named `lockstep` do not put a pilot in lockstep.
+
 A pilot's middleware (roadmap 096 A): `rmw: cyclone | zenoh` (default `cyclone`, the stack's
 profile) and `domain: <n>` (default: the seat's next pilot domain). They are project settings:
 what the system under test runs on travels with the testbench; the host says only where its
