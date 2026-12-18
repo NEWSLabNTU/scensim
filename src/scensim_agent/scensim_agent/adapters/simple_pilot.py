@@ -447,12 +447,10 @@ class FakeWorld:
 
     def aeb_ttc(self, aeb, st):
         """aeb_ttc's (ttc, gap) from the fake obstacles, moved into base_link (both sources)."""
-        from . import aeb_ttc
         c, s = math.cos(st.yaw), math.sin(st.yaw)
         pts = [((x - st.x) * c + (y - st.y) * s, -(x - st.x) * s + (y - st.y) * c, z)
                for x, y, z in self.obstacles]
-        gap = aeb_ttc.lidar_gap(pts, *aeb.box)
-        return aeb_ttc.ttc_from_gap(gap, st.v), gap
+        return aeb.lidar_ttc(pts, self.t, (st.x, st.y, st.yaw), st.v)
 
     def now(self):
         return self.t
@@ -836,8 +834,7 @@ class RosWorld:
             if cloud is None or now - cloud[1] > 0.5:
                 self._warn_once("stale", "aeb_ttc lidar: no cloud in the last 0.5 s")
                 return math.inf, None
-            gap = aeb_ttc.lidar_gap(cloud[0], *aeb.box)
-            return aeb_ttc.ttc_from_gap(gap, st.v), gap
+            return aeb.lidar_ttc(cloud[0], cloud[1], (st.x, st.y, st.yaw), st.v)
         if truth["stamp"] is None or now - truth["stamp"] > 0.5:
             self._warn_once("stale-truth", "aeb_ttc truth_debug: no truth frame in the last 0.5 s")
             return math.inf, None

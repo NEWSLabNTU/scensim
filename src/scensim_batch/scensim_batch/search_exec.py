@@ -4,7 +4,8 @@ K11c's interim runner, `scripts/search_run.py`, which is retired.
 
     scensim search run <dir> --on batch --world <map export .json> [--project P]
         [--steps 400] [--step-time 0.05] [--walker walker] [--margin-k K] [--truth]
-        [--walker-source lidar|truth_debug] [--pose-source sensors|truth_debug] ...
+        [--walker-source lidar|truth_debug] [--pose-source sensors|truth_debug]
+        [--aeb-predict crossing] ...
     scensim search run <dir> --on batch --world W --record ID [--record ID ...] --out DIR
     scensim search run <records.jsonl> --on batch --world W --out DIR
 
@@ -144,7 +145,7 @@ class SensedEgo:
         return (e.x.numpy(), e.y.numpy(), e.yaw.numpy(), e.valid.numpy())
 
 
-def surrogate_system(world_path=None, walker_source="lidar"):
+def surrogate_system(world_path=None, walker_source="lidar", aeb_predict=None):
     """The surrogate's system under test by the claim's keys (issue 254): aeb_ttc on the point
     mass, no car spec, the world export's sha256, the batch and this checkout's commit."""
     import hashlib
@@ -159,11 +160,14 @@ def surrogate_system(world_path=None, walker_source="lidar"):
     world = (hashlib.sha256(Path(world_path).read_bytes()).hexdigest()
              if world_path else None)
     component = {"vehicle": "point mass (scensim_batch.pointmass)", "ttc_s": TTC, "decel": DECEL}
+    if aeb_predict:   # scensim #354
+        component["predict"] = aeb_predict
     if walker_source == "lidar":
         spec = lidar_spec_path()
         component["lidar"] = {"car": LIDAR_CAR, "sensor": LIDAR_SENSOR,
                               "spec_sha256": hashlib.sha256(spec.read_bytes()).hexdigest()}
-    return {"pilot": {"kind": f"aeb_ttc ({walker_source})", "overlays": None,
+    kind = f"aeb_ttc ({walker_source}" + (f", predict {aeb_predict})" if aeb_predict else ")")
+    return {"pilot": {"kind": kind, "overlays": None,
                       "autoware_overlay": None, "component": component},
             "car": None, "world": world,
             "simulator": {"name": "scensim_batch", "version": commit}, "scensim": commit}
@@ -172,7 +176,7 @@ def surrogate_system(world_path=None, walker_source="lidar"):
 def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker",
         margin_k=None, anchors=None, ttc_length=None, corridor=None, truth=False,
         descriptors=None, world_path=None, project=None, pose_source=None,
-        walker_source="lidar"):
+        walker_source="lidar", aeb_predict=None):
     from sim_vehicle_ecu import batch as ecu_batch
     from scensim import truth as T
     from scensim_batch import core
@@ -216,9 +220,10 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
         from scensim_batch import lidar as L
         seeds = [int((x.get("seeds") or {}).get("scenario") or i) for i, x in enumerate(records)]
         gap = L.CorridorGap(r, L.LidarSpec.from_vehicle(lidar_spec_path(), LIDAR_SENSOR),
-                            seeds=seeds)
+                            seeds=seeds, predict=aeb_predict)
     pilot = AebTtc(r, names.index(walker), ego_pose=(
-        SensedEgo(r, records, step_time) if pose_source == "sensors" else None), gap=gap)
+        SensedEgo(r, records, step_time) if pose_source == "sensors" else None), gap=gap,
+        predict=aeb_predict)
     # outcome.json names the scenario as the records do (the search spec's written path), so a
     # run's files do not depend on where this checkout is
     paths = {(x.get("scenario") or {}).get("path") for x in records}
@@ -280,7 +285,7 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
                 json.dumps(d, sort_keys=True) + "\n")
         compare_outcomes(rows, T.slot_outcomes(out / "truth", margin_k=margin_k))
     # issue 254: what explore reads, after the export's audit (its fields are the batch's)
-    system = surrogate_system(world_path, walker_source)
+    system = surrogate_system(world_path, walker_source, aeb_predict)
     values = {x.get("id"): x.get("values") or {} for x in records}
     gt = T._module("gap_trace") if descriptors else None
     for x in rows:
@@ -288,6 +293,8 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
         o["system"] = system
         o["debug"] = debug_marks(pose_source, walker_source)   # issues 204, 225, as a seat's
         o["walker_source"] = walker_source
+        if aeb_predict:
+            o["aeb_predict"] = aeb_predict   # scensim #354
         o["pose_source"] = {"ego": pose_source}
         if descriptors:
             slot = out / "truth" / o["run"]
@@ -541,7 +548,7 @@ def main_stage(args, out=None) -> int:
             raise Refused("--on batch needs --world, the map export (.json)")
         kw = {k: getattr(args, k) for k in ("anchors", "steps", "step_time", "walker",
                                             "margin_k", "ttc_length", "corridor", "truth",
-                                            "walker_source", "pose_source")
+                                            "walker_source", "pose_source", "aeb_predict")
               if getattr(args, k) not in (None, False)}
         if "anchors" in kw:
             kw["anchors"] = json.loads(Path(kw["anchors"]).read_text())["anchors"]

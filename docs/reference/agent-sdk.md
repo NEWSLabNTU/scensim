@@ -352,7 +352,8 @@ It is what the `simple` pilot runs (the `simple_drive` example testbench).
   names itself `simple_pilot (truth_debug)`.
 - **It ignores traffic.** No traffic lights, no other road users: it does not yield to a
   crossing pedestrian (issue 346). Only the optional `aeb_ttc` block of its config reacts to
-  anything ahead (braking on the lidar's time to collision). For a car that obeys the road,
+  anything ahead (braking on the lidar's time to collision; with `predict: crossing`, also
+  for an obstacle walking into its corridor, issue 354). For a car that obeys the road,
   use Autoware.
 
 By hand, in the vehicle side's ROS domain, with a `simple_pilot.yaml`:

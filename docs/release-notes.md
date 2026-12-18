@@ -4,6 +4,13 @@
 
 ### What is new
 
+- **`aeb_ttc` can see a walker crossing into its path** (`predict: crossing`, opt-in; issue
+  354). The simple pilot's emergency braking counted an obstacle only once it was inside the
+  car's corridor, so a walker crossing from the side counted too late to stop for (#346 B: the
+  brake latched at a time to collision of 0.66 s). With `predict: crossing` it also follows
+  the nearest lidar point on each side of the corridor and counts one that walks into the
+  corridor before the car reaches it ([Tutorial 11](tutorials/11-replay-on-a-seat.md)). The
+  batch's search takes `--aeb-predict crossing`. Off by default: the law stays the batch's.
 - **play_launch 0.41.2 or newer is the recommended launcher** (was 0.30.0). It is the first
   release that fails a component whose load reply never comes, instead of waiting without
   end ([Install](getting-started/install.md#recommended-play_launch)). play_launch stays
