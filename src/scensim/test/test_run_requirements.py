@@ -187,3 +187,67 @@ def test_run_block_without_truth_names_it(tmp_path):
     spec = run.RunSpec(scenario(tmp_path, "no_contact"))
     b = run.requirements_block(spec, tmp_path, map_dir=None)
     assert "no ego frames" in b["items"]["no_contact"]["error"]
+
+
+# --- the run's goal (#343): the ego's AcquirePositionAction, passed to resolve ---------------
+
+GOAL_XOSC = """<?xml version="1.0"?>
+<OpenSCENARIO><FileHeader author="t" date="2026-12-18T00:00:00" description="t">
+<Properties><Property name="scensim.requirements" value="{names}"/></Properties></FileHeader>
+<ParameterDeclarations>
+  <ParameterDeclaration name="goal_x" parameterType="double" value="120.0"/>
+</ParameterDeclarations>
+<Entities>
+  <ScenarioObject name="npc"><Vehicle name="v"/></ScenarioObject>
+  <ScenarioObject name="ego"><Vehicle name="v"/>
+    <ObjectController><Controller name="{controller}"/></ObjectController></ScenarioObject>
+</Entities>
+<Storyboard><Init><Actions>
+  <Private entityRef="npc"><PrivateAction><RoutingAction><AcquirePositionAction><Position>
+    <WorldPosition x="5.0" y="6.0" z="0"/></Position></AcquirePositionAction></RoutingAction>
+  </PrivateAction></Private>
+  <Private entityRef="ego"><PrivateAction><RoutingAction><AcquirePositionAction><Position>
+    <WorldPosition x="{x}" y="-129.8" z="0" h="3.14159"/></Position></AcquirePositionAction>
+  </RoutingAction></PrivateAction></Private>
+</Actions></Init></Storyboard></OpenSCENARIO>"""
+
+
+def goal_scenario(tmp_path, names="reach_goal", x="120.0", controller="Autoware"):
+    p = tmp_path / "g.xosc"
+    p.write_text(GOAL_XOSC.format(names=names, x=x, controller=controller))
+    return p
+
+
+def test_scenario_goal_is_the_egos_acquire_position(tmp_path):
+    assert requirements.scenario_goal(goal_scenario(tmp_path)) == [120.0, -129.8]
+
+
+def test_scenario_goal_reads_parameters(tmp_path):
+    sc = goal_scenario(tmp_path, x="$goal_x")
+    assert requirements.scenario_goal(sc) == [120.0, -129.8]
+    assert requirements.scenario_goal(sc, {"goal_x": 90}) == [90.0, -129.8]
+
+
+def test_scenario_goal_none_without_an_ego_goal(tmp_path):
+    assert requirements.scenario_goal(scenario(tmp_path, "reach_goal")) is None
+    # the npc's goal is not the run's: without an ego there is none
+    assert requirements.scenario_goal(goal_scenario(tmp_path, controller="x")) is None
+
+
+def test_reach_goal_from_the_scenarios_goal_at_expand(tmp_path):
+    # #343: a run whose spec names reach_goal without a goal resolves from the run's own goal
+    goal_scenario(tmp_path)
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump({"scenarios": ["g.xosc"]}))
+    specs, _ = run.expand(tmp_path / "s.yaml", tmp_path)
+    assert len(specs) == 1
+
+
+def test_run_block_reach_goal_from_the_scenarios_goal(tmp_path):
+    sc = goal_scenario(tmp_path)
+    write(tmp_path, [EP, entity("ego", "ego", 0),
+                     frame(1, {"ego": (100.0, -129.8, 0)}),
+                     frame(2, {"ego": (119.5, -129.8, 0)}), END])
+    b = run.requirements_block(run.RunSpec(sc), tmp_path, map_dir=None)
+    it = b["items"]["reach_goal"]
+    assert it["robustness"] == pytest.approx(1.5)   # the catalogue's 2.0 m, 0.5 m away
+    assert it["passed"] is True

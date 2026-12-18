@@ -610,11 +610,13 @@ def _expand(target: Path, project: Path, repeat: int = None, params: dict = None
     checked = set()
     for s in specs:
         s.requirements = list(reqs)
-        if s.scenario in checked:
+        goal = reqmod.scenario_goal(s.scenario, s.parameters)   # the run's goal (#343)
+        key = (s.scenario, None if goal is None else tuple(goal))
+        if key in checked:
             continue
-        checked.add(s.scenario)
+        checked.add(key)
         try:   # refused here, before any run: an entry that does not parse, a goal missing
-            reqmod.resolve(reqmod.scenario_names(s.scenario), reqs)
+            reqmod.resolve(reqmod.scenario_names(s.scenario), reqs, goal=goal)
         except reqmod.RequirementError as e:
             raise Refused(f"{target}: requirements ({s.scenario.name}): {e}") from None
     return specs, suite
@@ -627,7 +629,8 @@ def requirements_block(spec: RunSpec, run_dir: Path, map_dir=None):
     names = reqmod.scenario_names(spec.scenario)
     if not names and not spec.requirements:
         return None
-    resolved = reqmod.resolve(names, spec.requirements)
+    resolved = reqmod.resolve(names, spec.requirements,
+                              goal=reqmod.scenario_goal(spec.scenario, spec.parameters))
     try:
         traces = truthmod.load(run_dir)
     except Exception as e:   # noqa: BLE001  (an unreadable trace is the block's to name)

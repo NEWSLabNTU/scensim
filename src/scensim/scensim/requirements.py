@@ -16,7 +16,8 @@ for `always`, the maximum up to T for `eventually`; the run fails it at robustne
 
 The catalogue (requirements.yaml) names `no_contact`, `ttc_min`, `in_lane`, `comfort_decel`
 (quality) and `reach_goal`. A dict naming a catalogue entry with `args` sets that entry's
-arguments (`{"name": "reach_goal", "args": {"goal": [x, y]}}`).
+arguments (`{"name": "reach_goal", "args": {"goal": [x, y]}}`). Without one, the run's goal is
+used: the WorldPosition of the ego's Init AcquirePositionAction (`scenario_goal`, #343).
 
 The built-in quantities, measured on the ego's box (`truth.boxes`: the declared box at the
 simulator's pose):
@@ -435,6 +436,52 @@ def scenario_names(scenario_path) -> list:
         if prop.get("name") == SCENARIO_PROPERTY:
             return [n.strip() for n in (prop.get("value") or "").split(",") if n.strip()]
     return []
+
+
+def _ego_names(root) -> set:
+    """The scenario's egos as SSv2 has them (the truth trace's kind "ego"): an Autoware
+    controller or the property isEgo."""
+    out = set()
+    for obj in root.iter("ScenarioObject"):
+        for c in obj.iter("Controller"):
+            if (c.get("name") or "").lower() == "autoware" or any(
+                    p.get("name") == "isEgo" and (p.get("value") or "").lower() == "true"
+                    for p in c.iter("Property")):
+                out.add(obj.get("name"))
+    return out
+
+
+def scenario_goal(scenario_path, parameters=None):
+    """The run's goal ([x, y]) for `resolve` (#343): the WorldPosition of the ego's Init
+    RoutingAction/AcquirePositionAction, `$name` values read from the scenario's
+    ParameterDeclarations with the run's `parameters` over them; None when the scenario gives
+    the ego no such goal (another position kind needs the map, and is not read here)."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.parse(str(scenario_path)).getroot()
+    except (ET.ParseError, OSError):
+        return None
+    params = {d.get("name"): d.get("value")
+              for d in root.iterfind("ParameterDeclarations/ParameterDeclaration")}
+    params.update(parameters or {})
+
+    def value(v):
+        v = (v or "").strip()
+        if v.startswith("$"):
+            v = str(params.get(v[1:].strip("{}"), ""))
+        return float(v)
+
+    egos = _ego_names(root)
+    for private in root.iterfind("Storyboard/Init/Actions/Private"):
+        if private.get("entityRef") not in egos:
+            continue
+        for wp in private.iterfind("PrivateAction/RoutingAction/AcquirePositionAction/"
+                                   "Position/WorldPosition"):
+            try:
+                return [value(wp.get("x")), value(wp.get("y"))]
+            except ValueError:
+                return None
+    return None
 
 
 def _with_goal(req, goal):
