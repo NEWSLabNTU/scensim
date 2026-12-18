@@ -858,6 +858,19 @@ user's leaves the run unjudged, with a WARN on its line. Listing it changes its 
 and it still runs once, before the verdict; `on`, `needs` and `timeout` are refused on it. A
 project turns it off only by name and with a reason, `{name: physical_verdict, off: true,
 why: "..."}`, which takes no other key, and `off`/`why` are refused on any other judge.
+
+Some contacts the contact judge cannot observe at all (issue 345): a pedestrian posed with
+physics off -- commanded on the tick gate (092 K12) or kinematic -- has no collider, so CARLA
+reports nothing when the ego drives through it. From the run's gap trace, `physical_verdict`
+names such entities "not observed" on its line and in the testcase's property `not_observed`,
+instead of folding them into its pass. The built-in `box_gap` (issue 206: the declared boxes,
+the batch's own score) decides contact with them: it runs whenever an entity is commanded (every
+pedestrian and vehicle), or else for the not-observed entities alone. A physics-off vehicle or
+prop keeps a kinematic collider and stays the contact judge's. The run line says which judge
+decided (`contact: not observed by physical_verdict: 'walker' (physics off); box_gap decides`)
+and names a disagreement about an entity both judge: box_gap failing on an observed one the
+contact judge saw no contact with, or the contact judge failing on a pedestrian or vehicle
+(its property `contacted`) that box_gap found clear.
 Every run keeps the scenario it ran, `scenario.xosc`: the source's bytes, or the copy with a
 layout's props and zones.
 

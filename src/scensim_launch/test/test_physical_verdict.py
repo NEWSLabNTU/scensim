@@ -3,8 +3,10 @@
     python3 -m pytest src/scensim_launch/test
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import tempfile
 import unittest
@@ -315,6 +317,97 @@ class Cli(Scratch):
 
     def test_missing_junit_is_a_usage_error(self):
         self.assertEqual(pv.main([str(self.dir / "none.xml")]), 2)
+
+
+def trace_entity(name, kind, role="scenario"):
+    return {"type": "entity", "frame": 0, "name": name, "kind": kind, "role": role}
+
+
+def trace_frame(n, flags=None):
+    ents = {name: {"flags": list(f)} for name, f in (flags or {}).items()}
+    return {"type": "frame", "frame": n, "entities": ents}
+
+
+class NotObserved(Scratch):
+    """Issue 345 (option 1): an entity CARLA cannot report a contact with -- a pedestrian posed
+    with physics off, commanded (092 K12) or kinematic -- is named "not observed", and box_gap
+    judges it, so carla_contact's pass is never read as a pass about it."""
+
+    def write_trace(self, lines, npc_motion="tracked"):
+        d = self.dir / "gap_trace"
+        d.mkdir(exist_ok=True)
+        ep = {"type": "episode", "schema": 3, "episode": 1, "npc_motion": npc_motion}
+        (d / "t_1.jsonl").write_text("".join(json.dumps(x) + "\n" for x in [ep, *lines]))
+        return d
+
+    def test_a_commanded_pedestrian_is_not_observed(self):
+        d = self.write_trace([trace_entity("ego", "ego", "ego"),
+                              trace_entity("walker", "pedestrian", "model"),
+                              trace_entity("van", "misc_object"), trace_frame(1)])
+        got = pv.not_observed(d)
+        self.assertEqual([n for n, _ in got], ["walker"])
+        self.assertIn("commanded", got[0][1])
+        self.assertIn("physics off", got[0][1])
+
+    def test_a_commanded_vehicle_keeps_its_collider_and_is_observed(self):
+        # a physics-off vehicle keeps a kinematic collider (collision_monitor): CARLA sees it
+        d = self.write_trace([trace_entity("ego", "ego", "ego"),
+                              trace_entity("car", "vehicle", "model"), trace_frame(1)])
+        self.assertEqual(pv.not_observed(d), [])
+
+    def test_a_tracked_pedestrian_is_observed(self):
+        d = self.write_trace([trace_entity("ego", "ego", "ego"),
+                              trace_entity("ped", "pedestrian"), trace_frame(1)])
+        self.assertEqual(pv.not_observed(d), [])
+
+    def test_kinematic_pedestrians_are_not_observed(self):
+        d = self.write_trace([trace_entity("ego", "ego", "ego"),
+                              trace_entity("ped", "pedestrian"), trace_frame(1)],
+                             npc_motion="kinematic")
+        self.assertEqual([n for n, _ in pv.not_observed(d)], ["ped"])
+        d = self.write_trace([trace_entity("ego", "ego", "ego"),
+                              trace_entity("ped", "pedestrian"),
+                              trace_frame(1), trace_frame(2, {"ped": ["kinematic"]})])
+        got = pv.not_observed(d)
+        self.assertEqual([n for n, _ in got], ["ped"])
+        self.assertIn("kinematic", got[0][1])
+
+    def test_no_trace_names_nothing(self):
+        self.assertEqual(pv.not_observed(self.dir / "gap_trace"), [])
+
+    def test_the_junit_and_the_message_name_it(self):
+        import os
+        from unittest import mock
+        junit = self.write("result.junit.xml", JUNIT)
+        self.write_report(report(1000.0, []))
+        self.write_trace([trace_entity("ego", "ego", "ego"),
+                          trace_entity("walker", "pedestrian", "model"), trace_frame(1)])
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SCENSIM_RUN_DIR": str(self.dir)}), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(pv.main([str(junit)]), 0)
+        last = out.getvalue().strip().splitlines()[-1]
+        self.assertIn("not observed: 'walker'", last)
+        self.assertIn("box_gap", last)
+        tc = [c for c in ET.parse(junit).getroot().iter("testcase") if c.get("name") == pv.TESTCASE][0]
+        props = {p.get("name"): p.get("value") for p in tc.iter("property")}
+        self.assertEqual(props.get(pv.NOT_OBSERVED), "walker")
+        self.assertIn("not observed: 'walker'", tc.find("system-out").text)
+
+    def test_the_actors_it_failed_on_are_named_in_the_junit(self):
+        junit = self.write("result.junit.xml", JUNIT)
+        self.write_report(report(1000.0, [contact("npc_rear"), contact(static=True, impulse=50.0)]))
+        self.assertEqual(pv.main([str(junit), "--contacts", str(self.contacts)]), 1)
+        tc = [c for c in ET.parse(junit).getroot().iter("testcase") if c.get("name") == pv.TESTCASE][0]
+        props = {p.get("name"): p.get("value") for p in tc.iter("property")}
+        self.assertEqual(props.get(pv.CONTACTED), "npc_rear")
+
+    def test_without_a_trace_the_junit_is_as_before(self):
+        junit = self.write("result.junit.xml", JUNIT)
+        self.write_report(report(1000.0, []))
+        self.assertEqual(pv.main([str(junit), "--contacts", str(self.contacts)]), 0)
+        tc = [c for c in ET.parse(junit).getroot().iter("testcase") if c.get("name") == pv.TESTCASE][0]
+        self.assertEqual(list(tc.iter("property")), [])
 
 
 class RunSuiteJoin(Scratch):

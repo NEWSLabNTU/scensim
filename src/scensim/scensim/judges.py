@@ -51,11 +51,18 @@ a project lists the judge only to change it::
 
 Either way it runs once, before the verdict. ``off`` and ``why`` are refused on any other judge,
 and ``on``, ``needs`` and ``timeout`` on this one.
+
+**Which judge decides contact** (issue 345). A pedestrian posed with physics off (commanded on
+the tick gate, or kinematic) has no collider, so the contact judge cannot observe it:
+physical_verdict names it in its testcase's ``not_observed`` property, and the built-in
+``box_gap`` decides contact with it. ``contact_note`` gives the run's line which judge decided
+and any disagreement between the two about an entity both judge.
 """
 import json
 import os
 import subprocess
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import yaml
@@ -81,23 +88,25 @@ BOX_GAP = "box_gap"
 BOX_GAP_KINDS = ("pedestrian", "vehicle")
 
 
-def box_gap_wanted(attachments) -> bool:
-    """Whether a run's attachments command an entity (then box_gap judges it)."""
-    return any(a.get("commands") for a in attachments or ())
+def box_gap_wanted(attachments, not_observed=()) -> bool:
+    """Whether box_gap judges the run: its attachments command an entity, or physical_verdict
+    names an entity it cannot observe (issue 345)."""
+    return any(a.get("commands") for a in attachments or ()) or bool(not_observed)
 
 
-def box_gap(run_dir: Path) -> dict:
+def box_gap(run_dir: Path, names=None) -> dict:
     """box_gap's record for a run, also written to <run_dir>/judges/box_gap.json: failed when
     the ego's box meets a pedestrian's or a vehicle's (gap <= 0) in any frame of its gap
-    trace, error without one."""
-    rec = _box_gap(run_dir)
+    trace, error without one. `names`: only those entities (issue 345: what physical_verdict
+    did not observe, in a run that commands nothing)."""
+    rec = _box_gap(run_dir, names)
     out = Path(run_dir) / "judges"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{BOX_GAP}.json").write_text(json.dumps(rec, indent=2) + "\n")
     return rec
 
 
-def _box_gap(run_dir: Path) -> dict:
+def _box_gap(run_dir: Path, names=None) -> dict:
     from scensim import truth   # noqa: PLC0415
     try:
         traces = truth.load(run_dir)
@@ -105,10 +114,10 @@ def _box_gap(run_dir: Path) -> dict:
         traces, why = [], str(e)
     else:
         why = "no gap trace in the run"
-    return box_gap_of(traces, why)
+    return box_gap_of(traces, why, names)
 
 
-def box_gap_of(traces, why="no gap trace") -> dict:
+def box_gap_of(traces, why="no gap trace", names=None) -> dict:
     """box_gap's record for these traces: a seats run's, or the batch's own truth (agreement,
     issue 239: the same measure on both sides)."""
     from scensim import truth   # noqa: PLC0415
@@ -116,7 +125,7 @@ def box_gap_of(traces, why="no gap trace") -> dict:
            "measure": "box to box, the declared boxes at the entities' poses (the batch's score)"}
     if not traces:
         return {**rec, "verdict": results.ERROR, "message": f"box_gap: {why} (gap trace)"}
-    c = truth.closest(traces, kinds=BOX_GAP_KINDS)
+    c = truth.closest(traces, kinds=BOX_GAP_KINDS, names=names)
     if c is None:
         return {**rec, "verdict": results.PASSED, "closest": None,
                 "message": "no pedestrian or vehicle beside the ego"}
@@ -384,6 +393,86 @@ def contact_warning(run_dir: Path) -> str:
     except (OSError, json.JSONDecodeError):
         return ""
     return f"WARN {CONTACT}: {rec.get('message', '')}" if rec.get("warn") else ""
+
+
+# --- issue 345: which judge decides contact with what ----------------------------------------
+
+NOT_OBSERVED = "not_observed"   # physical_verdict's carla_contact properties (its script)
+CONTACTED = "contacted"
+CONTACT_TESTCASE = "carla_contact"
+
+
+def _contact_property(run_dir: Path, name: str) -> list:
+    """A comma-separated property of the run's carla_contact testcase, as a list ([] without)."""
+    try:
+        root = ET.parse(Path(run_dir) / "junit.xml").getroot()
+    except (OSError, ET.ParseError):
+        return []
+    for tc in root.iter("testcase"):
+        if tc.get("name") == CONTACT_TESTCASE:
+            for p in tc.iter("property"):
+                if p.get("name") == name:
+                    return [n.strip() for n in (p.get("value") or "").split(",") if n.strip()]
+    return []
+
+
+def not_observed(run_dir: Path) -> list:
+    """The entities physical_verdict could not observe in the run (pedestrians posed with physics
+    off, issue 345): box_gap decides contact with them."""
+    return _contact_property(run_dir, NOT_OBSERVED)
+
+
+def _judge_record(run_dir: Path, name: str):
+    """A judge's record on disk, judges/<name>.json, or None."""
+    try:
+        return json.loads((Path(run_dir) / "judges" / f"{name}.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def contact_note(run_dir: Path) -> str:
+    """The run's line's words on the two contact judges (issue 345), "" when there is nothing
+    to say: which entities box_gap decides because physical_verdict could not observe them,
+    and any disagreement between the two about an entity both judge -- box_gap failing on an
+    observed entity physical_verdict saw no contact with, or physical_verdict failing on a
+    pedestrian or vehicle box_gap found clear of the ego. A contact with a prop or the static
+    world is physical_verdict's alone, never a disagreement."""
+    box = _judge_record(run_dir, BOX_GAP)
+    pv = _judge_record(run_dir, CONTACT)
+    unseen = not_observed(run_dir)
+    out = []
+    closest = (box or {}).get("closest") or {}
+    failed_on = closest.get("entity") if (box or {}).get("verdict") == results.FAILED else None
+    if unseen:
+        who = ", ".join(f"'{n}'" for n in unseen)
+        out.append(f"contact: not observed by {CONTACT}: {who} (physics off); box_gap decides"
+                   + (f": failed on '{failed_on}', gap {closest.get('gap')} m at t "
+                      f"{closest.get('sim_time')} s" if failed_on in unseen else ""))
+    if failed_on and failed_on not in unseen and (pv or {}).get("verdict") == results.PASSED:
+        out.append(f"judges disagree: box_gap failed on '{failed_on}' (gap {closest.get('gap')} m "
+                   f"at t {closest.get('sim_time')} s), {CONTACT} saw no contact with it")
+    if (pv or {}).get("verdict") == results.FAILED and (box or {}).get("verdict") == results.PASSED:
+        hit = _contacted_judged_by_box_gap(run_dir)
+        if hit:
+            out.append(f"judges disagree: {CONTACT} failed on "
+                       f"{', '.join(repr(n) for n in hit)}, box_gap found it clear (closest "
+                       f"{closest.get('gap')} m)")
+    return "  ".join(out)
+
+
+def _contacted_judged_by_box_gap(run_dir: Path) -> list:
+    """The actors physical_verdict failed on that box_gap judges (a pedestrian or a vehicle in
+    the gap trace)."""
+    names = _contact_property(run_dir, CONTACTED)
+    if not names:
+        return []
+    from scensim import truth   # noqa: PLC0415
+    try:
+        traces = truth.load(run_dir)
+    except (OSError, ValueError):
+        return []
+    kinds = {h.name: h.kind for t in traces for h in t.headers}
+    return [n for n in names if kinds.get(n) in BOX_GAP_KINDS]
 
 
 def summary(run_dir: Path) -> dict:
