@@ -105,6 +105,12 @@ The rules in full, with what fails and how: [What a scenario may use](scenarios.
   collision from the car's lidar. It localizes from the car's GNSS, heading and velocity
   report (issue 202), changes lanes only where the route cannot keep its lane, and never
   reverses.
+- **A fixed story start needs a pilot in lockstep.** Only the `simple` pilot with
+  `lockstep: true` (on CARLA, `lifetime: run`) holds its goal until a frame named from the
+  storyboard's start, so it departs on the same frame of the story in every repeat. Every
+  other pilot, the `simple` one without `lockstep` included, takes its goal when it arrives,
+  and the frame it departs on can differ between runs. For such a pilot the bridge logs
+  `story_start not used, as intended` once per episode; that line is not a fault (issue 344).
 - **An agent's episode** carries the pose and an episode id; its `scenario`, `map` and
   `parameters` are empty ([The agent SDK](agent-sdk.md)).
 - **Autoware does not see a low obstacle under the car.** With the profile's perception, a

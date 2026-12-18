@@ -183,7 +183,10 @@ With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: ru
   (`lockstep-acb-<entity>.jsonl`, `lockstep-pilot-<entity>.jsonl`), and the result has
   `pilots.<entity>.lockstep`.
 
-Free-running, the default, nothing changes.
+Free-running, the default, nothing changes. A free-running pilot, the `simple` kind without
+`lockstep` included, does not offer `story_start`: the relay answers the bridge's
+`story_start` for it with `UNSUPPORTED`, which is intended, the bridge logs `story_start not
+used, as intended` at INFO, and the pilot's goal takes effect on arrival (issue 344).
 
 ## Tick granularity
 
