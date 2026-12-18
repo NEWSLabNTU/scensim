@@ -732,7 +732,7 @@ out) and the sensor topics in its domain, whatever the simulator.
 |---|---|---|
 | `autoware` | `autoware_sim_profile autoware.launch.xml` (or `autoware_launch:`) | scensim's vehicle agent |
 | `carla_basic` | CARLA's BasicAgent; no vehicle side | `scensim_agent carla_basic` |
-| `simple` | `simple_pilot` (lanelet2 route, pure pursuit, speed PID) on the vehicle interface; the true pose (Isaac: the ego config's ground truth, which the stack turns on) | `scensim_agent simple_pilot` (the driver is its own agent) |
+| `simple` | `simple_pilot` (lanelet2 route, pure pursuit, speed PID) on the vehicle interface; the car's GNSS, heading and velocity report (issue 202; `pose_source: truth_debug`, a debug pilot: the true pose); ignores traffic and does not yield to pedestrians, only its optional `aeb_ttc` block reacts (issue 346) | `scensim_agent simple_pilot` (the driver is its own agent) |
 | `launch` | `launch: <pkg> <file>` | scensim's vehicle agent unless `agent: own` |
 | `command` | `run: [argv...]`, given `--relay --entity --seed --run-dir` | the program itself |
 | `none` | started by the user | the user's |

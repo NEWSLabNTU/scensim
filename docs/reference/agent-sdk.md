@@ -350,8 +350,10 @@ It is what the `simple` pilot runs (the `simple_drive` example testbench).
   `pose_source: truth_debug` it reads the true pose instead (`odom_topic`: CARLA's
   `/carla/ground_truth/odom`, Isaac's `/ground_truth/odom`): a debug pilot, which warns and
   names itself `simple_pilot (truth_debug)`.
-- **It ignores traffic.** No traffic lights, no other road users. For a car that obeys the
-  road, use Autoware.
+- **It ignores traffic.** No traffic lights, no other road users: it does not yield to a
+  crossing pedestrian (issue 346). Only the optional `aeb_ttc` block of its config reacts to
+  anything ahead (braking on the lidar's time to collision). For a car that obeys the road,
+  use Autoware.
 
 By hand, in the vehicle side's ROS domain, with a `simple_pilot.yaml`:
 

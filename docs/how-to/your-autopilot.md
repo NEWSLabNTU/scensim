@@ -133,7 +133,8 @@ pilots:
 
 It follows the lanes from where the car is to the scenario's goal, keeps the speed limits
 and slows for curves, and stops at the goal; it ignores traffic lights and other road
-users. It localizes from the car's GNSS, its heading and its velocity report, as a car with an
+users, and does not yield to a crossing pedestrian (only its optional `aeb_ttc` block
+reacts to anything ahead). It localizes from the car's GNSS, its heading and its velocity report, as a car with an
 RTK receiver does, on CARLA and Isaac Sim alike. The [simple_drive](../../src/scensim_examples/projects/simple_drive/) example testbench
 runs it on Town01.
 

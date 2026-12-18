@@ -1,7 +1,8 @@
 """The simple pilot (docs/design/projects-and-pilots.md, "Pilots"; roadmap 070 D): scensim_agent's
 simple_pilot drives the entity's car through the vehicle interface, no Autoware. It routes on
 the map's lanelet2 file, steers by pure pursuit and holds the speed with a PID; it ignores
-traffic (lights, vehicles, pedestrians).
+traffic (lights, vehicles, pedestrians) and does not yield to a crossing pedestrian (issue 346).
+Only the optional `aeb_ttc` block of its `config` reacts to anything ahead (simple_pilot.py).
 
     play_launch launch scensim_launch simple.launch.py entity:=ego \\
         relay:=tcp://localhost:5560 map_path:=<map dir> [sim:=carla|isaac] \\
