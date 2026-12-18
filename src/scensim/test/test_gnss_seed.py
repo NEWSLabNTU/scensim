@@ -1,0 +1,153 @@
+"""The run's GNSS seed reaches a stack pilot's vehicle side (scensim #148). A stack pilot's acb
+outlives runs and builds its GNSS noise at each hero's spawn from `gnss_noise_seed` as it holds
+then (acb 56e0f9b). So before SSv2 starts, `scensim run` sets that parameter on each CARLA
+stack pilot's acb_bridge, in its own domain, to the sample record's seed for the entity, else
+the run's; after the run it reads back the seed acb's receiver logged at the spawn into
+result.json's `gnss_seeds`: {entity: {sent, applied}}. A refusal, or a receiver that took
+another seed, fails the run, by name."""
+import time
+from types import SimpleNamespace
+
+from scensim import gnss_seed, sampled
+
+REC = {"simulator": "carla", "domains": {"scenario": 9},
+       "pilots": [{"entity": "ego", "lifetime": "stack", "domain": 1, "kind": "simple"}],
+       "pilot_entries": [{"entity": "ego", "kind": "simple",
+                          "args": {"gnss_noise_seed": 0}}]}
+
+
+class Acb:
+    """`ros2 param set` against acb_bridge: records each call, answers as it is told."""
+
+    def __init__(self, ok=True):
+        self.calls, self.ok = [], ok
+
+    def __call__(self, rec, argv, pilot, timeout=20.0):
+        self.calls.append((argv, pilot["domain"]))
+        return ("Set parameter successful\n" if self.ok
+                else "Setting parameter failed: Parameter out of range\n"), ""
+
+
+def spec(pilot_seed=None, seed=3):
+    sample = None if pilot_seed is None else {"seeds": {"pilots": {"ego": pilot_seed}}}
+    return SimpleNamespace(sample=sample, seed=seed)
+
+
+def test_a_stack_pilots_gnss_seed_is_the_records():
+    assert gnss_seed.wanted(REC, spec(1906034486), REC["pilots"]) == {"ego": 1906034486}
+
+
+def test_a_run_without_a_record_gives_its_own_seed():
+    assert gnss_seed.wanted(REC, spec(seed=31), REC["pilots"]) == {"ego": 31}
+    assert gnss_seed.wanted(REC, spec(seed=None), REC["pilots"]) == {"ego": 0}
+
+
+def test_only_a_carla_stack_pilot_with_a_vehicle_side_takes_one():
+    run_pilot = [{**REC["pilots"][0], "lifetime": "run"}]
+    assert gnss_seed.wanted(REC, spec(5), run_pilot) == {}
+    no_side = {**REC, "pilot_entries": [{"entity": "ego", "kind": "simple", "args": {}}]}
+    assert gnss_seed.wanted(no_side, spec(5), REC["pilots"]) == {}
+    assert gnss_seed.wanted({**REC, "simulator": "isaac"}, spec(5), REC["pilots"]) == {}
+
+
+def test_the_seed_is_set_on_acb_bridge_in_the_pilots_domain():
+    a = Acb()
+    assert gnss_seed.send(REC, {"ego": 7}, REC["pilots"], call=a) == ({"ego": 7}, "")
+    argv, domain = a.calls[0]
+    assert argv == ["ros2", "param", "set", "/acb_bridge", "gnss_noise_seed", "7"]
+    assert domain == 1
+
+
+def test_a_refusal_fails_the_run_by_name():
+    sent, why = gnss_seed.send(REC, {"ego": 7}, REC["pilots"], call=Acb(ok=False))
+    assert why.startswith("gnss seed: acb_bridge of pilot ego refused gnss_noise_seed 7")
+    assert "out of range" in why
+
+
+ESC = "\x1b"
+
+
+def log_line(t_iso, seed, frame="gnss_link"):
+    return (f"{ESC}[2m{t_iso}{ESC}[0m {ESC}[32m INFO{ESC}[0m {ESC}[2macb_bridge::bridge::"
+            f"sensor_bridge{ESC}[0m{ESC}[2m:{ESC}[0m GNSS {frame}: error east/north 0.02 m, up "
+            f"0.04 m, bias 0 m (this run's: -0.0000, 0.0000, 0.0000), heading 0.2 deg, attitude "
+            f"0.05 deg, seed {seed}\n")
+
+
+def acb_log(tmp_path, lines, entity="ego"):
+    d = tmp_path / "proc" / f"pilot-{entity}" / "2026-12-18_12-45-12" / "node" / "acb_bridge"
+    d.mkdir(parents=True)
+    (d / "out").write_text("".join(lines))
+    return {**REC, "proc": str(tmp_path / "proc")}
+
+
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1e6):06d}Z"
+
+
+def test_the_seed_applied_is_the_first_receiver_logged_after_the_set(tmp_path):
+    t = 1_797_000_000.0
+    rec = acb_log(tmp_path, [log_line(iso(t - 30), 0), log_line(iso(t + 2.5), 7),
+                             log_line(iso(t + 40), 9)])
+    assert gnss_seed.applied(rec, "ego", since=t) == 7
+    assert gnss_seed.applied(rec, "ego", since=t + 50) is None
+
+
+def test_no_log_is_no_seed(tmp_path):
+    assert gnss_seed.applied({**REC, "proc": str(tmp_path)}, "ego", since=0.0) is None
+
+
+def test_the_block_names_a_receiver_that_took_another_seed():
+    block, why = gnss_seed.block({"ego": 7}, {"ego": 7})
+    assert (block, why) == ({"ego": {"sent": 7, "applied": 7}}, "")
+    block, why = gnss_seed.block({"ego": 7}, {"ego": 0})
+    assert block == {"ego": {"sent": 7, "applied": 0}}
+    assert why == "gnss seed: pilot ego's receiver took seed 0, not the 7 the run set"
+    block, why = gnss_seed.block({"ego": 7}, {"ego": None})
+    assert why == ("gnss seed: pilot ego's receiver logged no seed after the run set 7 "
+                   "(acb_bridge's out)")
+
+
+def test_a_seed_that_reached_the_gnss_is_applied():
+    rec = {"seeds": {"pilots": {"ego": 5}}}
+    pilots = [{"entity": "ego", "lifetime": "stack", "kind": "simple"}]
+    applied, notes = sampled.applied_seeds(rec, pilots, gnss={"ego": 5})
+    assert (applied, notes) == ({"ego": 5}, [])
+
+
+def test_a_kind_that_uses_no_seed_says_so():
+    rec = {"seeds": {"pilots": {"ego": 5}}}
+    pilots = [{"entity": "ego", "lifetime": "stack", "kind": "simple"}]
+    applied, notes = sampled.applied_seeds(rec, pilots)
+    assert applied == {"ego": 0}
+    assert notes == ["pilot ego: kind simple uses no seed, and no GNSS took the record's 5"]
+
+
+def test_a_runs_own_carla_pilot_gets_its_seed_as_a_launch_argument():
+    class B:
+        def __init__(self, sided):
+            self._s = sided
+
+        def sided(self):
+            return self._s
+
+    assert gnss_seed.launch_args(REC, B(True), 9) == {"gnss_noise_seed": 9}
+    assert gnss_seed.launch_args(REC, B(False), 9) == {}
+    assert gnss_seed.launch_args({**REC, "simulator": "isaac"}, B(True), 9) == {}
+
+
+def test_a_runs_own_pilots_seed_is_read_from_the_runs_logs(tmp_path):
+    t = 1_797_000_000.0
+    d = tmp_path / "logs" / "pilot-ego" / "2026-12-18_12-45-12" / "node" / "acb_bridge"
+    d.mkdir(parents=True)
+    (d / "out").write_text(log_line(iso(t + 1), 9))
+    assert gnss_seed.applied(REC, "ego", since=t, root=tmp_path / "logs") == 9
+
+
+def test_result_json_carries_gnss_seeds_and_drops_them_when_absent():
+    from scensim import results
+    r = results.RunResult(run_id="r", verdict="passed",
+                          gnss_seeds={"ego": {"sent": 7, "applied": 7}})
+    assert results.RunResult.from_json(r.to_json()).gnss_seeds == {"ego": {"sent": 7,
+                                                                           "applied": 7}}
+    assert "gnss_seeds" not in results.RunResult(run_id="r", verdict="passed").to_dict()

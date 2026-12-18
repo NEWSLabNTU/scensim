@@ -124,9 +124,20 @@ or does not answer, is an `infra` error (`stack`).
 
 Two other seeds are not the record's. SSv2's own IMU noise seed stays fixed at 0
 (`openscenario_interpreter` sends it with `AttachImuSensor`), and it reaches no scensim run:
-the bridge refuses SSv2's sensors, and the vehicle bridges publish the ego's (#29). The ego's
-GNSS noise seed is 0 for every run (issue 195 A9), since each run's ego starts its noise afresh,
-so a run and its replay see the same noise; a record cannot vary it (#148, parked).
+the bridge refuses SSv2's sensors, and the vehicle bridges publish the ego's (#29).
+
+`gnss_seeds` is the seed each CARLA stack pilot's GNSS receiver ran with (#148). A stack pilot
+outlives the runs it serves, and its acb builds the receiver's noise at each spawn of its car
+from `gnss_noise_seed` as it holds then. So before the scenario starts, every run sets that
+parameter on the pilot's `acb_bridge` (in the pilot's domain) to its record's
+`seeds.pilots.<entity>`, else the run's own seed, and a run and its replay see the same noise
+while two draws of a claim see different noise. Per entity, `sent` is the seed set and `applied`
+the one the receiver logged at the spawn (`GNSS <frame>: ... seed N` in acb_bridge's `out`). A
+refusal, a receiver that logged none, or one that took another seed is an `infra` error
+(`stack`). It is absent when the run set none: a run's own pilot (`lifetime: run`) and a pilot
+without a vehicle side; Isaac's receiver (aib) is not covered yet. A seed that reached the
+receiver is the pilot's in `sample.pilot_seeds`; a stack pilot whose kind uses no seed and whose
+GNSS took none says so in `sample.unbound`.
 
 Event types: `collision.vehicle`, `collision.pedestrian`, `collision.static`, `red_light`,
 `off_lane`, `stuck`, `route_complete`, `pilot.restart`, `stack.error`.

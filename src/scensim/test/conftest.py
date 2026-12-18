@@ -179,6 +179,36 @@ def run_seed_bridge(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def gnss_seed_acb(monkeypatch, request):
+    """No acb in these tests: a stack pilot's acb_bridge takes the run's gnss_noise_seed
+    (scensim #148), and its receiver logs the seed last set or launched with. test_gnss_seed
+    checks the calls and the log reading against its own fakes."""
+    if request.module.__name__.endswith("test_gnss_seed"):
+        return
+    from scensim import gnss_seed, run
+    state = {}
+
+    def call(rec, argv, pilot, timeout=20.0):
+        state[pilot["entity"]] = int(argv[-1])
+        return "Set parameter successful\n", ""
+
+    def applied(rec, entity, since, root=None):
+        if root is not None:   # a run's own pilot: the seed it was launched with
+            return state.get(("run", entity), state.get(entity))
+        return state.get(entity)
+    monkeypatch.setattr(run, "_gnss_call", call)
+    monkeypatch.setattr(gnss_seed, "applied", applied)
+    real = gnss_seed.launch_args
+
+    def launch_args(rec, bound, seed):
+        out = real(rec, bound, seed)
+        if out:
+            state[("run", bound.entity)] = int(seed)
+        return out
+    monkeypatch.setattr(gnss_seed, "launch_args", launch_args)
+
+
+@pytest.fixture(autouse=True)
 def carla_serving(monkeypatch):
     """No CARLA in these tests: a stack whose host settings name no CARLA (no root, the
     default start mode) takes the port as external, as before G39 refused it; a test that

@@ -62,6 +62,7 @@ from scensim import record as recordmod, runs as runsmod, slices, stack as stack
 from scensim import episodes as episodesmod, frames as framesmod, ssv2 as ssv2mod, tools as toolsmod
 from scensim import crashloop, launcher as launchermod, signals as signalsmod, world as worldmod
 from scensim import attachments as attachmentsmod, knobs as knobsmod, sampled as sampledmod
+from scensim import gnss_seed as gnssmod
 from scensim import requirements as reqmod, truth as truthmod
 from scensim import anchors as anchorsmod
 from scensim import lockstep as lockstepmod
@@ -1661,6 +1662,9 @@ SET_RUN_SEED = "/scenario_world_bridge/set_run_seed"
 # how the run flow reaches the bridge's run-seed services (tests swap in a fake bridge)
 _seed_call = _ros_call
 GET_RUN_SEED = "/scenario_world_bridge/get_run_seed"
+# how the run flow reaches a stack pilot's acb_bridge for its GNSS seed (scensim #148; tests
+# swap in a fake)
+_gnss_call = gnssmod._ros_call
 
 
 def send_run_seed(rec, spec, call=_ros_call):
@@ -2040,6 +2044,10 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         except stackmod.StackRefused as e:
             shutil.rmtree(run_dir, ignore_errors=True)
             raise Refused(str(e)) from None
+        # scensim #148: its GNSS receiver's seed, the pilot's (acb's default is a fresh one)
+        gnss_arg = gnssmod.launch_args(rec, b, p_sub["seed"])
+        if gnss_arg:
+            entry.setdefault("args", {}).update(gnss_arg)
         run_pilots.append((p, entry))
 
     scenario_file = spec.scenario
@@ -2119,6 +2127,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
 
     knob_block = None
     world_seed_block, seed_sent = None, False   # scensim #29
+    gnss_sent, gnss_since, gnss_block = {}, None, None   # scensim #148
     procs, recorders = [], []
     attached = []   # the run's attachments (scensim.attachments)
     # an earlier run's attachments still alive on this seat (#177), killed before this run
@@ -2261,6 +2270,18 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                                "ok": seed_sent})
             if why_seed:
                 infra.append(results.Infra("stack", why_seed))
+        # scensim #148: each CARLA stack pilot's GNSS seed for this run, on its acb_bridge
+        # before the ego spawns; the receiver's own log says which it took (read back below)
+        if not infra and sc is not None:
+            gnss_since = time.time()
+            stack_seeds = gnssmod.wanted(rec, spec, pilots)
+            if stack_seeds:
+                gnss_sent, why_gnss = gnssmod.send(rec, stack_seeds, pilots, call=_gnss_call)
+                run_events.append({"t_wall": time.time(), "event": "gnss_seed.sent",
+                                   "seeds": gnss_sent, "ok": not why_gnss})
+                if why_gnss:
+                    infra.append(results.Infra("stack", why_gnss))
+                    gnss_sent = {}
         if not infra:
             wants = judgesmod.needed(config.project_settings(project).get("judges"))
             # issue 326: an unmanaged ego's stack pilot is none of the run's, but its vehicle
@@ -2419,6 +2440,20 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             world_seed_block = read_run_seed(rec, call=_seed_call)
         else:
             send_run_seed(rec, None, call=_seed_call)
+    # scensim #148: the seed each receiver logged at its spawn, the stack's pilots' and the
+    # run's own; a run that never initialized spawned no ego, so it has none to check
+    if ssv2 is not None and gnss_since is not None:
+        sent = dict(gnss_sent)
+        got = {e: gnssmod.applied(rec, e, gnss_since) for e in gnss_sent}
+        for p, entry in run_pilots:
+            seed = (entry.get("args") or {}).get(gnssmod.PARAM)
+            if seed is not None:
+                sent[p["entity"]] = seed
+                got[p["entity"]] = gnssmod.applied(rec, p["entity"], gnss_since, root=logs)
+        if sent:
+            gnss_block, why_gnss = gnssmod.block(sent, got)
+            if why_gnss:
+                infra.append(results.Infra("stack", why_gnss))
     # 092 K9: each knob profile's commanded and read-back values, from the gap trace's knob
     # lines; one the world did not follow within its tolerance makes it an error run
     profile_plan = (knob_block or {}).pop("_profile_plan", None)
@@ -2572,7 +2607,8 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         bound, notes = sampledmod.bind(spec.sample, rec, prov, pilots)
         (run_dir / sampledmod.RECORD_FILE).write_text(json.dumps(bound, indent=2) + "\n")
         sample_block = sampledmod.summary(spec.sample, bound)
-        applied, seed_notes = sampledmod.applied_seeds(spec.sample, pilots)
+        applied, seed_notes = sampledmod.applied_seeds(
+            spec.sample, pilots, gnss={e: v["applied"] for e, v in (gnss_block or {}).items()})
         sample_block["pilot_seeds"] = applied   # what each pilot ran with
         notes += seed_notes
         if notes:
@@ -2611,7 +2647,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
         commands=commands_block, faults=faults_block, debug=debug_options(pilots, project) or None,
-        world_seed=world_seed_block, leftovers=leftovers,
+        world_seed=world_seed_block, leftovers=leftovers, gnss_seeds=gnss_block,
         pose_source=pose_sources(pilots, project) or None,
         requirements=requirements_block(
             spec, run_dir, map_dir=stackmod.map_dir(project, rec["map"]) if rec.get("map")
