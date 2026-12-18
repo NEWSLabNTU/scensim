@@ -176,13 +176,17 @@ class RunResult:
     # issue 202, additive: each simple pilot's pose source, {entity: sensors | truth_debug};
     # absent from runs with no simple pilot
     pose_source: dict = None
+    # scensim #148, additive: each CARLA stack pilot's GNSS seed, {entity: {sent, applied}}:
+    # what the run set on its acb_bridge and what its receiver logged at the spawn;
+    # absent from runs that set none
+    gnss_seeds: dict = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
                   "commands", "debug", "requirements", "world_seed", "leftovers", "faults",
-                  "pose_source"):
+                  "pose_source", "gnss_seeds"):
             if d.get(k) is None:
                 d.pop(k)
         if d.get("faults"):
@@ -231,7 +235,7 @@ class RunResult:
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
         "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers",
-        "faults", "pose_source")
+        "faults", "pose_source", "gnss_seeds")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 

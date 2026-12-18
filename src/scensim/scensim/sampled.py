@@ -166,22 +166,37 @@ def car_of(rec: dict, pilots):
     return {"name": ego["vehicle"], "spec_hash": h}
 
 
-def applied_seeds(record, pilots):
+# the pilot kinds whose launch takes the run's seed and does nothing with it
+# (scensim_launch/launch/pilots: "the run's seed (unused)")
+SEEDLESS_KINDS = ("simple", "carla_basic", "autoware")
+
+
+def applied_seeds(record, pilots, gnss=None):
     """`({entity: seed}, notes)`: the seed each pilot ran with. A `lifetime: run` pilot gets
-    the record's; a stack pilot was started before the run, with the stack's seed (0 unless
-    its spec gives one), and the record's for it is not applied."""
+    the record's. A stack pilot was started before the run, with the stack's seed (0 unless
+    its spec gives one); the record's reaches it only through its GNSS receiver, set per run
+    (``gnss``: {entity: the seed the receiver took}, scensim #148). Otherwise the record's is
+    not applied, which a kind that uses no seed says as such."""
     want = (record.get("seeds") or {}).get("pilots") or {}
+    gnss = gnss or {}
     out, notes = {}, []
     for p in pilots:
         e = p.get("entity")
         if p.get("lifetime") == "run":
             out[e] = want.get(e)
             continue
+        if e in want and gnss.get(e) == want[e]:
+            out[e] = want[e]
+            continue
         have = p.get("seed", 0)
         out[e] = have
         if e in want and want[e] != have:
-            notes.append(f"pilot {e}: a stack pilot, its seed {want[e]} not applied; it ran "
-                         f"with the stack's ({have})")
+            if p.get("kind") in SEEDLESS_KINDS:
+                notes.append(f"pilot {e}: kind {p['kind']} uses no seed, and no GNSS took the "
+                             f"record's {want[e]}")
+            else:
+                notes.append(f"pilot {e}: a stack pilot, its seed {want[e]} not applied; it "
+                             f"ran with the stack's ({have})")
     return out, notes
 
 
