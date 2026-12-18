@@ -72,7 +72,10 @@ def send(rec, seeds: dict, pilots, call=_ros_call):
     pilot's acb_bridge, before SSv2 starts."""
     by_entity = {p["entity"]: p for p in pilots}
     for entity, seed in seeds.items():
-        out, err = call(rec, ["ros2", "param", "set", NODE, PARAM, str(seed)], by_entity[entity])
+        # --no-daemon: a ros2 daemon started here would outlive the call, in the run's
+        # process group (seen in the first live run, 2026-12-18)
+        out, err = call(rec, ["ros2", "param", "set", "--no-daemon", NODE, PARAM, str(seed)],
+                        by_entity[entity])
         if "Set parameter successful" not in out:
             said = (out.strip().splitlines() or [""])[-1]
             return seeds, (f"gnss seed: acb_bridge of pilot {entity} refused {PARAM} {seed} or "
