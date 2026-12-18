@@ -54,7 +54,8 @@ def test_the_seed_is_set_on_acb_bridge_in_the_pilots_domain():
     a = Acb()
     assert gnss_seed.send(REC, {"ego": 7}, REC["pilots"], call=a) == ({"ego": 7}, "")
     argv, domain = a.calls[0]
-    assert argv == ["ros2", "param", "set", "/acb_bridge", "gnss_noise_seed", "7"]
+    # --no-daemon: a daemon would outlive the call in the run's process group (live check)
+    assert argv == ["ros2", "param", "set", "--no-daemon", "/acb_bridge", "gnss_noise_seed", "7"]
     assert domain == 1
 
 
