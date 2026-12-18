@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>cs1_town01_simple</name>
+  <version>0.0.1</version>
+  <description>T9 claim C: K12's commanded-walker scenario on Town01 with the simple sensor pilot</description>
+  <maintainer email="jerry73204@gmail.com">aeon</maintainer>
+  <license>Apache-2.0</license>
+
+  <exec_depend>scensim</exec_depend>
+
+  <export>
+    <build_type>scensim_testbench</build_type>
+  </export>
+</package>
