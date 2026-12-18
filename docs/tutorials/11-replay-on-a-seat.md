@@ -111,6 +111,22 @@ truth_debug` (`pilots/aeb_truth.yaml`) reads the walker's true box from the trut
 instead. It is a debug pilot: its runs are marked `debug`, they never count as an evaluation,
 and a suite refuses it.
 
+The law counts an obstacle only once it is inside the ego's corridor, the car's width plus
+0.1 m, and does not predict anyone's motion. A walker crossing from the side therefore counts
+only when it steps in, which can already be too late to stop. In #346 B it stepped in at a time
+to collision of 0.63 s, so the brake latched at 0.66 s, and at 6 m/s^2 the car still met it
+(scensim #354). `predict: crossing` (off by default, so the law stays the batch's) also watches
+3 m beside the corridor up to 30 m ahead. It follows each side's nearest point over the last
+three sweeps in the map frame, and counts a point that moves toward the corridor at 0.3 m/s or
+more and would reach it before the car reaches it:
+
+```yaml
+aeb_ttc: {source: lidar, target_speed: $ego_speed, predict: crossing}
+```
+
+A parked car beside the lane does not move, so it does not count. The batch's search takes the
+same with `--aeb-predict crossing`. Both numbers are invented, as the law's own are.
+
 **Check**: `scensim testbench check .` passes and names nothing for the lidar pilot. With
 `pilots/aeb_truth.yaml` it notes `pilots.ego: aeb_ttc truth_debug is a debug pilot ...`.
 

@@ -1308,7 +1308,12 @@ The batch's ego reads its pose through its own sensors, the counterpart of the s
   - the batch search's `aeb_ttc` senses the walker through the car's lidar by default (#225,
     `scensim_batch.lidar`: seats' ray-cast lidar against the entities' boxes, then seats'
     `lidar_gap`); `--walker-source truth_debug`, the walker's true box, is
-    `aeb_ttc_truth_debug`;
+    `aeb_ttc_truth_debug`. `--aeb-predict crossing` (scensim #354) is seats' `predict:
+    crossing`: `CorridorGap(predict="crossing")` also casts 3 m beside the corridor and keeps
+    each side's nearest hit (`lidar.side_edges`), `pointmass.CrossingBatch` tracks it over three
+    steps in the map frame (on the truth, the walker's box), and an obstacle moving into the
+    corridor before the ego reaches it counts at its gap. The outcome's `system.pilot.kind`
+    names it, as `aeb_ttc (lidar, predict crossing)`;
   - the leadbrake task's lead terms (gap, closing speed, the lead's acceleration) come from the
     car's lidar and a lead tracker by default (#227, `LB.SensedLead`): #225's `CorridorGap`
     gives the gap, and `scensim_batch.tracker.LeadTracker`, an alpha-beta-gamma tracker (the

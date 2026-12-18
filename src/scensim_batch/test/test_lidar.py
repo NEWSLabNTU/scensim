@@ -277,3 +277,52 @@ class AebTtcOnTheLidar(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(torch is None, "torch is not importable here")
+class AebTtcPredictCrossing(unittest.TestCase):
+    """scensim #354: AebTtc(predict="crossing") brakes for a walker beside the corridor that is
+    walking into it in time, on the lidar's side points and on the truth alike, before the walker
+    is in the corridor; without it, not yet. A parked car beside the lane does not count."""
+
+    def setUp(self):
+        from scensim_batch import lidar as L
+        from scensim_batch import pointmass as P
+        self.L, self.P = L, P
+        self.spec = L.LidarSpec.from_vehicle(MODEL3, "top")
+
+    def drive(self, predict, lidar, walker_vy=1.4, steps=12):
+        from types import SimpleNamespace as NS
+        run = _run([EGO_ENT, WALKER_ENT, CAR_ENT])
+        run.ctx = NS(t=torch.zeros(1, dtype=torch.float64))
+        gap = (self.L.CorridorGap(run, self.spec, dtype=torch.float64, predict=predict)
+               if lidar else None)
+        aeb = self.P.AebTtc(run, 1, gap=gap, predict=predict)
+        half = 2.06 / 2 + 0.1
+        a = None
+        for k in range(steps):
+            t = 0.05 * k
+            run.ctx.t = torch.full((1,), t, dtype=torch.float64)
+            # the ego at 8.3 m/s; the walker 20 m ahead, its near edge 1.0 m beside the corridor
+            # at t 0, walking toward it (in the corridor from step 14 on); a parked car 4.5 m to
+            # the left, 12 m ahead
+            wy = -(half + 1.0 + 0.3) + walker_vy * t
+            a = aeb(_obs([8.3 * t, 20.0, 12.0], [0.0, wy, 4.5], [0.0, math.pi / 2, 0.0],
+                         vs=[8.3, abs(walker_vy), 0.0]))
+        return float(a["acceleration"][0])
+
+    def test_it_brakes_before_the_walker_is_in_the_corridor(self):
+        for lidar in (True, False):
+            with self.subTest(lidar=lidar):
+                self.assertEqual(self.drive("crossing", lidar), -self.P.DECEL)
+                self.assertEqual(self.drive(None, lidar), 0.0)
+
+    def test_a_walker_standing_beside_the_corridor_does_not_count(self):
+        for lidar in (True, False):
+            with self.subTest(lidar=lidar):
+                self.assertEqual(self.drive("crossing", lidar, walker_vy=0.0), 0.0)
+
+    def test_the_lidar_needs_predict_too(self):
+        run = _run([EGO_ENT, WALKER_ENT])
+        with self.assertRaisesRegex(ValueError, "CorridorGap needs"):
+            self.P.AebTtc(run, 1, gap=self.L.CorridorGap(run, self.spec), predict="crossing")

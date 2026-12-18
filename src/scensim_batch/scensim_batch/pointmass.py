@@ -18,6 +18,9 @@ and `aeb_ttc`, the invented emergency-braking ego K11c's search runs against.
   system's. The poses it reads are the entities' (the batch's own state, issue 130's frame),
   the ego's unless it is given another (`ego_pose`: its sensors', issue 204). The walker's is
   always the truth: a debug pilot, `aeb_ttc (truth_debug)`, until issue 225.
+  `predict="crossing"` (scensim #354, opt-in) is seats' aeb_ttc `predict: crossing`: an
+  obstacle beside the corridor moving into it in time counts too (`CrossingBatch`), from the
+  lidar's side points or, on the truth, the walker's box.
 """
 import math
 
@@ -27,6 +30,9 @@ from sim_vehicle_ecu.calibration import G
 
 RADIUS, MASS = 0.35, 1800.0       # the point mass's wheel radius (m) and mass (kg)
 TTC, DECEL = 1.5, 6.0             # aeb_ttc's threshold (s) and braking (m/s^2): invented
+# predict: crossing (scensim #354), aeb_ttc.py's: invented
+CORRIDOR_MARGIN, ZONE = 0.1, 3.0  # m beside the ego's width; m beside that, watched
+VLAT_MIN, TRACK_N, TRACK_JUMP = 0.3, 3, 0.5   # m/s toward the corridor; sweeps; m
 # the driven rear axle's static share of the load: 1 - the Model 3 RWD spec's com_front_fraction
 # (sim_vehicle_spec vehicles/tesla_model3.yaml, 0.47; drive_axle rear, one rear motor)
 REAR_SHARE = 1.0 - 0.47
@@ -138,6 +144,83 @@ def ttc(ego, walker, v):
     return out
 
 
+class CrossingBatch:
+    """aeb_ttc.Crossing per slot: each side's nearest-edge point over the last TRACK_N steps in
+    the map frame, and the time to collision of one moving into the corridor in time."""
+
+    def __init__(self, n):
+        self.n = int(n)
+        self.hist = np.zeros((self.n, 2, TRACK_N, 3))   # (t, map x, map y), oldest first
+        self.count = np.zeros((self.n, 2), int)
+        self.last = np.full((self.n, 2, 2), math.inf)    # (d, gap)
+
+    def reset(self, mask=None):
+        mask = np.ones(self.n, bool) if mask is None else np.asarray(mask, bool)
+        self.count[mask] = 0
+        self.last[mask] = math.inf
+
+    def update(self, t, edges, pose):
+        """`t` [N] the step's time, `edges` (d, gap, bx, by) [N, 2] each (inf: none),
+        `pose` (x, y, yaw) [N] each: base_link in the map frame."""
+        d, gap, bx, by = (np.asarray(a, float) for a in edges)
+        px, py, yaw = (np.asarray(a, float)[:, None] for a in pose)
+        c, s = np.cos(yaw), np.sin(yaw)
+        mx, my = px + bx * c - by * s, py + bx * s + by * c
+        none = ~np.isfinite(d)
+        prev = self.hist[:, :, -1, 1:]
+        jump = (self.count > 0) & (np.hypot(mx - prev[..., 0], my - prev[..., 1]) > TRACK_JUMP)
+        self.count[none | jump] = 0
+        self.hist = np.roll(self.hist, -1, axis=2)
+        tt = np.broadcast_to(np.asarray(t, float)[:, None], d.shape)
+        self.hist[:, :, -1] = np.stack([tt, np.where(none, 0.0, mx), np.where(none, 0.0, my)], -1)
+        self.count = np.where(none, 0, np.minimum(self.count + 1, TRACK_N))
+        self.last = np.stack([d, gap], -1)
+
+    def ttc(self, pose, v):
+        """[N]: the smallest time to reach a side's point moving into the corridor in time."""
+        v = np.asarray(v, float)[:, None]
+        yaw = np.asarray(pose[2], float)[:, None]
+        h = self.hist
+        dt = h[:, :, -1, 0] - h[:, :, 0, 0]
+        ok = (self.count >= TRACK_N) & (dt > 0) & (v > 1e-9)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            vx = (h[:, :, -1, 1] - h[:, :, 0, 1]) / dt
+            vy = (h[:, :, -1, 2] - h[:, :, 0, 2]) / dt
+            side = np.array([1.0, -1.0])[None, :]
+            vlat = -side * (-vx * np.sin(yaw) + vy * np.cos(yaw))
+            d, gap = self.last[..., 0], self.last[..., 1]
+            t_reach = gap / v
+            hit = ok & (vlat >= VLAT_MIN) & (d / vlat <= t_reach)
+        return np.where(hit, t_reach, math.inf).min(axis=1)
+
+
+def walker_edges(ego, walker):
+    """The truth's side_edges: the walker's box as the one obstacle, (d, gap, bx, by) [N, 2]
+    (inf where it is not beside the corridor within ZONE, or not ahead). `ego`, `walker` as
+    ttc's."""
+    ex, ey, eyaw, ecx, el, ew = ego
+    wx, wy, wyaw, wcx, wl, ww = walker
+    hx, hy = np.cos(eyaw), np.sin(eyaw)
+    cx_w, cy_w = wx + wcx * np.cos(wyaw), wy + wcx * np.sin(wyaw)
+    dx, dy = cx_w - ex, cy_w - ey                       # from base_link
+    bx, by = dx * hx + dy * hy, -dx * hy + dy * hx
+    rel = wyaw - eyaw
+    w_along = np.abs(wl / 2 * np.cos(rel)) + np.abs(ww / 2 * np.sin(rel))
+    w_across = np.abs(wl / 2 * np.sin(rel)) + np.abs(ww / 2 * np.cos(rel))
+    half = ew / 2 + CORRIDOR_MARGIN
+    gap = bx - w_along - (ecx + el / 2)
+    n = len(ex)
+    out = [np.full((n, 2), math.inf) for _ in range(2)] + [np.zeros((n, 2)) for _ in range(2)]
+    for k, side in enumerate((1.0, -1.0)):
+        d = side * by - w_across - half
+        m = (d > 0) & (d <= ZONE) & (gap > 0)
+        out[0][:, k] = np.where(m, d, math.inf)
+        out[1][:, k] = np.where(m, gap, math.inf)
+        out[2][:, k] = bx
+        out[3][:, k] = by - side * w_across             # the box's near edge
+    return tuple(out)
+
+
 class AebTtc:
     """aeb_ttc over a BatchRun's observation: one acceleration per slot a step."""
 
@@ -146,7 +229,8 @@ class AebTtc:
     # (obs["sensor_ok"]["top"] False) it keeps its last decision and starts no new one
     sensors = ("top",)
 
-    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL, ego_pose=None, gap=None):
+    def __init__(self, run, walker, ttc_s=TTC, decel=DECEL, ego_pose=None, gap=None,
+                 predict=None):
         from .faults import check_policy
         check_policy(run, self.name, self.sensors)
         c = run.c
@@ -162,10 +246,21 @@ class AebTtc:
         self.ebox = (e.cx, e.length, e.width)
         self.wbox = (w.cx, w.length, w.width)
         self.braking = np.zeros(c.n, bool)
+        # scensim #354: predict "crossing", seats' aeb_ttc predict: crossing; a lidar gap source
+        # must be cast with it (CorridorGap(predict="crossing")) to give the side points
+        if predict not in (None, "crossing"):
+            raise ValueError(f"aeb_ttc predict {predict!r}: crossing, or None")
+        if predict is not None and gap is not None and getattr(gap, "predict", None) != predict:
+            raise ValueError("aeb_ttc predict crossing on the lidar: its CorridorGap needs "
+                             "predict='crossing' too")
+        self.predict = predict
+        self.crossing = CrossingBatch(c.n) if predict else None
 
     def reset(self, mask=None):
         mask = np.ones(len(self.braking), bool) if mask is None else np.asarray(mask, bool)
         self.braking[mask] = False
+        if self.crossing is not None:
+            self.crossing.reset(mask)
 
     def __call__(self, obs):
         col = lambda k, i: obs[k][:, i].detach().cpu().numpy().astype(float)   # noqa: E731
@@ -186,6 +281,19 @@ class AebTtc:
             walker = (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
                       *(np.full(n, float(b)) for b in self.wbox))
             t = ttc(ego, walker, v)
+        if self.crossing is not None:
+            if self.gap is not None:
+                edges = self.gap.edges
+            else:
+                edges = walker_edges(
+                    (ex, ey, eyaw, *(np.full(n, float(b)) for b in self.ebox)),
+                    (col("x", self.walker), col("y", self.walker), col("yaw", self.walker),
+                     *(np.full(n, float(b)) for b in self.wbox)))
+            now = self.run.ctx.t
+            now = (now.detach().cpu().numpy().astype(float) if hasattr(now, "detach")
+                   else np.full(n, float(now)))
+            self.crossing.update(now, edges, (ex, ey, eyaw))
+            t = np.minimum(t, self.crossing.ttc((ex, ey, eyaw), v))
         ok = (obs.get("sensor_ok") or {}).get("top")
         seen = (np.ones(n, bool) if ok is None
                 else np.asarray(ok.detach().cpu().numpy() if hasattr(ok, "detach") else ok,

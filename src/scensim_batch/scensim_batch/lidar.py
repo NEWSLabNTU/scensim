@@ -13,7 +13,8 @@ entities' boxes and the ground, so a batch policy brakes on the evidence seats' 
   ground (z = 0, as seats' lidar_gap assumes). The points come back in the SENSOR frame, as a
   seats cloud does; a pilot moves them into base_link by the fixed mount (`to_base_link`), and
   into the world, if it needs that, by its own sensed pose (#204), never the true one.
-- `corridor_gap`: lidar_gap in torch, per slot.
+- `corridor_gap`: lidar_gap in torch, per slot; `side_edges`: aeb_ttc.side_edges in torch, per
+  slot (predict: crossing, scensim #354).
 
 The sensor knows no walker: a box is a box (a lead car is one more, #227). Seats' lidar has no
 noise and no dropoff, so by default neither has this; `range_sigma_m`, `dropout_p` (per point)
@@ -32,6 +33,7 @@ import torch
 
 CORRIDOR_MARGIN = 0.1      # m: aeb_ttc.CORRIDOR_MARGIN
 GROUND_BAND = 0.2          # m: aeb_ttc.GROUND_BAND
+ZONE, REACH = 3.0, 30.0    # m: aeb_ttc.ZONE, aeb_ttc.REACH (predict: crossing)
 STREAM = 0x6C696461        # "lida": the noise stream's id, mixed into each slot's seed
 
 
@@ -89,6 +91,28 @@ def corridor_gap(points, hit, cx, length, width, height, margin=CORRIDOR_MARGIN,
     m = hit & (x > front) & (y.abs() <= half) & (z >= band) & (z <= height)
     inf = torch.full_like(x, math.inf)
     return torch.where(m, x - front, inf).min(dim=-1).values
+
+
+def side_edges(points, hit, cx, length, width, height, margin=CORRIDOR_MARGIN,
+               band=GROUND_BAND, zone=ZONE, reach=REACH):
+    """aeb_ttc.side_edges per slot: for the left (column 0) and right (column 1) side, the hit
+    beside the corridor nearest its edge within `zone` of it and `reach` ahead: (d, gap, x, y)
+    as [N, 2] each, d and gap inf where a side has none. `points` [N, R, 3] in base_link."""
+    front = cx + length / 2
+    half = width / 2 + margin
+    x, y, z = points[..., 0], points[..., 1], points[..., 2]
+    base = hit & (x > front) & (x - front <= reach) & (z >= band) & (z <= height)
+    out = []
+    for side in (1.0, -1.0):
+        d = side * y - half
+        m = base & (d > 0) & (d <= zone)
+        dm = torch.where(m, d, torch.full_like(d, math.inf))
+        dv, i = dm.min(dim=-1)
+        g = lambda t: t.gather(-1, i[:, None])[:, 0]   # noqa: E731
+        none = torch.isinf(dv)
+        gap = torch.where(none, torch.full_like(dv, math.inf), g(x) - front)
+        out.append((dv, gap, g(x), g(y)))
+    return tuple(torch.stack([a[k] for a in out], -1) for k in range(4))
 
 
 class Lidar:
@@ -224,11 +248,20 @@ class CorridorGap:
     the lidar topic and the truth, GPU1's queue) and a test pinning it. Until then the sweep
     sees the observation's own frame."""
 
-    def __init__(self, run, spec, dtype=torch.float32, device="cpu", seeds=None, **noise):
+    def __init__(self, run, spec, dtype=torch.float32, device="cpu", seeds=None, predict=None,
+                 **noise):
+        """`predict` "crossing" (scensim #354): also casts the rays beside the corridor (ZONE
+        each side) and keeps each sweep's side_edges in `edges` (numpy (d, gap, x, y), [N, 2]
+        each) for AebTtc's crossing tracker."""
         c = run.c
         self.ego = run.ego
         e = c.entities[self.ego]
         self.corridor = (float(e.cx), float(e.length), float(e.width), float(e.height))
+        if predict not in (None, "crossing"):
+            raise ValueError(f"predict {predict!r}: crossing, or None")
+        self.predict, self.edges = predict, None
+        cast = self.corridor if predict is None else (
+            self.corridor[0], self.corridor[1], self.corridor[2] + 2 * ZONE, self.corridor[3])
         self.others = [i for i in range(len(c.entities)) if i != self.ego]
         self.dims = torch.tensor([[float(getattr(c.entities[i], "cx", 0.0)),
                                    float(getattr(c.entities[i], "cy", 0.0)),
@@ -237,7 +270,7 @@ class CorridorGap:
                                  dtype=dtype)
         self.spec = spec
         self.lidar = Lidar(spec, c.n, dtype=dtype, device=device, seeds=seeds,
-                           corridor=self.corridor, **noise)
+                           corridor=cast, **noise)
 
     def reset(self, mask=None):
         self.lidar.reset(None if mask is None else torch.as_tensor(mask, dtype=torch.bool))
@@ -252,5 +285,9 @@ class CorridorGap:
         d = self.dims.to(device=dev).expand(n, len(o), 5)
         boxes = torch.cat([torch.stack([x[:, o], y[:, o], yaw[:, o]], -1), d], -1)
         pts, hit = self.lidar.sweep(ego, boxes, torch.ones(n, len(o), dtype=torch.bool))
-        gap = corridor_gap(to_base_link(pts, self.spec.mount), hit, *self.corridor)
+        pb = to_base_link(pts, self.spec.mount)
+        gap = corridor_gap(pb, hit, *self.corridor)
+        if self.predict is not None:
+            self.edges = tuple(t.detach().cpu().numpy().astype(float)
+                               for t in side_edges(pb, hit, *self.corridor))
         return gap.detach().cpu().numpy().astype(float)

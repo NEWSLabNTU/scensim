@@ -102,7 +102,8 @@ The rules in full, with what fails and how: [What a scenario may use](scenarios.
   curves to the goal, and stops there; it does not stop for traffic lights, vehicles or
   pedestrians, and does not yield to a pedestrian crossing its path (issue 346). Only the
   optional `aeb_ttc` block of its config reacts to anything ahead, braking on the time to
-  collision from the car's lidar. It localizes from the car's GNSS, heading and velocity
+  collision from the car's lidar (with `predict: crossing`, also for an obstacle walking into
+  its corridor, issue 354). It localizes from the car's GNSS, heading and velocity
   report (issue 202), changes lanes only where the route cannot keep its lane, and never
   reverses.
 - **A fixed story start needs a pilot in lockstep.** Only the `simple` pilot with

@@ -22,6 +22,14 @@ a standard system's. This module is that law, with the same numbers, in pure Pyt
   reaches the record's pose (the replay's `--pre-roll` moves the ego's start back by it, since
   a seat spawns every car at rest: issue 175, the spawn velocity an open item).
 
+`predict: crossing` (scensim #354, opt-in; off, the law is the batch's as above) adds what the
+corridor alone cannot see: an obstacle beside the corridor that is moving into it. Per side, the
+lidar point nearest the corridor's edge within `ZONE` of it and `REACH` ahead (`side_edges`) is
+tracked in the map frame over the last sweeps (`Crossing`); one moving toward the corridor at
+`VLAT_MIN` or more, whose entry time is within the ego's time to reach it, counts at its gap, so
+the latch can close at TTC 1.5 s before the walker steps in. A parked car beside the road does
+not move, and is not counted. INVENTED numbers, as the law's.
+
 A truth source (the walker's box from `/scensim/truth/entities`, the batch's own input) is the
 debug variant, named `aeb_ttc (truth_debug)` everywhere it appears; it isolates the world and
 the car from perception and is refused in an evaluation suite.
@@ -35,6 +43,14 @@ KP = 2.0                      # (m/s^2) per (m/s): the speed hold's gain
 CORRIDOR_MARGIN = 0.1         # m beside the ego's width on each side
 GROUND_BAND = 0.2             # m: points below this over the ego's ground plane are ground
 PRE_ROLL_MARGIN = 15.0        # m: past v^2 / (2 ACCEL_MAX), for the hold to settle within 0.05
+# predict: crossing (scensim #354): invented
+PREDICTS = ("crossing",)
+ZONE = 3.0                    # m beside the corridor's edge (each side) that is watched
+REACH = 30.0                  # m ahead of the front bumper that is watched
+VLAT_MIN = 0.3                # m/s toward the corridor: slower is not crossing (a parked car)
+TRACK_N = 3                   # sweeps a side's track needs before it counts (0.1 s at 20 Hz)
+TRACK_WINDOW = 0.35           # s: the track's span; older samples are dropped
+TRACK_JUMP = 0.5              # m: a nearest point that moves more between sweeps is another object
 
 
 def ttc(ego, walker, v):
@@ -117,6 +133,90 @@ def ttc_from_gap(gap, v):
     return gap / v if v > 1e-9 else math.inf
 
 
+def side_edges(points, cx, length, width, height, margin=CORRIDOR_MARGIN, band=GROUND_BAND,
+               zone=ZONE, reach=REACH):
+    """Per side (+1 left, -1 right), the point beside the corridor nearest its edge: (d, gap, x,
+    y), `d` its distance (m) from the corridor's edge, `gap` its along-distance from the front
+    bumper, (x, y) the point in base_link; a side with no point within `zone` of the edge and
+    `reach` ahead, between the ground band and the roof, is absent. `points` as lidar_gap's."""
+    import numpy as np
+    p = np.asarray(points, dtype=float).reshape(-1, 3)
+    front = cx + length / 2
+    half = width / 2 + margin
+    x, y, z = p[:, 0], p[:, 1], p[:, 2]
+    base = (x > front) & (x - front <= reach) & (z >= band) & (z <= height)
+    out = {}
+    for side in (1, -1):
+        d = side * y - half
+        m = base & (d > 0) & (d <= zone)
+        if m.any():
+            i = int(np.flatnonzero(m)[np.argmin(d[m])])
+            out[side] = (float(d[i]), float(x[i] - front), float(x[i]), float(y[i]))
+    return out
+
+
+class Crossing:
+    """predict: crossing's tracker: per side, the nearest-edge point (side_edges') over the last
+    sweeps, in the map frame (so the ego's own turning does not look like a crossing), and the
+    time to collision it implies."""
+
+    def __init__(self):
+        self.tracks = {1: [], -1: []}   # side -> [(t, map x, map y)]
+        self.last = {}                  # side -> (d, gap) of the latest sweep
+        self.stamp = None
+
+    def reset(self):
+        self.__init__()
+
+    def update(self, stamp, edges, pose):
+        """One sweep: `stamp` (s) its time (a sweep already seen is ignored), `edges`
+        side_edges', `pose` (x, y, yaw) of base_link in the map frame."""
+        if stamp is not None and stamp == self.stamp:
+            return
+        self.stamp = stamp
+        px, py, yaw = pose
+        c, s = math.cos(yaw), math.sin(yaw)
+        for side in (1, -1):
+            e = edges.get(side)
+            tr = self.tracks[side]
+            if e is None:
+                tr.clear()
+                self.last.pop(side, None)
+                continue
+            d, gap, bx, by = e
+            mx, my = px + bx * c - by * s, py + bx * s + by * c
+            if tr and math.hypot(mx - tr[-1][1], my - tr[-1][2]) > TRACK_JUMP:
+                tr.clear()
+            tr.append((stamp, mx, my))
+            while tr and stamp - tr[0][0] > TRACK_WINDOW:
+                tr.pop(0)
+            self.last[side] = (d, gap)
+
+    def ttc(self, pose, v):
+        """(ttc, gap): the smallest time to reach a side's point that is moving into the corridor
+        in time, (inf, None) for none."""
+        best = (math.inf, None)
+        if v <= 1e-9:
+            return best
+        yaw = pose[2]
+        for side, tr in self.tracks.items():
+            if len(tr) < TRACK_N or side not in self.last:
+                continue
+            dt = tr[-1][0] - tr[0][0]
+            if dt <= 0:
+                continue
+            vx, vy = (tr[-1][1] - tr[0][1]) / dt, (tr[-1][2] - tr[0][2]) / dt
+            # toward the corridor: against the side's lateral axis in the map frame
+            vlat = -side * (-vx * math.sin(yaw) + vy * math.cos(yaw))
+            d, gap = self.last[side]
+            if vlat < VLAT_MIN:
+                continue
+            t_reach = gap / v
+            if d / vlat <= t_reach and t_reach < best[0]:
+                best = (t_reach, gap)
+        return best
+
+
 class Law:
     """The longitudinal law: hold `target`, then the brake latched below TTC."""
 
@@ -188,6 +288,15 @@ class Mode:
         if self.truth_domain is not None and self.source != "truth_debug":
             raise ValueError(f"aeb_ttc truth_domain is for source truth_debug only (a debug "
                              f"pilot), not {self.source}")
+        self.predict = cfg.get("predict")
+        if self.predict is not None and self.predict not in PREDICTS:
+            raise ValueError(f"aeb_ttc predict {self.predict!r}: crossing, or leave it out")
+        if self.predict is not None and self.source != "lidar":
+            raise ValueError(f"aeb_ttc predict {self.predict} is built for source lidar only, "
+                             f"not {self.source}")
+        if self.predict is not None:
+            self.label = f"aeb_ttc ({self.source}, predict {self.predict})"
+        self.crossing = Crossing() if self.predict == "crossing" else None
         self.target_spec = cfg.get("target_speed", "$ego_speed")
         self.ttc_s = float(cfg.get("ttc_s", TTC))
         self.decel = float(cfg.get("decel", DECEL))
@@ -232,6 +341,21 @@ class Mode:
     def reset(self, parameters, run_dir=None):
         self.law = Law(self.target(parameters, run_dir), self.ttc_s, self.decel)
         self.events = []
+        if self.crossing is not None:
+            self.crossing.reset()
+
+    def lidar_ttc(self, points, stamp, pose, v):
+        """The lidar source's (ttc, gap): the corridor's nearest point (lidar_gap's), and with
+        predict: crossing the sides' crossing points too, whichever comes first. `points` in
+        base_link, `stamp` the sweep's time, `pose` base_link's (x, y, yaw) in the map frame."""
+        gap = lidar_gap(points, *self.box)
+        best = (ttc_from_gap(gap, v), gap)
+        if self.crossing is not None and pose is not None:
+            self.crossing.update(stamp, side_edges(points, *self.box), pose)
+            t, g = self.crossing.ttc(pose, v)
+            if t < best[0]:
+                best = (t, g)
+        return best
 
     def accel(self, now, v, ttc_now, gap=None):
         """The commanded acceleration for the source's time to collision (s, inf: nothing in

@@ -467,7 +467,8 @@ def _descriptor(text):
 
 # `search run`'s options for --on batch (scensim_batch.search_exec), refused on seats
 BATCH_OPTIONS = ("world", "anchors", "steps", "step_time", "walker", "margin_k", "ttc_length",
-                 "corridor", "truth", "walker_source", "pose_source", "record", "out")
+                 "corridor", "truth", "walker_source", "pose_source", "aeb_predict", "record",
+                 "out")
 
 
 def main(argv=None, out=None) -> int:
@@ -515,6 +516,10 @@ def main(argv=None, out=None) -> int:
     b.add_argument("--walker-source", choices=("lidar", "truth_debug"),
                    help="issue 225: what aeb_ttc brakes on: the car's lidar (default) or "
                         "truth_debug (the walker's true box; purpose: debug only)")
+    b.add_argument("--aeb-predict", choices=("crossing",),
+                   help="scensim #354: aeb_ttc also counts an obstacle beside the corridor "
+                        "moving into it in time (seats' aeb_ttc predict: crossing); default "
+                        "off, the batch's law")
     b.add_argument("--pose-source", choices=("sensors", "truth_debug"),
                    help="issue 204: the ego's pose: its sensors (default) or truth_debug (the "
                         "true pose; purpose: debug only)")
