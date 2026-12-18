@@ -2481,10 +2481,14 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         junit if junit.is_file() else None, infra,
         hint="" if junit.is_file() else results.ssv2_hint(logs / "scenario"))
     box = None
-    if junit.is_file() and judgesmod.box_gap_wanted(
-            config.project_settings(project).get("attachments")):
-        # issue 206: a commanded entity reports no contact impulse; the boxes judge it
-        box = judgesmod.box_gap(run_dir)
+    attachments = config.project_settings(project).get("attachments")
+    unseen = judgesmod.not_observed(run_dir) if junit.is_file() else []
+    if junit.is_file() and judgesmod.box_gap_wanted(attachments, unseen):
+        # issue 206: a commanded entity reports no contact impulse; the boxes judge it. Issue
+        # 345: so does any entity physical_verdict names not observed (a pedestrian posed with
+        # physics off); in a run that commands nothing, those alone
+        box = judgesmod.box_gap(
+            run_dir, None if judgesmod.box_gap_wanted(attachments) else unseen)
         run_events.append({"t_wall": time.time(), "event": "box_gap.judged",
                            "verdict": box["verdict"]})
         if box["verdict"] == results.FAILED and verdict == results.PASSED:
@@ -2736,6 +2740,8 @@ def line(result: results.RunResult, run_dir: Path, expect=None) -> str:
     why = f"  {result.reason}" if result.reason else ""
     warn = judgesmod.contact_warning(run_dir)
     why += f"  {warn}" if warn else ""
+    note = judgesmod.contact_note(run_dir)   # issue 345: which judge decided, any disagreement
+    why += f"  {note}" if note else ""
     judged = judgesmod.summary(run_dir)
     jud = ("  judges: " + " ".join(f"{k}={v}" for k, v in judged.items())) if judged else ""
     # issue 195: last, so a reader of the first fields (verdict, run, directory) is not misled

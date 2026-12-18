@@ -35,6 +35,15 @@ Entities whose CARLA body is outside tolerance of their declared box (roadmap 02
 length or width, 0.5 m in height) are listed in the testcase's system-out. Information,
 not a verdict: a contact that matters already fails the testcase.
 
+Some entities CARLA cannot report a contact with at all (issue 345): a pedestrian posed with
+physics off -- commanded on the tick gate (092 K12, role `model` in the gap trace) or kinematic
+(`npc_motion: kinematic`, or a `kinematic` flag) -- has no collider the ego's collision sensor
+can meet. With the run's gap trace (`--gap-trace DIR`, default `<run dir>/gap_trace/` as a
+scensim judge) they are named "not observed" on the message's line and in system-out, and as
+the testcase's property `not_observed` (comma-separated); box_gap judges them. A physics-off
+vehicle or prop keeps a kinematic collider, so it stays observed. A failure also names the
+actors it failed on as the property `contacted`. Without a trace the testcase is as before.
+
 Exit status: 0 if the added testcase passed, 1 if not, 2 on a usage error.
 """
 
@@ -57,6 +66,9 @@ HEADS = 3   # contacts named on the message's first line
 EXPECTED_PARAM = "csbExpectedContacts"
 STATIC = "static"
 WHEEL_ON_ROCK = "wheel_on_rock:"   # the Isaac world's other_type for one (issue 203)
+NOT_OBSERVED = "not_observed"   # the testcase's property: entities CARLA cannot report (issue 345)
+CONTACTED = "contacted"         # the testcase's property: the actors a failure names
+JUDGED_BY = "box_gap"           # who judges a not-observed entity (scensim.judges, issue 206)
 
 
 def _run_suite():
@@ -163,12 +175,82 @@ def scenario_has_ego(scenario: Path) -> bool:
 
 
 # ---------------------------------------------------------------------------------------
+# What CARLA cannot observe (issue 345)
+# ---------------------------------------------------------------------------------------
+
+
+def not_observed(trace_dir: Path) -> List[Tuple[str, str]]:
+    """[(name, why)], sorted: the run's pedestrians posed with physics off, which CARLA reports
+    no contact with -- commanded (role `model`, 092 K12), or kinematic (the episode's
+    `npc_motion: kinematic`, or a `kinematic` flag on a frame). Read from the gap trace's
+    episode, entity and frame lines only, leniently: a trace this cannot read names nothing
+    (stderr says why), since the verdict never rests on it. [] without a trace."""
+    found = {}
+    files = sorted(Path(trace_dir).glob("*.jsonl")) if Path(trace_dir).is_dir() else []
+    for path in files:
+        kinematic_episode = False
+        pedestrians = {}
+        try:
+            with open(path) as fh:
+                for raw in fh:
+                    if not raw.strip():
+                        continue
+                    o = json.loads(raw)
+                    t = o.get("type")
+                    if t == "episode":
+                        kinematic_episode = o.get("npc_motion") == "kinematic"
+                    elif t == "entity" and o.get("kind") == "pedestrian":
+                        pedestrians[o.get("name")] = o.get("role")
+                        if o.get("role") == "model":
+                            found.setdefault(o.get("name"), "commanded, posed with physics off")
+                        elif kinematic_episode and o.get("role") == "scenario":
+                            found.setdefault(o.get("name"),
+                                             "physics off (npc_motion kinematic)")
+                    elif t == "frame":
+                        for name, s in (o.get("entities") or {}).items():
+                            if (name in pedestrians and isinstance(s, dict)
+                                    and "kinematic" in (s.get("flags") or ())):
+                                found.setdefault(name, "physics off (kinematic fallback)")
+        except (OSError, ValueError, AttributeError) as e:
+            print(f"[physical_verdict] could not read {path} for unobserved entities ({e})",
+                  file=sys.stderr)
+    return sorted((n, w) for n, w in found.items() if n)
+
+
+def not_observed_text(entities: List[Tuple[str, str]]) -> str:
+    """The message's words for them, "" for none."""
+    if not entities:
+        return ""
+    names = ", ".join(f"'{n}' (pedestrian; {w})" for n, w in entities)
+    them = "it" if len(entities) == 1 else "them"
+    return f"not observed: {names}: the world reports no contact with {them}; {JUDGED_BY} judges {them}"
+
+
+# ---------------------------------------------------------------------------------------
 # The verdict
 # ---------------------------------------------------------------------------------------
 
 
 def _clock(unix: float) -> str:
     return datetime.datetime.fromtimestamp(unix, datetime.timezone.utc).strftime("%H:%M:%SZ")
+
+
+def _undeclared(c: dict, expected: Set[str], min_impulse: float) -> bool:
+    """Whether a contact fails the run: not declared, and for the static world, above the
+    floor -- the floor is the static world's alone (issue 189): a soil mesh the ego rests on, a
+    rock it grazes; an actor touch fails at any impulse, a slow brush included."""
+    is_static = bool(c.get("static"))
+    if (STATIC if is_static else c.get("name")) in expected:
+        return False
+    return not (is_static and c.get("max_impulse", 0.0) < min_impulse)
+
+
+def contacted(reports: List[dict], expected: Set[str] = frozenset(),
+              min_impulse: float = 0.0) -> List[str]:
+    """The named actors an undeclared contact was with, sorted (the static world is not one)."""
+    return sorted({c["name"] for r in reports for c in r.get("contacts", [])
+                   if not c.get("static") and c.get("name")
+                   and _undeclared(c, expected, min_impulse)})
 
 
 def judge(reports: List[dict], expected: Set[str] = frozenset(), min_impulse: float = 0.0,
@@ -184,14 +266,10 @@ def judge(reports: List[dict], expected: Set[str] = frozenset(), min_impulse: fl
     for i, r in enumerate(reports, 1):
         where = f"run {i}/{len(reports)} (ego '{r.get('ego')}' spawned {_clock(r.get('start_unix', 0))})"
         for c in r.get("contacts", []):
+            if not _undeclared(c, expected, min_impulse):
+                continue
             is_static = bool(c.get("static"))
             name = c.get("name")
-            if (STATIC if is_static else name) in expected:
-                continue
-            # the floor is the static world's alone (issue 189): a soil mesh the ego rests on, a
-            # rock it grazes; an actor touch fails at any impulse, a slow brush included
-            if is_static and c.get("max_impulse", 0.0) < min_impulse:
-                continue
             if is_static and str(c.get("type") or "").startswith(WHEEL_ON_ROCK):
                 # Isaac's wheel standing on a rock (issue 203): the suspension's ground, sent
                 # as a static contact; judged as one, named as what it was
@@ -250,10 +328,11 @@ def classname_of(junit_root: ET.Element) -> str:
 
 
 def apply_to_junit(junit: Path, kind: str, type_: str, message: str,
-                   notes: List[str] = ()) -> None:
+                   notes: List[str] = (), properties: Optional[dict] = None) -> None:
     """Add (or replace) the carla_contact testcase in the file's first testsuite and keep
     the counts on testsuite and testsuites right. SSv2's testcases are left alone. `notes`
-    go to system-out, after the message on a pass."""
+    go to system-out, after the message on a pass; `properties` (name: value, the empty ones
+    left out) to the testcase's <properties>."""
     tree = ET.parse(junit)
     root = tree.getroot()
     suite = root.find("testsuite") if root.tag == "testsuites" else root
@@ -263,6 +342,11 @@ def apply_to_junit(junit: Path, kind: str, type_: str, message: str,
         if old.get("name") == TESTCASE:
             suite.remove(old)
     tc = ET.SubElement(suite, "testcase", name=TESTCASE)
+    props = {k: v for k, v in (properties or {}).items() if v}
+    if props:
+        pe = ET.SubElement(tc, "properties")
+        for k, v in props.items():
+            ET.SubElement(pe, "property", name=k, value=v)
     if kind != "pass":
         el = ET.SubElement(tc, kind, type=type_, message=message.splitlines()[0])
         el.text = message
@@ -282,10 +366,12 @@ def apply_to_junit(junit: Path, kind: str, type_: str, message: str,
 
 def verdict_for_run(scenario: Optional[Path], contacts_dir: Path, since: Optional[float],
                     until: Optional[float], min_impulse: float = 0.0,
-                    wait: float = 3.0) -> Tuple[str, str, str, List[str]]:
+                    wait: float = 3.0, detail: Optional[dict] = None
+                    ) -> Tuple[str, str, str, List[str]]:
     """Read the scenario and the reports and judge: (kind, type, message, geometry notes).
     Waits up to `wait` s for a report the bridge's writer thread may still be finishing when
-    the scenario has just ended."""
+    the scenario has just ended. `detail`, when given, gets `contacted`: the actors an
+    undeclared contact was with."""
     expected: Set[str] = set()
     has_ego = True
     if scenario is not None:
@@ -300,6 +386,8 @@ def verdict_for_run(scenario: Optional[Path], contacts_dir: Path, since: Optiona
     while has_ego and not reports and time.monotonic() < deadline:
         time.sleep(0.2)
         reports = load_reports(contacts_dir, since, until)
+    if detail is not None:
+        detail["contacted"] = contacted(reports, expected, min_impulse) if has_ego else []
     return (*judge(reports, expected, min_impulse, has_ego), geometry_notes(reports))
 
 
@@ -317,6 +405,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--since", type=parse_time, metavar="T",
                     help="window start: Unix seconds or ISO 8601")
     ap.add_argument("--until", type=parse_time, metavar="T", help="window end")
+    ap.add_argument("--gap-trace", type=Path, default=None, metavar="DIR",
+                    help="the run's gap trace, for the entities CARLA cannot observe (issue "
+                         "345; default: $SCENSIM_RUN_DIR/gap_trace as a scensim judge, else none)")
     ap.add_argument("--min-impulse", type=float, default=0.0, metavar="N",
                     help="ignore static-world contacts below this normal impulse, N*s "
                          "(default 0); an actor contact fails at any impulse (issue 189)")
@@ -331,12 +422,23 @@ def main(argv: Optional[List[str]] = None) -> int:
             since = float("-inf")   # the run's own directory: every report in it is the run's
     elif args.contacts is None:
         args.contacts = default_contacts_dir()
+    if args.gap_trace is None and os.environ.get("SCENSIM_RUN_DIR"):
+        args.gap_trace = Path(os.environ["SCENSIM_RUN_DIR"]) / "gap_trace"
+    detail: dict = {}
     kind, type_, message, notes = verdict_for_run(args.scenario, args.contacts, since,
-                                                  args.until, args.min_impulse)
-    apply_to_junit(args.junit, kind, type_, message, notes)
-    print(f"[physical_verdict] {TESTCASE}: {kind.upper()} -- {message}")
-    for note in notes:
-        print(f"[physical_verdict] {note}")
+                                                  args.until, args.min_impulse, detail=detail)
+    unseen = not_observed(args.gap_trace) if args.gap_trace is not None else []
+    unseen_text = not_observed_text(unseen)
+    apply_to_junit(args.junit, kind, type_, message, ([unseen_text] if unseen_text else []) + notes,
+                   properties={NOT_OBSERVED: ",".join(n for n, _ in unseen),
+                               CONTACTED: ",".join(detail.get("contacted") or [])})
+    lines = message.splitlines()
+    for line in lines[1:] + list(notes):
+        print(f"[physical_verdict] {line}")
+    # the verdict's line last, as a judge record's message is the last line (scensim.judges)
+    first = lines[0] if lines else ""
+    print(f"[physical_verdict] {TESTCASE}: {kind.upper()} -- {first}"
+          + (f"; {unseen_text}" if unseen_text else ""))
     return 0 if kind == "pass" else 1
 
 

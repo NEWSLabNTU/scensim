@@ -82,10 +82,10 @@ def boxes(trace, frame) -> dict:
     return out
 
 
-def closest(traces, kinds=None) -> dict:
+def closest(traces, kinds=None, names=None) -> dict:
     """The ego's smallest box-to-box gap to any other entity over the traces (only entities of
-    `kinds`, when given): ``{gap, ego, entity, kind, frame, sim_time, episode}``, or None
-    without an ego or another entity."""
+    `kinds`, and only those named in `names`, when given): ``{gap, ego, entity, kind, frame,
+    sim_time, episode}``, or None without an ego or another entity."""
     gg = _module("gap_geometry")
     best = None
     for t in traces:
@@ -100,6 +100,8 @@ def closest(traces, kinds=None) -> dict:
                     continue
                 for name, box in b.items():
                     if name == ego or (kinds is not None and kind_of.get(name) not in kinds):
+                        continue
+                    if names is not None and name not in names:
                         continue
                     d = gg.signed_distance(b[ego], box)
                     if best is None or d < best["gap"]:
