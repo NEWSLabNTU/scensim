@@ -26,6 +26,10 @@ itself `simple_pilot (truth_debug)`, and scensim marks its runs debug, never an 
 
 It ignores traffic: no lights, no other vehicles, no pedestrians. It follows the lanes and the
 speed limits and stops at the scenario's goal; for a car that obeys the road, use Autoware.
+It does not yield to a pedestrian crossing its path, and drives through one at its speed
+(issue 346). Only the optional `aeb_ttc` block (off by default) reacts to anything ahead: it
+brakes on the time to collision from the car's lidar (aeb_ttc.py). Without that block the
+pilot reads no sensor that could see a pedestrian.
 
     ros2 run scensim_agent simple_pilot --relay tcp://localhost:5560 --entity ego \\
         --config simple_pilot.yaml

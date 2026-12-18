@@ -7,6 +7,10 @@
 # localisation (pose_source sensors, the default), so nothing drives on the true state and the
 # testbench is an evaluation one. Its runs are replayed with agreement_run --ego-from-truth
 # (issue 240).
+# This ego does not yield to the walker (issue 346): the simple pilot ignores pedestrians by
+# design, and its config here has no aeb_ttc block, the only part of it that reacts to
+# anything ahead. It reads its localisation inputs only, so a crossing walker is driven
+# through at speed, and box_gap fails such a run on the pilot, not on the scenario.
 purpose: evaluation
 simulator: carla
 assets:

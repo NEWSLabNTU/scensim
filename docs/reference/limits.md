@@ -100,8 +100,11 @@ The rules in full, with what fails and how: [What a scenario may use](scenarios.
   directly, without a vehicle side.
 - **The `simple` pilot ignores traffic.** It follows the lanes, their speed limits and the
   curves to the goal, and stops there; it does not stop for traffic lights, vehicles or
-  pedestrians. It drives on the simulator's true pose (it does not localize), changes lanes
-  only where the route cannot keep its lane, and never reverses.
+  pedestrians, and does not yield to a pedestrian crossing its path (issue 346). Only the
+  optional `aeb_ttc` block of its config reacts to anything ahead, braking on the time to
+  collision from the car's lidar. It localizes from the car's GNSS, heading and velocity
+  report (issue 202), changes lanes only where the route cannot keep its lane, and never
+  reverses.
 - **An agent's episode** carries the pose and an episode id; its `scenario`, `map` and
   `parameters` are empty ([The agent SDK](agent-sdk.md)).
 - **Autoware does not see a low obstacle under the car.** With the profile's perception, a

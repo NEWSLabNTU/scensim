@@ -15,7 +15,9 @@ steers by pure pursuit, holds the lanes' speed limits (and slows for curves), an
 the goal. It localizes from the car's own GNSS, heading and velocity report, as a car with an
 RTK receiver does, and drives through the same vehicle interface Autoware does.
 
-**It ignores traffic**: it does not stop for red lights, other vehicles or pedestrians.
+**It ignores traffic**: it does not stop for red lights, other vehicles or pedestrians, and
+does not yield to a pedestrian crossing its path. Only the optional `aeb_ttc` block of its
+config reacts to anything ahead.
 Use it for scenarios that test the road, the map or your scenario itself; for a car that
 obeys the road, use the `autoware` pilot (the `first_drive` example).
 
