@@ -3760,8 +3760,10 @@ Notes:
   In fact one run, listed twice, errored.
 - **The re-survey hits the 2026-12-18 expectation for cs3_layout (16 of 16 usable)**, which the
   re-run at 5d83269b had missed.
-- **The harness's first pass refused all 12 closed jobs as R4b. That was the harness's error,
-  not the placement's.** Today's placement also gives map-frame x and y, which the 2026-11-25
-  runs did not record; their scenario copy places each barrier by lane position. Every field the
-  runs did record was equal. The second pass compares the recorded fields and lists the
-  unrecorded ones per job. That pass is the one scored; both are archived.
+- **The harness's first pass refused 12 of 12 closed jobs as R4b. That was the harness's
+  comparison, not the placement.** Today's placement also gives map-frame x and y, which the
+  2026-11-25 runs did not record; their scenario copy places each barrier by lane position.
+  Every field the runs did record was equal.
+- **The comparison was changed after seeing those results.** It now compares exactly what the
+  approved design named, the run's recorded placement, and lists the unrecorded fields per job.
+  The second pass is the one scored; both passes are archived.
