@@ -141,6 +141,7 @@ LEAD_SIGMA_JERK = 10.0         # m/s^3
 LEAD_SIGMA_MEAS_FLOOR = 0.01   # m: the lidar's column sampling, when it has no range noise
 LEAD_COAST_S = 0.5             # s: a track coasts this long without a hit, then is dropped
 LIDAR_SENSOR = "top"
+GNSS_STREAM = 0x676E7373     # "gnss": the sensed ego's receiver keys (scensim_batch.seeding)
 
 
 class SensedLead:
@@ -161,10 +162,13 @@ class SensedLead:
         dtype = dtype or torch.float32
         path = _spec_root() / "vehicles" / f"{vehicle}.yaml"
         self.spec = L.LidarSpec.from_vehicle(path, LIDAR_SENSOR)
+        from scensim_batch import seeding
         n = run.c.n
-        seeds = [int(seed) * 1000003 + i for i in range(n)]
-        self.gap = L.CorridorGap(run, self.spec, dtype=dtype, device=device, seeds=seeds,
-                                 range_sigma_m=range_sigma_m)
+        self.seed = seeding.check_seed(seed)
+        self.slot = torch.arange(n, dtype=torch.int64)
+        self.episode = torch.zeros(n, dtype=torch.int64)
+        self.gap = L.CorridorGap(run, self.spec, dtype=dtype, device=device,
+                                 seeds=self._keys().tolist(), range_sigma_m=range_sigma_m)
         self.sigma_meas = max(float(range_sigma_m), LEAD_SIGMA_MEAS_FLOOR)
         self.tracker = T.LeadTracker(n, step_dt, sigma_meas=self.sigma_meas,
                                      sigma_jerk=LEAD_SIGMA_JERK, free_range=self.spec.range_m,
@@ -174,9 +178,20 @@ class SensedLead:
         self.spec_sha256 = hashlib.sha256(path.read_bytes()).hexdigest()
         self.device, self.dtype = device, dtype
 
+    def _keys(self):
+        """Each slot's lidar key: (seed, slot, episode), fold-v1 (issue 227)."""
+        from scensim_batch import lidar as L
+        from scensim_batch import seeding
+        return seeding.slot_key(self.seed, self.slot, self.episode, L.STREAM)
+
     def reset(self, mask=None):
+        """The masked slots (all when None) start a new episode: a new track and a new draw."""
+        import torch
+        m = (torch.ones(len(self.slot), dtype=torch.bool) if mask is None
+             else torch.as_tensor(mask, dtype=torch.bool).cpu())
+        self.episode = self.episode + m.to(torch.int64)
         self.tracker.reset(mask)
-        self.gap.reset(mask)
+        self.gap.reset(m, self._keys().tolist())
 
     def __call__(self, obs, ego_v):
         import torch
@@ -199,20 +214,23 @@ class SensedEgo:
     receiver (its spec's mount) and the pose filter. Before a slot's filter starts (the first
     frame of an episode) it sees y 0 and yaw 0, the lane's centre line where every episode
     starts; the speed and yaw rate are the velocity report, as the bridges give it. Each
-    episode draws its own noise: a slot's receiver seed is (seed, slot, episode)."""
+    episode draws its own noise: a slot's receiver key is (seed, slot, episode), fold-v1
+    (scensim_batch.seeding, issue 227)."""
 
     def __init__(self, n, seed=0, device=None, vehicle=SPEC):
         import torch
         from scensim_batch import gnss
         from scensim_batch.ego_pose import SensedPose
+        from scensim_batch import seeding
         lever, mount_yaw = gnss.mount(vehicle)
-        self.seed = int(seed)
+        self.seed = seeding.check_seed(seed)
         self.slot = torch.arange(n, dtype=torch.int64)
         self.episode = torch.zeros(n, dtype=torch.int64)
         self.pose = SensedPose(self._seeds(), lever=lever, mount_yaw=mount_yaw, device=device)
 
     def _seeds(self):
-        return (self.seed << 40) + (self.slot << 20) + self.episode
+        from scensim_batch import seeding
+        return seeding.slot_key(self.seed, self.slot, self.episode, GNSS_STREAM)
 
     def reset(self, mask):
         import torch

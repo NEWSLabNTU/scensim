@@ -34,7 +34,7 @@ import torch
 CORRIDOR_MARGIN = 0.1      # m: aeb_ttc.CORRIDOR_MARGIN
 GROUND_BAND = 0.2          # m: aeb_ttc.GROUND_BAND
 ZONE, REACH = 3.0, 30.0    # m: aeb_ttc.ZONE, aeb_ttc.REACH (predict: crossing)
-STREAM = 0x6C696461        # "lida": the noise stream's id, mixed into each slot's seed
+STREAM = 0x6C696461        # "lida": the lidar's stream id in its slots' keys (seeding.slot_key)
 
 
 @dataclass(frozen=True)
@@ -163,12 +163,20 @@ class Lidar:
     def noisy(self):
         return self.sigma > 0 or self.dropout > 0 or self.beam_dropout > 0
 
-    def reset(self, mask=None):
-        """Reseed the slots in `mask` (all when None)."""
+    def reset(self, mask=None, seeds=None):
+        """Reseed the slots in `mask` (all when None); `seeds` [n], when given, their new keys (a
+        new episode: scensim_batch.seeding.slot_key with STREAM). A slot's generator starts at
+        its key's uint64 value."""
+        from scensim_batch.seeding import generator_seed
         idx = range(self.n) if mask is None else [i for i, m in enumerate(mask.tolist()) if m]
+        if seeds is not None:
+            if len(seeds) != self.n:
+                raise ValueError(f"{len(seeds)} seeds for {self.n} slots")
+            for i in idx:
+                self.seeds[i] = int(seeds[i])
         for i in idx:
             g = torch.Generator(device=self.device)
-            g.manual_seed((int(self.seeds[i]) * 1000003 + STREAM) % (2 ** 63))
+            g.manual_seed(generator_seed(self.seeds[i]))
             self.gens[i] = g
 
     def sweep(self, ego, boxes, valid):
@@ -272,8 +280,9 @@ class CorridorGap:
         self.lidar = Lidar(spec, c.n, dtype=dtype, device=device, seeds=seeds,
                            corridor=cast, **noise)
 
-    def reset(self, mask=None):
-        self.lidar.reset(None if mask is None else torch.as_tensor(mask, dtype=torch.bool))
+    def reset(self, mask=None, seeds=None):
+        self.lidar.reset(None if mask is None else torch.as_tensor(mask, dtype=torch.bool),
+                         seeds)
 
     def __call__(self, obs):
         dt, dev = self.lidar.dtype, self.lidar.device
