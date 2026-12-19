@@ -135,9 +135,13 @@ while two draws of a claim see different noise. Per entity, `sent` is the seed s
 the one the receiver logged at the spawn (`GNSS <frame>: ... seed N` in acb_bridge's `out`). A
 refusal, a receiver that logged none, or one that took another seed is an `infra` error
 (`stack`). It is absent when the run set none: a run's own pilot (`lifetime: run`) and a pilot
-without a vehicle side; Isaac's receiver (aib) is not covered yet. A seed that reached the
-receiver is the pilot's in `sample.pilot_seeds`; a stack pilot whose kind uses no seed and whose
-GNSS took none says so in `sample.unbound`.
+without a vehicle side. On Isaac the receiver is aib's, built in the world server at each spawn
+of the ego: the run sets the same parameter on the world server's ego node (`/isaac_vehicle`,
+in the ego pilot's domain), and `applied` is the seed the server logged for it
+(`GNSS <rig>: ... seed N (gnss_noise_seed)`). An Isaac stack has one pilot with the vehicle
+side, so one seed per world server; a receiver with no error (`gnss_noise_enabled: false`)
+takes none. A seed that reached the receiver is the pilot's in `sample.pilot_seeds`; a stack
+pilot whose kind uses no seed and whose GNSS took none says so in `sample.unbound`.
 
 Event types: `collision.vehicle`, `collision.pedestrian`, `collision.static`, `red_light`,
 `off_lane`, `stuck`, `route_complete`, `pilot.restart`, `stack.error`.

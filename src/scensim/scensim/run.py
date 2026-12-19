@@ -2273,8 +2273,9 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                                "ok": seed_sent})
             if why_seed:
                 infra.append(results.Infra("stack", why_seed))
-        # scensim #148: each CARLA stack pilot's GNSS seed for this run, on its acb_bridge
-        # before the ego spawns; the receiver's own log says which it took (read back below)
+        # scensim #148: each CARLA stack pilot's GNSS seed for this run, on its acb_bridge,
+        # or the Isaac ego's, on the world server's ego node, before the ego spawns; the
+        # receiver's own log says which it took (read back below)
         if not infra and sc is not None:
             gnss_since = time.time()
             stack_seeds = gnssmod.wanted(rec, spec, pilots)
@@ -2454,7 +2455,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                 sent[p["entity"]] = seed
                 got[p["entity"]] = gnssmod.applied(rec, p["entity"], gnss_since, root=logs)
         if sent:
-            gnss_block, why_gnss = gnssmod.block(sent, got)
+            gnss_block, why_gnss = gnssmod.block(sent, got, simulator=rec.get("simulator"))
             if why_gnss:
                 infra.append(results.Infra("stack", why_gnss))
     # 092 K9: each knob profile's commanded and read-back values, from the gap trace's knob
