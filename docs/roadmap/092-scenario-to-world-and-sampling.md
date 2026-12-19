@@ -3724,3 +3724,44 @@ The cs3 projects moved to the studies repository in 75855811.
   carry the world's anchors.
 
 These results are not part of the survey's table.
+
+#### cs3_layout re-surveyed under #353 (2026-12-19, 241)
+
+R4 was fixed in the harness, together with two refusals in the batch (#357):
+
+- **Each job gets its run's project.** The project is `k9_cs3` or `k9_cs3_isaac`, taken from
+  the run's resolved.yaml and checked out of git at 03bb1266.
+- **That checkout gets its map with `scensim assets fetch`**, from the asset cache. The fetch
+  left the lock unchanged and linked Town01 at dataset df499322.
+- **The replay is given `--project`.**
+
+The layout's named lanes come from the same place the live runs took them: the project's map,
+`assets/maps/Town01/anchors.resolved.json`. The probe above was refused because its git
+checkout had no `assets/`. #357 now names that case: "map Town01 is not fetched".
+
+Before each replay, the harness checks the run's recorded digests of its scenario, testbench and
+layout against the checkout. It also requires the props that seats' own code places from the
+fetched anchors to equal the run's recorded placement (`knobs.works.layout.props`). A difference
+would be refused as R4b. The runs' own locks are not recoverable: they came from an unpushed,
+dirty tree. So the placement record is what ties the replay to the run's map.
+
+The prediction was written and hashed before the run (sha256
+`99f249f09390e2c650848d530ae585a9d06bee516528462eadfda0edccb9d6ad`). The tree was #357's gate
+tree at c957fe3d, and the run was CPU only. The criteria are the survey's, unchanged.
+
+| jobs | result | predicted |
+|---|---|---|
+| 12 closure-closed (6 runs) | 12 of 12 agree; seats `pm-current` failed and `pm-works` passed, and the batch's outcome matches | hit |
+| 6 closure-none (3 runs) | 4 of 4 usable agree. The 2 jobs of run 09-58-35 are not usable: the seats run errored on the illumination read-back. All 6 rows' own `agree` is true, identical to the probe's | partly missed: the S1 pair was not foreseen |
+| all 18 | 16 of 16 usable agree; R4 is cleared | 18 of 18 predicted |
+
+Notes:
+- **The 6 closure-none jobs were not 6 passes.** The probe above said all 6 seats runs passed.
+  In fact one run, listed twice, errored.
+- **The re-survey hits the 2026-12-18 expectation for cs3_layout (16 of 16 usable)**, which the
+  re-run at 5d83269b had missed.
+- **The harness's first pass refused all 12 closed jobs as R4b. That was the harness's error,
+  not the placement's.** Today's placement also gives map-frame x and y, which the 2026-11-25
+  runs did not record; their scenario copy places each barrier by lane position. Every field the
+  runs did record was equal. The second pass compares the recorded fields and lists the
+  unrecorded ones per job. That pass is the one scored; both are archived.
