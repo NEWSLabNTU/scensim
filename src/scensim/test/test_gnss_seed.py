@@ -152,3 +152,76 @@ def test_result_json_carries_gnss_seeds_and_drops_them_when_absent():
     assert results.RunResult.from_json(r.to_json()).gnss_seeds == {"ego": {"sent": 7,
                                                                            "applied": 7}}
     assert "gnss_seeds" not in results.RunResult(run_id="r", verdict="passed").to_dict()
+
+
+# --- the Isaac half (option A): the world server's ego node, aib's isaac_vehicle -------------
+
+ISAAC = {"simulator": "isaac", "domains": {"scenario": 9},
+         "pilots": [{"entity": "ego", "lifetime": "stack", "domain": 1, "kind": "autoware"}],
+         "pilot_entries": [{"entity": "ego", "kind": "autoware", "args": {}}],
+         "isaac_gnss": {"entity": "ego", "node": "/isaac_vehicle"}}
+
+
+def test_the_isaac_ego_takes_the_runs_seed():
+    assert gnss_seed.wanted(ISAAC, spec(1906034486), ISAAC["pilots"]) == {"ego": 1906034486}
+    assert gnss_seed.wanted(ISAAC, spec(seed=31), ISAAC["pilots"]) == {"ego": 31}
+    # the ego node is the world server's: a run's own pilot drives it too
+    run_pilot = [{**ISAAC["pilots"][0], "lifetime": "run"}]
+    assert gnss_seed.wanted(ISAAC, spec(seed=31), run_pilot) == {"ego": 31}
+
+
+def test_an_isaac_stack_without_a_seeded_ego_takes_none():
+    no_ego = {k: v for k, v in ISAAC.items() if k != "isaac_gnss"}
+    assert gnss_seed.wanted(no_ego, spec(5), ISAAC["pilots"]) == {}
+    other = [{**ISAAC["pilots"][0], "entity": "npc"}]
+    assert gnss_seed.wanted(ISAAC, spec(5), other) == {}
+
+
+def test_the_isaac_seed_is_set_on_the_ego_node_in_the_pilots_domain():
+    a = Acb()
+    assert gnss_seed.send(ISAAC, {"ego": 7}, ISAAC["pilots"], call=a) == ({"ego": 7}, "")
+    argv, domain = a.calls[0]
+    assert argv == ["ros2", "param", "set", "--no-daemon", "/isaac_vehicle", "gnss_noise_seed",
+                    "7"]
+    assert domain == 1
+    sent, why = gnss_seed.send(ISAAC, {"ego": 7}, ISAAC["pilots"], call=Acb(ok=False))
+    assert why.startswith("gnss seed: the Isaac ego node /isaac_vehicle of pilot ego refused "
+                          "gnss_noise_seed 7")
+
+
+def aib_line(t, seed, marked=True):
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) + f",{int(t % 1 * 1000):03d}"
+    return (f"{stamp} INFO aib: GNSS gnss: error east/north 0.02 m, up 0.04 m, bias 0.0 m, "
+            f"heading 0.2 deg, attitude 0.05 deg, seed {seed}"
+            + (" (gnss_noise_seed)" if marked else "") + "\n")
+
+
+def world_log(tmp_path, lines, name="err", when="2026-12-19_23-10-00"):
+    d = tmp_path / "proc" / "simulator" / when / "node" / "scensim_isaac_world"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text("".join(lines))
+    return {**ISAAC, "proc": str(tmp_path / "proc")}
+
+
+def test_the_isaac_seed_applied_is_the_first_marked_receiver_after_the_set(tmp_path):
+    t = 1_797_000_000.0
+    rec = world_log(tmp_path, [aib_line(t - 30, 5), aib_line(t + 1.5, 0, marked=False),
+                               aib_line(t + 2.5, 7), aib_line(t + 40, 9)])
+    # an unmarked line is the rig's seed: the parameter did not reach that receiver
+    assert gnss_seed.applied(rec, "ego", since=t) == 7
+    assert gnss_seed.applied(rec, "ego", since=t + 50) is None
+    assert gnss_seed.applied(rec, "npc", since=t) is None
+
+
+def test_a_respawned_world_servers_log_is_read_too(tmp_path):
+    t = 1_797_000_000.0
+    world_log(tmp_path, [aib_line(t - 30, 5)])
+    rec = world_log(tmp_path, [aib_line(t + 3, 11)], name="err.1")
+    assert gnss_seed.applied(rec, "ego", since=t) == 11
+
+
+def test_an_isaac_receiver_that_logged_no_seed_is_named():
+    out, why = gnss_seed.block({"ego": 7}, {"ego": None}, simulator="isaac")
+    assert out == {"ego": {"sent": 7, "applied": None}}
+    assert why == ("gnss seed: pilot ego's receiver logged no seed after the run set 7 "
+                   "(the Isaac world server's log)")
