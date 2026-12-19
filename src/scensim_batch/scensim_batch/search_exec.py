@@ -117,6 +117,22 @@ def lidar_spec_path():
     return _spec_share() / "vehicles" / f"{LIDAR_CAR}.yaml"
 
 
+def record_seeds(records):
+    """Each record's scenario seed (`seeds.scenario`), checked (scensim_batch.seeding): a record
+    without one is refused by its index, never given its slot's (issue 227)."""
+    from scensim_batch import seeding
+    out = []
+    for i, x in enumerate(records):
+        s = (x.get("seeds") or {}).get("scenario")
+        if s is None:
+            raise ValueError(f"record {i}: no seed (seeds.scenario)")
+        try:
+            out.append(seeding.check_seed(s))
+        except ValueError as e:
+            raise ValueError(f"record {i}: {e}") from None
+    return out
+
+
 class SensedEgo:
     """issue 204: the ego's pose from its sensors, AebTtc's `ego_pose`: the GNSS receiver and
     the pose filter per slot, a frame per call at the run's step (the first call is t = 0). The
@@ -126,8 +142,9 @@ class SensedEgo:
     def __init__(self, run, records, step_time):
         import torch
         from scensim_batch.ego_pose import SensedPose
-        seeds = torch.tensor([int((x.get("seeds") or {}).get("scenario") or i)
-                              for i, x in enumerate(records)], dtype=torch.int64)
+        from scensim_batch.seeding import slot_key
+        from scensim_batch.tasks.leadbrake import GNSS_STREAM
+        seeds = torch.stack([slot_key(s, 0, 0, GNSS_STREAM) for s in record_seeds(records)])
         self.run, self.ego = run, run.ego
         self.step_ns = int(round(step_time * 1e9))
         self.k = 0
@@ -190,6 +207,10 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     walker_source = walker_source or "lidar"
     if walker_source not in WALKER_SOURCES:
         raise SystemExit(f"walker_source {walker_source!r}: one of {', '.join(WALKER_SOURCES)}")
+    try:   # issue 227: every record names its seed
+        seeds = record_seeds(records)
+    except ValueError as e:
+        raise SystemExit(str(e)) from None
     try:   # issue 225: the walker's true box only in a debug run; the ego on its sensors (204)
         if walker_source == "truth_debug":
             ego_pose.require_debug(project, WALKER_TRUTH, WALKER_ISSUE)
@@ -218,9 +239,10 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     gap = None
     if walker_source == "lidar":       # issue 225: seats' aeb_ttc's evidence, the lidar gap
         from scensim_batch import lidar as L
-        seeds = [int((x.get("seeds") or {}).get("scenario") or i) for i, x in enumerate(records)]
+        from scensim_batch.seeding import slot_key
+        keys = [int(slot_key(s, 0, 0, L.STREAM)) for s in seeds]   # a record's, in any batch
         gap = L.CorridorGap(r, L.LidarSpec.from_vehicle(lidar_spec_path(), LIDAR_SENSOR),
-                            seeds=seeds, predict=aeb_predict)
+                            seeds=keys, predict=aeb_predict)
     pilot = AebTtc(r, names.index(walker), ego_pose=(
         SensedEgo(r, records, step_time) if pose_source == "sensors" else None), gap=gap,
         predict=aeb_predict)
@@ -315,7 +337,10 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
     (out / "outcomes.jsonl").write_text("".join(json.dumps(x, sort_keys=True) + "\n"
                                                 for x in rows))
     ends = r.outcome()
+    from scensim_batch.seeding import SCHEME
     summary = {"slots": c.n, "steps": k, "step_time": step_time,
+               # issue 227: each slot's seed is its record's (outcomes.jsonl), keyed as
+               "seed_scheme": SCHEME,
                "ego": "point mass (scensim_batch.pointmass), aeb_ttc", "runner": "scensim search run --on batch",
                "score": ("closest gap" if margin_k is None else
                          f"sloped: closest gap + {margin_k} m per logit of decision margin"),

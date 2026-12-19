@@ -60,6 +60,9 @@ from wheeledlab_rl.utils import ClipAction  # noqa: E402
 
 __import__("scensim_batch.tasks")   # registers Scensim-MushrDriftRL-v0
 from scensim_batch.tasks.drift import MushrDriftRLEnvCfg  # noqa: E402
+from scensim_batch import seeding  # noqa: E402
+
+seeding.check_seed(args_cli.seed)        # issue 227: refused before any episode, by name
 
 TASK = "Scensim-MushrDriftRL-v0"
 ROW_A = "roboracer_vesc.component:RoboRacerVesc"
@@ -150,6 +153,7 @@ def main():
         run_path=os.path.abspath(args_cli.run_path), checkpoint=it, envs=n,
         seconds=args_cli.seconds, step_dt=dt, bar=BAR, row=args_cli.row, starts=args_cli.starts,
         debug=env_cfg.debug,              # issue 204: the true state, a debug run (#226)
+        **seeding.record(args_cli.seed),  # issue 227: the seed and its scheme (fold-v1)
         share_clean=float(clean.float().mean()), laps_median=float(laps.median()),
         laps_min=float(laps.min()), off_track=int(off.sum()), spun=int(spun.sum()),
         slip_deg_median=float(slip_deg.median()), slip_deg_max=float(slip_deg.max()),

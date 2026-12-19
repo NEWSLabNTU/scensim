@@ -62,6 +62,9 @@ __import__("scensim_batch.tasks")                    # registers Scensim-LeadBra
 from scensim_batch.tasks import leadbrake as LB  # noqa: E402
 from scensim_batch.tasks.leadbrake_env import LeadBrakeEnvCfg  # noqa: E402
 from scensim_batch.policy_export import ObsDump  # noqa: E402
+from scensim_batch import seeding  # noqa: E402
+
+seeding.check_seed(args.seed)            # issue 227: refused before any episode, by name
 
 TASK = "Scensim-LeadBrake-v0"
 BAR = 0.95                                                           # stock's
@@ -134,7 +137,8 @@ def main():
     rate = float(ok.float().mean())
     keys = ("lead_speed", "headway", "decel", "onset")
     res = {
-        "checkpoint": args.checkpoint, "conditions": n, "seed": args.seed,
+        "checkpoint": args.checkpoint, "conditions": n,
+        **seeding.record(args.seed),         # issue 227: the seed and its scheme (fold-v1)
         "row": args.row, "engine": args.engine,
         # issue 204: the observation's source and the run's debug marks (the lead: #227)
         "pose_source": env_cfg.pose_source, "debug": env_cfg.debug,

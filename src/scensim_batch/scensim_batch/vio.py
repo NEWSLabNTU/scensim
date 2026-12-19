@@ -20,12 +20,14 @@ in any batch, and a replay draws the same.
 """
 import torch
 
+from . import seeding
 from .gnss import NS, _normal
 
 SOURCES = ("vio", "truth_debug")
 # the drift task's observation corruption (tasks/drift.py OBS_NOISE: stock's BlindObsCfg)
 SIGMAS = {"pos": 0.1, "euler": 0.1, "lin_vel": 0.5, "ang_vel": 0.4}
 VIO_STREAM, GYRO_STREAM = 1000, 2000     # the components' stream ids (the GNSS uses 0-3)
+STATE_STREAM = 0x76696F20                # "vio ": the slots' keys (scensim_batch.seeding)
 STATE_TRUTH = "the drift task observes the car's true state (state_source truth_debug)"
 STATE_ISSUE = 226
 
@@ -91,12 +93,13 @@ class HeldSensor:
 class SensedState:
     """The drift task's observation terms (pos, euler, lin_vel, ang_vel) through the D435i, per
     env: the VIO for the first three, the gyro for the last. Each episode draws its own noise: a
-    slot's seed is (seed, slot, episode), as the Model 3's GNSS (tasks/leadbrake.SensedEgo)."""
+    slot's key is (seed, slot, episode), fold-v1 (scensim_batch.seeding, issue 227), as the Model
+    3's GNSS (tasks/leadbrake.SensedEgo)."""
 
     def __init__(self, n, seed=0, sigmas=None, vehicle="mushr_nano", device=None):
         s = dict(SIGMAS if sigmas is None else sigmas)
         vio_hz, gyro_hz = rates(vehicle)
-        self.seed = int(seed)
+        self.seed = seeding.check_seed(seed)
         self.slot = torch.arange(n, dtype=torch.int64)
         self.episode = torch.zeros(n, dtype=torch.int64)
         seeds = self._seeds()
@@ -105,7 +108,7 @@ class SensedState:
         self.gyro = HeldSensor(seeds, gyro_hz, [s["ang_vel"]] * 3, GYRO_STREAM, device=device)
 
     def _seeds(self):
-        return (self.seed << 40) + (self.slot << 20) + self.episode
+        return seeding.slot_key(self.seed, self.slot, self.episode, STATE_STREAM)
 
     def reset(self, mask):
         mask = mask.to("cpu", torch.bool)
