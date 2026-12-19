@@ -166,3 +166,22 @@ def test_particle_variance_rule():
         pytest.approx(0.36)
     assert stack.gnss_particle_variance({"gnss_noise_enabled": False,
                                          "gnss_noise_horizontal_stddev_m": 0.5}) == 0.01
+
+
+def test_an_isaac_stack_records_its_seeded_ego(where, maps_hub, aib_ego):
+    # scensim #148: the run sets this ego's seed on the world server's ego node
+    d = make(where, template="isaac")
+    rec = stack.plan(project_arg=str(d)).record
+    ego = next(p["entity"] for p in rec["pilots"])
+    assert rec["isaac_gnss"] == {"entity": ego, "node": "/isaac_vehicle"}
+
+
+def test_a_disabled_isaac_receiver_takes_no_run_seed(where, maps_hub, aib_ego):
+    d = make(where, template="isaac")
+    _with_args(d, "gnss_noise_enabled: false")
+    assert "isaac_gnss" not in stack.plan(project_arg=str(d)).record
+
+
+def test_a_carla_stack_records_no_isaac_ego(where, maps_hub):
+    d = make(where)
+    assert "isaac_gnss" not in stack.plan(project_arg=str(d)).record
