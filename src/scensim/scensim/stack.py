@@ -107,6 +107,7 @@ SIDED_KINDS = ("autoware", "simple")  # kinds that always bring a vehicle side
 GROUND_TRUTH_KINDS = ("simple",)
 ISAAC_GROUND_TRUTH_TOPIC = "/ground_truth/odom"  # simple_pilot's default on Isaac
 ISAAC_EGO = "isaac_ego.yaml"  # the stack's ego config, in its directory, when it needs one
+ISAAC_EGO_NODE = "isaac_vehicle"  # aib's ego node (EgoConfig.node_name), unless the config names one
 # Issue 195 A9: the GNSS receiver's error, a project setting as the pilot's arguments: acb's
 # parameters of the same names on CARLA (launch arguments reach acb_bridge.launch.xml), aib's
 # ego config `gnss` keys on Isaac. scensim gives the seed (0) when the project does not, so a
@@ -1176,6 +1177,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
         isaac_ego = {"path": str(stack_dir / ISAAC_EGO), "config": doc}
         sim_side["ego"] = isaac_ego["path"]
     sided_isaac = [b for b in bound if b.sided()] if not server and sim == "isaac" else []
+    isaac_gnss = None
     if sided_isaac and sim_side.get("ego") != "none":
         # issue 195 A9: the GNSS receiver's error and its seed, into the ego config's `gnss`
         doc = _ego_doc(isaac_ego, sim_side.get("ego"))
@@ -1183,6 +1185,11 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
                        **gnss_block(sided_isaac[0].spec.get("args") or {})}
         isaac_ego = {"path": str(stack_dir / ISAAC_EGO), "config": doc}
         sim_side["ego"] = isaac_ego["path"]
+        if doc["gnss"].get("enabled", True) is not False:
+            # scensim #148: each run sets this ego's seed on the world server's ego node (one
+            # sided pilot on Isaac, refused otherwise by name in assign_domains)
+            isaac_gnss = {"entity": sided_isaac[0].entity,
+                          "node": "/" + str(doc.get("node_name") or ISAAC_EGO_NODE)}
     ego_car = cars.get(vehicle) if vehicle else None
     if ego_car is not None and not server and sim == "isaac":
         # an own car on Isaac (roadmap 091 W5): the ego is its rig, made from its spec with
@@ -1318,6 +1325,7 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
         "env": env,
         "pilots": pilots,
         "pilot_entries": entries,
+        **({"isaac_gnss": isaac_gnss} if isaac_gnss else {}),
         "gnss_yaw_source": GNSS_YAW_SOURCE,
         "workspaces": workspaces,
         "pilot_contract": common,
