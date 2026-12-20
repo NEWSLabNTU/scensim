@@ -171,7 +171,8 @@ class RunResult:
     # affected?}]; absent from runs that asked for none. #196, additive: actuator faults too
     # (`sensor` their target), and every entry written by a run since has `value` (the kind's
     # parameter, null for none) and `approximation` (what the simulator did in the fault's
-    # place, null where it names none); a non-finite value is written null
+    # place, null where it names none); a non-finite value is written null. #362: a refused
+    # entry's duration_s is null when its line names no usable duration (only a refused one)
     faults: list = None
     # issue 202, additive: each simple pilot's pose source, {entity: sensors | truth_debug};
     # absent from runs with no simple pilot
@@ -403,7 +404,10 @@ def problems(d) -> list:
         if not isinstance(fs, list) or not all(
                 isinstance(x, dict) and all(isinstance(x.get(k), str)
                                             for k in ("id", "kind", "sensor", "entity", "status"))
-                and _is_num(x.get("duration_s")) for x in fs):
+                # #362: a refused line may name no usable duration; anything else has one
+                and (_is_num(x.get("duration_s"))
+                     or (x.get("status") == "refused" and x.get("duration_s") is None))
+                for x in fs):
             out.append("faults: expected a list of {id, kind, sensor, duration_s, entity, "
                        "status, ...}")
         elif not all((x.get("value") is None or _is_num(x["value"]))
