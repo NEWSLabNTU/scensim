@@ -218,6 +218,9 @@ one entry per call, in order, with the call's `id` (`<run_id>-<8 hex>`), `entity
 `sensor` and `duration_s`, its `status` (`applied` or `refused`, with `reason`), and for an
 applied one the window the vehicle side gave, `onset_sim_ns` and `end_sim_ns`: what is stamped
 (a sensor's measurements) or applied (an actuator's commands) in `(onset, end]` was faulted.
+On CARLA an actuator window's end has half a frame of tolerance, `(onset, end + step/2]`:
+CARLA's frame stamps gain about 1 ns a frame, and without it the window's last frame fell
+just outside (scensim #363). An actuator window covers round(duration / step) frames there.
 `affected`, the count, comes when the vehicle side reports the fault over, one second of sim
 time past its end; a fault that ends within that second of the scenario's end has none. It
 counts the measurements held back for a sensor fault, and for an actuator fault the frames
