@@ -368,3 +368,46 @@ def test_the_runs_values_are_the_declared_defaults_with_its_overrides(tmp_path):
     assert fault.run_parameters(x, None) == {"a": "top", "d": "1.5"}
     # a distribution's values are SSv2's to pick: scensim.fault is given none
     assert fault.run_parameters(x, {"d": 2}, distribution=True) is None
+
+
+# --- #362: a refused line's record names what the line resolved to, and always writes -----------
+
+def test_a_refused_parameterised_line_records_its_resolved_words(tmp_path):
+    import json
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path), "SCENSIM_FAULT_PARAMS": json.dumps(
+        {"fault_entity": "ego", "fault_target": "brake.middle", "fault_duration": "8"})}
+    argv = ["brake_loss", "entity=$fault_entity", "target=$fault_target",
+            "duration=$fault_duration"]
+    assert fault.main(argv, env=env, commander=FakeCommander()) == 2
+    [a] = fault.attempts(tmp_path)
+    assert "brake.middle" in a["message"]
+    assert (a["entity"], a["sensor"], a["duration_s"]) == ("ego", "brake.middle", 8.0)
+
+
+def test_a_line_whose_parameters_do_not_resolve_keeps_its_raw_words(tmp_path):
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}   # no parameter values at all
+    argv = ["$fault_kind", "entity=ego", "target=drive", "duration=2"]
+    assert fault.main(argv, env=env, commander=FakeCommander()) == 2
+    [a] = fault.attempts(tmp_path)
+    assert (a["kind"], a["entity"], a["sensor"], a["duration_s"]) == (
+        "$fault_kind", "ego", "drive", 2.0)
+
+
+def test_a_refused_entry_without_a_usable_duration_still_writes(tmp_path):
+    from scensim.results import RunResult, error_block
+    env = {**ENV, "SCENSIM_RUN_DIR": str(tmp_path)}
+    fault.main(["sensor_dropout", "entity=ego", "sensor=top", "duration=x"], env=env,
+               commander=FakeCommander())
+    block, why = fault.check(fault.attempts(tmp_path), [])
+    assert block[0]["duration_s"] is None and block[0]["status"] == "refused"
+    p = RunResult("r", "error", error=error_block("error", [why]), faults=block).write(
+        tmp_path / "result.json")
+    assert RunResult.read(p).faults[0]["duration_s"] is None
+
+
+def test_an_applied_entry_still_needs_a_duration():
+    from scensim.results import ResultError, RunResult
+    entry = {"id": "a", "kind": "drive_loss", "sensor": "drive", "duration_s": None,
+             "entity": "ego", "status": "applied", "value": 0.0, "approximation": None}
+    with pytest.raises(ResultError, match="faults"):
+        RunResult("r", "passed", faults=[entry]).to_json()
