@@ -183,13 +183,16 @@ def _commander(relay, name, timeout):
 def main(argv=None, env=None, commander=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     env = os.environ if env is None else env
+    words = argv
     try:
         raw = env.get("SCENSIM_FAULT_PARAMS")
-        f = parse(substitute(argv, json.loads(raw) if raw else None))
+        words = substitute(argv, json.loads(raw) if raw else None)
+        f = parse(words)
     except (FaultError, ValueError) as e:
         print(f"scensim.fault: {e}", file=sys.stderr)
-        # #251: the run must see it, or it goes on as if the fault had happened
-        _attempt(env, {**_words(argv), "id": f"{env.get('SCENSIM_RUN_ID', '')}-"
+        # #251: the run must see it, or it goes on as if the fault had happened. #362: in the
+        # words the line resolved to, or as written when its parameters did not resolve
+        _attempt(env, {**_words(words), "id": f"{env.get('SCENSIM_RUN_ID', '')}-"
                        f"{uuid.uuid4().hex[:8]}", "exit": 2, "message": str(e)})
         return 2
     relay, run_id = env.get("SCENSIM_RELAY"), env.get("SCENSIM_RUN_ID")

@@ -223,6 +223,10 @@ time past its end; a fault that ends within that second of the scenario's end ha
 counts the measurements held back for a sensor fault, and for an actuator fault the frames
 covered on CARLA or the ECU steps on Isaac.
 
+A call whose line `scensim.fault` refused is recorded in the words the line resolved to, its
+`$parameters` given the run's values (scensim #362). Its `duration_s` is `null` when the line
+names no usable duration; only a refused entry may have a `null` one.
+
 For an actuator fault `sensor` holds its target (`drive`, `brake`, `brake.front`, `brake.fl`,
 `steering`, ...), the field the vehicle side reads it from. Every entry also has two keys,
 present and `null` where they do not apply, a sensor fault's both:
