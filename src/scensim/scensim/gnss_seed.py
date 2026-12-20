@@ -35,6 +35,10 @@ PARAM = "gnss_noise_seed"
 LOG = Path("node") / "acb_bridge" / "out"
 # Isaac: the world server's log (Python logging, local time, to err; err.N after a respawn)
 ISAAC_LOG = Path("node") / "scensim_isaac_world"
+# A `ros2 param set --no-daemon` discovers the node itself and may give up before it does
+# ("Node not found") although the node is there (#367): ask again, this many times in all
+FIND_ATTEMPTS = 4
+FIND_PAUSE = 1.0
 _ISAAC_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),(\d+) .*\bGNSS \S+: error .*"
                          r"\bseed (\d+) \(gnss_noise_seed\)\s*$")
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -95,13 +99,19 @@ def send(rec, seeds: dict, pilots, call=_ros_call):
     for entity, seed in seeds.items():
         # --no-daemon: a ros2 daemon started here would outlive the call, in the run's
         # process group (seen in the first live run, 2026-12-18)
-        out, err = call(rec, ["ros2", "param", "set", "--no-daemon", node, PARAM, str(seed)],
-                        by_entity[entity])
-        if "Set parameter successful" not in out:
+        for attempt in range(1, FIND_ATTEMPTS + 1):
+            out, err = call(rec, ["ros2", "param", "set", "--no-daemon", node, PARAM,
+                                  str(seed)], by_entity[entity])
             said = (out.strip().splitlines() or [""])[-1]
+            if "Set parameter successful" in out or said != "Node not found":
+                break
+            if attempt < FIND_ATTEMPTS:
+                time.sleep(FIND_PAUSE)
+        if "Set parameter successful" not in out:
             who = f"the Isaac ego node {node}" if isaac else "acb_bridge"
+            tries = f" ({attempt} attempts)" if attempt > 1 else ""
             return seeds, (f"gnss seed: {who} of pilot {entity} refused {PARAM} {seed} or "
-                           f"did not answer: {said or err or 'no answer'}")
+                           f"did not answer: {said or err or 'no answer'}{tries}")
     return seeds, ""
 
 
@@ -112,11 +122,15 @@ def _logs(root, entity):
 
 def _isaac_applied(rec, entity, since: float):
     """The seed the first receiver aib built from ``gnss_noise_seed`` at or after ``since``
-    logged in the world server's log (any of its starts), or None."""
+    logged in the world server's log (out or err, any of its starts), or None."""
     if (rec.get("isaac_gnss") or {}).get("entity") != entity:
         return None
     first = None
-    for log in Path(rec.get("proc") or ".").glob(f"simulator/*/{ISAAC_LOG}/err*"):
+    proc = Path(rec.get("proc") or ".")
+    # aib logs to the world server's stdout (`out`); read its stderr too (#367)
+    logs = [*proc.glob(f"simulator/*/{ISAAC_LOG}/out*"),
+            *proc.glob(f"simulator/*/{ISAAC_LOG}/err*")]
+    for log in logs:
         try:
             text = log.read_text(errors="replace")
         except OSError:
