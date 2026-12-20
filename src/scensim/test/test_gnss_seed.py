@@ -225,3 +225,51 @@ def test_an_isaac_receiver_that_logged_no_seed_is_named():
     assert out == {"ego": {"sent": 7, "applied": None}}
     assert why == ("gnss seed: pilot ego's receiver logged no seed after the run set 7 "
                    "(the Isaac world server's log)")
+
+
+# --- #367: the world server logs to out; a fresh CLI may not find the node yet -------------
+
+def test_the_isaac_seed_is_read_from_the_world_servers_out_log(tmp_path):
+    # aib's receiver line goes to the world server's stdout (its `out`), as in #196's rerun
+    t = 1_797_000_000.0
+    world_log(tmp_path, ["start-up noise\n"], name="err")
+    rec = world_log(tmp_path, [aib_line(t + 2, 196)], name="out")
+    assert gnss_seed.applied(rec, "ego", since=t) == 196
+    rec = world_log(tmp_path, [aib_line(t + 9, 197)], name="out.1")
+    assert gnss_seed.applied(rec, "ego", since=t + 5) == 197
+
+
+class Lost:
+    """`ros2 param set --no-daemon` that does not find the node the first `misses` times."""
+
+    def __init__(self, misses):
+        self.calls, self.misses = 0, misses
+
+    def __call__(self, rec, argv, pilot, timeout=20.0):
+        self.calls += 1
+        if self.calls <= self.misses:
+            return "Node not found\n", ""
+        return "Set parameter successful\n", ""
+
+
+def test_a_node_not_found_is_asked_again(monkeypatch):
+    monkeypatch.setattr(gnss_seed.time, "sleep", lambda s: None)
+    lost = Lost(misses=2)
+    assert gnss_seed.send(ISAAC, {"ego": 7}, ISAAC["pilots"], call=lost) == ({"ego": 7}, "")
+    assert lost.calls == 3
+
+
+def test_a_node_never_found_is_refused_naming_the_attempts(monkeypatch):
+    monkeypatch.setattr(gnss_seed.time, "sleep", lambda s: None)
+    lost = Lost(misses=99)
+    sent, why = gnss_seed.send(ISAAC, {"ego": 7}, ISAAC["pilots"], call=lost)
+    assert lost.calls == gnss_seed.FIND_ATTEMPTS
+    assert why == (f"gnss seed: the Isaac ego node /isaac_vehicle of pilot ego refused "
+                   f"gnss_noise_seed 7 or did not answer: Node not found "
+                   f"({gnss_seed.FIND_ATTEMPTS} attempts)")
+
+
+def test_a_refusal_is_not_asked_again():
+    a = Acb(ok=False)
+    gnss_seed.send(ISAAC, {"ego": 7}, ISAAC["pilots"], call=a)
+    assert len(a.calls) == 1
