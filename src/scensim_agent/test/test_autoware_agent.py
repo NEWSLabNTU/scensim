@@ -110,6 +110,50 @@ def test_reset_waits_for_fresh_scans_but_not_forever(rig):
     assert clock() - started >= agent.cfg["scan_wait"]
 
 
+def test_reset_ignores_a_gnss_fix_stamped_before_the_reset(rig):
+    # scensim #368: Autoware's pose initializer aligns on the newest GNSS fix it holds. A fix
+    # from before the reset (the previous run's position) must not release the initialization;
+    # only fixes stamped after the reset do.
+    clock, autoware, agent = rig
+    started = clock()
+    autoware.publish_gnss = lambda t: 49.0 if t < started + 3.0 else t
+    agent.on_reset(Episode(pose=START))
+    assert autoware.init_times and autoware.init_times[0] >= started + 3.0
+    assert autoware.init_times[0] < started + 3.0 + 1.0
+    assert agent.phase == P.IDLE
+
+
+def test_reset_needs_a_gnss_fix_newer_than_the_one_held_at_the_reset(rig):
+    # the fix Autoware already holds may be stamped after the old estimate; it is still stale
+    clock, autoware, agent = rig
+    autoware.s.gnss_stamp = 60.0  # newer than the estimate (50.0), but held before the reset
+    started = clock()
+    autoware.publish_gnss = lambda t: 60.0 if t < started + 2.0 else t
+    agent.on_reset(Episode(pose=START))
+    assert autoware.init_times[0] >= started + 2.0
+
+
+def test_reset_fails_loudly_without_a_fresh_gnss_fix(rig):
+    clock, autoware, agent = rig
+    autoware.publish_gnss = lambda t: 49.0  # only the stale fix, repeated
+    started = clock()
+    with pytest.raises(Failed, match=r"no GNSS fix stamped after the reset in 20 s.*#368"):
+        agent.on_reset(Episode(pose=START))
+    assert "initialize" not in autoware.calls
+    assert clock() - started >= agent.cfg["gnss_timeout"]
+    assert "no GNSS fix" in agent.state_message()["detail"]
+    assert agent.state_message()["phase"] != P.IDLE
+
+
+def test_reset_without_gnss_when_the_stack_has_none(rig):
+    clock, autoware, agent0 = rig
+    autoware.publish_gnss = False
+    agent = C.AutowareAgent({"step_period": 0, "gnss_required": False}, port=autoware,
+                            clock=clock, sleep=clock.sleep)
+    agent.on_reset(Episode(pose=START))
+    assert "initialize" in autoware.calls and agent.phase == P.IDLE
+
+
 def test_reset_fails_when_localization_does_not_converge(rig):
     clock, autoware, agent = rig
     autoware.CONVERGE_TIME = 1e9

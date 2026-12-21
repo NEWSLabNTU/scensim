@@ -34,7 +34,8 @@ class FakeAutoware(C.AutopilotPort):
                             mode=C.MODE_STOP, mrm_state=C.MRM_NORMAL, mrm_behavior=1,
                             pose={"x": 0, "y": 0, "z": 0, "qx": 0, "qy": 0, "qz": 0,
                                   "qw": 1},
-                            pose_stamp=50.0, scan_stamp=50.0, rtc=rtc)
+                            pose_stamp=50.0, scan_stamp=50.0, gnss_stamp=50.0,
+                            rtc=rtc)
         self.calls = []
         self.route_set_at = None
         self.initialized_at = None
@@ -46,6 +47,10 @@ class FakeAutoware(C.AutopilotPort):
         self.init_args = []  # what each initialize call was given
         self.refuse = set()
         self.publish_scans = True
+        # the GNSS pose (/sensing/gnss/pose_with_covariance): True publishes a fix stamped now
+        # at every tick; a callable(t) returns the stamp to publish, or None for no fix
+        self.publish_gnss = True
+        self.init_times = []  # the fake clock at each initialize call
         # The scan matcher's score per scan once localized: a number, or a list of them, one
         # per initialization (the last repeats); None publishes no score.
         self.score_value = 3.0
@@ -63,6 +68,10 @@ class FakeAutoware(C.AutopilotPort):
             if v is not None and self.s.localization == C.LOC_INITIALIZED:
                 self.s.score, self.s.score_count = v, self.s.score_count + 1
                 self.s.score_above += v > self.lost_score
+        g = self.publish_gnss
+        stamp = (t if g else None) if not callable(g) else g(t)
+        if stamp is not None:
+            self.s.gnss_stamp, self.s.gnss_count = stamp, self.s.gnss_count + 1
         if self.route_set_at is not None and t - self.route_set_at >= self.PLAN_TIME:
             self.s.autonomous_available = True
         if self.initialized_at is not None and t - self.initialized_at >= self.CONVERGE_TIME:
@@ -95,6 +104,7 @@ class FakeAutoware(C.AutopilotPort):
 
     def initialize(self, *args):
         self.init_args.append(args)
+        self.init_times.append(self.clock())
         stamp = args[-1] if args else None
         ok, msg = self._call("initialize")
         if ok:
