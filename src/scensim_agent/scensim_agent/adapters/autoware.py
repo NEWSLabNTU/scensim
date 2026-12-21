@@ -5,7 +5,9 @@ Autoware's own clock and sensors (moved here from autoware_carla_bridge's acb_pi
 
 - reset (v2) / teleported (v1): stop and drop the route; wait until Autoware's services
   answer; wait for two LiDAR scans newer than the current estimate (the first after a
-  respawn can belong to the previous vehicle); initialize localization at the pose; report
+  respawn can belong to the previous vehicle) and two GNSS fixes newer than both the estimate
+  and the fix Autoware held at the reset (scensim #368: its pose initializer aligns on the
+  newest fix it holds, which may be the previous run's); initialize localization; report
   INITIALIZING until the estimate agrees with it (1 m, 0.2 rad, newer than before), and
   until the scan matcher scores a scan above 0 there (NDT's NVTL). An estimate that agrees
   while every score is exactly 0 has lost the scan (roadmap 072, leg 63): initialize again at
@@ -55,6 +57,15 @@ RETIRED = {
 DEFAULTS = {
     "scans_required": 2,  # fresh LiDAR scans before initializing localization
     "scan_wait": 10.0,  # s: initialize anyway after this without them
+    # scensim #368: Autoware's pose initializer aligns on the newest GNSS fix it holds. Right
+    # after a reset that can be the previous run's last fix, still inside its
+    # gnss_pose_timeout, and Autoware then localizes where the last run ended. So the agent
+    # initializes only after `gnss_fixes_required` fixes stamped after the reset (stamps only:
+    # Autoware is given no pose), and fails the reset after `gnss_timeout` s without them.
+    # A stack without GNSS (gnss_enabled false) sets gnss_required false.
+    "gnss_required": True,
+    "gnss_fixes_required": 2,
+    "gnss_timeout": 20.0,
     # Localization has this long to agree with the pose; the concealer allowed 10 s after
     # WAITING_FOR_ROUTE, but that clock now only starts once the agent reports IDLE.
     "converge_timeout": 30.0,
@@ -97,6 +108,8 @@ class Snapshot:
     pose_stamp: float = 0.0
     scan_stamp: float = 0.0  # newest localization scan
     scan_count: int = 0
+    gnss_stamp: float = 0.0  # newest GNSS pose (/sensing/gnss/pose_with_covariance)
+    gnss_count: int = 0
     score: float | None = None  # the scan matcher's newest score (NDT's NVTL)
     score_count: int = 0  # scores received
     score_above: int = 0  # of which above the agent's lost_score
@@ -201,6 +214,9 @@ class Relocalization:
     started: float
     stage: str = "scans"  # scans -> initialize -> converge -> verify -> done | failed
     fresh_scans: int = 0
+    gnss_before: float = 0.0  # a fix must be newer than this: the reset's estimate and fix
+    gnss_count: int = 0
+    fresh_fixes: int = 0
     attempts: int = 0
     next_try: float = 0.0
     unready_since: float | None = None  # Autoware's services went away mid-reset
@@ -314,7 +330,8 @@ class AutowareAgent(scensim_agent.Agent):
         with self._core:
             self.relocalization = Relocalization(
                 pose=pose, before=s.pose_stamp, scan_count=s.scan_count,
-                started=self.clock(), last_scan_count=s.scan_count)
+                started=self.clock(), last_scan_count=s.scan_count,
+                gnss_before=max(s.pose_stamp, s.gnss_stamp), gnss_count=s.gnss_count)
             self.detail = "re-localizing"
         self.log.info(f"re-localizing; Autoware is given no pose (the reset's is ({pose['x']:.2f}, "
                       f"{pose['y']:.2f}, yaw {yaw_of(pose):.2f}), for the record)")
@@ -518,7 +535,21 @@ class AutowareAgent(scensim_agent.Agent):
                 if s.scan_stamp > r.before:
                     r.fresh_scans += s.scan_count - r.last_scan_count
                 r.last_scan_count = s.scan_count
-            if r.fresh_scans >= c["scans_required"] or now - r.started >= c["scan_wait"]:
+            if s.gnss_count != r.gnss_count:
+                if s.gnss_stamp > r.gnss_before:
+                    r.fresh_fixes += s.gnss_count - r.gnss_count
+                r.gnss_count = s.gnss_count
+            scans = r.fresh_scans >= c["scans_required"] or now - r.started >= c["scan_wait"]
+            fixes = not c["gnss_required"] or r.fresh_fixes >= c["gnss_fixes_required"]
+            if not fixes and now - r.started >= c["gnss_timeout"]:
+                r.stage = "failed"
+                r.failure = (f"no GNSS fix stamped after the reset in {c['gnss_timeout']:.0f} s "
+                             f"({r.fresh_fixes} of {c['gnss_fixes_required']}; newest fix "
+                             f"stamped {s.gnss_stamp:.2f}, the reset at {r.gnss_before:.2f}): "
+                             "localization not initialized on a stale fix (scensim #368)")
+                self.log.warning(r.failure)
+                return
+            if scans and fixes:
                 if r.fresh_scans < c["scans_required"]:
                     self.log.info(f"only {r.fresh_scans} fresh scan(s) in "
                                   f"{c['scan_wait']:.0f} s; initializing localization anyway")
