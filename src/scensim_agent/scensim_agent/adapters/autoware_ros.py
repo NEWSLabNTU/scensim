@@ -28,6 +28,7 @@ from autoware_adapi_v1_msgs.msg import RoutePrimitive, RouteSegment
 from autoware_adapi_v1_msgs.srv import (ChangeOperationMode, ClearRoute,
                                         InitializeLocalization, SetRoute, SetRoutePoints)
 from autoware_vehicle_msgs.msg import TurnIndicatorsCommand
+from geometry_msgs.msg import PoseWithCovarianceStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import PointCloud2
 
@@ -76,6 +77,8 @@ except ImportError:  # pragma: no cover
     except ImportError:
         Float32Stamped = None
 SCORE_TOPIC = "/localization/pose_estimator/nearest_voxel_transformation_likelihood"
+# the GNSS pose Autoware's pose initializer aligns on (scensim #368: only stamps are read)
+GNSS_TOPIC = "/sensing/gnss/pose_with_covariance"
 
 RTC_MODULES = {
     "NONE": 0, "LANE_CHANGE_LEFT": 1, "LANE_CHANGE_RIGHT": 2, "AVOIDANCE_LEFT": 3,
@@ -191,6 +194,8 @@ class AutowarePort(AutopilotPort):
             callback_group=group)
         sub(PointCloud2, "/localization/util/downsample/pointcloud", self._on_scan,
             qos_profile_sensor_data, callback_group=group, raw=True)
+        sub(PoseWithCovarianceStamped, GNSS_TOPIC, self._on_gnss, qos_profile_sensor_data,
+            callback_group=group, raw=True)
         if Float32Stamped is not None:
             sub(Float32Stamped, SCORE_TOPIC, self._on_score, qos_profile_sensor_data,
                 callback_group=group)
@@ -259,6 +264,15 @@ class AutowarePort(AutopilotPort):
         with self._lock:
             self._s.scan_stamp = stamp
             self._s.scan_count += 1
+
+    def _on_gnss(self, data):
+        try:
+            stamp = cdr_header_stamp(data)
+        except (struct.error, IndexError):
+            return
+        with self._lock:
+            self._s.gnss_stamp = stamp
+            self._s.gnss_count += 1
 
     def _on_score(self, msg):
         with self._lock:

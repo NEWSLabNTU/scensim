@@ -219,9 +219,12 @@ Any class can get a ROS node the same way: mix in `scensim_agent.ros.RosNode` an
 The stack's default ego runs `scensim_agent.adapters.autoware.AutowareAgent` (through
 `vehicle_agent.launch.xml`):
 Autoware's ADAPI as an agent. At a reset it stops, drops the route, waits for Autoware's
-services, then re-localizes as a real car does: after two fresh LiDAR scans it asks Autoware
-to initialize its localization with no pose, so Autoware takes its GNSS position and aligns
-NDT from it. No truth or scenario pose reaches Autoware. The agent accepts the result on
+services, then re-localizes as a real car does: after two fresh LiDAR scans and two GNSS
+fixes stamped after the reset, it asks Autoware to initialize its localization with no pose,
+so Autoware takes its GNSS position and aligns NDT from it. No truth or scenario pose reaches
+Autoware. The GNSS wait compares stamps only: Autoware's pose initializer aligns on the newest
+fix it holds, and right after a reset that can be the previous run's last fix, so Autoware
+would localize where the last run ended (scensim #368). The agent accepts the result on
 Autoware's own evidence (localization INITIALIZED with a fresh estimate, then the scan
 matcher's score over a short window) and logs the estimate's distance from the scenario's pose
 for the record, without acting on it. On a goal it sets the route and engages once Autoware
@@ -236,7 +239,9 @@ ros2 run scensim_agent autoware_agent \
 ```
 
 `agent.yaml` takes `use_sim_time` (true for a simulator) and the bounds: `ready_timeout`
-(60 s), `scan_wait` (10), `scans_required` (2), `converge_timeout` (30),
+(60 s), `scan_wait` (10), `scans_required` (2), `gnss_timeout` (20),
+`gnss_fixes_required` (2), `gnss_required` (true; false for a stack without GNSS),
+`converge_timeout` (30),
 `initialize_attempts` (5), `initialize_timeout` (120, one `/api/localization/initialize`
 call), `align_wait` (60), `engage_retry` (3), `settle` (2). `position_tolerance` and
 `yaw_tolerance` are refused: the agent no longer compares Autoware's estimate with the
@@ -248,7 +253,9 @@ does not call again while localization reports INITIALIZING (up to `align_wait`)
 align ends with localization INITIALIZED, the reset goes on from there. An initialization the
 agent did not start (Autoware's automatic GNSS initializer, which runs once when the stack
 starts) is waited out the same way before the agent's own call. The relay's `reset_timeout`
-bounds the whole reset: raise both together on a loaded host. A reset that fails leaves the
+bounds the whole reset: raise both together on a loaded host. Without fresh GNSS fixes in
+`gnss_timeout`, the reset fails with "no GNSS fix stamped after the reset", and never
+initializes on the stale fix. A reset that fails leaves the
 agent refusing goals until the next reset, and ends the run as an error. Every reset after the
 first initializes localization again, which stock Autoware 1.5.0 survives only with the
 Autoware overlay built (`ros2 run scensim autoware overlay`). `scensim_launch vehicle_agent.launch.xml` takes the same file as
