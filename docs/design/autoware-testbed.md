@@ -29,12 +29,13 @@ overlay is not sourced, and the pilot's log says so.
 
 ## The fixes, by hand
 
-Three fixes, in four package directories from two NEWSLabNTU forks, built from source over
+Four fixes, in five package directories from two NEWSLabNTU forks, built from source over
 Autoware 1.5.0 into a workspace of their own:
 
 | Fork, branch | Package directory | Fixes |
 |---|---|---|
-| `autoware_universe`, `csb/pose-instability-empty-clip-0.48.0` | `planning/behavior_velocity_planner/autoware_behavior_velocity_blind_spot_module` | `blind_spot` never stops for a cyclist inside a right turn (autoware_universe#13509) |
+| `autoware_universe`, `csb/intersection-path-bound-0.48.0` | `planning/behavior_velocity_planner/autoware_behavior_velocity_blind_spot_module` | `blind_spot` never stops for a cyclist inside a right turn (autoware_universe#13509) |
+| same | `planning/behavior_velocity_planner/autoware_behavior_velocity_intersection_module` | the intersection module enumerates every simple path through its attention lanelets and runs out of memory on a densely connected map; past 10,000 paths it now takes one shortest route per lanelet (issue 23) |
 | same | `localization/autoware_pose_instability_detector` | the node dies on a twist stamped at the previous odometry's time (`negative time point`) |
 | `autoware_core`, `csb/ndt-step-reversal-1.5.0` | `localization/autoware_ndt_scan_matcher`, `localization/autoware_localization_util` | NDT's two-point cycle runs to the iteration limit, and its warning is an emergency stop |
 
@@ -44,10 +45,11 @@ With Autoware sourced:
 mkdir -p ~/autoware_overlay/src
 cd ~/autoware_overlay/src
 git clone --filter=blob:none --sparse \
-    -b csb/pose-instability-empty-clip-0.48.0 \
+    -b csb/intersection-path-bound-0.48.0 \
     https://github.com/NEWSLabNTU/autoware_universe.git
 git -C autoware_universe sparse-checkout set \
     planning/behavior_velocity_planner/autoware_behavior_velocity_blind_spot_module \
+    planning/behavior_velocity_planner/autoware_behavior_velocity_intersection_module \
     localization/autoware_pose_instability_detector
 git clone --filter=blob:none --sparse \
     -b csb/ndt-step-reversal-1.5.0 \

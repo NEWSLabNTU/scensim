@@ -13,14 +13,19 @@
 
 # Each source: <name> <fork> <commit> <package dir>...
 SCENSIM_AUTOWARE_OVERLAY_SOURCES=(
-    # Branch csb/pose-instability-empty-clip-0.48.0: tag 0.48.0 (Autoware 1.5.0's package
+    # Branch csb/intersection-path-bound-0.48.0: tag 0.48.0 (Autoware 1.5.0's package
     # versions) plus the blind_spot right-turn fix (autoware_universe#13509, branch
-    # csb/blind-spot-right-turn-0.48.0) and pose_instability_detector's empty twist range, read
+    # csb/blind-spot-right-turn-0.48.0), pose_instability_detector's empty twist range, read
     # when a twist is stamped exactly at the previous odometry's time, as a simulator's clock
-    # makes them; it once died with a negative rclcpp::Time (docs/issues/027).
+    # makes them; it once died with a negative rclcpp::Time (docs/issues/027, branch
+    # csb/pose-instability-empty-clip-0.48.0), and the intersection module's attention paths
+    # bounded: it enumerated every simple path through its attention lanelets and ran out of
+    # memory on a densely connected map (issue 23); past 10,000 paths it now takes one shortest
+    # route per lanelet.
     "autoware_universe https://github.com/NEWSLabNTU/autoware_universe.git
-        f20260925ec34c530e8135f555ff4cfb28598703
+        88f3131763bd58b969a71df840371e1f58d70727
         planning/behavior_velocity_planner/autoware_behavior_velocity_blind_spot_module
+        planning/behavior_velocity_planner/autoware_behavior_velocity_intersection_module
         localization/autoware_pose_instability_detector"
     # Branch csb/ndt-step-reversal-1.5.0: tag 1.5.0 plus NDT's step bound halved when the step
     # reverses, so a two-point cycle no longer runs to max_iterations and its WARN (an emergency
@@ -112,8 +117,8 @@ scensim_autoware_overlay_say() {
 scensim_autoware_overlay_refuse() {
     local dir="$1" why="$2"
     echo "[ERROR] scensim: the Autoware overlay in $dir $why; refusing to start Autoware" \
-         "without its fixes (blind_spot, NDT's step reversal, pose_instability_detector:" \
-         "docs/issues/002, 027, 235)." >&2
+         "without its fixes (blind_spot, NDT's step reversal, pose_instability_detector," \
+         "the intersection module's path bound: docs/issues/002, 027, 235, issue 23)." >&2
     echo "[ERROR]   Build it: just build-autoware-overlay (or ros2 run scensim autoware" \
          "overlay). To run stock Autoware on purpose: autoware_overlay:=false." >&2
 }
@@ -149,7 +154,9 @@ scensim_autoware_overlay_source() {
         echo "[just]   the blind_spot right-turn bug (autoware_universe#13509) and NDT's" >&2
         echo "[just]   two-point cycle (an emergency stop now and then, docs/issues/002)," >&2
         echo "[just]   and whose pose_instability_detector can die on a second localization" >&2
-        echo "[just]   initialize, which an agent's reset makes when it retries (docs/issues/027)." >&2
+        echo "[just]   initialize, which an agent's reset makes when it retries (docs/issues/027)," >&2
+        echo "[just]   and whose intersection module can run out of memory on a densely" >&2
+        echo "[just]   connected map (issue 23)." >&2
         echo "[just]   Build it: ros2 run scensim autoware overlay (or just build-autoware-overlay)" >&2
         scensim_autoware_overlay_say "stock (not built)"
         return 0
