@@ -1083,7 +1083,9 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
     gap_trace = bool((psettings.get("logging") or {}).get("gap_trace", True)) or \
         "gap_trace" in judgesmod.needed(psettings.get("judges"))
     contacts = worldmod.contacts_mode(world)
-    episode_dirs = episodesmod.stack_dirs(stack_dir, gap_trace, contacts is None)
+    # the Isaac world server's ECU inputs, a file per ego spawn, collected per run (#366)
+    ecu_inputs = sim == "isaac" and not server and (isaac or {}).get("record_ecu_inputs") is True
+    episode_dirs = episodesmod.stack_dirs(stack_dir, gap_trace, contacts is None, ecu_inputs)
     side = {"state_dir": str(project / "state")}
     if episode_dirs[episodesmod.GAP_TRACE]:
         side["gap_trace_dir"] = episode_dirs[episodesmod.GAP_TRACE]
@@ -1176,6 +1178,11 @@ def plan(project_arg=None, seat_arg=None, simulator=None, map_name=None, logs=No
         doc["vehicle"] = {**(doc.get("vehicle") or {}), "wheel_query": wheel_query}
         isaac_ego = {"path": str(stack_dir / ISAAC_EGO), "config": doc}
         sim_side["ego"] = isaac_ego["path"]
+    if ecu_inputs:
+        if sim_side.get("ego") == "none":
+            raise StackRefused("isaac.record_ecu_inputs: this stack has no Isaac ego (no pilot "
+                               "with the vehicle side, or isaac.ego: none), so no ECU to record")
+        sim_side["ecu_inputs_dir"] = episode_dirs[episodesmod.ECU_INPUTS]
     sided_isaac = [b for b in bound if b.sided()] if not server and sim == "isaac" else []
     isaac_gnss = None
     if sided_isaac and sim_side.get("ego") != "none":

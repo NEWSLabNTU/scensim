@@ -26,7 +26,8 @@ LEVEL_KEEPS = {
     "result": {"result.json", "resolved.yaml", "junit.xml", "timeline.jsonl", "judges",
                "contacts", "sample.json",    # sample.json: what --replay runs (092 K3)
                "scenario.xosc"},   # what SSv2 ran: the source, or with props and zones (K9f-b, 189)
-    "standard": {"logs", "gap_trace", "context.jsonl", "attachments"},   # attachments: 092 K4
+    # attachments: 092 K4; ecu_inputs: isaac.record_ecu_inputs (scensim #366)
+    "standard": {"logs", "gap_trace", "context.jsonl", "attachments", "ecu_inputs"},
     # lockstep-*.jsonl: a lockstep pilot's and its acb's per-frame logs (scensim.lockstep's
     # PILOT_LOG and ACB_LOG, #333); whether `standard` keeps them too is the user's call
     "full": {"record", "host.json", "lockstep-*.jsonl"},

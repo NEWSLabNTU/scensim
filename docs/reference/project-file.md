@@ -522,6 +522,7 @@ isaac:
   preload: [Town05]                   # more maps the world server loads at start
   wheels_topic: true                  # /scensim/wheels on the ego's domain
   wheel_query: sweep                  # the ego's wheels: raycast (default) | sweep
+  record_ecu_inputs: true             # each ego's ECU inputs in the run (default false)
 ```
 
 | Key | |
@@ -532,6 +533,7 @@ isaac:
 | `physics_hz` | physics steps per simulated second; each SSv2 step is split into steps no longer than one over this. The lidar's scans lag its pose by (substeps a frame - 1) over this, 33.3 ms at the default; a run records it as `provenance.isaac` ([Results and logs](results-and-logs.md)) |
 | `preload` | maps the world server loads at start beside the stack's first; a run on one of them moves the pilots there instead of being refused. Each must be fetched |
 | `wheels_topic` | `false` turns `/scensim/wheels` off |
+| `record_ecu_inputs` | `true`: the world server writes each ego's onboard-computer inputs, a file per ego spawn, and each run keeps its own in `ecu_inputs/` ([Results and logs](results-and-logs.md)), so a drive replays through `sim_vehicle_ecu` bit for bit. No pictures are taken. About 1.2 MB per minute of a run at the default 60 Hz. Default `false`; refused without an Isaac ego (scensim #366) |
 | `wheel_query` | how the ego's PhysX wheels find the ground. `raycast` (the default): one ray down each wheel's centre. `sweep`: the wheel's cylinder, which climbs a sharp curb the raycast cannot (issue 077). With `sweep` the suspension's PhysX travel is 2.5 times the real one and a bump stop holds the wheel at the real one. It changes the car on soil (issue 077's open item), so it is for scenarios that leave the road over a curb or a step |
 
 `isaac:` is refused on a CARLA testbench. The world (`world`) and the state directory are
