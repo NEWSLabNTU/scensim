@@ -112,6 +112,10 @@ All outputs use this frame:
     points. Intensity is set by material: paint 200, asphalt 20.
 
   The lanelets load in Lanelet2 with 0 errors: 263 lanelets, 51 regulatory elements.
+- `svl_map_fixes.py --map shalun` repairs two defects of SVL's own Lanelet2 export, which
+  Autoware stops on (issue #375; section "Autoware's departure checks and map svl-2" below). It
+  reads `svl_to_autoware.py`'s `lanelet2_map.osm` (map_version svl-1), checks the geometry it
+  repairs, and writes map_version svl-2.
 - `svl_to_carla.py` (Python 3.11 with pip `bpy` 4.2) writes a CARLA import package:
   - **The OpenDRIVE:** turned into the map frame, and its signal controllers rebuilt (below).
   - **The FBX:** built in Blender in the map frame and exported with Blender's defaults. UE
@@ -203,6 +207,63 @@ Autoware 1.5.0's planning simulator on the map dir (sample vehicle, domain 42):
   OOM killer stops it (60.8 GB when I stopped it by hand). See
   [issue 028](../issues/028-shalun-velocity-planner-runaway.md). Autoware does not drive
   Shalun yet.
+
+## Autoware's departure checks and map svl-2 (issue #375)
+
+Measured on 2026-12-23 in Autoware 1.5.0's planning simulator (sample vehicle, CPU only), on the
+route of issue #375: from lanelet 527 to a goal on lanelet 56. On map svl-1 the ego stops twice,
+for good each time, and neither stop is an Autoware bug:
+
+1. **At the junction lanelet 2326.** The lane departure checker reports `lane_departure ERROR`
+   and the MRM handler makes an emergency stop. The ego's footprint crosses curbstone 2312, which
+   the checker treats as uncrossable (`boundary_types_to_detect: [curbstone]`). At standstill the
+   footprint still crosses it, so the stop never clears. Curbstones 2312, 2339 and 2387 are the
+   right bounds of the straight junction lanelets 2313, 2340 and 2388, each drawn from one corner
+   kerb across a road mouth to the next. Ten other junction lanelets cross them: 2321 and 2326
+   cross 2312; 2345, 2352, 2354 and 2357 cross 2339; 2364, 2368, 2373 and 2376 cross 2387.
+2. **Before the turn 681, 1198, 56.** The path optimizer stops the ego at a virtual wall
+   (`enable_outside_drivable_area_stop`), with no velocity factor. Lanelet 1198 turns 100
+   degrees round the nose of an island in a lane 3.4 m wide, and its right bound runs
+   44, 1196, 44, a spike. The point cloud shows the island's kerb where the lanelets put it, so
+   the turn is real. The sample vehicle turns at a rear-axle radius of 3.3 m or more and has to
+   swing past 56's left line to make it, out of the drivable area.
+
+Switching off one check at a time while the simulator ran confirmed each stop.
+
+`svl_map_fixes.py` makes map svl-2:
+- the three curbstones become `virtual`, as the junction's other lanelet bounds are;
+- 1198's right bound becomes the kerb from node 44 to node 45, and 56's kerb starts at 45;
+- 1198's left bound becomes an arc of radius 6.5 m about the turn's centre, from node 675 over
+  the start of lane 71 to node 41, and 56 starts at 41 and 45;
+- 56's left bound becomes a copy of way 43 without node 42, because 71 keeps 43 from node 42.
+  56 and 71 no longer share a bound, so Lanelet2 no longer offers a lane change between them on
+  that curve;
+- the arc reaches past node 42 over lanes 71 and 1248, so 1198 now conflicts with 71, 1227 and
+  1248 as well as with 1210 and 1231, as on svl-1. Autoware's intersection and blind-spot
+  modules on 1198 may then attend to cars on 71 and 1248 at the turn: it is shared road there;
+- the spike's way 1197 and node 1196 are removed.
+
+Results on svl-2:
+- **Loading:** the map loads with 0 errors, and its routing graph has none.
+- **Live:** with both checks on and no parameter changed, the ego reaches the goal of issue
+  #375 in three runs out of three.
+- **Footprint audit:** the sample vehicle's footprint is swept along each lanelet's Autoware
+  centreline (5 m resolution), with the rear axle on it, and tested against every curbstone.
+  The lanelets whose footprint crosses one drop from 36 of 235 to 19. Nine of the ten junction
+  lanelets are clear. The tenth, 2345, a tight right turn into lanelet 803, still touches 803's
+  own corner kerb 802, as do the other 18 lanelets on tight curves. This audit holds the rear
+  axle on the centreline, so it overstates those hits: the route of issue #375 drives three of
+  the 19 lanelets (527, 1166, 913) without a stop.
+- **Short emergency stops remain** on both maps: blips of 0.1 to 0.7 s on lanelets 663 and 772,
+  where the predicted footprint grazes a corner kerb; the ego drives on.
+
+The svl-2 map dir sits next to the svl-1 folder in the lab's dataset store, with a README and
+SHA256SUMS; the svl-1 folder is left as it is. Like svl-1, it is not published: the licence of
+SVL's asset library was never established.
+
+Until a stack uses svl-2, a scenario on svl-1 must keep the ego off the ten junction lanelets
+above and off the turn 681, 1198, 56. On svl-2, 2345 may still stop: its footprint touches
+the corner kerb 802 in the audit above.
 
 ## Isaac on 241
 
