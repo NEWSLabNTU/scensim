@@ -23,6 +23,7 @@ world and the ports) is refused by name, in ``testbench.yaml`` and in ``stack_ar
       preload: [Town05]                 # more maps the world server loads at start
       wheels_topic: true
       wheel_query: sweep                # the ego's PhysX wheel query: raycast (aib's) | sweep
+      record_ecu_inputs: true           # each ego's ECU inputs in runs/<id>/ecu_inputs/ (#366)
 
 Weather parameters are set through the bridge's ``set_weather`` service once the bridge
 serves it, before the stack is ready (the keeper); a preset goes as the bridge's ``weather``
@@ -36,7 +37,8 @@ from scensim import config, own_world
 
 WORLD_KEYS = ("weather", "npc_motion", "contact_report_dir", "config_file", "world_config_file",
               own_world.KEY, "knobs", "anchors", "pilot_maps")
-ISAAC_KEYS = ("ego", "render", "follow", "physics_hz", "preload", "wheels_topic", "wheel_query")
+ISAAC_KEYS = ("ego", "render", "follow", "physics_hz", "preload", "wheels_topic", "wheel_query",
+              "record_ecu_inputs")
 WHEEL_QUERIES = ("raycast", "sweep")
 NPC_MOTIONS = ("tracked", "kinematic")
 RENDERS = ("auto", "window", "headless")
@@ -63,7 +65,9 @@ SIM_OWNED = {
               "carla_host": "the host settings' carla.host", "carla_port": "the host "
               "settings' carla.port (or the seat table's carla:)"},
     "isaac": {"state_dir": "scensim's: <project>/state",
-              "world": "maps: in testbench.yaml and map:= (preload: in isaac:)"},
+              "world": "maps: in testbench.yaml and map:= (preload: in isaac:)",
+              "ecu_inputs_dir": "isaac.record_ecu_inputs: true in testbench.yaml (each run's "
+                                "in runs/<id>/ecu_inputs/)"},
 }
 
 
@@ -202,8 +206,8 @@ def problems(settings: dict, simulator: str, project: Path = None) -> list:
             out.append(("isaac.physics_hz", f"{v!r} is not a positive number"))
         elif k == "wheel_query" and v not in WHEEL_QUERIES:
             out.append(("isaac.wheel_query", f"{v!r} is not one of {', '.join(WHEEL_QUERIES)}"))
-        elif k == "wheels_topic" and not isinstance(v, bool):
-            out.append(("isaac.wheels_topic", f"{v!r} is not true or false"))
+        elif k in ("wheels_topic", "record_ecu_inputs") and not isinstance(v, bool):
+            out.append((f"isaac.{k}", f"{v!r} is not true or false"))
         elif k == "preload":
             if not (isinstance(v, list) and all(isinstance(m, str) and m for m in v)):
                 out.append(("isaac.preload", "is not a list of map names"))

@@ -1,4 +1,4 @@
-"""The bridge's per-episode files, cut per run: gap traces and contact reports.
+"""The stack's per-episode files, cut per run: gap traces, contact reports and ECU inputs.
 
 docs/design/projects-and-pilots.md, "Logs". The bridge writes one gap trace per SSv2
 ``Initialize`` (``<gap_trace_dir>/<UTC time>_<episode>.jsonl``, roadmap 024) and one contact
@@ -9,6 +9,11 @@ takes the files that appeared there between its start and its end, moving them i
 ``runs/<id>/gap_trace/`` and ``runs/<id>/contacts/``. One run is one SSv2 process, and SSv2
 despawns every entity when its scenario ends, which closes the trace and writes the report
 before SSv2 exits; a TIER IV scenario's variants are several episodes, so several files.
+
+With ``isaac.record_ecu_inputs`` (scensim #366) the Isaac world server writes each ego's ECU
+inputs the same way, one file per ego spawn (``<ecu_inputs_dir>/<UTC time>_<ego>.jsonl``,
+scensim_isaac_world's ``ecu_inputs_log``), closed with an ``end`` line at the ego's despawn, into
+``stacks/<id>/episodes/ecu_inputs/``; each run moves its own into ``runs/<id>/ecu_inputs/``.
 """
 import json
 import os
@@ -17,17 +22,22 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-GAP_TRACE, CONTACTS = "gap_trace", "contacts"
-KINDS = (GAP_TRACE, CONTACTS)
+GAP_TRACE, CONTACTS, ECU_INPUTS = "gap_trace", "contacts", "ecu_inputs"
+KINDS = (GAP_TRACE, CONTACTS, ECU_INPUTS)
+ENDED = (GAP_TRACE, ECU_INPUTS)   # the kinds whose files end with an ``end`` line
 SETTLE = 5.0      # s the writer threads get to finish a file after SSv2 exits
 QUIET = 0.5       # s a file must not grow to count as finished
 
 
-def stack_dirs(stack_dir: Path, gap_trace: bool, contacts: bool) -> dict:
-    """``{kind: directory}`` the stack's bridge writes into (None: off or the user's)."""
+def stack_dirs(stack_dir: Path, gap_trace: bool, contacts: bool, ecu_inputs: bool = False) -> dict:
+    """``{kind: directory}`` the stack's bridge (and, for the ECU inputs, the Isaac world
+    server) writes into (None: off or the user's; no ``ecu_inputs`` key unless asked)."""
     root = Path(stack_dir) / "episodes"
-    return {GAP_TRACE: str(root / GAP_TRACE) if gap_trace else None,
-            CONTACTS: str(root / CONTACTS) if contacts else None}
+    out = {GAP_TRACE: str(root / GAP_TRACE) if gap_trace else None,
+           CONTACTS: str(root / CONTACTS) if contacts else None}
+    if ecu_inputs:
+        out[ECU_INPUTS] = str(root / ECU_INPUTS)
+    return out
 
 
 def _names(d) -> set:
@@ -59,7 +69,7 @@ class Mark:
 
 
 def _finished(path: Path, kind: str) -> bool:
-    if kind != GAP_TRACE:
+    if kind not in ENDED:
         return True
     try:
         with open(path, "rb") as f:
@@ -71,8 +81,8 @@ def _finished(path: Path, kind: str) -> bool:
 
 
 def settle(mark: Mark, timeout: float = SETTLE, quiet: float = QUIET) -> dict:
-    """Wait (up to ``timeout``) until every new file is finished: a gap trace has its ``end``
-    line, and no file grew for ``quiet`` s. Returns ``mark.new()`` then."""
+    """Wait (up to ``timeout``) until every new file is finished: a gap trace or an ECU inputs
+    file has its ``end`` line, and no file grew for ``quiet`` s. Returns ``mark.new()`` then."""
     if not mark.dirs:
         return {}
     deadline = time.time() + timeout
