@@ -255,18 +255,23 @@ builds them against `/opt/autoware/1.5.0` into `third_party/autoware_overlay/`
 right after Autoware. Required by default: without it, or without its stamp, an Autoware
 ego or pilot is refused with the command that builds it (issue 235: stock Autoware's
 pose_instability_detector crashed runs); `autoware_overlay:=false` runs stock on purpose. Today
-it holds three packages. `blind_spot` (fork `autoware_universe`, branch
-`csb/pose-instability-empty-clip-0.48.0` = tag 0.48.0 + autoware_universe#13509 + the next
-fix) has the right-turn ego passage fix. `pose_instability_detector` (same branch) no longer
+it holds four packages. `blind_spot` (fork `autoware_universe`, branch
+`csb/intersection-path-bound-0.48.0` = tag 0.48.0 + autoware_universe#13509 + the next two
+fixes) has the right-turn ego passage fix. `pose_instability_detector` (same branch) no longer
 reads an empty twist range when a twist is stamped exactly at the previous odometry's time,
 which a simulator's clock makes happen; it once died on a negative `rclcpp::Time`
-(docs/issues/027). `ndt_scan_matcher` (fork `autoware_core`, branch
-`csb/ndt-step-reversal-1.5.0` = tag 1.5.0 + the fix) halves NDT's step bound when the step
+(docs/issues/027). `intersection` (same branch) stops listing the backward paths through
+its attention lanelets past 10,000 and falls back to one shortest route per lanelet (ties by
+lanelet id), so a densely connected map such as Shalun no longer runs the planner out of
+memory (issue 23); below the bound its output is unchanged, and stock `roundabout`, when
+enabled (`launch_roundabout_module`, off by default), loads this patched library too.
+`ndt_scan_matcher` (fork `autoware_core`, branch `csb/ndt-step-reversal-1.5.0` = tag
+1.5.0 + the fix) halves NDT's step bound when the step
 reverses, so a two-point cycle no longer runs to the iteration limit, whose WARN is an
 emergency stop (docs/issues/002). Since Autoware 1.5 the localization packages live in
 autoware_core. To carry another fix: commit on a `csb/*` branch of the fork from the release
 tag, push, move that source's pin, add the dir (a new fork: a new source), rebuild. Check
-what a stack loaded: `grep blind_spot /proc/<behavior_velocity_planner pid>/maps`,
+what a stack loaded: `grep -E 'blind_spot|intersection_module' /proc/<behavior_velocity_planner pid>/maps`,
 `grep multigrid_ndt_omp /proc/<ndt_scan_matcher container pid>/maps`.
 
 ### Autoware's TensorRT is 10.8.0, not the host's
