@@ -39,6 +39,12 @@ Autoware 1.5.0 into a workspace of their own:
 | same | `localization/autoware_pose_instability_detector` | the node dies on a twist stamped at the previous odometry's time (`negative time point`) |
 | `autoware_core`, `csb/ndt-step-reversal-1.5.0` | `localization/autoware_ndt_scan_matcher`, `localization/autoware_localization_util` | NDT's two-point cycle runs to the iteration limit, and its warning is an emergency stop |
 
+Autoware's roundabout module, which stays stock, calls the intersection module's lanelet merge
+through the intersection library, so it gets the 10,000-path bound too. It links that library
+by name with no run path of its own, so with the overlay sourced after Autoware the loader
+resolves it to the overlay's copy (`ldd` on the roundabout library names the overlay's path).
+The roundabout module is off in Autoware's default planning preset (`launch_roundabout_module`).
+
 With Autoware sourced:
 
 ```bash
