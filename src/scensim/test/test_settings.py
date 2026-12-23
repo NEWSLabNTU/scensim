@@ -67,12 +67,17 @@ def test_world_problems(tmp_path):
     (tmp_path / "ego.yaml").write_text("{}\n")
     good = {"isaac": {"ego": "ego.yaml", "render": "headless", "follow": "editor",
                       "physics_hz": 240, "preload": ["Town05"], "wheels_topic": False,
-                      "wheel_query": "sweep"}}
+                      "wheel_query": "sweep", "record_ecu_inputs": True}}
     assert world.problems(good, "isaac", tmp_path) == []
     text = [f"{w}: {m}" for w, m in world.problems(
         {"isaac": {"ego": "missing.yaml", "render": "vr", "follow": "maybe", "physics_hz": -1,
-                   "preload": ["Town09"], "world": "x", "wheel_query": "ray"}}, "isaac",
+                   "preload": ["Town09"], "world": "x", "wheel_query": "ray",
+                   "record_ecu_inputs": "yes", "ecu_inputs_dir": "/d"}}, "isaac",
         tmp_path)]
+    # scensim #366: a flag; the directory is scensim's (each run's in runs/<id>/ecu_inputs/)
+    assert "isaac.record_ecu_inputs: 'yes' is not true or false" in text
+    assert any(t.startswith("isaac: ecu_inputs_dir is scensim's (isaac.record_ecu_inputs: true")
+               for t in text)
     assert "isaac.wheel_query: 'ray' is not one of raycast, sweep" in text
     assert "isaac.ego: missing.yaml: no such file" in text
     assert "isaac.render: 'vr' is not one of auto, window, headless" in text
@@ -98,7 +103,8 @@ def test_world_args(tmp_path):
     assert world.sim_args(tmp_path, "isaac", w, {"ego": "none", "render": "headless",
                                                  "follow": True, "physics_hz": 240,
                                                  "wheels_topic": False,
-                                                 "wheel_query": "sweep"}) == {
+                                                 "wheel_query": "sweep",
+                                                 "record_ecu_inputs": True}) == {
         "ego": "none", "render": "headless", "physics_hz": "240", "follow": "true",
         "wheels_topic": "false"}
     # stack_args merge: the user's win, a key scensim owns is refused naming what to give
@@ -161,6 +167,32 @@ def test_episodes_collected_per_run(tmp_path):
                    "contacts": [run_dir / "contacts" / report.name]}
     assert old.exists() and not trace.exists()   # an earlier run's file stays
     assert episodes.collect(episodes.Mark.take({"gap_trace": None}), run_dir) == {}
+
+
+def test_episodes_carry_the_ecu_inputs_when_asked(tmp_path):
+    """scensim #366: isaac.record_ecu_inputs adds the world server's ECU inputs, one file per
+    ego spawn, to the stack's episodes; a run takes those of its own, each finished when its
+    `end` line is written (the ego's despawn, before SSv2 exits)."""
+    assert set(episodes.stack_dirs(tmp_path / "s", True, True)) == {"gap_trace", "contacts"}
+    dirs = episodes.stack_dirs(tmp_path / "s", False, False, ecu_inputs=True)
+    assert dirs == {"gap_trace": None, "contacts": None,
+                    "ecu_inputs": str(tmp_path / "s" / "episodes" / "ecu_inputs")}
+    d = Path(dirs["ecu_inputs"])
+    d.mkdir(parents=True)
+    (d / "20261223T000000.000Z_ego.jsonl").write_text('{"type": "end", "frames": 3}\n')
+    mark = episodes.Mark.take(dirs)
+    f = d / "20261223T000100.000Z_ego.jsonl"
+    f.write_text('{"type": "start", "ego": "ego"}\n')
+    t0 = time.time()
+    assert episodes.settle(mark, timeout=0.6) == {"ecu_inputs": [f]}
+    assert time.time() - t0 >= 0.5   # no end line yet: it waited out its time
+    f.write_text('{"type": "start", "ego": "ego"}\n{"type": "end", "frames": 0}\n')
+    got = episodes.collect(mark, tmp_path / "run", timeout=2.0)
+    assert got == {"ecu_inputs": [tmp_path / "run" / "ecu_inputs" / f.name]}
+    # kept with the gap trace, at standard (results-and-logs.md)
+    from scensim import runs
+    assert "ecu_inputs" in runs.kept_names("standard")
+    assert "ecu_inputs" not in runs.kept_names("result")
 
 
 def test_episodes_wait_for_a_trace_end(tmp_path):

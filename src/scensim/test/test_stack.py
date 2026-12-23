@@ -463,6 +463,30 @@ def test_isaac_wheel_query_goes_into_the_ego_config(where, maps_hub, tmp_path):
     assert cfg["vehicle"]["wheel_query"] == "sweep" and "ground_truth" not in cfg
 
 
+def test_isaac_record_ecu_inputs_gives_the_world_server_the_stacks_directory(where, maps_hub):
+    """scensim #366: isaac.record_ecu_inputs points the Isaac world server's ecu_inputs_dir at
+    the stack's episodes/ecu_inputs/, which each run empties into runs/<id>/ecu_inputs/; off by
+    default, refused without an Isaac ego, and the directory is scensim's."""
+    d = make(where, template="isaac")
+    base = (d / "testbench.yaml").read_text()
+    p = stack.plan(project_arg=str(d))
+    assert "ecu_inputs_dir" not in stack._named(p.launch_args["sim_args"])
+    assert "ecu_inputs" not in p.record["episodes"]
+    (d / "testbench.yaml").write_text(base + "isaac: {record_ecu_inputs: true}\n")
+    p = stack.plan(project_arg=str(d))
+    want = str(p.stack_dir / "episodes" / "ecu_inputs")
+    assert stack._named(p.launch_args["sim_args"])["ecu_inputs_dir"] == want
+    assert p.record["episodes"]["ecu_inputs"] == want
+    stack.write_plan(p)
+    assert Path(want).is_dir()
+    with pytest.raises(stack.StackRefused, match="ecu_inputs_dir:= is scensim's"):
+        stack.plan(project_arg=str(d), stack_args={"sim_args": "ecu_inputs_dir:=/x"})
+    (d / "testbench.yaml").write_text(base + "isaac: {record_ecu_inputs: true, ego: none}\n")
+    with pytest.raises(stack.StackRefused, match="isaac.record_ecu_inputs: this stack has no "
+                                                 "Isaac ego"):
+        stack.plan(project_arg=str(d))
+
+
 def test_an_own_car_on_isaac_drives_its_rig(where, maps_hub, tmp_path, monkeypatch):
     """Roadmap 091 W5: an own car's ego on Isaac is its rig, made from its spec; the installed
     car's body does not fit it."""
