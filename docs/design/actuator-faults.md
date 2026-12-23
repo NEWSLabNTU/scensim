@@ -106,6 +106,10 @@ the physics control without teaching the Keeper that a fault is expected. On the
 the record (`faults[i].approximation`), and an acceptance compares the two simulators qualitatively,
 not frame for frame.
 
+What CARLA ran trails the window (#370, open): in the truth's `control` the fault shows from the
+window's third frame, not its first, and is expected to stay one frame past its end, as acb
+labels a control with the frame it saw and CARLA runs it in the next tick.
+
 ## 4. Interfaces
 
 - **Fault.srv** gains `float64 value` (NaN when the kind takes none) and its `sensor` field is read as
