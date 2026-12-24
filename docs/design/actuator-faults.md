@@ -102,13 +102,17 @@ the physics control without teaching the Keeper that a fault is expected. On the
 | `steer_stuck` | steer held at its onset value |
 | `steer_assist_loss` | acb's steering dynamics (`SteerDynamics`) at `rate` of its rate |
 
-`affected` counts frames. The CARLA forms are approximations of the same faults, named as such in
+`affected` counts the window's frames by sim time, frames acb's main loop skipped included (#370). The CARLA forms are approximations of the same faults, named as such in
 the record (`faults[i].approximation`), and an acceptance compares the two simulators qualitatively,
 not frame for frame.
 
-What CARLA ran trails the window (#370, open): in the truth's `control` the fault shows from the
-window's third frame, not its first, and is expected to stay one frame past its end, as acb
-labels a control with the frame it saw and CARLA runs it in the next tick.
+What CARLA ran trails the window by one frame (#370): CARLA runs a control in the tick after acb
+sends it, so in the truth's `control` a fault shows over the window moved one step later,
+(onset + step, end + step]. The world pauses while a fault is asked and then catches up faster
+than real time, so Autoware's command for the window's first frame can arrive after acb has
+taken the next one. acb then sends the last control again through the gate after that frame's
+spin, and does the same at the window's end. Before that fix the fault showed from the window's
+third frame.
 
 ## 4. Interfaces
 
