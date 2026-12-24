@@ -254,6 +254,11 @@ class Controller:
             return Command(self.last_steer, -float(self.cfg["decel"]) * 1.5, 0.0)
         return Command(self.last_steer, -HOLD_DECEL, 0.0)
 
+    def keep(self, v):
+        """Keep the speed: no acceleration at v (lockstep, a goal waiting for its frame)."""
+        self.integral = 0.0
+        return Command(self.last_steer, 0.0, v)
+
     def limit_cap(self):
         """The speed the scenario's limit lets the pilot drive at: the limit less the margin."""
         return max(self.limit - SPEED_MARGIN, 0.0)
@@ -1008,8 +1013,12 @@ class SimplePilotAgent(scensim_agent.Agent):
                 cmd = self.ctl.hold(0.0 if st is None else st.v)
             else:
                 self._stale_logged = False
-                cmd = (self.ctl.step(st.x, st.y, st.yaw, st.v, dt) if self.mode == "drive"
-                       else self.ctl.hold(st.v))
+                if self.mode == "drive":
+                    cmd = self.ctl.step(st.x, st.y, st.yaw, st.v, dt)
+                elif self._keeping():
+                    cmd = self.ctl.keep(st.v)
+                else:
+                    cmd = self.ctl.hold(st.v)
                 if self.aeb is not None and self.mode == "drive" and not cmd.arrived:
                     # the longitudinal law is aeb_ttc's; route and steering stay the pilot's
                     ttc_now, gap = self.world.aeb_ttc(self.aeb, st)
@@ -1022,8 +1031,9 @@ class SimplePilotAgent(scensim_agent.Agent):
                                       f"{self.aeb.events[0]['ttc_s']} s, "
                                       f"{self.aeb.events[0]['v']} m/s")
             if self.cfg["lockstep"]:
+                mode = "keep" if self.mode == "hold" and self._keeping() else self.mode
                 self.world.log_fields = {
-                    "mode": self.mode, "integral": self.ctl.integral,
+                    "mode": mode, "integral": self.ctl.integral,
                     "limit": self.ctl.limit, "relay": self._relay}
                 if released is not None:
                     self.world.log_fields.update(released)
@@ -1128,6 +1138,12 @@ class SimplePilotAgent(scensim_agent.Agent):
         if self.lockstep:
             self.log.info(f"storyboard started on the frame stamped {int(at_ns)} ns; a held goal "
                           f"takes effect {int(frames)} frame(s) later")
+
+    def _keeping(self):
+        """Lockstep, #201 round 4 (the user's ruling, 2026-12-24): the storyboard has started and
+        a goal waits for its frame, so the pilot keeps the ego's speed (a scenario may start the
+        ego moving) instead of braking. The caller holds _ctl."""
+        return self._story is not None and self._held_goal is not None
 
     def _release_held(self, now):
         """Lockstep: the held goal, and what came behind it, on the frame story_start named;

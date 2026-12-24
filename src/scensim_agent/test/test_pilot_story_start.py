@@ -156,3 +156,72 @@ def test_a_lockstep_pilot_offers_at_frame_and_story_start():
     free = SimplePilotAgent({"world": "fake", "fake_realtime": False})
     assert P.AT_FRAME not in free.capabilities()
     assert free.lockstep is False
+
+
+# scensim #201 round 4 (the user's ruling, 2026-12-24): until the goal's frame the pilot keeps
+# the ego's initial speed instead of braking, so a scenario that starts the ego moving is not
+# slowed by the wait for the named frame
+
+
+def moving_pilot(v):
+    a = pilot()
+    a.world.v = v
+    return a
+
+
+def test_a_held_goal_after_story_start_keeps_the_speed():
+    # U1: acceleration 0 at the ego's own speed, logged as keep, on every frame before the goal's
+    a = moving_pilot(8.4)
+    a.on_goal(GOAL, [])
+    start_ns = frame_ns(a) + PERIOD_NS
+    a.on_story_start(start_ns, PERIOD_NS, 4)
+    for _ in range(4):        # frames start .. start + 3: the goal waits
+        step(a)
+        cmd = a.world.command
+        assert cmd.accel == 0.0
+        assert cmd.velocity == a.world.v
+        assert a.world.log_fields["mode"] == "keep"
+    assert math.isclose(a.world.v, 8.4)
+    step(a)                   # start + 4: the goal
+    assert a.mode == "drive"
+
+
+def test_before_story_start_a_held_goal_still_holds():
+    # U2: no story start yet: the hold, as before
+    a = moving_pilot(8.4)
+    a.on_goal(GOAL, [])
+    step(a)
+    assert a.world.command.accel < 0.0
+    assert a.world.log_fields["mode"] == "hold"
+
+
+def test_the_goal_frame_drives_after_keeping():
+    # U3: on the goal's frame the pilot drives
+    a = moving_pilot(5.0)
+    a.on_goal(GOAL, [])
+    start_ns = frame_ns(a) + PERIOD_NS
+    a.on_story_start(start_ns, PERIOD_NS, 4)
+    log = step(a, 6)
+    assert goal_frames(log) == [start_ns + 4 * PERIOD_NS]
+    assert a.mode == "drive" and a.world.log_fields["mode"] == "drive"
+
+
+def test_without_a_held_goal_after_story_start_the_pilot_holds():
+    # keep only while a goal waits for its frame: a stop after the story started brakes
+    a = moving_pilot(8.4)
+    a.on_story_start(frame_ns(a) + PERIOD_NS, PERIOD_NS, 4)
+    step(a)
+    assert a.world.command.accel < 0.0
+    assert a.world.log_fields["mode"] == "hold"
+
+
+def test_without_lockstep_a_goal_drives_at_once_and_never_keeps():
+    # U4
+    a = SimplePilotAgent({"world": "fake", "fake_realtime": False, "pose_source": "truth_debug",
+                          "route": "direct"})
+    a.report = lambda *args, **kw: None
+    a.world.v = 8.4
+    a.on_goal(GOAL, [])
+    assert a.mode == "drive"
+    a.world.advance(a.world.TICK)
+    assert a.world.command.accel != 0.0 or a.world.command.velocity != a.world.v
