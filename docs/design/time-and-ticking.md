@@ -174,8 +174,11 @@ With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: ru
   its storyboard on the first step on which the ego is engaged, also on wall time, so neither
   the goal's arrival nor NPC start is a fixed frame. The bridge sees `npc_logic_started` in
   step and sends `story_start` (that frame's stamp and the period) through the relay; the pilot
-  reports DRIVING when it takes the goal, so SSv2 can start, but holds the car until
-  `start + story_start_frames` frames (4) and plans on that frame's pose. Commands that come
+  reports DRIVING when it takes the goal, so SSv2 can start, but holds the goal until
+  `start + story_start_frames` frames (4) and plans on that frame's pose. Before the story
+  starts it holds the car still; from the story's start to the goal's frame it keeps the
+  car's speed (acceleration 0, logged as mode `keep`), so a scenario that starts the ego
+  moving is not braked while the goal waits (scensim #201 round 4). Commands that come
   behind a held goal follow it on that frame, in order. A goal whose frame had gone by when
   the story's start arrived takes effect on the next frame and is counted (`command_late` in
   `pilots.<entity>.lockstep`, `held_goal` and `command_late` on its frame's log line). A stop,
