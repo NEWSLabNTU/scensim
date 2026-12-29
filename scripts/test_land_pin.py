@@ -108,9 +108,9 @@ class World:
         out = git(cwd or self.super, "ls-tree", rev, path).split()
         return out[2] if out else None
 
-    def remote_pin(self, n):
+    def remote_pin(self, n, branch="main"):
         git(self.super, "fetch", "-q", "origin")
-        return self.pin("origin/main", f"src/{n}")
+        return self.pin(f"origin/{branch}", f"src/{n}")
 
     def check_pins(self):
         return run(sys.executable, "scripts/check_pins.py", cwd=self.super, check=False)
@@ -285,12 +285,53 @@ def test_onto_lands_the_code_and_the_pins_as_one_tip(world, monkeypatch):
     monkeypatch.setenv("LAND_PIN_GATE", "test -f code.txt")   # runs in the checkout, at the tip
     r = world.land("--onto", "feat", "A", a2)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert world.remote_pin("A") == a2
-    tip = git(world.super, "rev-parse", "origin/main")
-    assert git(world.super, "rev-parse", "origin/main~1") == code   # the pins on top of the code
-    assert git(world.super, "show", "origin/main:code.txt") == "uses A's new interface"
-    assert git(world.super, "log", "--merges", "--oneline", "origin/main") == ""
+    assert world.remote_pin("A", "feat") == a2                # on the branch (issue 395)
+    assert world.remote_pin("A") == world.sha["A"]             # main is the PR's to move
+    tip = git(world.super, "rev-parse", "origin/feat")
+    assert git(world.super, "rev-parse", "origin/feat~1") == code   # the pins on top of the code
+    assert git(world.super, "show", "origin/feat:code.txt") == "uses A's new interface"
+    assert git(world.super, "log", "--merges", "--oneline", "origin/feat") == ""
     assert tip != code and world.check_pins().returncode == 0
+
+
+def merge_queue_only(world, name="super"):
+    """The origin refuses a direct push to main, as a merge-queue-only repository does (issue 395)."""
+    hook = world.origin / f"{name}.git" / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nwhile read old new ref; do\n  [ \"$ref\" = refs/heads/main ] && "
+                    "{ echo 'Changes must be made through the merge queue' >&2; exit 1; }\ndone\nexit 0\n")
+    hook.chmod(0o755)
+
+
+def test_onto_pushes_the_tip_to_the_branch_not_main(world, monkeypatch):
+    """Issue 395: --onto puts the pins on origin/<branch>, the branch the PR is opened from; main is
+    merge-queue-only and refuses a direct push."""
+    e2 = world.advance("E")                                   # no cascade: only this repository pushes
+    code = code_branch(world)
+    main = git(world.origin / "super.git", "rev-parse", "main")
+    merge_queue_only(world)
+    monkeypatch.setenv("LAND_PIN_GATE", "test -f code.txt")
+    r = world.land("--onto", "feat", "E", e2)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git(world.origin / "super.git", "rev-parse", "main") == main   # main untouched
+    tip = git(world.origin / "super.git", "rev-parse", "feat")
+    assert git(world.super, "rev-parse", f"{tip}~1") == code            # the pins on top of the code
+    assert world.pin(tip, "src/E") == e2
+
+
+def test_onto_a_branch_moved_during_the_landing_pushes_nothing(world, monkeypatch):
+    """Someone pushed to the branch while the gate ran: the tip no longer fast-forwards it, so
+    nothing is pushed (no component either)."""
+    a2 = world.advance("A")
+    code_branch(world)
+    c_main = git(world.origin / "C.git", "rev-parse", "main")
+    other = world.work / "super-feat"
+    run("git", "clone", "-q", "-b", "feat", world.url("super"), str(other))
+    monkeypatch.setenv("LAND_PIN_GATE", f"cd {other} && git commit -q --allow-empty -m mid && "
+                                        "git push -q origin feat")
+    r = world.land("--onto", "feat", "A", a2)
+    assert r.returncode == 3 and "feat moved during the landing" in r.stderr, r.stdout + r.stderr
+    assert git(world.origin / "C.git", "rev-parse", "main") == c_main
+    assert world.remote_pin("A") == world.sha["A"]
 
 
 def test_onto_without_a_gate_is_refused(world):
@@ -337,7 +378,8 @@ def test_onto_a_failed_gate_pushes_nothing_and_gated_takes_the_tips_content(worl
     git(world.super, "checkout", "-q", "feat")
     r = world.land("--onto", "feat", "--gated", gated, "E", e2)
     assert r.returncode == 0, r.stdout + r.stderr
-    tip = git(world.super, "rev-parse", "origin/main")
+    git(world.super, "fetch", "-q", "origin")
+    tip = git(world.super, "rev-parse", "origin/feat")
     assert git(world.super, "rev-parse", f"{tip}^{{tree}}") == \
         git(world.super, "rev-parse", f"{gated}^{{tree}}")
 
@@ -460,7 +502,7 @@ def test_a_build_that_adds_unused_patches_to_a_lock_still_lands(world, monkeypat
     monkeypatch.setenv("LAND_PIN_GATE", f"cat {extra} >> Cargo.lock")
     r = world.land("--onto", "feat", "E", e2)
     assert r.returncode == 0, r.stdout + r.stderr
-    assert world.remote_pin("E") == e2
+    assert world.remote_pin("E", "feat") == e2
 
 
 def test_a_real_change_to_a_lock_during_the_gate_is_refused(world, monkeypatch):

@@ -33,7 +33,8 @@ keeps scripts/check_pins.py green on main (scripts/land_pin.sh runs this):
    with its old files staged against the new commit).
 
 5. --onto <branch>: this repository's pins go on origin/<branch> instead of origin/main, so a change here that
-   needs them (code using a component's new interface) lands with them, as one tip. The branch must be pushed
+   needs them (code using a component's new interface) lands with them, as one tip, pushed to origin/<branch>
+   (the branch its PR is opened from; the PR lands it), never to main (issue 395). The branch must be pushed
    and fast-forward origin/main; the checkout may hold its commits. Since that lands code, not only pins, the
    tip must have passed the full gate: --gated <sha> names a commit the gate passed on whose tree is the
    tip's (the pin commit is made here, so the tip's own sha is new; its content is what was gated; refused
@@ -593,6 +594,12 @@ def main(argv):
         print("origin/main moved during the landing (" + git("log", "-1", "--format=%h %s", "origin/main")
               + "): nothing pushed; rebase and land again", file=sys.stderr)
         return 3
+    if onto:  # the branch the tip is pushed to: someone pushing to it meanwhile is a moved base too
+        git("fetch", "-q", "origin", f"+refs/heads/{onto}:refs/remotes/origin/{onto}")
+        if not ok("merge-base", "--is-ancestor", f"origin/{onto}", "HEAD"):
+            print(f"{onto} moved during the landing (" + git("log", "-1", "--format=%h %s", f"origin/{onto}")
+                  + "): nothing pushed; land again", file=sys.stderr)
+            return 3
     for c in new:  # and each component's main, so no component is pushed when a later one would fail
         git("fetch", "-q", "origin", cwd=src / c)
         if not ok("merge-base", "--is-ancestor", "origin/main", "main", cwd=src / c):
@@ -624,7 +631,9 @@ def main(argv):
         print("pinned commits not on their remote's tracked branch: this repository's pins are "
               "not pushed\n  " + "\n  ".join(missing), file=sys.stderr)
         return 4
-    git("push", "-q", "origin", f"{built['.']}:main", capture=False)
+    # this repository's tip goes where its pins were read from: main, or with --onto the PR's branch
+    # (main is merge-queue-only; issue 395)
+    git("push", "-q", "origin", f"{built['.']}:refs/heads/{onto or 'main'}", capture=False)
     print(git("log", "--oneline", "-1"))
     return 0
 
