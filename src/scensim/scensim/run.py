@@ -427,6 +427,13 @@ def check_commands(spec, project: Path):
         raise Refused(f"{path}: " + "; ".join(probs))
 
 
+def pilot_params(sc, parameters: dict) -> dict:
+    """The values a run's pilots fill ``{param:<name>}`` from (#385): the scenario's declared
+    defaults (its ParameterDeclarations), then the run's own (``--param``, a suite's
+    ``parameters:`` or ``cases:``), which win."""
+    return {**(getattr(sc, "parameters", None) or {}), **(parameters or {})}
+
+
 def _anchor_scenario(spec):
     """The scensim_sampler Scenario a spec runs (a distribution: its ScenarioFile's), or None
     for a file the sampler does not read (an SSv2 YAML scenario)."""
@@ -2029,7 +2036,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
     if raised:   # recorded, not printed: a suite's output stays one line per run
         run_events.append({"t_wall": t0, "event": "ssv2.timeout_raised", **raised})
     sub = {"run_dir": str(run_dir), "seed": spec.seed if spec.seed is not None else 0,
-           "run_id": run_id, "params": spec.parameters, "map_path": rec.get("map_path") or "",
+           "run_id": run_id, "params": pilot_params(sc, spec.parameters), "map_path": rec.get("map_path") or "",
            "workspaces": rec.get("workspaces") or {},
            "scenario_domain": (rec.get("domains") or {}).get("scenario"),
            "tick_gate": rec.get("tick_gate")}   # a pilot in lockstep follows it (#201)

@@ -178,8 +178,8 @@ pilots:
 scensim runs the words of `run` (relative paths are the testbench's; not a shell) with
 `--relay <url> --entity <name> --seed <n>` and, per run, `--run-dir <dir>` appended, and
 starts it again when it ends. Substitutions apply in `run` and `args`: `{seed}`,
-`{run_dir}`, `{run_id}`, `{param:<name>}` (a scenario or suite parameter; the pilot must
-then be `lifetime: run`).
+`{run_dir}`, `{run_id}`, `{param:<name>}` (a scenario or suite parameter, else the
+scenario's declared default; the pilot must then be `lifetime: run`).
 
 The program is an agent: a subclass of `scensim_agent.Agent`, which turns the relay's
 commands (reset, drive to a goal, keep under a speed limit, stop) into your autopilot's

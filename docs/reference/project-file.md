@@ -258,7 +258,10 @@ Substitutions in `args` and `run`: `{seed}`, `{run_dir}`, `{run_id}`, `{map_path
 run's map directory, the one a launch pilot gets as `map_path`), `{param:<name>}`,
 `{workspace:<name>}` (a directory the host settings' `workspaces:` names; an unknown name is
 refused). A pilot
-using `{param:...}` or `{map_path}` must be `lifetime: run`. Every pilot's launch receives the
+using `{param:...}` or `{map_path}` must be `lifetime: run`. `{param:<name>}` is the run's
+value (`--param`, a suite's `parameters:` or `cases:`), else the scenario's
+`ParameterDeclaration` default; `scensim testbench check` refuses one the scenario does not
+declare (#385). Every pilot's launch receives the
 contract `entity`, `relay`, `map_path`, `vehicle`, `seed`, `run_dir`, `sim`,
 `use_sim_time:=true`; a `command` program gets `--relay --entity --seed [--run-dir]`. On
 Isaac only one pilot has a vehicle side (the ego). [Your autopilot as a
