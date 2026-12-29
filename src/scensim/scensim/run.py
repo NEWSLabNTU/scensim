@@ -1653,13 +1653,64 @@ def wait_ssv2(proc, limit: float, rec: dict, entities, probe=lost_goals) -> tupl
             return None, lost
 
 
+# scensim #392: every bridge service call that failed or timed out, with what the CLI printed;
+# the run flow turns them into `ros_call.failed` timeline events (ros_call_events)
+ros_call_failures = []
+ROS_CALL_KEEP = 4000   # characters of each stream kept, the tail
+
+
+def _text(b):
+    if b is None:
+        return ""
+    return b.decode("utf-8", "replace") if isinstance(b, bytes) else b
+
+
+def _stage(stdout):
+    """How far `ros2 service call` got, from what it printed."""
+    if "requester: making request" in stdout:
+        return "the request was sent and not answered"
+    if "waiting for service to become available" in stdout:
+        return "the service never became available"
+    return "the CLI printed nothing (its start-up or discovery)"
+
+
 def _ros_call(rec, argv, timeout=20.0):
+    """``(stdout, "")``, or ``(stdout, why)`` when the call failed: its exit, or a timeout with
+    how far it got. A failure is also kept, with both streams, in ``ros_call_failures``."""
+    domain = rec["domains"]["scenario"]
+    t0 = time.monotonic()
     try:
-        p = subprocess.run(argv, env=stackmod.ros_env(rec, rec["domains"]["scenario"]),
+        p = subprocess.run(argv, env=stackmod.ros_env(rec, domain),
                            capture_output=True, text=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired) as e:
+    except subprocess.TimeoutExpired as e:
+        out, errs = _text(e.stdout), _text(e.stderr)
+        stage = _stage(out)
+        _keep_failure(argv, domain, timeout, t0, True, None, out, errs, stage)
+        return "", f"timed out after {timeout:g} s: {stage}"
+    except OSError as e:
+        _keep_failure(argv, domain, timeout, t0, False, None, "", str(e), "did not start")
         return "", str(e) or "no answer"
+    if p.returncode != 0:
+        tail = (p.stderr or "").strip().splitlines()[-3:]
+        _keep_failure(argv, domain, timeout, t0, False, p.returncode, p.stdout, p.stderr,
+                      _stage(p.stdout))
+        return p.stdout, f"exit {p.returncode}" + (f": {' / '.join(tail)}" if tail else "")
     return p.stdout, ""
+
+
+def _keep_failure(argv, domain, timeout, t0, timed_out, code, out, errs, stage):
+    ros_call_failures.append({
+        "argv": list(argv), "domain": domain, "timeout_s": timeout,
+        "elapsed_s": round(time.monotonic() - t0, 3), "timed_out": timed_out, "exit": code,
+        "stdout": (out or "")[-ROS_CALL_KEEP:], "stderr": (errs or "")[-ROS_CALL_KEEP:],
+        "stage": stage, "t_wall": time.time()})
+
+
+def ros_call_events(failures, t_wall=None):
+    """The run's timeline events for its failed bridge service calls (scensim #392)."""
+    return [{**f, "t_wall": t_wall if t_wall is not None else f.get("t_wall", time.time()),
+             "event": "ros_call.failed",
+             "service": f["argv"][3] if len(f["argv"]) > 3 else ""} for f in failures]
 
 
 def _profiles_argv(profiles: list) -> list:
@@ -1957,6 +2008,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         settings["global_timeout"] = spec.timeout
     sc_rel = _rel(project, spec.scenario)
     infra, events, run_events = [], [], []
+    ros_call_failures.clear()   # scensim #392: this run's failed bridge calls only
     run_begin = time.time()   # a core written from here on is the run's (scensim.cores)
     clock_cfg = truthmod.settings(psettings, settings)
     if clock_cfg["mode"] == "paced" and clock_cfg["rtf"] != 1.0:
@@ -2570,6 +2622,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
                        "message": str(msg)})
     (ctx.end_episodes or end_episodes)(rec, [p["entity"] for p in pilots], verdict, reason,
                                        run_id)
+    run_events.extend(ros_call_events(ros_call_failures))
     run_events.append({"t_wall": time.time(), "event": "run.end", "verdict": verdict})
     tl = timeline.build(run_events + [dict(e, event=e["type"]) for e in events],
                         slices_dir=logs, default_t=t0)

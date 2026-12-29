@@ -256,6 +256,13 @@ by wall time: the run's start and end, each pilot's readiness, SSv2's milestones
 events, and every log line at WARN or above in any slice. `scensim runs show <id>`
 prints it as a table; `runs why <id>` prints its first WARN or ERROR and its group.
 
+A call scensim makes to the bridge's services (`set_run_seed`, `get_run_seed`, the knob
+profiles, the weather) that fails or times out adds a `ros_call.failed` event: the
+`service`, the `argv`, the scenario `domain`, `timeout_s`, `elapsed_s`, `timed_out`, `exit`,
+the last 4000 characters of the CLI's `stdout` and `stderr`, and `stage`, how far
+`ros2 service call` got ("printed nothing", "the service never became available", or "the
+request was sent and not answered"). The run's reason names the stage too (issue 392).
+
 A slice holds what the launcher wrote, and the two launchers lay it out differently.
 play_launch writes `<time>/node/<name>/out` and `err` per process (`load_node/<name>/` for
 a component in a process of its own), and its own lines to `console.log`. `ros2 launch`
