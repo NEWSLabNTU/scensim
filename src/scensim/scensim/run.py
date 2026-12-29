@@ -1680,7 +1680,8 @@ def _ros_call(rec, argv, timeout=20.0):
     domain = rec["domains"]["scenario"]
     t0 = time.monotonic()
     try:
-        p = subprocess.run(argv, env=stackmod.ros_env(rec, domain),
+        # unbuffered: the CLI prints its progress without a flush, which a timeout would lose
+        p = subprocess.run(argv, env={**stackmod.ros_env(rec, domain), "PYTHONUNBUFFERED": "1"},
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
         out, errs = _text(e.stdout), _text(e.stderr)
