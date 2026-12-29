@@ -281,6 +281,11 @@ fn honest_with(caps: &'static [wire::Capability], instance: &'static str) -> Beh
                 wire_form::reply(&WeatherReply::ok(clear_noon(), "applied")),
             ))),
             R::GetSignals(_) => ok(Some(wire::reply::Reply::Signals(Default::default()))),
+            // a server without DOORS answers every SetDoor so (scensim #387)
+            R::SetDoor(_) => ok(Some(wire::reply::Reply::Door(wire::DoorReply {
+                result: wire::DoorResult::DoorUnsupportedSimulator as i32,
+                detail: "doors are not offered by this server".into(),
+            }))),
         })
     })
 }
