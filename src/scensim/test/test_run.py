@@ -1651,6 +1651,26 @@ def test_a_core_written_during_the_run_is_kept_with_it(live, where, monkeypatch)
     assert len(events) == 1 and events[0]["kept"] == [name]
 
 
+def test_a_seed_call_that_times_out_keeps_what_the_cli_printed(live, where, monkeypatch):
+    """scensim #392: the bridge's set_run_seed did not answer in time; the run is an error that
+    says how far `ros2 service call` got, and its timeline keeps the call's output."""
+    d, _ = live
+    slow = [sys.executable, "-c", "import time\n"
+            "print('waiting for service to become available...', flush=True)\n"
+            "time.sleep(30)\n"]
+    monkeypatch.setattr(run, "_seed_call",
+                        lambda rec, argv, timeout=20.0: run._ros_call(rec, slow, timeout=1.0))
+    r = api.run_one(d, "scenarios/three_pilots.xosc", {})
+    assert r.verdict == results.ERROR
+    assert "timed out after 1 s: the service never became available" in r.reason, r.reason
+    run_dir = where["tmp"] / "logs" / "proj" / "runs" / r.run_id
+    (e,) = [e for e in timeline.read(run_dir / "timeline.jsonl")
+            if e["event"] == "ros_call.failed"]
+    assert e["timed_out"] and e["timeout_s"] == 1.0 and e["domain"] == _stack_json(where)[
+        "domains"]["scenario"]
+    assert e["stdout"].startswith("waiting for service")
+
+
 def test_a_display_only_crash_during_the_run_is_a_warning_and_the_run_stands(live, where):
     """079 step 5: rviz2 shows, it does not drive; its death mid-run is a warning in the
     run's output and timeline, and a passing run stays `passed`."""
