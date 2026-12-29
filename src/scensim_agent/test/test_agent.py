@@ -187,6 +187,43 @@ def test_every_config_is_merged_in_order(tmp_path):
                       "use_sim_time": True, "entity": "ego", "seed": 1, "run_dir": str(tmp_path)}
 
 
+@pytest.fixture
+def agent_warnings():
+    """The scensim_agent logger's WARNs, read with a handler of its own: launch_testing's logger
+    class, when installed, does not propagate to pytest's capture."""
+    lines, logger = _Lines(), logging.getLogger("scensim_agent")
+    lines.setLevel(logging.WARNING)
+    logger.addHandler(lines)
+    try:
+        yield lines.lines
+    finally:
+        logger.removeHandler(lines)
+
+
+def test_a_key_a_later_config_replaces_is_warned(tmp_path, agent_warnings):
+    """scensim #386: the launch's config comes last and wins, so a key the user's config also
+    names is replaced; the agent says so, naming the key and both files."""
+    user = tmp_path / "replay.pilot.json"
+    user.write_text(json.dumps({"commands": "c.json", "use_sim_time": False, "sim": "carla"}))
+    launch = tmp_path / "command-ego.json"
+    launch.write_text(json.dumps({"use_sim_time": True, "sim": "isaac", "map_path": "/m"}))
+    _, config = scensim_agent.parse_args(Minimal, ["--config", str(user), "--config", str(launch)])
+    assert (config["use_sim_time"], config["sim"], config["commands"]) == (True, "isaac", "c.json")
+    warned = agent_warnings
+    assert len(warned) == 2
+    for key in ("sim", "use_sim_time"):
+        (line,) = [w for w in warned if f"'{key}'" in w]
+        assert str(user) in line and str(launch) in line
+
+
+def test_configs_that_share_no_key_warn_nothing(tmp_path, agent_warnings):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps({"x": 1}))
+    b.write_text(json.dumps({"y": 2}))
+    scensim_agent.parse_args(Minimal, ["--config", str(a), "--config", str(b)])
+    assert agent_warnings == []
+
+
 def test_one_config_is_read_as_before(tmp_path):
     only = tmp_path / "agent.json"
     only.write_text(json.dumps({"speed": 3.0}))

@@ -48,7 +48,7 @@ def load_config(path):
 def parse_args(agent_class, argv=None):
     """``(args, config)`` from an agent's command line; the config holds what the agent's
     constructor is given: every --config file, merged in the order given (a later file's key
-    replaces an earlier one's), then ``entity``, ``seed`` and ``run_dir`` from the options when
+    replaces an earlier one's, with a WARN naming the key and both files), then ``entity``, ``seed`` and ``run_dir`` from the options when
     they are given (a ``command`` pilot is always given --relay, --entity and --seed, and
     --run-dir with a run; with a vehicle side, the launch's own --config after the user's,
     scensim #386)."""
@@ -63,9 +63,14 @@ def parse_args(agent_class, argv=None):
                         help="the run's directory (Agent.run_dir), for the agent's own files")
     parser.add_argument("--log-level", default="INFO")
     args = parser.parse_args(argv)
-    config = {}
+    config, source = {}, {}
     for path in args.config:
-        config.update(load_config(path))
+        for key, value in load_config(path).items():
+            if key in source:
+                logging.getLogger("scensim_agent").warning(
+                    "--config: %r from %s is replaced by %s's (a later file wins)",
+                    key, source[key], path)
+            config[key], source[key] = value, path
     if args.entity:
         config["entity"] = args.entity
     if args.seed is not None:

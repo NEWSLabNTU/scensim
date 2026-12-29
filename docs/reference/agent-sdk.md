@@ -121,8 +121,10 @@ name, `self.seed` and `self.run_dir` the run's seed and directory (`--seed`, `--
 None when not given), `self.log` a logger.
 
 `--config` may be given more than once. The files are merged in the order given, and a later
-file's key replaces an earlier one's. A `command` pilot with a vehicle side relies on this:
-its `run:` may name its own `--config`, and the launch's (map, simulator, car) comes after it
+file's key replaces an earlier one's; the agent logs a WARN naming each replaced key and both
+files. A `command` pilot with a vehicle side relies on this: its `run:` may name its own
+`--config`, and the launch's (`command-<entity>.json`: `map_path`, `sim`, `vehicle`,
+`use_sim_time`) comes after it, so on those four keys the launch's values win over the user's
 (issue 386).
 
 ### Reporting state
