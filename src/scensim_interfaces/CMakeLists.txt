@@ -11,6 +11,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "srv/SetKnobProfiles.srv"
   "srv/SetRunSeed.srv"
   "srv/GetRunSeed.srv"
+  "srv/SetDoor.srv"
   "msg/TruthEntity.msg"
   "msg/TruthEntities.msg"
   "msg/TruthContact.msg"

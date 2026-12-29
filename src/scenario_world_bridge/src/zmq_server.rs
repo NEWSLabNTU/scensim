@@ -100,6 +100,9 @@ impl ZmqServer {
                 WorldCommand::GetRunSeed(reply) => {
                     let _ = reply.send(self.coordinator.run_seed());
                 }
+                WorldCommand::SetDoor(req, reply) => {
+                    let _ = reply.send(self.coordinator.set_door(&req.entity, &req.door, req.open));
+                }
                 WorldCommand::SetKnobProfiles(json, reply) => {
                     let _ = reply.send(
                         self.coordinator

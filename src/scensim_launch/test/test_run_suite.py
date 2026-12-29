@@ -279,7 +279,8 @@ class PreflightTest(unittest.TestCase):
         for f in sorted(root.rglob("*")):
             if f.suffix in rs.SCENARIO_SUFFIXES:
                 want = {"town01_two_av": ["ego", "bg_av_1"],
-                        "town02_episode_change": []}.get(f.stem, ["ego"])  # no entities
+                        "town02_episode_change": [],   # no entities
+                        "town01_parked_door": []}.get(f.stem, ["ego"])  # no ego (#387)
                 self.assertEqual(rs.required_agents(f), want, f.name)
 
     def test_relay_address(self):

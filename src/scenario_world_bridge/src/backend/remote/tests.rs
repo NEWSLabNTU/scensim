@@ -2068,6 +2068,75 @@ fn a_start_speed_without_the_capability_is_refused_by_name() {
     assert_eq!(*seen.lock().unwrap(), 0);
 }
 
+/// scensim #387: `~/set_door` reaches the world server as SetDoor, by the entity's handle,
+/// and its DoorResult comes back without the `DOOR_` prefix, with the bridge's sim time.
+#[test]
+fn a_door_goes_to_the_world_server_by_handle() {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let mut inner = honest();
+    let mut b = backend(&server(Box::new(move |req| {
+        if let Some(wire::request::Request::SetDoor(r)) = &req.request {
+            log.lock().unwrap().push((r.handle, r.door, r.open));
+            let (result, detail) = if r.door == wire::Door::Rr as i32 {
+                (wire::DoorResult::DoorUnsupportedVehicle, "no doors on it")
+            } else {
+                (wire::DoorResult::DoorApplied, "")
+            };
+            return Some(ok(Some(wire::reply::Reply::Door(wire::DoorReply {
+                result: result as i32,
+                detail: detail.into(),
+            }))));
+        }
+        inner(req)
+    })));
+    b.initialize(&episode()).unwrap();
+    b.spawn(&vehicle("parked", Driver::Scenario, 0.0)).unwrap();
+    let handle = b.handle_of("parked").unwrap();
+    let a = b.set_door("parked", "fl", true);
+    assert_eq!(a.result, "APPLIED", "{a:?}");
+    assert_eq!(a.sim_time, b.sim_time);
+    let a = b.set_door("parked", "RR", false);
+    assert_eq!(
+        (a.result.as_str(), a.detail.as_str()),
+        ("UNSUPPORTED_VEHICLE", "no doors on it")
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (handle, wire::Door::Fl as i32, true),
+            (handle, wire::Door::Rr as i32, false)
+        ]
+    );
+}
+
+/// scensim #387: what the bridge answers itself, sending nothing: an entity the scenario does
+/// not have, and a door with no name; a server without DOORS answers UNSUPPORTED_SIMULATOR.
+#[test]
+fn a_door_the_bridge_cannot_name_is_answered_here() {
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(0usize));
+    let log = sent.clone();
+    let mut inner = honest();
+    let mut b = backend(&server(Box::new(move |req| {
+        if let Some(wire::request::Request::SetDoor(_)) = &req.request {
+            *log.lock().unwrap() += 1;
+        }
+        inner(req)
+    })));
+    b.initialize(&episode()).unwrap();
+    b.spawn(&vehicle("parked", Driver::Scenario, 0.0)).unwrap();
+    let a = b.set_door("nobody", "FL", true);
+    assert_eq!(a.result, "UNKNOWN_ENTITY", "{a:?}");
+    assert!(a.detail.contains("'nobody'"), "{a:?}");
+    let a = b.set_door("parked", "boot", true);
+    assert_eq!(a.result, "REFUSED", "{a:?}");
+    assert!(a.detail.contains("FL, FR, RL, RR or ALL"), "{a:?}");
+    assert_eq!(*sent.lock().unwrap(), 0);
+    let a = b.set_door("parked", "ALL", true);
+    assert_eq!(a.result, "UNSUPPORTED_SIMULATOR", "{a:?}");
+    assert_eq!(*sent.lock().unwrap(), 1);
+}
+
 /// The seeds of every LoadWorld the bridge sends: `(has_seed, seed)`.
 /// Each LoadWorld's (has_seed, seed), in order.
 type SeedLog = std::sync::Arc<std::sync::Mutex<Vec<(bool, u64)>>>;

@@ -1,0 +1,16 @@
+# Open or close a car's door (scensim #387): the world protocol's SetDoor, through the bridge,
+# for the entity the running scenario names. scensim.door (a scenario's CustomCommandAction) calls
+# it. The door moves from the next tick; an open door is a collision body and lidar sees it, but
+# the car's bounding box does not grow.
+#
+#   ros2 service call /scenario_world_bridge/set_door scensim_interfaces/srv/SetDoor "{entity: parked, door: FL, open: true}"
+string entity   # the scenario's entity name
+string door     # FL, FR, RL, RR or ALL
+bool open       # true opens, false closes
+---
+# APPLIED, UNSUPPORTED_SIMULATOR (the world server offers no doors), UNSUPPORTED_VEHICLE (this
+# car's model has none), UNKNOWN_ENTITY, or REFUSED (the bridge or the world server refused the
+# request; detail says why)
+string result
+string detail
+float64 sim_time   # s, the bridge's simulation time when the world server answered (1000 s + elapsed)

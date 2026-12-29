@@ -2443,6 +2443,12 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         tried, faultmod.ledger(rec, faultmod.ledger_entities(tried), run_id) if tried else [])
     if why:
         infra.append(why)
+    # scensim #387: the scenario's door commands, as scensim.door tried them; one not applied
+    # makes it an error run
+    from scensim import door as doormod   # noqa: PLC0415
+    doors_block, why = doormod.check(doormod.attempts(run_dir))
+    if why:
+        infra.append(why)
     # scensim #201: a pilot in lockstep, its frames read from acb's and its own logs; a miss is
     # a pilot_lag error run
     lockstep_blocks = {}
@@ -2670,7 +2676,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         attachments={r.name: r.record() for r in attached} or None, knobs=knob_block,
         anchors=spec.anchors, maps=maps_block,
         error=results.error_block(verdict, infra, reason), clock=clock_block,
-        commands=commands_block, faults=faults_block, debug=debug_options(pilots, project) or None,
+        commands=commands_block, faults=faults_block, doors=doors_block, debug=debug_options(pilots, project) or None,
         world_seed=world_seed_block, leftovers=leftovers, gnss_seeds=gnss_block,
         pose_source=pose_sources(pilots, project) or None,
         requirements=requirements_block(

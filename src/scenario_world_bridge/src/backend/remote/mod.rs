@@ -1731,6 +1731,57 @@ impl BridgeBackend for RemoteBackend {
         self.last_seed.clone()
     }
 
+    fn set_door(&mut self, entity: &str, door: &str, open: bool) -> super::DoorAnswer {
+        use super::DoorAnswer;
+        let t = self.sim_time;
+        let Some(which) = door_named(door) else {
+            return DoorAnswer::refused(
+                format!("no door named '{door}': FL, FR, RL, RR or ALL"),
+                t,
+            );
+        };
+        let Some(handle) = self.handle_of(entity) else {
+            return DoorAnswer {
+                result: "UNKNOWN_ENTITY".into(),
+                detail: format!("no entity named '{entity}' in the running scenario"),
+                sim_time: t,
+            };
+        };
+        let what = format!(
+            "SetDoor '{entity}' {} {}",
+            which.as_str_name(),
+            if open { "open" } else { "close" }
+        );
+        let reply = self.call(
+            &what,
+            wire::request::Request::SetDoor(wire::SetDoor {
+                handle,
+                door: which as i32,
+                open,
+            }),
+            self.request_timeout,
+        );
+        let answer = match reply {
+            Ok(wire::Reply {
+                reply: Some(wire::reply::Reply::Door(r)),
+                ..
+            }) => DoorAnswer {
+                result: door_result_name(r.result),
+                detail: r.detail,
+                sim_time: self.sim_time,
+            },
+            Ok(other) => DoorAnswer::refused(format!("{what}: answered {other:?}"), t),
+            Err(e) => DoorAnswer::refused(e.to_string(), t),
+        };
+        tracing::info!(
+            "{what} at {:.3} s: {} {}",
+            answer.sim_time,
+            answer.result,
+            answer.detail
+        );
+        answer
+    }
+
     fn set_knob_profiles(&mut self, json: &str) -> Result<String, BackendError> {
         let parsed = profiles::parse(json).map_err(BackendError::Failed)?;
         if !parsed.is_empty() && !self.offers(wire::Capability::EnvironmentApplied) {
@@ -3109,6 +3160,26 @@ impl SimBackend for RemoteBackend {
             Ok(_) => tracing::info!("Released the {} world server", self.sim()),
             Err(e) => tracing::warn!("Could not release the {} world server: {e}", self.sim()),
         }
+    }
+}
+
+/// A door as `~/set_door` names it (scensim #387): FL, FR, RL, RR or ALL, any case.
+fn door_named(name: &str) -> Option<wire::Door> {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "FL" => Some(wire::Door::Fl),
+        "FR" => Some(wire::Door::Fr),
+        "RL" => Some(wire::Door::Rl),
+        "RR" => Some(wire::Door::Rr),
+        "ALL" => Some(wire::Door::All),
+        _ => None,
+    }
+}
+
+/// A `DoorResult` without its `DOOR_` prefix; an unknown value by number.
+fn door_result_name(result: i32) -> String {
+    match wire::DoorResult::try_from(result) {
+        Ok(r) => r.as_str_name().trim_start_matches("DOOR_").to_string(),
+        Err(_) => format!("DOOR_RESULT_{result}"),
     }
 }
 

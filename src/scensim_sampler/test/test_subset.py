@@ -414,6 +414,16 @@ class Rows(unittest.TestCase):
                 a = f"<UserDefinedAction><CustomCommandAction type='{t}'/></UserDefinedAction>"
                 self.assertEqual(subset.check(scenario(d, action=a)).compiles, ok)
 
+    def test_a_door_command_is_for_seats_by_name(self):
+        # scensim #387: the batch has no doors
+        with tempfile.TemporaryDirectory() as d:
+            a = ("<UserDefinedAction><CustomCommandAction type='scensim.door'>parked FL open"
+                 "</CustomCommandAction></UserDefinedAction>")
+            v = subset.check(scenario(d, action=a))
+        self.assertFalse(v.compiles)
+        self.assertEqual(v.refusals[0]["class"], "seats")
+        self.assertIn("#387", v.refusals[0]["reason"])
+
     def test_a_distribution_is_read_through_to_its_scenario(self):
         with tempfile.TemporaryDirectory() as d:
             scenario(d, action="<PrivateAction><VisibilityAction/></PrivateAction>")
