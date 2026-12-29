@@ -78,3 +78,15 @@ def test_the_timeline_event_carries_the_failure():
     assert e["event"] == "ros_call.failed" and e["t_wall"] == 5.0
     assert e["service"] == run.SET_RUN_SEED
     assert e["stdout"].startswith("waiting") and e["timeout_s"] == 20.0
+
+
+def test_output_printed_without_a_flush_is_kept_on_a_timeout():
+    """`ros2 service call` prints "waiting for service..." without flushing; piped, a killed CLI
+    would lose it. The call runs unbuffered, so what it printed is kept."""
+    run.ros_call_failures.clear()
+    _, err = run._ros_call(REC, _py(
+        "import time\n"
+        "print('waiting for service to become available...')\n"
+        "time.sleep(30)\n"), timeout=1.5)
+    assert "the service never became available" in err
+    assert "waiting for service" in run.ros_call_failures[0]["stdout"]
