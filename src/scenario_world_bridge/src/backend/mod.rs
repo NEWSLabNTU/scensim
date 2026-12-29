@@ -24,6 +24,32 @@ pub trait BridgeBackend: SimBackend {
     fn set_run_seed(&mut self, seed: Option<u64>) -> String;
     /// `~/get_run_seed`: what the last `Initialize` sent and its world applied; no side effect.
     fn run_seed(&self) -> RunSeed;
+    /// `~/set_door` (scensim #387): open (`open`) or close a door (`door`: FL, FR, RL, RR or
+    /// ALL) of the running scenario's entity `entity`, from the next tick. Always answers;
+    /// a request the bridge or the world server refuses is `REFUSED` with why.
+    fn set_door(&mut self, entity: &str, door: &str, open: bool) -> DoorAnswer;
+}
+
+/// `~/set_door`'s answer (scensim #387): the world protocol's `DoorResult` without its
+/// `DOOR_` prefix (`APPLIED`, `UNSUPPORTED_SIMULATOR`, `UNSUPPORTED_VEHICLE`, `UNKNOWN_ENTITY`)
+/// or `REFUSED`, why, and the bridge's simulation time when it was answered.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoorAnswer {
+    pub result: String,
+    pub detail: String,
+    pub sim_time: f64,
+}
+
+impl DoorAnswer {
+    pub const REFUSED: &'static str = "REFUSED";
+
+    pub fn refused(detail: impl Into<String>, sim_time: f64) -> Self {
+        Self {
+            result: Self::REFUSED.into(),
+            detail: detail.into(),
+            sim_time,
+        }
+    }
 }
 
 /// What the last `Initialize` sent as the run's world seed and what its world server applied
@@ -55,5 +81,12 @@ impl BridgeBackend for fake::FakeBackend {
     }
     fn run_seed(&self) -> RunSeed {
         RunSeed::default()
+    }
+    fn set_door(&mut self, _entity: &str, _door: &str, _open: bool) -> DoorAnswer {
+        DoorAnswer {
+            result: "UNSUPPORTED_SIMULATOR".into(),
+            detail: "the fake has no doors".into(),
+            sim_time: 0.0,
+        }
     }
 }

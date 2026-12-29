@@ -61,9 +61,11 @@ STACK_ERROR = "stack.error"
 # relay, so the scenario did not happen as written (scensim #198).
 # `pilot_lag`: a pilot in lockstep missed a frame, its control not applied before the frame was
 # answered or computed on late inputs (scensim #201, scensim.lockstep).
+# `door_refused`: a scenario's door command (scensim.door) was not applied: the world server has
+# no doors or the car none, the entity is unknown, or the bridge was not reached (scensim #387).
 ERROR_KINDS = ("stack", "pilot", "ssv2", "scenario", "knob_refused", "knob_mismatch",
                "attachment", "clock_lag", "knob_profile", "command_lag", "command_foreign",
-               "fault_refused", "pilot_lag")
+               "fault_refused", "pilot_lag", "door_refused")
 
 
 class Infra(str):
@@ -181,13 +183,17 @@ class RunResult:
     # what the run set on its acb_bridge and what its receiver logged at the spawn;
     # absent from runs that set none
     gnss_seeds: dict = None
+    # scensim #387, additive: the run's door commands (scensim.door.check), in order: [{sim_time,
+    # entity, door, open, result, detail}], sim_time null when the bridge was not reached;
+    # absent from runs that asked for none
+    doors: list = None
     schema: str = SCHEMA
 
     def to_dict(self) -> dict:
         d = dataclasses.asdict(self)
         for k in ("sample", "replay", "attachments", "knobs", "anchors", "maps", "error", "clock",
                   "commands", "debug", "requirements", "world_seed", "leftovers", "faults",
-                  "pose_source", "gnss_seeds"):
+                  "pose_source", "gnss_seeds", "doors"):
             if d.get(k) is None:
                 d.pop(k)
         if d.get("faults"):
@@ -236,7 +242,7 @@ class RunResult:
 _TOP = ("schema", "run_id", "verdict", "reason", "scenario", "ssv2", "events", "metrics",
         "pilots", "provenance", "sample", "replay", "attachments", "knobs", "anchors", "maps",
         "error", "clock", "commands", "debug", "requirements", "world_seed", "leftovers",
-        "faults", "pose_source", "gnss_seeds")
+        "faults", "pose_source", "gnss_seeds", "doors")
 _REQUIRED = ("schema", "run_id", "verdict")
 
 
@@ -414,6 +420,15 @@ def problems(d) -> list:
                      and (x.get("approximation") is None or isinstance(x["approximation"], str))
                      for x in fs):
             out.append("faults: value is a number or null, approximation a string or null")
+    if "doors" in d:
+        ds = d["doors"]
+        if not isinstance(ds, list) or not all(
+                isinstance(x, dict) and all(isinstance(x.get(k), str)
+                                            for k in ("entity", "door", "result", "detail"))
+                and (x.get("sim_time") is None or _is_num(x["sim_time"]))
+                and (x.get("open") is None or isinstance(x["open"], bool))
+                for x in ds):
+            out.append("doors: expected a list of {sim_time, entity, door, open, result, detail}")
     if "commands" in d:
         cm = obj("commands")
         if not isinstance(cm.get("ok"), bool):

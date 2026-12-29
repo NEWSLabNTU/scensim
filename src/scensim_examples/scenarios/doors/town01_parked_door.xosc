@@ -1,0 +1,119 @@
+<?xml version="1.0"?>
+<!--
+	Town01, no ego: a parked car opens its front-left door 1 s in and closes it 4 s in, through
+	`scensim.door` (scensim #387); succeeds after 6 s of simulation time. Each door command is in
+	result.json's `doors`, with the simulation time and the result.
+
+	Needs a world server that opens this car's doors: CARLA 1.0, whose vehicle.tesla.model3 has
+	them. On CARLA 0.9.16 the model3 has none, and on Isaac no car has doors, so the run is a
+	`door_refused` error run there, naming why. An open door is a collision body and lidar sees
+	it, but the car's bounding box does not grow: a car's collision sensor reports hitting it,
+	SSv2's CollisionCondition does not.
+-->
+<OpenSCENARIO>
+	<FileHeader author="scenario-world-bridge" date="2026-12-29T00:00:00+00:00" description="A parked car opens and closes its front-left door (scensim #387)" revMajor="1" revMinor="2" />
+	<ParameterDeclarations />
+	<CatalogLocations><VehicleCatalog><Directory path="$(env SCENSIM_VEHICLES)" /></VehicleCatalog></CatalogLocations>
+	<RoadNetwork>
+		<LogicFile filepath="$(env SCENSIM_MAPS)/Town01" />
+	</RoadNetwork>
+	<Entities>
+		<ScenarioObject name="parked">
+			<CatalogReference catalogName="vehicles" entryName="tesla_model3">
+				<ParameterAssignments>
+					<ParameterAssignment parameterRef="maxSpeed" value="20" />
+					<ParameterAssignment parameterRef="maxAcceleration" value="5.0" />
+					<ParameterAssignment parameterRef="maxDeceleration" value="8.0" />
+					<ParameterAssignment parameterRef="maxSteering" value="0.5" />
+				</ParameterAssignments>
+			</CatalogReference>
+			<ObjectController>
+				<Controller name="">
+					<Properties />
+				</Controller>
+			</ObjectController>
+		</ScenarioObject>
+	</Entities>
+	<Storyboard>
+		<Init>
+			<Actions>
+				<Private entityRef="parked">
+					<PrivateAction>
+						<TeleportAction>
+							<Position>
+								<WorldPosition x="215.8" y="-130.1" z="0.3" h="3.14159" p="0" r="0" />
+							</Position>
+						</TeleportAction>
+					</PrivateAction>
+				</Private>
+			</Actions>
+		</Init>
+		<Story name="town01_parked_door">
+			<Act name="door_act">
+				<ManeuverGroup maximumExecutionCount="1" name="door_group">
+					<Actors selectTriggeringEntities="false" />
+					<Maneuver name="door">
+						<Event name="open" priority="parallel">
+							<Action name="open_fl">
+								<UserDefinedAction>
+									<CustomCommandAction type="scensim.door">parked FL open</CustomCommandAction>
+								</UserDefinedAction>
+							</Action>
+							<StartTrigger>
+								<ConditionGroup>
+									<Condition name="one_second" delay="0" conditionEdge="none">
+										<ByValueCondition>
+											<SimulationTimeCondition value="1" rule="greaterThan" />
+										</ByValueCondition>
+									</Condition>
+								</ConditionGroup>
+							</StartTrigger>
+						</Event>
+						<Event name="close" priority="parallel">
+							<Action name="close_fl">
+								<UserDefinedAction>
+									<CustomCommandAction type="scensim.door">parked FL close</CustomCommandAction>
+								</UserDefinedAction>
+							</Action>
+							<StartTrigger>
+								<ConditionGroup>
+									<Condition name="four_seconds" delay="0" conditionEdge="none">
+										<ByValueCondition>
+											<SimulationTimeCondition value="4" rule="greaterThan" />
+										</ByValueCondition>
+									</Condition>
+								</ConditionGroup>
+							</StartTrigger>
+						</Event>
+						<Event name="success" priority="parallel">
+							<Action name="exit_success">
+								<UserDefinedAction>
+									<CustomCommandAction type="exitSuccess" />
+								</UserDefinedAction>
+							</Action>
+							<StartTrigger>
+								<ConditionGroup>
+									<Condition name="six_seconds" delay="0" conditionEdge="none">
+										<ByValueCondition>
+											<SimulationTimeCondition value="6" rule="greaterThan" />
+										</ByValueCondition>
+									</Condition>
+								</ConditionGroup>
+							</StartTrigger>
+						</Event>
+					</Maneuver>
+				</ManeuverGroup>
+				<StartTrigger>
+					<ConditionGroup>
+						<Condition name="start" delay="0" conditionEdge="none">
+							<ByValueCondition>
+								<SimulationTimeCondition value="0" rule="greaterThan" />
+							</ByValueCondition>
+						</Condition>
+					</ConditionGroup>
+				</StartTrigger>
+			</Act>
+		</Story>
+		<StopTrigger />
+	</Storyboard>
+</OpenSCENARIO>

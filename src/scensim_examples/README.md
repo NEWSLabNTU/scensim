@@ -50,6 +50,12 @@ Town02 scenario runs last; the project needs Town02 for it, and each other
 | --- | --- | --- |
 | `town01_two_av.xosc` | Town01 | The ego and `bg_av_1`, a second Autoware-driven vehicle (controller `agent`) 90 m ahead in the same lane; both reach their goals without colliding. Needs a pilot for `bg_av_1` beside the ego's, `bg_av_*: {kind: autoware}` in `testbench.yaml`, as the `multi_pilot` project has ([Tutorial 4, several pilots](../../docs/tutorials/04-several-pilots.md)). |
 
+## doors/ -- a car's doors, on CARLA 1.0
+
+| Scenario | Town | What it checks |
+| --- | --- | --- |
+| `town01_parked_door.xosc` | Town01 | A parked car opens its front-left door 1 s in and closes it 4 s in, through `scensim.door`; each command is in result.json's `doors` with its simulation time and result. Needs CARLA 1.0, whose `vehicle.tesla.model3` has doors; on CARLA 0.9.16 (whose model3 has none) and on Isaac the run is a `door_refused` error run, naming why ([results and logs](../../docs/reference/results-and-logs.md)). |
+
 ## sampling/ -- sampling, search and coverage, on the CPU
 
 The files of [Tutorials 9 and 10](../../docs/tutorials/09-search-for-failures.md). They are

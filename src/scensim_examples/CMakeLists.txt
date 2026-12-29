@@ -3,7 +3,7 @@ project(scensim_examples)
 
 find_package(ament_cmake REQUIRED)
 
-# Starter scenarios, installed to share/scensim_examples/scenarios/{basic,multi_av,awf,tutorial,isaac,demo}.
+# Starter scenarios, installed to share/scensim_examples/scenarios/{basic,multi_av,awf,tutorial,isaac,demo,doors}.
 # Every file names its map as a project's scenarios do, $(env SCENSIM_MAPS)/<Town>: copy one into
 # a project's scenarios/ and its stack sets SCENSIM_MAPS (README.md).
 install(

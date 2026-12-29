@@ -180,6 +180,7 @@ class a report can count (`scensim runs coverage` lists the error runs by kind).
 | `pilot_lag` | a pilot in lockstep missed a frame: its control was not applied before the frame was answered, or it was computed on late inputs (`pilots.<entity>.lockstep`: `frames`, `misses`, `not_started` (frames before the pilot's first command, not misses), `input_misses`, `wait_ms` p50/p95/max; scensim #201) |
 | `knob_profile` | a knob profile the world did not follow within its tolerance, or whose read-back the gap trace lacks |
 | `fault_refused` | a sensor or actuator fault the scenario asked for did not happen: the vehicle side or the relay refused it, `scensim.fault` refused its line, or the call never reached the relay (`faults` below; scensim #198, #196, #251) |
+| `door_refused` | a door the scenario opened or closed with `scensim.door` did not move: the world server offers no doors, the car's model has none, the entity is unknown, the bridge refused the request or was not reached, or `scensim.door` refused its line (`doors` below; scensim #387) |
 
 `debug` is present on a debug run only: the debug options its stack had, today
 `["direct_localization"]` (the autopilot was given the true pose). Its verdict is judged as any
@@ -248,6 +249,37 @@ a kind that takes none: its entry's `reason` is `its line was refused: ...`, wit
 entity and target as far as the line gave them, else `""`, and `duration_s` `null` when the line
 gave none; scensim #251) makes the run an error run, `fault_refused`: the scenario did not
 happen as written.
+
+`doors` lists the scenario's door commands in the order they ran (scensim #387), and is absent
+from a run that gave none. A scenario opens or closes a car's door with a
+`CustomCommandAction`, which SSv2 runs as the command `scensim.door`:
+
+```xml
+<CustomCommandAction type="scensim.door">parked FL open</CustomCommandAction>
+```
+
+The words are the entity, the door (`FL`, `FR`, `RL`, `RR` or `ALL`) and `open` or `close`.
+The command calls the bridge's `~/set_door`, which sends the world protocol's `SetDoor`, and
+SSv2 waits for it, so the door moves from the next tick, on the same frame in every repeat.
+Each entry holds:
+
+| Key | What |
+|---|---|
+| `sim_time` | the bridge's simulation time, s, when the world server answered, on the stack's clock (1000 s plus the time since the episode began, as every scensim stamp): a door opened 1.3 s in reads 1001.3; `null` when the bridge was not reached |
+| `entity`, `door`, `open` | what the line asked; `open` is `null` for a line `scensim.door` could not read |
+| `result` | `APPLIED`, `UNSUPPORTED_SIMULATOR` (the world server offers no doors), `UNSUPPORTED_VEHICLE` (the car's model has none), `UNKNOWN_ENTITY`, `REFUSED` (the bridge or the world server refused the request), `NO_BRIDGE` (not reached) or `UNREADABLE` (the line) |
+| `detail` | why, when it was not applied |
+
+The run reads the calls from `scensim_door.jsonl`. Any result other than `APPLIED` makes the
+run an error run, `door_refused`, because the scenario did not happen as written. SSv2 itself
+ignores the command's exit status.
+
+Which cars have doors depends on the simulator. CARLA has no blueprint attribute for doors, so
+the CARLA world server keeps a measured list per CARLA version (scensim_carla_world's README,
+"Doors"). An open door is a collision body, and lidar sees it, but the car's bounding box does
+not grow. A car's collision sensor (the ego's) reports hitting an open door, and anything that
+works from bounding boxes does not see it, SSv2's collision condition among them. The Isaac
+world server offers no doors.
 
 ## The timeline
 

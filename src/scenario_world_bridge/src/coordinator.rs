@@ -318,6 +318,11 @@ impl Coordinator {
         self.backend.run_seed()
     }
 
+    /// `~/set_door` (scensim #387).
+    pub fn set_door(&mut self, entity: &str, door: &str, open: bool) -> crate::backend::DoorAnswer {
+        self.backend.set_door(entity, door, open)
+    }
+
     pub fn load_map(&mut self, lanelet2_map_path: &str) -> Result<String, BackendError> {
         self.backend.load_map(lanelet2_map_path)
     }

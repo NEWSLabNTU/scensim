@@ -151,6 +151,8 @@ COMMANDS = {
     "exitSuccess": (BATCH, "the slot's end, success"),
     "exitFailure": (BATCH, "the slot's end, failure"),
     "scensim.fault": (BATCH, "a fault as a per-slot tensor mask (scenario-description.md CS4)"),
+    "scensim.door": (SEATS, "a car's door, opened through the world server (scensim #387); the "
+                            "batch has no doors: run it on seats"),
     ":": (BATCH, "does nothing"),
     "test": (BATCH, "logs its parameters and ends (SSv2's TestCommand); the batch logs them per "
                     "slot"),

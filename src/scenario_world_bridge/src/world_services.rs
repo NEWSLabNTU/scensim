@@ -6,6 +6,7 @@
 //!   /scenario_world_bridge/set_knob_profiles  scensim_interfaces/srv/SetKnobProfiles (092 K9)
 //!   /scenario_world_bridge/set_run_seed  scensim_interfaces/srv/SetRunSeed (scensim #29)
 //!   /scenario_world_bridge/get_run_seed  scensim_interfaces/srv/GetRunSeed
+//!   /scenario_world_bridge/set_door      scensim_interfaces/srv/SetDoor (scensim #387)
 //!
 //! and, with `truth_topic:=true`, the truth stream's publishers (roadmap 092 K4,
 //! [`crate::truth_topic`]), which the world-owning thread publishes on.
@@ -36,6 +37,7 @@ use rclrs::{CreateBasicExecutor, IntoPrimitiveOptions};
 use scensim_interfaces::srv::get_run_seed::{GetRunSeed_Request, GetRunSeed_Response};
 use scensim_interfaces::srv::get_weather::{GetWeather_Request, GetWeather_Response};
 use scensim_interfaces::srv::load_map::{LoadMap_Request, LoadMap_Response};
+use scensim_interfaces::srv::set_door::{SetDoor_Request, SetDoor_Response};
 use scensim_interfaces::srv::set_knob_profiles::{
     SetKnobProfiles_Request, SetKnobProfiles_Response,
 };
@@ -53,6 +55,7 @@ pub const LOAD_MAP: &str = "~/load_map";
 pub const SET_KNOB_PROFILES: &str = "~/set_knob_profiles";
 pub const SET_RUN_SEED: &str = "~/set_run_seed";
 pub const GET_RUN_SEED: &str = "~/get_run_seed";
+pub const SET_DOOR: &str = "~/set_door";
 
 /// The Lanelet2 file a map directory holds, as SSv2 names it.
 pub const LANELET2_FILE: &str = "lanelet2_map.osm";
@@ -69,6 +72,8 @@ pub enum WorldCommand {
     SetRunSeed(Option<u64>, oneshot::Sender<String>),
     /// What the last Initialize sent and its world applied.
     GetRunSeed(oneshot::Sender<crate::backend::RunSeed>),
+    /// A door of the running scenario's entity (scensim #387).
+    SetDoor(SetDoor_Request, oneshot::Sender<crate::backend::DoorAnswer>),
 }
 
 /// The Lanelet2 file of `path`: a map directory's `lanelet2_map.osm`, or the file itself.
@@ -178,6 +183,13 @@ pub fn start(
                         )?,
                     )
                 };
+                let door = {
+                    let tx = tx.clone();
+                    node.create_async_service::<scensim_interfaces::srv::SetDoor, _>(
+                        SET_DOOR,
+                        move |req: SetDoor_Request| set_door(tx.clone(), req),
+                    )?
+                };
                 // The truth topics (roadmap 092 K4): created here, published from the
                 // world-owning thread.
                 let truth = if truth {
@@ -201,7 +213,7 @@ pub fn start(
                     (node, config_param),
                     set,
                     get,
-                    (load, profiles, seeds),
+                    (load, profiles, seeds, door),
                     truth,
                 ))
             })();
@@ -347,6 +359,29 @@ async fn set_run_seed(
     };
     tracing::info!("{SET_RUN_SEED} {seed:?} -> {message}");
     SetRunSeed_Response { success, message }
+}
+
+async fn set_door(tx: mpsc::Sender<WorldCommand>, req: SetDoor_Request) -> SetDoor_Response {
+    let what = format!(
+        "{SET_DOOR} '{}' {} {}",
+        req.entity,
+        req.door,
+        if req.open { "open" } else { "close" }
+    );
+    let (reply_tx, reply_rx) = oneshot::channel();
+    let answer = if tx.send(WorldCommand::SetDoor(req, reply_tx)).is_err() {
+        crate::backend::DoorAnswer::refused("the bridge is shutting down", 0.0)
+    } else {
+        reply_rx.await.unwrap_or_else(|_| {
+            crate::backend::DoorAnswer::refused("the bridge dropped the request", 0.0)
+        })
+    };
+    tracing::info!("{what} -> {} {}", answer.result, answer.detail);
+    SetDoor_Response {
+        result: answer.result,
+        detail: answer.detail,
+        sim_time: answer.sim_time,
+    }
 }
 
 async fn get_run_seed(tx: mpsc::Sender<WorldCommand>) -> GetRunSeed_Response {
