@@ -120,6 +120,11 @@ them).
 name, `self.seed` and `self.run_dir` the run's seed and directory (`--seed`, `--run-dir`;
 None when not given), `self.log` a logger.
 
+`--config` may be given more than once. The files are merged in the order given, and a later
+file's key replaces an earlier one's. A `command` pilot with a vehicle side relies on this:
+its `run:` may name its own `--config`, and the launch's (map, simulator, car) comes after it
+(issue 386).
+
 ### Reporting state
 
 The scenario reads your autopilot's state from what the agent reports. Call

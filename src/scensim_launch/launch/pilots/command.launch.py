@@ -12,7 +12,9 @@ for a program that drives Autoware's vehicle interface. With a vehicle side the 
 given what simple.launch.py gives simple_pilot (scensim #230): robot_state_publisher with the
 car's description (its TF, the GNSS antenna's lever among it; publish_description:=false drops
 it) and `--config F`, a JSON file with map_path, sim, vehicle and use_sim_time, so a program on
-the car's own sensors can localise and route. map_path is then required. respawn:=true (the default) starts the
+the car's own sensors can localise and route; it comes after the user's words, so a run that
+names its own --config keeps it, and the agent merges both in order (scensim #386). map_path is
+then required. respawn:=true (the default) starts the
 program again when it ends, as the stack's other pilots are.
 """
 import importlib.util

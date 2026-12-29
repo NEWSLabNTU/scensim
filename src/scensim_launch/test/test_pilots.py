@@ -273,6 +273,20 @@ def test_command_with_a_vehicle_side_gets_the_cars_description_and_a_config(tmp_
         command._pilot(_context({**values, "map_path": ""}))
 
 
+def test_command_keeps_the_users_config_before_its_own(tmp_path):
+    """scensim #386: a run that names its own --config keeps it; the launch's comes after it, and
+    the agent (scensim_agent.parse_args) merges both, in this order."""
+    defaults = {k: d for k, (d, _) in {**command.CONTRACT, **command.EXTRA}.items()}
+    values = {**defaults, "entity": "ego", "vehicle_side": "true", "map_path": "/maps/Town01",
+              "run": "python3 -m scensim_agent.adapters.replay_pilot --config r.pilot.json",
+              "run_dir": str(tmp_path), "publish_description": "false"}
+    _, process = command._pilot(_context(values))
+    words = ["".join(c.perform(_context({})) if hasattr(c, "perform") else c for c in part)
+             for part in process.cmd]
+    configs = [words[i + 1] for i, w in enumerate(words) if w == "--config"]
+    assert configs == ["r.pilot.json", str(tmp_path / "command-ego.json")]
+
+
 def test_simple_config(tmp_path):
     user = tmp_path / "s.yaml"
     user.write_text("max_speed_kmh: 20\nlateral_accel: 1.5\nmap_path: /elsewhere\n")
