@@ -168,6 +168,9 @@ class Scenario:
     variants: int = 1  # runs SSv2 makes of it: TIER IV ScenarioModifiers, or a distribution's
     time_limit: float = None  # s of simulation time by which the scenario ends itself (G53)
     vehicle_catalogs: list = field(default_factory=list)  # VehicleCatalog Directory paths
+    # ParameterDeclarations: name -> declared value, the default a run's pilots take for a
+    # {param:<name>} the run does not give (#385); empty for a distribution
+    parameters: dict = field(default_factory=dict)
 
 
 # --- reading scenarios: --------------------------------------------------------------------
@@ -323,6 +326,7 @@ def read_scenario(path: Path) -> Scenario:
                 pass
         return sc
     sc.time_limit = time_limit(root)
+    sc.parameters = {k: v for k, v in _parameters(root).items() if k and v is not None}
     lf = root.find("RoadNetwork/LogicFile")
     sc.logic_file = lf.get("filepath") if lf is not None else None
     for obj in root.iterfind("Entities/ScenarioObject"):
@@ -1252,6 +1256,36 @@ def _is_zero(value: str) -> bool:
         return False
 
 
+PARAM_REF = re.compile(r"\{param:([^{}]*)\}")
+
+
+def _param_refs(value) -> list:
+    """The names of every ``{param:<name>}`` in a pilot's spec (strings, lists, dicts)."""
+    if isinstance(value, dict):
+        return [n for v in value.values() for n in _param_refs(v)]
+    if isinstance(value, list):
+        return [n for v in value for n in _param_refs(v)]
+    return PARAM_REF.findall(value) if isinstance(value, str) else []
+
+
+def pilot_param_problems(rel: str, sc: Scenario, key: str, entity: str, p: dict) -> list:
+    """#385: a ``lifetime: run`` pilot's ``{param:x}`` that the scenario does not declare: a
+    run without ``--param x=...`` is refused once the stack is up, so check refuses it first.
+    A declared one takes the declaration's value when the run gives none. (A ``lifetime:
+    stack`` pilot's is refused when the stack is planned.)"""
+    if p.get("lifetime") != "run":
+        return []
+    out = []
+    for name in dict.fromkeys(_param_refs(p)):
+        if name not in sc.parameters:
+            out.append(Finding(rel, f"pilots.{key} ({entity}): {{param:{name}}}, but the "
+                               f"scenario declares no parameter {name}, so a run without "
+                               f"--param {name}=... is refused",
+                               f'<ParameterDeclaration name="{name}" parameterType="string" '
+                               'value="<default>"/> in the scenario', refused=True))
+    return out
+
+
 def check_scenario(project: Path, sc: Scenario, settings: dict, managed: bool = True) -> list:
     """``managed``: False when the scenario runs with ``managed_ego: false`` (its ego needs
     no pilot)."""
@@ -1338,6 +1372,7 @@ def check_scenario(project: Path, sc: Scenario, settings: dict, managed: bool = 
                                f" {config.PROJECT_FILE}"))
             continue
         p = pilots[key] if isinstance(pilots[key], dict) else {}
+        out += pilot_param_problems(rel, sc, key, ent.name, p)
         if p.get("kind") == "none" and ent.controller.lower() == "autoware" and managed:
             # G34: SSv2's managed ego waits for a vehicle side, and kind none starts none
             out.append(Finding(rel, f"entity {ent.name} (controller {ent.controller}) is bound"
