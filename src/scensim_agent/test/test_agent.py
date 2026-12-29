@@ -1,5 +1,6 @@
 """scensim_agent.Agent and the client's command dispatch, without sockets."""
 
+import json
 import logging
 
 import pytest
@@ -165,6 +166,32 @@ def test_a_command_pilots_arguments_reach_the_agent(tmp_path):
     assert args.relay == "tcp://localhost:5565"
     agent = Minimal(config)
     assert (agent.entity, agent.seed, agent.run_dir) == ("cut_in", 1002, str(tmp_path))
+
+
+def test_every_config_is_merged_in_order(tmp_path):
+    """scensim #386: a command pilot with a vehicle side gets the user's --config (from its run
+    words) and then the launch's own (command-<entity>.json, appended after the contract). Both
+    reach the agent; on a key both name, the later file wins."""
+    user = tmp_path / "replay.pilot.json"
+    user.write_text(json.dumps({"commands": "commands/town01_wet_agree.json", "hold_accel": -2.0,
+                                "use_sim_time": False}))
+    launch = tmp_path / "command-ego.json"
+    launch.write_text(json.dumps({"map_path": "/maps/Town01", "sim": "isaac",
+                                  "vehicle": "tesla_model3", "use_sim_time": True}))
+    # as command.launch.py builds it: the user's words, the contract, then the launch's --config
+    argv = ["--config", str(user), "--relay", "tcp://localhost:5560", "--entity", "ego",
+            "--seed", "1", "--run-dir", str(tmp_path), "--config", str(launch)]
+    _, config = scensim_agent.parse_args(Minimal, argv)
+    assert config == {"commands": "commands/town01_wet_agree.json", "hold_accel": -2.0,
+                      "map_path": "/maps/Town01", "sim": "isaac", "vehicle": "tesla_model3",
+                      "use_sim_time": True, "entity": "ego", "seed": 1, "run_dir": str(tmp_path)}
+
+
+def test_one_config_is_read_as_before(tmp_path):
+    only = tmp_path / "agent.json"
+    only.write_text(json.dumps({"speed": 3.0}))
+    _, config = scensim_agent.parse_args(Minimal, ["--config", str(only)])
+    assert config == {"speed": 3.0}
 
 
 def test_seed_and_run_dir_are_optional():
