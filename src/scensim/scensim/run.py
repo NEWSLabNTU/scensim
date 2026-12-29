@@ -60,6 +60,7 @@ import yaml
 from scensim import budget as budgetmod, config, judges as judgesmod, project as projectmod, results
 from scensim import record as recordmod, runs as runsmod, slices, stack as stackmod, timeline
 from scensim import episodes as episodesmod, frames as framesmod, ssv2 as ssv2mod, tools as toolsmod
+from scensim import cores as coresmod
 from scensim import crashloop, launcher as launchermod, signals as signalsmod, world as worldmod
 from scensim import attachments as attachmentsmod, knobs as knobsmod, sampled as sampledmod
 from scensim import gnss_seed as gnssmod
@@ -1949,6 +1950,7 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
         settings["global_timeout"] = spec.timeout
     sc_rel = _rel(project, spec.scenario)
     infra, events, run_events = [], [], []
+    run_begin = time.time()   # a core written from here on is the run's (scensim.cores)
     clock_cfg = truthmod.settings(psettings, settings)
     if clock_cfg["mode"] == "paced" and clock_cfg["rtf"] != 1.0:
         # a suite, item or call that sets another factor under a paced clock: testbench check
@@ -2379,6 +2381,13 @@ def run_spec(ctx: Context, spec: RunSpec, attempt: int = 0) -> results.RunResult
             run_events.append({"t_wall": time.time(), "event": f"{kind}.collected",
                                "files": [m.name for m in moved]})
     frame_metrics = framesmod.from_marks(mark0, mark1)
+    # issue 381: the cores of processes that crashed during the run, and their ROS logs, capped
+    found_cores = coresmod.collect(run_dir, run_begin, time.time(),
+                                   settings=config.host_settings(project))
+    if found_cores:
+        run_events.append({"t_wall": time.time(), "event": "cores.collected",
+                           "kept": [c["kept"] for c in found_cores if c.get("kept")],
+                           "skipped": [c["source"] for c in found_cores if "kept" not in c]})
     junit_src = logs / "ssv2" / JUNIT
     junit = run_dir / "junit.xml"
     if junit_src.is_file():

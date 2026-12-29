@@ -102,6 +102,9 @@ DEFAULTS = {
     "dispatch": {"vram_base_mb": 2000, "vram_per_autoware_mb": 1000, "load_base": 2,
                  "load_per_autoware": 10, "skip_limit": 12, "start_gap": 30,
                  "tick_overrun_limit": 5, "psi_full_limit": 10},
+    # issue 381: the cores of processes that crashed during a run, copied into its records:
+    # at most `max` a run (0: none), and none that would leave under `min_free_gb` free there
+    "cores": {"max": 2, "min_free_gb": 20},
 }
 
 
