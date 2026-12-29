@@ -32,6 +32,7 @@ seats:
   count: 7
   gpus: null                     # a list, seat -> GPU index; null: GPU 0 for every seat
 seat_locks: /tmp/scensim-seats   # the seat locks: a directory every user can write
+cores: {max: 2, min_free_gb: 20} # crash cores kept with a run: at most max
 ```
 
 | Key | Read by | |
@@ -63,6 +64,7 @@ seat_locks: /tmp/scensim-seats   # the seat locks: a directory every user can wr
 | `hub_url` | `assets` | the Hugging Face endpoint (default the public Hub); another URL is read over plain HTTPS with the Hub's API, for a mirror of the datasets |
 | `seat_locks` | the stack, `seat` | the seat locks' directory |
 | `dispatch` | `run --seats` | `{vram_base_mb: 2000, vram_per_autoware_mb: 1000, load_base: 2, load_per_autoware: 10, skip_limit: 12, start_gap: 30, tick_overrun_limit: 5, psi_full_limit: 10}`. A seat starts its stack only with `vram_base_mb` plus `vram_per_autoware_mb` for each Autoware pilot of the testbench free on its GPU (MiB), and while the 1-minute load plus `load_base` plus `load_per_autoware` per Autoware pilot stays within the cores; one seat at a time, `start_gap` s apart. A run is overloaded when its vehicle bridge skipped more than `skip_limit` CARLA frames, more than `tick_overrun_limit` % of its world ticks were over budget, or the host's CPU was fully stalled (`/proc/pressure/cpu`, `full`) more than `psi_full_limit` % of it; it then runs again once, on one seat fewer. The load during a run is recorded, not judged: Autoware's start-up lifts it with no harm to the run |
+| `cores` | `run` | `{max: 2, min_free_gb: 20}`. Each process scensim starts (the stack, the pilots, SSv2) runs with its soft core limit raised to the hard one, so a crash leaves a core where the kernel's `core_pattern` puts it. When that is apport's directory (`/var/lib/apport/coredump`, Ubuntu's default), a run copies the cores written during it into its `cores/`, at most `max` of them (0: none), skipping any core that would leave under `min_free_gb` GB free on the run's disk. A core left behind is listed in `cores/cores.json` with the reason. Under another `core_pattern` nothing is copied ([A run's directory](results-and-logs.md#a-runs-directory)) |
 
 Every domain of the seat table must be 0 to 57 (the localhost DDS profile's limit), and
 seats must not overlap; a table that breaks either is refused when read, naming the file.

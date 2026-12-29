@@ -1621,6 +1621,36 @@ def test_a_pilot_crash_during_the_run_ends_it_error_under_either_launcher(live, 
     assert "reason   pilot ego: " in out.getvalue() and "during the run" in out.getvalue()
 
 
+def test_a_core_written_during_the_run_is_kept_with_it(live, where, monkeypatch):
+    """Issue 381: a process that crashed during the run left a core (apport's directory); the
+    run's records keep a copy, with the process's ROS log, and the timeline says so."""
+    import os as _os
+    from scensim import cores as coresmod
+    d, _ = live
+    apport, ros = where["tmp"] / "apport", where["tmp"] / "roslog"
+    apport.mkdir()
+    ros.mkdir()
+    monkeypatch.setattr(coresmod, "core_dir", lambda pattern=None: apport)
+    monkeypatch.setenv("ROS_LOG_DIR", str(ros))
+    name = f"core._opt_ros_humble_lib_x.{_os.getuid()}.0f1e2d3c-aaaa-bbbb-cccc-1234567890ab.4711.1"
+    crasher = where["tmp"] / "core_writer.py"
+    crasher.write_text("import sys\nopen(sys.argv[1], 'wb').write(b'core')\n"
+                       "open(sys.argv[2], 'w').write('last words\\n')\n")
+    r = api.run_one(d, "scenarios/three_pilots.xosc",
+                    {"scenario_command": lambda rec, *a: [
+                        sys.executable, str(crasher), str(apport / name),
+                        str(ros / "component_node_4711_1798344389.log")]})
+    run_dir = where["tmp"] / "logs" / "proj" / "runs" / r.run_id
+    assert (run_dir / "cores" / name).read_bytes() == b"core"
+    assert (run_dir / "cores" / "ros-4711" / "component_node_4711_1798344389.log").read_text() \
+        == "last words\n"
+    (entry,) = json.loads((run_dir / "cores" / "cores.json").read_text())
+    assert entry["kept"] == name and entry["pid"] == 4711
+    events = [e for e in timeline.read(run_dir / "timeline.jsonl")
+              if e["event"] == "cores.collected"]
+    assert len(events) == 1 and events[0]["kept"] == [name]
+
+
 def test_a_display_only_crash_during_the_run_is_a_warning_and_the_run_stands(live, where):
     """079 step 5: rviz2 shows, it does not drive; its death mid-run is a warning in the
     run's output and timeline, and a passing run stays `passed`."""

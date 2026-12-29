@@ -63,6 +63,7 @@ from scensim import overlays as overlaysmod, vehicles as vehiclesmod, world as w
 from scensim import launcher as launchermod, timeline as timelinemod, tools as toolsmod
 from scensim import attachments as attachmentsmod, autoware as autowaremod
 from scensim import component as componentmod
+from scensim import cores as coresmod
 from scensim import assets as assetsmod
 from scensim.config import ConfigError
 
@@ -1646,14 +1647,15 @@ def autoware_env_argv(env: dict, argv: list, extra: list = (), dds: list = ()) -
 
 
 def start_process(argv, env, log: Path, cwd=None, die_with_parent=False):
-    """``argv`` in its own session (its group is signalled as one), output to ``log``."""
+    """``argv`` in its own session (its group is signalled as one), output to ``log``; its soft
+    core limit raised to the hard one, so a crash leaves a core (scensim.cores, issue 381)."""
     log.parent.mkdir(parents=True, exist_ok=True)
     fh = open(log, "ab")
     try:
         return subprocess.Popen(argv, env=env, stdout=fh, stderr=subprocess.STDOUT, cwd=cwd,
                                 start_new_session=True,
                                 preexec_fn=_child_with_death_signal if die_with_parent
-                                else default_signals)
+                                else _child)
     finally:
         fh.close()
 
@@ -2195,8 +2197,13 @@ def default_signals():
         signal.signal(sig, signal.SIG_DFL)
 
 
-def _child_with_death_signal():
+def _child():
     default_signals()
+    coresmod.raise_core_limit()
+
+
+def _child_with_death_signal():
+    _child()
     _die_with_parent()
 
 
