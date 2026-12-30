@@ -93,6 +93,7 @@ from dataclasses import dataclass
 
 import scensim_agent
 from scensim_agent import protocol as P
+from scensim_agent.closing import JOIN_TIMEOUT, close_in_order, spin_steps, start_spinner
 
 from .simple_route import Path, RouteError, Router
 
@@ -542,7 +543,9 @@ class RosWorld:
         self.m = {"Control": Control, "GearCommand": GearCommand,
                   "HazardLightsCommand": HazardLightsCommand,
                   "TurnIndicatorsCommand": TurnIndicatorsCommand}
-        if not rclpy.ok():
+        # the context is ours to end only when we start it (scensim #401)
+        self._owns_context = not rclpy.ok()
+        if self._owns_context:
             rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         name = "simple_pilot" if entity == "ego" else f"simple_pilot_{entity}"
         self.node = rclpy.create_node(name, parameter_overrides=[
@@ -608,10 +611,12 @@ class RosWorld:
             log.info(f"{aeb.label}: obstacles from {aeb.lidar_topic}, moved into base_link")
         elif aeb is not None:
             self._truth_node(aeb, cfg, log)
-        threading.Thread(target=self._executor.spin, daemon=True).start()
+        self._spinner = start_spinner(self._executor)
         self._stopping = threading.Event()
+        self._frame_thread = None
         if self.trigger is not None:
-            threading.Thread(target=self._frames, daemon=True).start()
+            self._frame_thread = threading.Thread(target=self._frames, daemon=True)
+            self._frame_thread.start()
             log.info(f"pose from {pose_from}; lockstep: one command per frame named by acb's "
                      f"velocity report, on its {', '.join(self.trigger.inputs)}, stamped "
                      f"with the frame's stamp (waiting up to {self.trigger.wait_s * 1e3:.0f} ms; "
@@ -809,8 +814,7 @@ class RosWorld:
                                                           reliability=ReliabilityPolicy.RELIABLE))
         ex = SingleThreadedExecutor(context=ctx)
         ex.add_node(tn)
-        threading.Thread(target=ex.spin, daemon=True).start()
-        self._truth_ctx = (ctx, tn, ex)
+        self._truth_ctx = (ctx, tn, ex, start_spinner(ex))
         log.warning(f"{aeb.label}: a DEBUG pilot: the walker's box from the truth stream in "
                     f"domain {dom}, not from perception")
 
@@ -919,9 +923,22 @@ class RosWorld:
         self.pub["hazard"].publish(h)
 
     def close(self):
+        """In vehicle_agent's order (scensim #401): the frame thread, then each executor with its
+        spin thread joined before its node and its context go, so none is left in rclpy when
+        the interpreter finalizes."""
+        import rclpy
         self._stopping.set()
-        self._executor.shutdown()
-        self.node.destroy_node()
+        steps = []
+        if self._frame_thread is not None:
+            steps.append(("frame thread", lambda: self._frame_thread.join(timeout=JOIN_TIMEOUT)))
+        steps += spin_steps(self._executor, self._spinner, self.node)
+        truth = getattr(self, "_truth_ctx", None)
+        if truth is not None:
+            ctx, tn, ex, spinner = truth
+            steps += spin_steps(ex, spinner, tn, shutdown=ctx.try_shutdown)
+        if self._owns_context:
+            steps.append(("rclpy shutdown", rclpy.try_shutdown))
+        close_in_order(steps, log=self.log)
         if self._lock_log is not None:
             self._lock_log.close()
 

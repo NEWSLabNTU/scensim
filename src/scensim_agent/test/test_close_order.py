@@ -104,7 +104,8 @@ def fresh_context(owned):
     if owned:
         rclpy.try_shutdown()
     elif not rclpy.ok():
-        rclpy.init()
+        from scensim_agent import ros
+        ros.init()   # rclpy's signal handlers off (issue 156)
 
 
 def replay_vehicle():

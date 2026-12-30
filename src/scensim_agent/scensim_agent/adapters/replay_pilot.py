@@ -42,6 +42,7 @@ from pathlib import Path
 
 import scensim_agent
 from scensim_agent import protocol as P
+from scensim_agent.closing import close_in_order, spin_steps, start_spinner
 
 BASE_S = 1000.0     # every clock's origin (time-and-ticking.md)
 DEFAULTS = {"commands": "", "log": "", "hold_accel": -3.0, "use_sim_time": True,
@@ -130,7 +131,9 @@ class RosVehicle:
         from .simple_pilot import ODOM_TOPICS
 
         self.Control, self.GearCommand = Control, GearCommand
-        if not rclpy.ok():
+        # the context is ours to end only when we start it (scensim #401)
+        self._owns_context = not rclpy.ok()
+        if self._owns_context:
             rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # issue 156
         name = "replay_pilot" if entity == "ego" else f"replay_pilot_{entity}"
         self.node = n = rclpy.create_node(name, parameter_overrides=[
@@ -153,7 +156,7 @@ class RosVehicle:
         self.gear = n.create_publisher(GearCommand, "/control/command/gear_cmd", reliable)
         self._executor = SingleThreadedExecutor()
         self._executor.add_node(n)
-        threading.Thread(target=self._executor.spin, daemon=True).start()
+        self._spinner = start_spinner(self._executor)
 
     def _on_odom(self, msg):
         from .simple_pilot import yaw_of
@@ -194,8 +197,12 @@ class RosVehicle:
         self.gear.publish(g)
 
     def close(self):
-        self._executor.shutdown()
-        self.node.destroy_node()
+        """In vehicle_agent's order (scensim #401): the spin thread joined before the node and
+        the context go, so none is left in rclpy when the interpreter finalizes."""
+        import rclpy
+        close_in_order(spin_steps(self._executor, self._spinner, self.node,
+                                  shutdown=rclpy.try_shutdown if self._owns_context else None),
+                       log=self.log)
 
 
 class ReplayPilotAgent(scensim_agent.Agent):
