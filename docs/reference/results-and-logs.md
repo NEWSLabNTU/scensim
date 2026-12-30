@@ -37,7 +37,7 @@ every stack pilot is). A run refuses a stack whose fingerprint is not the testbe
 | `scensim_fault.jsonl` | result | with a `scensim.fault` action: one line per call, as `scensim.fault` saw it (`id`, `entity`, `kind`, `sensor`, `duration_s`, `value`, `exit`, `message`); `faults` below reads it |
 | `judges/<name>.json` | result | each judge's record |
 | `attachments/<name>/` | standard | each attachment's console and what it wrote ([attachments](project-file.md#attachments)) |
-| `contacts/` | result | the bridge's contact report for each ego run of the scenario (CARLA's collision sensor), unless `world.contact_report_dir` is set |
+| `contacts/` | result | the bridge's contact report for each ego run of the scenario, unless `world.contact_report_dir` is set: `contacts`, what the ego's collision sensor saw, and `npc_contacts`, what each tracked NPC's own sensor saw (on CARLA 1.0 a strike on the ego's open door is only there; see [Doors](#doors-and-contacts)) |
 | `gap_trace/` | standard | unless `logging.gap_trace: false`: the run's truth file, the bridge's gap trace for each episode of the run (SSv2's world and the simulator's, frame by frame; [the truth stream](../design/truth-stream.md)), and the gap judges' findings beside it |
 | `ecu_inputs/` | standard | with `isaac.record_ecu_inputs: true`: each ego's onboard-computer inputs, one file per ego spawn, `<UTC time>_<ego>.jsonl`. Each file has a `start` line, the warm-up's steps (`warm_up`), a `frame` row per world step with its physics steps in `ecu_in` (`t`: the sim time at the frame's end, s), and an `end` line. Every `ecu_in` step of a file, in order, replays through a fresh `sim_vehicle_ecu.Ecu` (`ecu.step(*aib.ecu_inputs.from_json(step))`) bit for bit; a step inside an actuator fault's window carries `actuator_faults` |
 | `context.jsonl` | standard | with a judge that `needs: [context]`: SSv2's storyboard state changes, one per line (`sim`, `element`, `from`, `to`) |
@@ -56,7 +56,8 @@ at `standard` and up when a judge names it in `reads`.
 A run's `capture` sets what it records; `keep` reduces it per verdict once the verdict is
 known ([The testbench file](project-file.md#logging)). A run that failed or ended in error, a
 run a judge found `failed` or `error`, and a run with a contact of the ego in `contacts/` keep
-everything, whatever `keep` says.
+everything, whatever `keep` says. That contact is one in a report's `contacts` list: a strike
+that shows only in `npc_contacts` (an open door's, on CARLA 1.0) does not keep the run.
 
 ## `result.json`
 
@@ -277,9 +278,22 @@ ignores the command's exit status.
 Which cars have doors depends on the simulator. CARLA has no blueprint attribute for doors, so
 the CARLA world server keeps a measured list per CARLA version (scensim_carla_world's README,
 "Doors"). An open door is a collision body, and lidar sees it, but the car's bounding box does
-not grow. A car's collision sensor (the ego's) reports hitting an open door, and anything that
-works from bounding boxes does not see it, SSv2's collision condition among them. The Isaac
-world server offers no doors.
+not grow, so anything that works from bounding boxes does not see the door, SSv2's collision
+condition among them. The Isaac world server offers no doors.
+
+### Doors and contacts
+
+On CARLA 1.0 the ego's own collision sensor does not report a strike on its open door either
+(scensim #403). An open door is a body of its own whose hits CARLA does not report to the
+ego, so the ego's `contacts` list stays empty. The other party's sensor does see it:
+the strike shows in the contact report's `npc_contacts`, from the NPC's side, with `name` the
+ego. Judge a door strike from `npc_contacts` entries whose `name` is the ego, as well as from
+`contacts`. Its blind spot is anything without a collision sensor of its own. Only tracked
+NPC vehicles carry one (bicycles among them), and only while the CARLA world server's
+`npc_contact_sensors` is on (the default). So a pedestrian, an NPC the bridge does not track,
+and a prop or other static object struck by the open door appear in neither list. A closed
+door is part of the car's body, so a strike on it should show in `contacts` as usual (not yet
+measured). CARLA 0.9.16 has not been measured either.
 
 ## The timeline
 
