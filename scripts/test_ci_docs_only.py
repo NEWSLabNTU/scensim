@@ -56,6 +56,27 @@ def test_a_tests_scratch_tree_is_not_a_read_of_the_repositorys_docs():
     assert not any(p in ("docs", "docs/issues") for p in read), sorted(read)
 
 
+def test_a_read_split_over_lines_is_not_its_whole_directory(tmp_path):
+    # issue 407: test_road_knob.py writes ``parents[3] / "docs" / "reference" /`` and the file
+    # on the next line; the first line alone named docs/reference, and every document in it
+    # counted as read
+    (tmp_path / "docs" / "reference").mkdir(parents=True)
+    for name in ("project-file.md", "results-and-logs.md"):
+        (tmp_path / "docs" / "reference" / name).write_text("x\n")
+    test = tmp_path / "src" / "pkg" / "test" / "test_knob.py"
+    test.parent.mkdir(parents=True)
+    test.write_text(
+        'doc = (Path(__file__).resolve().parents[3] / "docs" / "reference" /\n'
+        '       "project-file.md").read_text()\n')
+    read = ci_docs_only.read_by_tests(tmp_path)
+    assert read == {"docs/reference/project-file.md": "test_knob.py"}, read
+
+
+def test_a_reference_document_no_test_reads_is_docs_only():
+    ok, why = ci_docs_only.classify(["docs/reference/results-and-logs.md"], ROOT)
+    assert ok, why
+
+
 def test_the_command_reads_paths_and_writes_the_output_line():
     def run(text):
         return subprocess.run([sys.executable, str(ROOT / "scripts/ci_docs_only.py")], input=text,
