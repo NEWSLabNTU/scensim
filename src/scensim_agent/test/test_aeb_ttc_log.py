@@ -19,8 +19,10 @@ np = pytest.importorskip("numpy")
 
 
 def agent(aeb=True, **extra):
+    # the fake receiver's noise seeded, so each run sees the same pose estimate (unseeded, the
+    # crossing test's edge 30 m out moved by +-0.25 m with the estimate's heading)
     cfg = {"world": "fake", "fake_realtime": False, "route": "direct", "max_speed_kmh": 60,
-           "lockstep": True}
+           "lockstep": True, "gnss_seed": 411}
     if aeb:
         cfg["aeb_ttc"] = {"source": "lidar", "target_speed": "$ego_speed", **extra}
     a = SimplePilotAgent(cfg)
@@ -103,10 +105,13 @@ def test_the_crossing_track_is_logged_per_side():
         rec = a.world.log_fields["aeb"]
         right = rec["crossing"]["right"]
         assert right["n"] >= A.TRACK_N
-        # the tracker's own number; its edge nearest the corridor at the last sweep (k = 5) is
-        # y0 + 0.25 + 0.1, within the ego's own drift off y = 0
+        # the tracker's own number, and the walker's edge nearest the corridor at the last sweep
+        # (k = 5: y0 + 0.25 + 0.1) in base_link as the pilot placed it: from its pose estimate,
+        # whose heading error turns a point 30 m out by about 0.3 m per 0.01 rad
         assert right["d"] == round(a.aeb.crossing.last[-1][0], 4)
-        assert right["d"] == pytest.approx(-(y0 + 0.35) - half, abs=0.15)
+        st = a.world.state()
+        lateral = -(x - st.x) * math.sin(st.yaw) + (y0 + 0.35 - st.y) * math.cos(st.yaw)
+        assert right["d"] == pytest.approx(-lateral - half, abs=0.01)
         assert right["vlat"] == pytest.approx(1.0, abs=0.15)
         assert rec["crossing"]["left"] is None
         json.dumps(a.world.log_fields, allow_nan=False)
