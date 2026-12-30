@@ -192,6 +192,19 @@ class Crossing:
                 tr.pop(0)
             self.last[side] = (d, gap)
 
+    def vlat(self, side, yaw):
+        """A side's track's speed toward the corridor (m/s), None until it holds TRACK_N
+        sweeps over a positive span."""
+        tr = self.tracks[side]
+        if len(tr) < TRACK_N or side not in self.last:
+            return None
+        dt = tr[-1][0] - tr[0][0]
+        if dt <= 0:
+            return None
+        vx, vy = (tr[-1][1] - tr[0][1]) / dt, (tr[-1][2] - tr[0][2]) / dt
+        # toward the corridor: against the side's lateral axis in the map frame
+        return -side * (-vx * math.sin(yaw) + vy * math.cos(yaw))
+
     def ttc(self, pose, v):
         """(ttc, gap): the smallest time to reach a side's point that is moving into the corridor
         in time, (inf, None) for none."""
@@ -199,18 +212,11 @@ class Crossing:
         if v <= 1e-9:
             return best
         yaw = pose[2]
-        for side, tr in self.tracks.items():
-            if len(tr) < TRACK_N or side not in self.last:
+        for side in self.tracks:
+            vlat = self.vlat(side, yaw)
+            if vlat is None or vlat < VLAT_MIN:
                 continue
-            dt = tr[-1][0] - tr[0][0]
-            if dt <= 0:
-                continue
-            vx, vy = (tr[-1][1] - tr[0][1]) / dt, (tr[-1][2] - tr[0][2]) / dt
-            # toward the corridor: against the side's lateral axis in the map frame
-            vlat = -side * (-vx * math.sin(yaw) + vy * math.cos(yaw))
             d, gap = self.last[side]
-            if vlat < VLAT_MIN:
-                continue
             t_reach = gap / v
             if d / vlat <= t_reach and t_reach < best[0]:
                 best = (t_reach, gap)
@@ -306,6 +312,8 @@ class Mode:
         self.box = box_of(geometry)
         self.law = Law(0.0, self.ttc_s, self.decel)
         self.events = []
+        self.corridor_gap = math.inf    # the last sweep's lidar_gap (diagnostics, #411)
+        self.yaw = None                 # the last sweep's heading (the crossing track's speed)
 
     @property
     def braking(self):
@@ -341,6 +349,7 @@ class Mode:
     def reset(self, parameters, run_dir=None):
         self.law = Law(self.target(parameters, run_dir), self.ttc_s, self.decel)
         self.events = []
+        self.corridor_gap, self.yaw = math.inf, None
         if self.crossing is not None:
             self.crossing.reset()
 
@@ -349,6 +358,8 @@ class Mode:
         predict: crossing the sides' crossing points too, whichever comes first. `points` in
         base_link, `stamp` the sweep's time, `pose` base_link's (x, y, yaw) in the map frame."""
         gap = lidar_gap(points, *self.box)
+        self.corridor_gap = gap
+        self.yaw = None if pose is None else pose[2]
         best = (ttc_from_gap(gap, v), gap)
         if self.crossing is not None and pose is not None:
             self.crossing.update(stamp, side_edges(points, *self.box), pose)
@@ -356,6 +367,30 @@ class Mode:
             if t < best[0]:
                 best = (t, g)
         return best
+
+    def diagnostics(self, ttc_now, gap):
+        """What the law saw this frame, for the lockstep log (scensim #411): the source's time
+        to collision and gap, the corridor's own gap (lidar), the latch, and with predict:
+        crossing each side's track (`d` from the corridor's edge, `gap` ahead, `n` sweeps held,
+        `vlat` toward the corridor, null until it holds TRACK_N). An infinite value is null,
+        so the line stays strict JSON."""
+        def num(x):
+            return None if x is None or not math.isfinite(x) else round(float(x), 4)
+        out = {"ttc": num(ttc_now), "gap": num(gap), "braking": bool(self.law.braking)}
+        if self.source == "lidar":
+            out["corridor_gap"] = num(self.corridor_gap)
+        if self.crossing is not None:
+            sides = {}
+            for side, name in ((1, "left"), (-1, "right")):
+                last = self.crossing.last.get(side)
+                if last is None:
+                    sides[name] = None
+                    continue
+                vlat = None if self.yaw is None else self.crossing.vlat(side, self.yaw)
+                sides[name] = {"d": num(last[0]), "gap": num(last[1]),
+                               "n": len(self.crossing.tracks[side]), "vlat": num(vlat)}
+            out["crossing"] = sides
+        return out
 
     def accel(self, now, v, ttc_now, gap=None):
         """The commanded acceleration for the source's time to collision (s, inf: nothing in
