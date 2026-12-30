@@ -376,3 +376,54 @@ def test_the_draw_is_checked_and_decides_go_or_wait():
     events = {int(e) for row in trace for e in row[1][:1]}, {int(e) for row in trace
                                                               for e in row[1][1:]}
     assert w.GO in events[0] and w.REJECT in events[1]
+
+
+# issue 364: a stopped ego whose front is on the crossing is not an obstacle to the walker.
+# The #354 batch's four added contacts had the ego at rest with its reference point 3.5 to
+# 3.8 m before the walker's line; here the conflict point is 3.5 m ahead of it.
+STOPPED_X = 30.0 - 3.5
+
+
+def one_step(m, xp, ego_x, ego_v, walker_y, ego_a=0.0):
+    n = m.n
+    obs = {"x": xp.full(n, 30.0), "y": xp.full(n, walker_y), "ego_x": xp.full(n, ego_x),
+           "ego_y": xp.full(n, 1.75), "ego_vx": xp.full(n, ego_v), "ego_vy": xp.zeros(n),
+           "ego_ax": xp.full(n, ego_a), "ego_ay": xp.zeros(n), "valid": xp.ones(n, xp.bool)}
+    act, ev = m.step(obs, 0.05)
+    return float(xp.to_host(act["speed"])[0]), int(xp.to_host(ev)[0])
+
+
+def namespace_for(name):
+    if name == "torch":
+        usable_torch()
+    return xpmod.namespace(name)
+
+
+@pytest.mark.parametrize("name", ["numpy", "torch"])
+def test_364_an_undecided_walker_does_not_step_in_front_of_a_stopped_ego(name):
+    xp = namespace_for(name)
+    m = w.GapAcceptanceWalker([{"draw": 0.999}], [1], [anchors()], xp)
+    speed, ev = one_step(m, xp, STOPPED_X, 0.0, -1.75)
+    assert (speed, ev) == (0.0, 0)
+
+
+@pytest.mark.parametrize("name", ["numpy", "torch"])
+def test_364_a_waiting_walker_does_not_read_a_stopped_ego_as_passed(name):
+    xp = namespace_for(name)
+    m = w.GapAcceptanceWalker([{"draw": 0.999}], [1], [anchors()], xp)
+    _, ev = one_step(m, xp, 30.0 - 12.0 * 2.5, 12.0, -1.75)
+    assert ev == w.REJECT                     # 2.5 s away: rejected
+    speed, ev = one_step(m, xp, STOPPED_X, 0.0, -1.75)   # the ego has stopped short
+    assert (speed, ev) == (0.0, 0)
+
+
+@pytest.mark.parametrize("name", ["numpy", "torch"])
+def test_364_a_held_walker_does_not_resume_in_front_of_a_stopped_ego(name):
+    xp = namespace_for(name)
+    m = w.GapAcceptanceWalker([{"style": "hesitate", "draw": 0.001}], [1], [anchors()], xp)
+    _, ev = one_step(m, xp, 30.0 - 10.0 * 10.0, 10.0, -1.75)
+    assert ev == w.GO                         # 10 s away: accepted
+    _, ev = one_step(m, xp, 30.0 - 10.0 * 1.0, 10.0, -1.75 + 0.6)
+    assert ev == w.HESITATE                   # 1 s away at the lane edge: held
+    speed, ev = one_step(m, xp, STOPPED_X, 0.0, -1.75 + 0.6)
+    assert (speed, ev) == (0.0, 0)
