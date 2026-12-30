@@ -257,6 +257,15 @@ between runs within one stack** (section 7, item 7), and every claim passes an
   failures the batch misses.
 - The agreement is a measured quantity of the pair (batch, seats) for one system under test,
   reported with its counts.
+- **By strike** (scensim #411). A failure's outcome names which face of the ego's declared box
+  the other box first came through (`strike`: `front`, `rear`, `side_after_ahead` after being
+  ahead of the ego in its lane, `side_never_ahead` without). The batch's outcomes and
+  `box_gap`'s record carry it, agreement's `box_gap` component shows both sides', and confirm
+  keeps each flagged record's batch label and reports its reproductions per label
+  (`by_strike`). A frontal brake law cannot stop a walker that walks into the ego's flank, so a
+  flank strike reproduced on seats is not the same finding as a front strike. It is a label
+  only: what fails and what the search flags are unchanged. Task 6 r3's 606 batch failures
+  were 494 front, 30 flank after ahead and 82 flank never ahead.
 
 ### 2.7 Attribution (O7): a later phase
 

@@ -111,6 +111,55 @@ def closest(traces, kinds=None, names=None) -> dict:
     return best
 
 
+STRIKES = ("front", "rear", "side_after_ahead", "side_never_ahead")
+
+
+def _in_ego_frame(ego, box):
+    """`box`'s corners in `ego`'s box frame (x along its heading from its centre, y left):
+    (min x, max x, min y, max y)."""
+    c, s = math.cos(ego.yaw), math.sin(ego.yaw)
+    xs, ys = [], []
+    for px, py in box.corners():
+        dx, dy = px - ego.cx, py - ego.cy
+        xs.append(dx * c + dy * s)
+        ys.append(-dx * s + dy * c)
+    return min(xs), max(xs), min(ys), max(ys)
+
+
+def strike(traces, entity, ego=None):
+    """Which face of the ego's declared box `entity`'s box first meets (scensim #411):
+    ``front`` or ``rear`` where it comes in through that face, ``side_after_ahead`` through a
+    flank after it had been ahead of the ego in its lane (wholly past its front face and
+    overlapping its width), ``side_never_ahead`` through a flank without having been there.
+    The face is the one the box has crossed least at the first frame the boxes meet (gap at
+    most 0, closest()'s gap). None when they never meet. A label for reading outcomes and
+    agreement by direction; it changes no verdict."""
+    gg = _module("gap_geometry")
+    for t in traces:
+        egos = [h.name for h in t.headers if h.kind == "ego"]
+        me = ego or (egos[0] if egos else None)
+        if me is None:
+            continue
+        ahead = False
+        for f in sorted(t.frames, key=lambda f: f.frame):
+            b = boxes(t, f)
+            if me not in b or entity not in b:
+                continue
+            e, o = b[me], b[entity]
+            lo_x, hi_x, lo_y, hi_y = _in_ego_frame(e, o)
+            if gg.signed_distance(e, o) <= 0.0:
+                pen = {"front": e.half_length - lo_x, "rear": hi_x + e.half_length,
+                       "side": (math.inf if lo_y < 0.0 < hi_y
+                                else e.half_width - min(abs(lo_y), abs(hi_y)))}
+                face = min(pen, key=pen.get)
+                if face != "side":
+                    return face
+                return "side_after_ahead" if ahead else "side_never_ahead"
+            if lo_x > e.half_length and lo_y < e.half_width and hi_y > -e.half_width:
+                ahead = True
+    return None
+
+
 def start_frames(trace):
     """S, the frames before SSv2's startNpcLogic (092 K2.4; batch-executor.md section 6,
     scenario time): the frame number of the first line whose ``npc_logic_started`` is true,
@@ -338,6 +387,8 @@ def slot_outcome(slot_dir, threshold=0.0, margin_k=None) -> dict:
     out = {"score": gap}
     if margin_k is not None:
         out = sloped_score(d, margin_k)
+    if gap <= 0.0:   # which face of the ego the boxes met through (#411): a label only
+        out["strike"] = strike([trace], c["entity"], c["ego"])
     return {"record": rid, "outcome": {
         **out, "failed": gap <= threshold, "contact": bool(trace.contacts),
         "error": False, "closest": {"entity": c["entity"], "frame": c["frame"],

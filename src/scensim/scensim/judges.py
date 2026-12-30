@@ -136,6 +136,10 @@ def box_gap_of(traces, why="no gap trace", names=None) -> dict:
                 "message": f"closest {c['gap']} m to {c['entity']} ({c['kind']})"}
     event = (results.COLLISION_PEDESTRIAN if c["kind"] == "pedestrian"
              else results.COLLISION_VEHICLE)
+    # which face of the ego the boxes met through, in the closest frame's episode (#411): a
+    # label for reading front and flank strikes apart, not part of the verdict
+    c["strike"] = truth.strike([t for t in traces if t.episode.episode == c["episode"]],
+                               c["entity"], c["ego"])
     return {**rec, "verdict": results.FAILED, "event": event,
             "message": (f"the ego's box meets {c['entity']} ({c['kind']}): gap {c['gap']} m at "
                         f"t {c['sim_time']} s, frame {c['frame']}")}

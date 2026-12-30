@@ -305,7 +305,14 @@ def run(records, scenario, world, out, steps=400, step_time=0.05, walker="walker
         for k_slot, d in enumerate(decisions or []):
             (out / "truth" / f"slot_{k_slot}_ep0" / "decision.json").write_text(
                 json.dumps(d, sort_keys=True) + "\n")
-        compare_outcomes(rows, T.slot_outcomes(out / "truth", margin_k=margin_k))
+        exported = T.slot_outcomes(out / "truth", margin_k=margin_k)
+        # which face of the ego a failure's boxes met through (#411), a label only: read from
+        # the export, which has the poses, before the two are held equal
+        if [x.get("record") for x in rows] == [x.get("record") for x in exported]:
+            for a, b in zip(rows, exported):
+                if "strike" in b["outcome"] and "strike" not in a["outcome"]:
+                    a["outcome"]["strike"] = b["outcome"]["strike"]
+        compare_outcomes(rows, exported)
     # issue 254: what explore reads, after the export's audit (its fields are the batch's)
     system = surrogate_system(world_path, walker_source, aeb_predict)
     values = {x.get("id"): x.get("values") or {} for x in records}
