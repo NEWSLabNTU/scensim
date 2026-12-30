@@ -10,12 +10,12 @@ Only this module and ros_adapter.py import rclpy; the rest of scensim_agent need
 the standard library.
 """
 
-import threading
-
 import rclpy
 from rclpy.executors import MultiThreadedExecutor
 from rosidl_runtime_py.set_message import set_message_fields
 from rosidl_runtime_py.utilities import get_message, get_service
+
+from scensim_agent.closing import close_in_order, spin_steps, start_spinner
 
 POSE_TYPES = ("geometry_msgs/msg/Pose", "geometry_msgs/msg/PoseStamped",
               "geometry_msgs/msg/PoseWithCovariance",
@@ -36,18 +36,24 @@ class RosNode:
     node = None
 
     def start_node(self, name, namespace=""):
-        if not rclpy.ok():
+        # the context is ours to end only when we start it (scensim #401)
+        self._owns_context = not rclpy.ok()
+        if self._owns_context:
             init()
         self.node = rclpy.create_node(name, namespace=namespace)
         self._executor = MultiThreadedExecutor(num_threads=4)
         self._executor.add_node(self.node)
-        threading.Thread(target=self._executor.spin, daemon=True).start()
+        self._spinner = start_spinner(self._executor)
         return self.node
 
     def stop_node(self):
+        """In vehicle_agent's order (scensim #401): the spin thread joined before the node and
+        the context go, so none is left in rclpy when the interpreter finalizes."""
         if self.node is not None:
-            self._executor.shutdown()
-            self.node.destroy_node()
+            close_in_order(spin_steps(self._executor, self._spinner, self.node,
+                                      shutdown=rclpy.try_shutdown if self._owns_context
+                                      else None),
+                           log=getattr(self, "log", None))
             self.node = None
 
     def close(self):

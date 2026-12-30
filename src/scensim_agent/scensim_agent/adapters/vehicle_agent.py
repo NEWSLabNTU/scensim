@@ -48,6 +48,8 @@ from rclpy.node import Node
 
 import scensim_agent
 from scensim_agent import protocol as P
+from scensim_agent.closing import (CLOSE_BUDGET, JOIN_TIMEOUT,  # noqa: F401 (tests)
+                                   close_in_order, spin_steps, start_spinner)
 from scensim_agent.adapters.autoware import AutowareAgent
 from scensim_agent.adapters.autoware_ros import AutowarePort
 
@@ -151,8 +153,7 @@ def run_local(node, stop):
     return 1
 
 
-CLOSE_BUDGET = 3.0  # s for the whole close, well under play_launch's 2 s + 5 s to SIGKILL
-JOIN_TIMEOUT = 1.0  # s per thread join: a stuck thread costs this, never a hang
+# the close order and its budget are every agent's (scensim #401): scensim_agent.closing
 
 
 def install_stop_handlers(stop: threading.Event):
@@ -165,32 +166,6 @@ def install_stop_handlers(stop: threading.Event):
         signal.signal(sig, lambda *_: stop.set())
 
 
-def close_in_order(steps, budget=CLOSE_BUDGET, log=None) -> bool:
-    """Run ``steps`` (``(name, fn)``) in order on a thread, within ``budget`` seconds in all.
-    False, naming the step it was in, when the budget ran out: the caller then leaves at once
-    (os._exit) rather than wait on a stuck rclpy call."""
-    at = {"step": None}
-
-    def run():
-        for name, fn in steps:
-            at["step"] = name
-            try:
-                fn()
-            except Exception as e:  # a step that fails must not stop the ones after it
-                if log is not None:
-                    log.warning(f"close: {name} failed: {e}")
-        at["step"] = None
-
-    t = threading.Thread(target=run, daemon=True)
-    t.start()
-    t.join(timeout=budget)
-    if t.is_alive():
-        if log is not None:
-            log.error(f"close: still in {at['step']} after {budget:g} s; exiting without it")
-        return False
-    return True
-
-
 def main():
     # the SDK logs through `logging` (commands, phases, reconnects): to stderr, as before
     logging.basicConfig(level=logging.INFO,
@@ -201,8 +176,7 @@ def main():
     node = AgentNode()
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
-    spinner = threading.Thread(target=executor.spin, daemon=True)
-    spinner.start()
+    spinner = start_spinner(executor)
     code = 1
     log = logging.getLogger("scensim_agent.vehicle_agent")
     try:
@@ -217,10 +191,7 @@ def main():
     # the node, the node before the context: nothing left running on what is torn down
     clean = close_in_order([
         ("agent.close", lambda: node.agent.close(timeout=JOIN_TIMEOUT)),
-        ("executor.shutdown", lambda: executor.shutdown(timeout_sec=JOIN_TIMEOUT)),
-        ("spin thread", lambda: spinner.join(timeout=JOIN_TIMEOUT)),
-        ("destroy_node", node.destroy_node),
-        ("rclpy shutdown", rclpy.try_shutdown),
+        *spin_steps(executor, spinner, node, shutdown=rclpy.try_shutdown),
     ], log=log)
     sys.stdout.flush()
     sys.stderr.flush()
