@@ -676,7 +676,9 @@ def _box_gap_component(seats, batch, frame_base=None):
            "entity": sc.get("entity") if sc.get("entity") == bc.get("entity") or not bc
            else f"{sc.get('entity')} / {bc.get('entity')}",
            "frame_offset": (bc["frame"] - (sc["frame"] - frame_base))
-           if "frame" in sc and "frame" in bc and frame_base is not None else None}
+           if "frame" in sc and "frame" in bc and frame_base is not None else None,
+           # which face of the ego each side's strike came through (#411): shown, not judged
+           "strike_seats": sc.get("strike"), "strike_batch": bc.get("strike")}
     out["agree"] = None if batch is None else out["seats"] == out["batch"]
     return out
 

@@ -91,6 +91,21 @@ def _outcome_rows(path):
     return flagged, passed
 
 
+def _strikes(path):
+    """{record id: strike} over a batch's outcomes JSONL, for the outcomes that name one
+    (scensim #411: which face of the ego a failure's boxes met through)."""
+    out = {}
+    for row in _jsonl(path):
+        rid = row["record"]["id"] if isinstance(row.get("record"), dict) else row.get("record")
+        s = (row.get("outcome") or {}).get("strike")
+        if s is not None:
+            out[rid] = s
+    return out
+
+
+UNLABELLED = "unlabelled"   # a flagged record whose batch outcome names no strike
+
+
 DEBUG_SOURCE = {"why": "elites chosen by a truth-fed search (#225)"}
 
 
@@ -258,6 +273,13 @@ def open_confirm(source, records, confirms_dir, k=K, pass_sample=20, seed=0, cid
             "system": system, "flagged": flagged,
             "pass_sample": {"size": pass_sample, "seed": seed, "of": len(passed), "ids": sample},
             "records": {r: recs[r] for r in flagged + sample}}
+    # each flagged record's strike, as its batch outcome names it (#411): the report reads
+    # front and flank strikes apart; a label, no part of what is confirmed
+    strikes = {**(_strikes(source) if kind == "outcomes" else {}),
+               **(_strikes(outcomes) if outcomes else {})}
+    labelled = {r: strikes[r] for r in flagged if r in strikes}
+    if labelled:
+        plan["strike"] = labelled
     if debug:
         plan["debug_source"] = dict(DEBUG_SOURCE)
     d.mkdir(parents=True)
@@ -449,6 +471,20 @@ def _per_record(plan, lines, rid):
             "pending": slots.count(None), "reproduced": x >= 1, "stable": x == plan["k"]}
 
 
+def _by_strike(plan, flagged) -> dict:
+    """{strike: {flagged, flagged_reproduce}}: the flagged records grouped by the strike their
+    batch outcome named (plan["strike"]; none: UNLABELLED), and each group's share reproduced
+    on seats, as the pooled share counts it."""
+    labels = plan.get("strike") or {}
+    groups = {}
+    for rid, v in flagged.items():
+        groups.setdefault(labels.get(rid, UNLABELLED), []).append(v)
+    return {s: {"flagged": len(vs),
+                "flagged_reproduce": _share(sum(v["reproduced"] for v in vs if v["k"]),
+                                            sum(1 for v in vs if v["k"]))}
+            for s, vs in sorted(groups.items())}
+
+
 def report(confirm_dir) -> dict:
     d = Path(confirm_dir)
     lines = _jsonl(d / RUNS) if (d / RUNS).is_file() else []
@@ -473,6 +509,8 @@ def report(confirm_dir) -> dict:
         "agreement": {
             "flagged_reproduce": _share(sum(v["reproduced"] for v in f_judged), len(f_judged)),
             "passed_fail_on_seats": _share(sum(v["x"] >= 1 for v in p_judged), len(p_judged))},
+        # scensim #411: the flagged records by their batch strike, each group's reproductions
+        "by_strike": _by_strike(plan, flagged),
         "slots": {"void": sum(v["void"] for v in (*flagged.values(), *sampled.values())),
                   "pending": sum(v["pending"] for v in (*flagged.values(), *sampled.values()))},
         **({"debug_source": plan["debug_source"]} if plan.get("debug_source") else {}),
@@ -583,6 +621,10 @@ def main(argv=None) -> int:
                 for name, s in ag.items():
                     ub = "" if s["upper"] is None else f", {s['bound']} {s['upper']:.3f}"
                     print(f"  {name}: {s['count']} of {s['of']}{ub}")
+                for name, g in rep["by_strike"].items():   # #411: front and flank apart
+                    s = g["flagged_reproduce"]
+                    print(f"  flagged, {name} strike: {g['flagged']}, reproduced "
+                          f"{s['count']} of {s['of']}")
                 print(f"  slots void {rep['slots']['void']}, pending {rep['slots']['pending']}")
     except (ConfirmRefused, resultsmod.NotEvaluable) as e:
         sys.stderr.write(f"scensim confirm: refused: {e}\n")
