@@ -10,8 +10,9 @@ Documentation is a ``.md`` file under ``docs/``, a top-level ``.md`` file, or a 
 template, but never one a test reads: test_isaac_rate checks docs/how-to/configure.md against the
 code, test_pr_template the templates. Those are read from the tests themselves (a path written
 from the repository's root in the line that names it, ``ROOT / "docs/..."`` or ``HERE.parents[2] /
-"docs" / "a" / "b.md"``; a scratch tree built on ``tmp_path``, a test's own scratch repository and
-a docstring are not reads of this one), so a new such test needs no list kept here. Anything else,
+"docs" / "a" / "b.md"``, a line ending in ``/`` running on into the next (issue 407); a scratch
+tree built on ``tmp_path``, a test's own scratch repository and a docstring are not reads of this
+one), so a new such test needs no list kept here. Anything else,
 a package's README included (it ships), is not documentation; no change at all is not docs-only.
 """
 import re
@@ -36,6 +37,22 @@ _PART = re.compile(r"""["']([^"']+)["']""")
 _ANCHOR = re.compile(r"\b[A-Z_]*(?:ROOT|REPO|HERE|TOP)\b|__file__|\.parents?\b")
 
 
+def _statements(text: str):
+    """The text's lines, with a line that ends in the path operator ``/`` joined to the next
+    (issue 407): ``parents[3] / "docs" / "reference" /`` then ``"project-file.md"`` is one
+    path, not the directory docs/reference."""
+    held = ""
+    for line in text.splitlines():
+        line = held + line
+        if line.rstrip().endswith("/"):
+            held = line.rstrip() + " "
+            continue
+        held = ""
+        yield line
+    if held:
+        yield held
+
+
 def read_by_tests(root: Path = ROOT) -> dict:
     """The repository's documents and directories under docs/ or .github/ that a test names:
     path -> the first test file naming it. Only paths that exist."""
@@ -49,7 +66,7 @@ def read_by_tests(root: Path = ROOT) -> dict:
             text = f.read_text(errors="replace")
         except OSError:
             continue
-        for line in text.splitlines():
+        for line in _statements(text):
             if "tmp_path" in line or "tmpdir" in line or not _ANCHOR.search(line):
                 continue
             paths = [m.group(1) for m in _LITERAL.finditer(line)]
