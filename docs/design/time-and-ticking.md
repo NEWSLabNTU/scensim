@@ -184,7 +184,11 @@ With `pilots.<entity>.lockstep: true` (the `simple` kind on CARLA, `lifetime: ru
   `pilots.<entity>.lockstep`, `held_goal` and `command_late` on its frame's log line). A stop,
   clear or speed limit during the story still takes effect on arrival. Both sides log every frame into the run's directory
   (`lockstep-acb-<entity>.jsonl`, `lockstep-pilot-<entity>.jsonl`), and the result has
-  `pilots.<entity>.lockstep`.
+  `pilots.<entity>.lockstep`. A pilot with `aeb_ttc` adds `aeb` to its line: the source's
+  `ttc` and `gap`, the lidar corridor's own `corridor_gap`, whether the brake is latched
+  (`braking`), and with `predict: crossing` each side's track (`d` from the corridor's edge,
+  `gap` ahead, `n` sweeps held, `vlat` toward the corridor). Infinite values are null. So a
+  run that never brakes shows why: nothing in the corridor, or seen too late (scensim #411).
 
 Free-running, the default, nothing changes. A free-running pilot, the `simple` kind without
 `lockstep` included, does not offer `story_start`: the relay answers the bridge's

@@ -1018,6 +1018,7 @@ class SimplePilotAgent(scensim_agent.Agent):
             self._last = now
             released = self._release_held(now)
             st = self.world.state()
+            aeb_seen = None   # what aeb_ttc saw this frame, for the lockstep log (#411)
             if self._pose_log is not None and st is not None:
                 self._pose_log.write(json.dumps({"t": round(now, 4), "x": round(st.x, 4),
                                                  "y": round(st.y, 4), "yaw": round(st.yaw, 5),
@@ -1040,6 +1041,7 @@ class SimplePilotAgent(scensim_agent.Agent):
                     # the longitudinal law is aeb_ttc's; route and steering stay the pilot's
                     ttc_now, gap = self.world.aeb_ttc(self.aeb, st)
                     cmd.accel = self.aeb.accel(now, st.v, ttc_now, gap)
+                    aeb_seen = self.aeb.diagnostics(ttc_now, gap)
                     cmd.velocity = 0.0 if self.aeb.braking else self.aeb.law.target
                     if self.aeb.events and len(self.aeb.events) == 1 and \
                             self.aeb.events[0]["t"] == round(now, 3):
@@ -1054,6 +1056,10 @@ class SimplePilotAgent(scensim_agent.Agent):
                     "limit": self.ctl.limit, "relay": self._relay}
                 if released is not None:
                     self.world.log_fields.update(released)
+                if self.aeb is not None:
+                    # outside drive the law does not run: nothing seen, the latch as it stands
+                    self.world.log_fields["aeb"] = aeb_seen or {
+                        "ttc": None, "gap": None, "braking": bool(self.aeb.braking)}
                 self._relay = []
             self.world.publish(cmd)
             if self.mode == "drive" and cmd.arrived:
