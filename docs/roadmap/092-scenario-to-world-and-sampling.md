@@ -3713,6 +3713,17 @@ anchors.**
 - The survey's harness, kept as it was, does not pass that flag.
 - This is a gap in the harness's inputs, not a disagreement between the batch and seats.
 
+#### cs1_town01 at main fede6802 (#159, 2026-12-31, 243)
+
+cs1_town01's rows above (the baseline's and this re-run's) stay as recorded: stale seats evidence
+from before issue 130. Fresh seats runs now exist. They are `k12_commanded`'s lockstep suite at
+main fede6802, k = 3, each replayed with `agreement_run.py --ego-from-truth`. They are debug runs,
+since carla_basic drives on truth, so they speak to the walker only. All 3 agree at offset 0:
+every walker decision, and walker_far_kerb, comes at the same step on seats and in the batch, and
+the walker stays within 0.044 mm. Predictions were fixed before the runs. #159 is closed. The
+rows, their NAS notes and the runs are under `autoveh/logs/092-replay-survey/` and
+`testing-framework/243/159-walker/`.
+
 #### A probe outside the survey's method
 
 The same 18 jobs were run with `--project`, using the run's testbench from git at 03bb1266.
