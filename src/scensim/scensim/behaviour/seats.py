@@ -28,33 +28,78 @@ SCENSIM_PARAMETERS, SCENSIM_COMMANDS, SCENSIM_TICK_GATE, SCENSIM_LOCKSTEP, SCENS
 SCENSIM_RUN_DIR (its `sample.json`, when the run is sampled, gives the record and seeds),
 SCENSIM_RUN_SEED and SCENSIM_TRUTH_TOPIC. SCENSIM_STEP_TIME (s) is the first frame's dt, which
 has no previous frame to difference (default 0.05).
+
+Diagnostics (scensim #416), on stderr, changing no command or decision: the frame where it
+first reads the story's start (`npc_logic_started`), truth frames that never arrived, a frame
+answered `LATE_ANSWER_S` or more after it arrived, and one arriving `LATE_ARRIVAL_S` or more
+after the previous frame, each with its sim_frame.
 """
 import json
 import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 DEFAULT_STEP_TIME = 0.05
 DECISIONS = "decisions.jsonl"
+# Diagnostics only (scensim #416): a frame answered this long after it arrived, or arriving this
+# long after the previous one, is logged with its sim_frame. The tick gate waits 1000 ms.
+LATE_ANSWER_S = 0.25
+LATE_ARRIVAL_S = 1.0
+
+
+def _stderr(line: str) -> None:
+    print(line, file=sys.stderr, flush=True)
 
 
 class Runner:
     """The runner's core, without ROS: `on_frame` per truth frame, in order."""
 
-    def __init__(self, models, ego, gate, decisions=None, step_time=DEFAULT_STEP_TIME):
+    def __init__(self, models, ego, gate, decisions=None, step_time=DEFAULT_STEP_TIME,
+                 log=_stderr, clock=time.monotonic):
         import numpy as np
         self.np = np
         self.models = dict(models)       # entity -> model (one slot, numpy)
         self.ego, self.gate, self.decisions = ego, gate, decisions
         self.step_time = step_time
         self.prev_t = self.prev_v = None
+        # diagnostics only (scensim #416): what the runner read and when; no effect on commands
+        self.log, self.clock = log, clock
+        self.story_started = False
+        self.prev_sim_frame = self.prev_arrival = None
 
     def on_frame(self, frame: dict) -> dict:
         """`frame`: {"frame", "sim_frame", "sim_time_ns", "npc_logic_started", "entities":
         {name: (x, y, yaw, vx, vy) or None when absent}}. Sends the frame's datagram; returns
         its commands (none before SSv2 starts NPC logic, issue 163)."""
+        arrived = self.clock()
+        self._note_arrival(frame, arrived)
+        try:
+            return self._on_frame(frame)
+        finally:
+            took = self.clock() - arrived
+            if took >= LATE_ANSWER_S:
+                self.log(f"seats: sim_frame {frame['sim_frame']} answered "
+                         f"{took * 1000:.0f} ms after it arrived")
+
+    def _note_arrival(self, frame: dict, arrived: float) -> None:
+        """Log (scensim #416) the first started frame, truth frames that never arrived, and a
+        frame that arrived late after the previous one."""
+        sf = int(frame["sim_frame"])
+        if self.prev_sim_frame is not None and sf > self.prev_sim_frame + 1:
+            a, b = self.prev_sim_frame + 1, sf - 1
+            self.log(f"seats: truth sim_frame {a} to {b} never arrived ({b - a + 1} frame(s))")
+        if self.prev_arrival is not None and arrived - self.prev_arrival >= LATE_ARRIVAL_S:
+            self.log(f"seats: sim_frame {sf} arrived {(arrived - self.prev_arrival) * 1000:.0f} "
+                     f"ms after sim_frame {self.prev_sim_frame}")
+        if frame["npc_logic_started"] and not self.story_started:
+            self.story_started = True
+            self.log(f"seats: story start read at sim_frame {sf} (frame {frame['frame']})")
+        self.prev_sim_frame, self.prev_arrival = sf, arrived
+
+    def _on_frame(self, frame: dict) -> dict:
         np = self.np
         t = frame.get("sim_time_ns")
         dt = ((t - self.prev_t) / 1e9 if t is not None and self.prev_t is not None

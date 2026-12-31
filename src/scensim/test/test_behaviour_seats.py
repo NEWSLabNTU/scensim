@@ -261,3 +261,80 @@ def test_the_walker_node_exits_0_on_sigterm_with_real_rclpy(tmp_path):
         p.terminate()
         out, _ = p.communicate(timeout=20)
         assert p.returncode == 0 and "Traceback" not in out, (delay, p.returncode, out)
+
+
+# --- scensim #416: the runner says when it reads the story's start and when it falls behind ----
+
+
+class Clock:
+    """A monotonic clock the test moves by hand (seconds)."""
+
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+class SlowModel(Model):
+    """Model, but each step takes `cost` seconds of the test's clock."""
+
+    def __init__(self, clock, cost):
+        super().__init__()
+        self.clock, self.cost = clock, cost
+
+    def step(self, obs, dt):
+        self.clock.t += self.cost
+        return super().step(obs, dt)
+
+
+def ents(x=0.0):
+    return {"ego": (x, 0.0, 0.0, 10.0, 0.0), "walker": (3.0, 4.0, 0.0, 0, 0)}
+
+
+def test_issue_416_the_runner_logs_the_story_start_it_reads_once():
+    lines, clock = [], Clock()
+    r = seats.Runner({"walker": Model()}, "ego", Gate(), io.StringIO(), step_time=0.05,
+                     log=lines.append, clock=clock)
+    r.on_frame(frame(1, ents(), started=False))
+    r.on_frame(frame(2, ents(), started=True))
+    r.on_frame(frame(3, ents(), started=True))
+    starts = [ln for ln in lines if "story start" in ln]
+    assert starts == ["seats: story start read at sim_frame 5002 (frame 2)"], lines
+
+
+def test_issue_416_the_runner_logs_truth_frames_that_never_arrived():
+    lines, clock = [], Clock()
+    r = seats.Runner({"walker": Model()}, "ego", Gate(), io.StringIO(), step_time=0.05,
+                     log=lines.append, clock=clock)
+    r.on_frame(frame(1, ents()))
+    r.on_frame(frame(5, ents()))
+    skipped = [ln for ln in lines if "never arrived" in ln]
+    assert skipped == ["seats: truth sim_frame 5002 to 5004 never arrived (3 frame(s))"], lines
+
+
+def test_issue_416_the_runner_logs_a_frame_it_answers_late_and_a_late_arrival():
+    lines, clock = [], Clock()
+    r = seats.Runner({"walker": SlowModel(clock, 0.3)}, "ego", Gate(), io.StringIO(),
+                     step_time=0.05, log=lines.append, clock=clock)
+    r.on_frame(frame(1, ents()))
+    clock.t += 1.5          # the next frame reaches the runner 1.5 s later (it was blocked)
+    r.on_frame(frame(2, ents()))
+    late = [ln for ln in lines if "answered" in ln]
+    assert late == ["seats: sim_frame 5001 answered 300 ms after it arrived",
+                    "seats: sim_frame 5002 answered 300 ms after it arrived"], lines
+    gaps = [ln for ln in lines if "arrived 1" in ln and "after sim_frame" in ln]
+    assert gaps == ["seats: sim_frame 5002 arrived 1800 ms after sim_frame 5001"], lines
+
+
+def test_issue_416_the_diagnostics_change_no_command_or_decision():
+    def run(**kw):
+        gate, out = Gate(), io.StringIO()
+        r = seats.Runner({"walker": Model()}, "ego", gate, out, step_time=0.05, **kw)
+        r.on_frame(frame(1, ents(), started=False))
+        r.on_frame(frame(2, ents(0.0)))
+        r.on_frame(frame(4, ents(0.5)))
+        return gate.sent, out.getvalue()
+    lines = []
+    assert run() == run(log=lines.append, clock=Clock())
+    assert lines
